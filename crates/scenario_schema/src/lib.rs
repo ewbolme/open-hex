@@ -1,0 +1,107 @@
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::panic,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
+//! Authoritative scenario-pack schema, safe declarative loader, static validator,
+//! canonical SHA-256 hasher, and reproducible `.openhex` packager for `open-hex`.
+
+pub mod error;
+mod hash;
+mod loader;
+#[cfg(not(target_arch = "wasm32"))]
+mod pack;
+mod source;
+pub mod types;
+mod validate;
+
+pub use error::{AssetOverrideSection, ErrorCode, ScenarioError, ScenarioWarning};
+pub use types::*;
+
+/// Exact supported scenario schema version.
+pub const SCHEMA_VERSION: &str = "1.0";
+/// Exact supported simulation ruleset version.
+pub const RULESET_VERSION: &str = "1.0";
+/// Exact supported canonical hash algorithm version.
+pub const CANONICAL_HASH_VERSION: &str = "1.0";
+/// Exact supported major version for `AssetManifest`.
+pub const SUPPORTED_ASSET_MANIFEST_MAJOR: u16 = 1;
+/// Reserved v1 default material slug (never auto-populated into empty `MaterialMap`s).
+pub const DEFAULT_MATERIAL_ID: &str = "raw_materials";
+
+/// Maximum compressed `.openhex` / `.zip` archive size in bytes (256 MiB, `RSK-052`).
+pub const MAX_ARCHIVE_COMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+/// Maximum total entry count (files + directories) in a pack (`RSK-052`).
+pub const MAX_ARCHIVE_ENTRIES: usize = 1_024;
+/// Maximum cumulative decompressed bytes across all entries in a pack (256 MiB, `RSK-052`).
+pub const MAX_TOTAL_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum decompressed bytes for any single file in a pack (64 MiB, `RSK-052`).
+pub const MAX_SINGLE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Maximum hex count (`u32::from(width) * u32::from(height)`) on a scenario map (`RSK-052`).
+pub const MAX_HEX_COUNT: usize = 1_048_576;
+/// Maximum PNG atlas width or height in pixels (`RSK-052`).
+pub const MAX_PNG_DIMENSION: u32 = 4_096;
+/// Maximum nesting depth of `ConditionExpr` (leaf depth = 1, `RSK-052`).
+pub const MAX_EVENT_CONDITION_DEPTH: u8 = 8;
+
+/// Immutable static topology sanity ceiling on `RolesSpec::staff_cycle` stages (`RSK-041`).
+///
+/// `MAX_STAFF_STAGES = 16` provides forward-compatible headroom above v1's effective
+/// 5-wave bound (3 `Strategic` archetypes plus `Report` and `Operational` theater waves).
+/// Static validation checks `staff_cycle.len() <= MAX_STAFF_STAGES` prior to checking
+/// `(phase, RoleArchetype)` uniqueness (`REV-092`). Runtime LLM budgets remain owned
+/// by `llm_orchestrator` (Cut 7).
+pub const MAX_STAFF_STAGES: usize = 16;
+/// Maximum `TheaterBranchCommand` nodes / theater roles per `MajorPower` (`RSK-041`).
+pub const MAX_THEATERS_PER_POWER: usize = 32;
+/// Maximum `MajorPower` entries in a scenario (`RSK-041`).
+pub const MAX_MAJOR_POWERS: usize = 32;
+/// Maximum national R&D affinity in basis points (`20_000` bps = 200%).
+pub const MAX_TECH_AFFINITY_BPS: u16 = 20_000;
+
+/// Target-agnostic loader ingesting a `.openhex` / `.zip` byte buffer on native and `wasm32`.
+pub fn load_from_zip_bytes(bytes: &[u8]) -> Result<LoadedScenario, ScenarioError> {
+    loader::load_from_zip_bytes(bytes)
+}
+
+/// Native-only loader ingesting an unpacked scenario directory from disk.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_from_dir(root: &std::path::Path) -> Result<LoadedScenario, ScenarioError> {
+    loader::load_from_dir(root)
+}
+
+/// Computes the canonical SHA-256 `ScenarioBundleHash` over gameplay structures only
+/// (excluding `PackFiles`, `PackMetadata`, `AssetManifest`, and PNG blobs).
+///
+/// # Precondition (`REV-075`)
+///
+/// `bundle` MUST be a canonically normalized [`ScenarioBundle`] produced by
+/// [`load_from_zip_bytes`] or [`load_from_dir`]. Passing a manually mutated or
+/// unnormalized `ScenarioBundle` (for example, containing zero-valued `MaterialMap`
+/// entries, unsorted `fixed_attachments`/`TransferHexes`/`minor_mobilization_forces`,
+/// no-op `CanonicalHexOverride` entries, or `InitialAlignment { bps: 0, .. }`) will
+/// not match the canonical digest produced by the loader.
+pub fn compute_bundle_hash(bundle: &ScenarioBundle) -> Result<ScenarioBundleHash, ScenarioError> {
+    hash::compute_bundle_hash(bundle)
+}
+
+/// Native-only reproducible `.openhex` packager (`REV-039`, decoupled from `feature = "cli"`).
+///
+/// Rejects `--out` paths resolving inside `root`, ingests `root` once into an in-memory
+/// `PackSource`, validates that exact snapshot, and writes a deterministic ZIP archive
+/// atomically via a sibling temporary file in `out_path.parent()`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pack_dir_to_openhex(
+    root: &std::path::Path,
+    out_path: &std::path::Path,
+) -> Result<PackSummary, ScenarioError> {
+    pack::pack_dir_to_openhex(root, out_path)
+}

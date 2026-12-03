@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AssetManifest",
+  "description": "Cosmetic sprite-atlas override manifest (excluded from `ScenarioBundleHash`, `RSK-086`).",
+  "type": "object",
+  "properties": {
+    "asset_manifest_version": {
+      "$ref": "#/$defs/AssetVersion"
+    },
+    "atlases": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/AtlasDef"
+      }
+    },
+    "stamp_overrides": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/SpriteRef"
+      },
+      "default": {}
+    },
+    "terrain_overrides": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/SpriteRef"
+      },
+      "default": {}
+    },
+    "unit_overrides": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/SpriteRef"
+      },
+      "default": {}
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "asset_manifest_version",
+    "atlases"
+  ],
+  "$defs": {
+    "AssetVersion": {
+      "description": "Semantic version pair for [`AssetManifest`] (`major == 1` required in v1).",
+      "type": "object",
+      "properties": {
+        "major": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "major",
+        "minor"
+      ]
+    },
+    "AtlasDef": {
+      "description": "PNG sprite atlas descriptor resolved relative to pack root.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "width",
+        "height"
+      ]
+    },
+    "SpriteRef": {
+      "description": "Rectangular sprite slice inside an [`AtlasDef`].",
+      "type": "object",
+      "properties": {
+        "atlas": {
+          "type": "string"
+        },
+        "h": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "w": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "x": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "atlas",
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    }
+  }
+}

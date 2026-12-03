@@ -1,0 +1,36 @@
+[package]
+name = "scenario_schema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autobins = false
+
+[features]
+default = []
+cli = ["dep:clap"]
+codegen = ["dep:schemars", "dep:ts-rs"]
+
+[[bin]]
+name = "open-hex-scenario"
+path = "src/bin/open_hex_scenario.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "cli_integration"
+required-features = ["cli"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+zip = { workspace = true }
+flate2 = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+clap = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-test = { workspace = true }

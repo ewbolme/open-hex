@@ -1,0 +1,12 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+scenario_schema = { path = "../scenario_schema", features = ["codegen"] }
+schemars = { workspace = true }
+ts-rs = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }

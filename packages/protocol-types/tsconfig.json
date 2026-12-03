@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "rootDir": "./generated/ts",
+    "outDir": "./dist",
+    "declaration": true,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "strict": true,
+    "skipLibCheck": true
+  },
+  "include": ["generated/ts/**/*.ts"]
+}

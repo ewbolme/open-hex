@@ -1,0 +1,5 @@
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"
+
+[env]
+TS_RS_IMPORT_EXTENSION = { value = ".js", force = true }
