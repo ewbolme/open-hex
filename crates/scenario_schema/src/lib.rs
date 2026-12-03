@@ -41,6 +41,10 @@ pub const DEFAULT_MATERIAL_ID: &str = "raw_materials";
 pub const MAX_ARCHIVE_COMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 /// Maximum total entry count (files + directories) in a pack (`RSK-052`).
 pub const MAX_ARCHIVE_ENTRIES: usize = 1_024;
+/// Maximum UTF-8 byte length of a normalized pack-relative path (`RSK-052`, `CODE-001`).
+pub const MAX_REL_PATH_BYTES: usize = 1_024;
+/// Maximum `/`-separated segment depth of a normalized pack-relative path (`RSK-052`, `CODE-001`).
+pub const MAX_REL_PATH_SEGMENTS: usize = 32;
 /// Maximum cumulative decompressed bytes across all entries in a pack (256 MiB, `RSK-052`).
 pub const MAX_TOTAL_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 /// Maximum decompressed bytes for any single file in a pack (64 MiB, `RSK-052`).
@@ -68,11 +72,66 @@ pub const MAX_MAJOR_POWERS: usize = 32;
 pub const MAX_TECH_AFFINITY_BPS: u16 = 20_000;
 
 /// Target-agnostic loader ingesting a `.openhex` / `.zip` byte buffer on native and `wasm32`.
+///
+/// Enforces archive containment caps, manifest-first version gating, strict declarative
+/// JSON/TOML parsing (`#[serde(deny_unknown_fields)]` with duplicate-key rejection),
+/// static graph and domain validation, PNG `IHDR`/sprite validation, canonical
+/// normalization, and deterministic SHA-256 hashing.
+///
+/// # Returns
+///
+/// Returns a validated, canonically normalized [`LoadedScenario`] containing the
+/// gameplay [`ScenarioBundle`], its deterministic [`ScenarioBundleHash`], non-gameplay
+/// [`PackMetadata`], optional [`ValidatedAssets`], and any non-fatal [`ScenarioWarning`]s.
+///
+/// # Errors
+///
+/// Returns a strictly non-reflecting [`ScenarioError`] (`INV-2`) if:
+/// - `bytes` exceeds [`MAX_ARCHIVE_COMPRESSED_BYTES`] or decompressed content exceeds
+///   [`MAX_SINGLE_FILE_BYTES`] or [`MAX_TOTAL_DECOMPRESSED_BYTES`]
+///   ([`ErrorCode::SizeLimitExceeded`]);
+/// - the archive contains more than [`MAX_ARCHIVE_ENTRIES`] entries
+///   ([`ErrorCode::EntryLimitExceeded`]);
+/// - entry names violate relative-path containment caps ([`MAX_REL_PATH_BYTES`],
+///   [`MAX_REL_PATH_SEGMENTS`], forbidden characters, or Unicode Bidi/invisible controls),
+///   collide case-insensitively, duplicate entries, represent symlinks, or include
+///   unreferenced stray files ([`ErrorCode::PathInvalid`], [`ErrorCode::CaseCollision`],
+///   [`ErrorCode::DuplicateEntry`], [`ErrorCode::SymlinkRejected`], [`ErrorCode::StrayFile`]);
+/// - the root manifest (`scenario.toml` XOR `scenario.json`) is missing, ambiguous, uses
+///   an unsupported file extension, or mismatches exact schema, ruleset, canonical-hash,
+///   or asset-manifest major versions ([`ErrorCode::MissingManifest`],
+///   [`ErrorCode::AmbiguousManifest`], [`ErrorCode::UnsupportedFormat`],
+///   [`ErrorCode::VersionMismatch`]);
+/// - the ZIP container or any JSON/TOML module fails parsing or contains duplicate keys
+///   or unknown fields ([`ErrorCode::ParseError`], [`ErrorCode::DuplicateKey`],
+///   [`ErrorCode::UnknownField`]);
+/// - static domain, topology, referential, or PNG/sprite asset checks fail
+///   ([`ErrorCode::ValidationFailed`], [`ErrorCode::InvalidAsset`]).
 pub fn load_from_zip_bytes(bytes: &[u8]) -> Result<LoadedScenario, ScenarioError> {
     loader::load_from_zip_bytes(bytes)
 }
 
 /// Native-only loader ingesting an unpacked scenario directory from disk.
+///
+/// Walks `root` iteratively with the same containment caps, relative-path rules,
+/// manifest version gates, static validation, and canonical normalization as
+/// [`load_from_zip_bytes`].
+///
+/// # Returns
+///
+/// Returns a validated, canonically normalized [`LoadedScenario`] whose `bundle` and
+/// `bundle_hash` are bit-identical to loading an equivalent `.openhex` archive via
+/// [`load_from_zip_bytes`].
+///
+/// # Errors
+///
+/// Returns a strictly non-reflecting [`ScenarioError`] (`INV-2`) if:
+/// - `root` cannot be read or is not a plain directory ([`ErrorCode::IoError`]);
+/// - `root` or any traversed entry is a symbolic link, Windows NTFS reparse point, or
+///   special file ([`ErrorCode::SymlinkRejected`]);
+/// - any path, entry-count, size-cap, manifest, version, parsing, static-validation,
+///   stray-file, or asset check fails (see [`load_from_zip_bytes`] for the full list of
+///   [`ErrorCode`] classes).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_from_dir(root: &std::path::Path) -> Result<LoadedScenario, ScenarioError> {
     loader::load_from_dir(root)
@@ -84,20 +143,52 @@ pub fn load_from_dir(root: &std::path::Path) -> Result<LoadedScenario, ScenarioE
 /// # Precondition (`REV-075`)
 ///
 /// `bundle` MUST be a canonically normalized [`ScenarioBundle`] produced by
-/// [`load_from_zip_bytes`] or [`load_from_dir`]. Passing a manually mutated or
+/// [`load_from_zip_bytes`] or `load_from_dir`. Passing a manually mutated or
 /// unnormalized `ScenarioBundle` (for example, containing zero-valued `MaterialMap`
 /// entries, unsorted `fixed_attachments`/`TransferHexes`/`minor_mobilization_forces`,
 /// no-op `CanonicalHexOverride` entries, or `InitialAlignment { bps: 0, .. }`) will
 /// not match the canonical digest produced by the loader.
+///
+/// # Returns
+///
+/// Returns the deterministic 32-byte [`ScenarioBundleHash`] computed by streaming
+/// compact JSON over `bundle` after the domain separator `b"open-hex:scenario-bundle:v1\0"`.
+///
+/// # Errors
+///
+/// Returns a strictly non-reflecting [`ScenarioError`] with [`ErrorCode::ParseError`] if
+/// canonical JSON serialization of `bundle` fails unexpectedly.
 pub fn compute_bundle_hash(bundle: &ScenarioBundle) -> Result<ScenarioBundleHash, ScenarioError> {
     hash::compute_bundle_hash(bundle)
 }
 
 /// Native-only reproducible `.openhex` packager (`REV-039`, decoupled from `feature = "cli"`).
 ///
-/// Rejects `--out` paths resolving inside `root`, ingests `root` once into an in-memory
-/// `PackSource`, validates that exact snapshot, and writes a deterministic ZIP archive
-/// atomically via a sibling temporary file in `out_path.parent()`.
+/// Rejects `out_path` targets resolving inside `root`, ingests `root` once into an
+/// in-memory `PackSource`, validates that exact snapshot (preventing TOCTOU drift), and
+/// writes a deterministic Deflate-compressed ZIP archive atomically via a sibling
+/// temporary file in `out_path.parent()`.
+///
+/// # Returns
+///
+/// Returns a [`PackSummary`] containing the destination path, packed file entry count,
+/// compressed archive byte length, canonical [`ScenarioBundleHash`], and any non-fatal
+/// [`ScenarioWarning`]s.
+///
+/// # Errors
+///
+/// On any error, `out_path` is left untouched (neither created nor modified). Returns a
+/// strictly non-reflecting [`ScenarioError`] (`INV-2`) if:
+/// - `out_path` resolves inside `root`, has an invalid path structure, or targets an
+///   existing directory ([`ErrorCode::UsageError`]);
+/// - `out_path` or `root` is a symbolic link or Windows NTFS reparse point
+///   ([`ErrorCode::SymlinkRejected`]);
+/// - `out_path`'s parent directory does not exist, reading `root` fails, or writing /
+///   atomically replacing `out_path` fails ([`ErrorCode::IoError`]);
+/// - `root` fails any containment, manifest, version, parsing, static-validation,
+///   stray-file, or asset rule enforced by [`load_from_dir`];
+/// - the generated `.openhex` archive exceeds [`MAX_ARCHIVE_COMPRESSED_BYTES`]
+///   ([`ErrorCode::SizeLimitExceeded`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn pack_dir_to_openhex(
     root: &std::path::Path,

@@ -2,11 +2,16 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use common::{
     Format, PackFixture, ZipEntrySpec, assert_minimal_loaded_parity, assert_no_canary_in_error,
-    build_zip_from_entries, make_valid_png, manual_canonical_bundle_hash, minimal_valid_zip_bytes,
+    build_single_stored_zip_raw, build_zip_from_entries, gameplay_mutation_variants,
+    make_deep_slash_path, make_valid_png, manual_canonical_bundle_hash, minimal_valid_zip_bytes,
 };
-use scenario_schema::{ErrorCode, compute_bundle_hash, load_from_zip_bytes};
+use scenario_schema::{
+    ErrorCode, MAX_REL_PATH_BYTES, MAX_REL_PATH_SEGMENTS, compute_bundle_hash, load_from_zip_bytes,
+};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 #[wasm_bindgen_test]
@@ -53,12 +58,43 @@ fn wasm_hash_invariant_across_metadata_and_assets() {
 }
 
 #[wasm_bindgen_test]
+fn wasm_bundle_hash_changes_on_canonical_gameplay_mutations() {
+    let base = load_from_zip_bytes(&minimal_valid_zip_bytes(Format::Json)).expect("base load");
+    let variants = gameplay_mutation_variants();
+    let mut distinct_hashes = BTreeSet::new();
+
+    for (label, variant) in &variants {
+        let mutated = load_from_zip_bytes(&variant.to_zip_bytes())
+            .unwrap_or_else(|err| panic!("wasm load gameplay mutation `{label}`: {err}"));
+        assert_ne!(
+            mutated.bundle_hash, base.bundle_hash,
+            "wasm mutation `{label}` must alter ScenarioBundleHash"
+        );
+        let recomputed = compute_bundle_hash(&mutated.bundle)
+            .unwrap_or_else(|err| panic!("wasm compute_bundle_hash for `{label}`: {err}"));
+        let manual = manual_canonical_bundle_hash(&mutated.bundle);
+        assert_eq!(mutated.bundle_hash, recomputed);
+        assert_eq!(mutated.bundle_hash, manual);
+        distinct_hashes.insert(mutated.bundle_hash);
+    }
+
+    assert_eq!(distinct_hashes.len(), variants.len());
+}
+
+#[wasm_bindgen_test]
 fn wasm_panic_free_rejections() {
-    // 1. Malformed / empty / truncated ZIP buffers return Err without panicking.
-    assert!(load_from_zip_bytes(b"").is_err());
-    assert!(load_from_zip_bytes(b"not a zip archive at all").is_err());
+    // 1. Malformed / empty / truncated ZIP buffers return ParseError without panicking (TEST-014).
+    let empty_err = load_from_zip_bytes(b"").expect_err("empty zip must fail");
+    assert_eq!(empty_err.code, ErrorCode::ParseError);
+
+    let garbage_err =
+        load_from_zip_bytes(b"not a zip archive at all").expect_err("garbage zip must fail");
+    assert_eq!(garbage_err.code, ErrorCode::ParseError);
+
     let valid_zip = minimal_valid_zip_bytes(Format::Json);
-    assert!(load_from_zip_bytes(&valid_zip[..valid_zip.len() / 2]).is_err());
+    let truncated_err = load_from_zip_bytes(&valid_zip[..valid_zip.len() / 2])
+        .expect_err("truncated zip must fail");
+    assert_eq!(truncated_err.code, ErrorCode::ParseError);
 
     // 2. Path traversal entry returns PathInvalid without panicking.
     let traversal_zip = build_zip_from_entries(&[ZipEntrySpec::File {
@@ -118,4 +154,50 @@ fn wasm_panic_free_rejections() {
     bad_ver.manifest.schema_version = "9.9".to_owned();
     let err = load_from_zip_bytes(&bad_ver.to_zip_bytes()).expect_err("VersionMismatch");
     assert_eq!(err.code, ErrorCode::VersionMismatch);
+}
+
+#[wasm_bindgen_test]
+fn wasm_path_byte_and_segment_caps_fail_fast_with_zero_reflection() {
+    let canary = "sk_live_wasmcanary999";
+
+    // 1. 65,535-byte slash-heavy "a/a/.../a/<canary>" entry fails fast with PathInvalid (CODE-001).
+    let deep_65k = make_deep_slash_path(65_535, canary);
+    let zip_65k = build_single_stored_zip_raw(deep_65k.as_bytes(), b"{}");
+    let err = load_from_zip_bytes(&zip_65k).expect_err("65,535-byte path must fail");
+    assert_eq!(err.code, ErrorCode::PathInvalid);
+    assert_eq!(err.file, None);
+    assert_no_canary_in_error(&err, &[canary]);
+
+    // 2. Path exceeding MAX_REL_PATH_BYTES (1,025 bytes) fails with PathInvalid & zero reflection.
+    let suffix = format!("_{canary}.json");
+    let over_bytes_path = format!(
+        "{}{suffix}",
+        "p".repeat(MAX_REL_PATH_BYTES + 1 - suffix.len())
+    );
+    assert_eq!(over_bytes_path.len(), MAX_REL_PATH_BYTES + 1);
+    let zip_over_bytes = build_zip_from_entries(&[ZipEntrySpec::File {
+        name: over_bytes_path,
+        data: b"{}".to_vec(),
+        unix_mode: None,
+    }]);
+    let err = load_from_zip_bytes(&zip_over_bytes).expect_err("1,025-byte path must fail");
+    assert_eq!(err.code, ErrorCode::PathInvalid);
+    assert_eq!(err.file, None);
+    assert_no_canary_in_error(&err, &[canary]);
+
+    // 3. Path exceeding MAX_REL_PATH_SEGMENTS (33 segments) fails with PathInvalid & zero reflection.
+    let over_segments_path = format!("{}{canary}.json", "d/".repeat(MAX_REL_PATH_SEGMENTS));
+    assert_eq!(
+        over_segments_path.split('/').count(),
+        MAX_REL_PATH_SEGMENTS + 1
+    );
+    let zip_over_segments = build_zip_from_entries(&[ZipEntrySpec::File {
+        name: over_segments_path,
+        data: b"{}".to_vec(),
+        unix_mode: None,
+    }]);
+    let err = load_from_zip_bytes(&zip_over_segments).expect_err("33-segment path must fail");
+    assert_eq!(err.code, ErrorCode::PathInvalid);
+    assert_eq!(err.file, None);
+    assert_no_canary_in_error(&err, &[canary]);
 }

@@ -10,10 +10,12 @@ use serde::de::{
 };
 
 use crate::error::{ErrorCode, ScenarioError};
-use crate::source::{MANIFEST_JSON, MANIFEST_TOML, PackSource, validate_rel_path};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::source::{MANIFEST_JSON, MANIFEST_TOML};
+use crate::source::{PackSource, validate_rel_path};
 use crate::types::{
-    AssetManifest, EventsSpec, FactionsSpec, LoadedScenario, OobSpec, PackMetadata, RawEconomySpec,
-    RawMapSpec, RolesSpec, ScenarioManifest, TechSpec, UnitTypesSpec, WeatherSpec,
+    AssetManifest, EventsSpec, FactionsSpec, LoadedScenario, OobSpec, PackFiles, PackMetadata,
+    RawEconomySpec, RawMapSpec, RolesSpec, ScenarioManifest, TechSpec, UnitTypesSpec, WeatherSpec,
 };
 use crate::validate::{NormalizedPackPaths, RawDomainData};
 use crate::{
@@ -26,15 +28,38 @@ enum DataFormat {
     Toml,
 }
 
+/// Validated pack-relative module path paired with its detected `.json`/`.toml` wire format.
+struct ResolvedModule {
+    path: String,
+    format: DataFormat,
+}
+
+/// All validated module paths and wire formats declared by a scenario manifest's `files` table.
+struct ResolvedPackModules {
+    manifest_path: String,
+    map: ResolvedModule,
+    weather: ResolvedModule,
+    factions: ResolvedModule,
+    unit_types: ResolvedModule,
+    oob: ResolvedModule,
+    economy: ResolvedModule,
+    tech: ResolvedModule,
+    events: ResolvedModule,
+    roles: ResolvedModule,
+    assets: Option<ResolvedModule>,
+}
+
 /// Target-agnostic `.openhex` / `.zip` byte buffer loader.
-pub(crate) fn load_from_zip_bytes(bytes: &[u8]) -> Result<LoadedScenario, ScenarioError> {
+pub(crate) fn load_from_zip_bytes(archive_bytes: &[u8]) -> Result<LoadedScenario, ScenarioError> {
     let mut gated_manifest: Option<(String, ScenarioManifest)> = None;
-    let mut source =
-        PackSource::from_zip_bytes_with_manifest_gate(bytes, |manifest_path, manifest_bytes| {
+    let mut source = PackSource::from_zip_bytes_with_manifest_gate(
+        archive_bytes,
+        |manifest_path, manifest_bytes| {
             let manifest = parse_and_gate_manifest(manifest_path, manifest_bytes)?;
             gated_manifest = Some((manifest_path.to_owned(), manifest));
             Ok(())
-        })?;
+        },
+    )?;
 
     let Some((manifest_path, manifest)) = gated_manifest else {
         return Err(ScenarioError::from_code(ErrorCode::MissingManifest));
@@ -55,7 +80,7 @@ pub(crate) fn load_from_dir(root: &std::path::Path) -> Result<LoadedScenario, Sc
 /// Loads, parses, validates, normalizes, and hashes a scenario directly from a [`PackSource`].
 ///
 /// Consumes domain file buffers via [`PackSource::take`] during parsing to bound memory usage.
-#[allow(dead_code)]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn load_from_pack_source(
     mut source: PackSource,
 ) -> Result<LoadedScenario, ScenarioError> {
@@ -121,172 +146,182 @@ fn parse_and_gate_manifest(
     Ok(manifest)
 }
 
+/// Resolves declared module paths, parses and evicts each domain module, validates and normalizes
+/// the full scenario graph, and computes the canonical bundle digest.
 fn load_with_parsed_manifest(
     mut source: PackSource,
     manifest_path: String,
     manifest: ScenarioManifest,
 ) -> Result<LoadedScenario, ScenarioError> {
-    let mut seen_module_paths: BTreeSet<String> = BTreeSet::new();
-    seen_module_paths.insert(manifest_path.clone());
-
-    let (map_path, map_fmt) = resolve_module_path(
-        &manifest_path,
-        &manifest.files.map,
-        "files.map",
-        &mut seen_module_paths,
-    )?;
-    let (weather_path, weather_fmt) = resolve_module_path(
-        &manifest_path,
-        &manifest.files.weather,
-        "files.weather",
-        &mut seen_module_paths,
-    )?;
-    let (factions_path, factions_fmt) = resolve_module_path(
-        &manifest_path,
-        &manifest.files.factions,
-        "files.factions",
-        &mut seen_module_paths,
-    )?;
-    let (unit_types_path, unit_types_fmt) = resolve_module_path(
-        &manifest_path,
-        &manifest.files.unit_types,
-        "files.unit_types",
-        &mut seen_module_paths,
-    )?;
-    let (oob_path, oob_fmt) = resolve_module_path(
-        &manifest_path,
-        &manifest.files.oob,
-        "files.oob",
-        &mut seen_module_paths,
-    )?;
-    let (economy_path, economy_fmt) = resolve_module_path(
-        &manifest_path,
-        &manifest.files.economy,
-        "files.economy",
-        &mut seen_module_paths,
-    )?;
-    let (tech_path, tech_fmt) = resolve_module_path(
-        &manifest_path,
-        &manifest.files.tech,
-        "files.tech",
-        &mut seen_module_paths,
-    )?;
-    let (events_path, events_fmt) = resolve_module_path(
-        &manifest_path,
-        &manifest.files.events,
-        "files.events",
-        &mut seen_module_paths,
-    )?;
-    let (roles_path, roles_fmt) = resolve_module_path(
-        &manifest_path,
-        &manifest.files.roles,
-        "files.roles",
-        &mut seen_module_paths,
-    )?;
-    let assets_resolved = match manifest.files.assets.as_deref() {
-        Some(raw_assets) => Some(resolve_module_path(
-            &manifest_path,
-            raw_assets,
-            "files.assets",
-            &mut seen_module_paths,
-        )?),
-        None => None,
-    };
-
-    // Parse and immediately evict each domain buffer (`REV-054`).
-    let map: RawMapSpec =
-        take_and_parse(&mut source, &manifest_path, &map_path, map_fmt, "files.map")?;
-    if map.hex_overrides.len() > MAX_HEX_COUNT {
-        return Err(ScenarioError::new(
-            ErrorCode::SizeLimitExceeded,
-            "map hex_overrides count exceeds MAX_HEX_COUNT",
-        )
-        .with_file(map_path)
-        .with_field_path("hex_overrides"));
-    }
-
-    let weather: WeatherSpec = take_and_parse(
-        &mut source,
-        &manifest_path,
-        &weather_path,
-        weather_fmt,
-        "files.weather",
-    )?;
-    let factions: FactionsSpec = take_and_parse(
-        &mut source,
-        &manifest_path,
-        &factions_path,
-        factions_fmt,
-        "files.factions",
-    )?;
-    let unit_types: UnitTypesSpec = take_and_parse(
-        &mut source,
-        &manifest_path,
-        &unit_types_path,
-        unit_types_fmt,
-        "files.unit_types",
-    )?;
-    let oob: OobSpec =
-        take_and_parse(&mut source, &manifest_path, &oob_path, oob_fmt, "files.oob")?;
-    let economy: RawEconomySpec = take_and_parse(
-        &mut source,
-        &manifest_path,
-        &economy_path,
-        economy_fmt,
-        "files.economy",
-    )?;
-    let tech: TechSpec = take_and_parse(
-        &mut source,
-        &manifest_path,
-        &tech_path,
-        tech_fmt,
-        "files.tech",
-    )?;
-    let events: EventsSpec = take_and_parse(
-        &mut source,
-        &manifest_path,
-        &events_path,
-        events_fmt,
-        "files.events",
-    )?;
-    let roles: RolesSpec = take_and_parse(
-        &mut source,
-        &manifest_path,
-        &roles_path,
-        roles_fmt,
-        "files.roles",
-    )?;
-
-    let (assets_path, assets) = match assets_resolved {
-        Some((path, fmt)) => {
-            let parsed: AssetManifest =
-                take_and_parse(&mut source, &manifest_path, &path, fmt, "files.assets")?;
-            (Some(path), Some(parsed))
-        }
-        None => (None, None),
-    };
-
+    let resolved_modules = resolve_pack_modules(manifest_path, &manifest.files)?;
     let metadata = PackMetadata {
         display_name: manifest.display_name.clone(),
         license: manifest.license.clone(),
         attribution: manifest.attribution.clone(),
     };
 
+    let raw_domain_data = parse_pack_modules(&mut source, manifest, resolved_modules)?;
+    let (bundle, validated_assets, warnings) =
+        validate::validate_and_normalize(raw_domain_data, &mut source)?;
+    let bundle_hash = hash::compute_bundle_hash(&bundle)?;
+
+    Ok(LoadedScenario {
+        bundle,
+        bundle_hash,
+        metadata,
+        assets: validated_assets,
+        warnings,
+    })
+}
+
+/// Validates every relative module path declared in `pack_files`, verifying `.json`/`.toml`
+/// extensions and rejecting duplicate module targets across all slots including the manifest.
+fn resolve_pack_modules(
+    manifest_path: String,
+    pack_files: &PackFiles,
+) -> Result<ResolvedPackModules, ScenarioError> {
+    let mut seen_module_paths: BTreeSet<String> = BTreeSet::new();
+    seen_module_paths.insert(manifest_path.clone());
+
+    let map = resolve_module_path(
+        &manifest_path,
+        &pack_files.map,
+        "files.map",
+        &mut seen_module_paths,
+    )?;
+    let weather = resolve_module_path(
+        &manifest_path,
+        &pack_files.weather,
+        "files.weather",
+        &mut seen_module_paths,
+    )?;
+    let factions = resolve_module_path(
+        &manifest_path,
+        &pack_files.factions,
+        "files.factions",
+        &mut seen_module_paths,
+    )?;
+    let unit_types = resolve_module_path(
+        &manifest_path,
+        &pack_files.unit_types,
+        "files.unit_types",
+        &mut seen_module_paths,
+    )?;
+    let oob = resolve_module_path(
+        &manifest_path,
+        &pack_files.oob,
+        "files.oob",
+        &mut seen_module_paths,
+    )?;
+    let economy = resolve_module_path(
+        &manifest_path,
+        &pack_files.economy,
+        "files.economy",
+        &mut seen_module_paths,
+    )?;
+    let tech = resolve_module_path(
+        &manifest_path,
+        &pack_files.tech,
+        "files.tech",
+        &mut seen_module_paths,
+    )?;
+    let events = resolve_module_path(
+        &manifest_path,
+        &pack_files.events,
+        "files.events",
+        &mut seen_module_paths,
+    )?;
+    let roles = resolve_module_path(
+        &manifest_path,
+        &pack_files.roles,
+        "files.roles",
+        &mut seen_module_paths,
+    )?;
+    let assets = match pack_files.assets.as_deref() {
+        Some(raw_assets_path) => Some(resolve_module_path(
+            &manifest_path,
+            raw_assets_path,
+            "files.assets",
+            &mut seen_module_paths,
+        )?),
+        None => None,
+    };
+
+    Ok(ResolvedPackModules {
+        manifest_path,
+        map,
+        weather,
+        factions,
+        unit_types,
+        oob,
+        economy,
+        tech,
+        events,
+        roles,
+        assets,
+    })
+}
+
+/// Evicts and parses every domain module from `source` in deterministic order (`REV-054`).
+fn parse_pack_modules(
+    source: &mut PackSource,
+    manifest: ScenarioManifest,
+    modules: ResolvedPackModules,
+) -> Result<RawDomainData, ScenarioError> {
+    let manifest_path = modules.manifest_path;
+
+    let map: RawMapSpec = take_and_parse(source, &manifest_path, &modules.map, "files.map")?;
+    if map.hex_overrides.len() > MAX_HEX_COUNT {
+        return Err(ScenarioError::new(
+            ErrorCode::SizeLimitExceeded,
+            "map hex_overrides count exceeds MAX_HEX_COUNT",
+        )
+        .with_file(modules.map.path)
+        .with_field_path("hex_overrides"));
+    }
+
+    let weather: WeatherSpec =
+        take_and_parse(source, &manifest_path, &modules.weather, "files.weather")?;
+    let factions: FactionsSpec =
+        take_and_parse(source, &manifest_path, &modules.factions, "files.factions")?;
+    let unit_types: UnitTypesSpec = take_and_parse(
+        source,
+        &manifest_path,
+        &modules.unit_types,
+        "files.unit_types",
+    )?;
+    let oob: OobSpec = take_and_parse(source, &manifest_path, &modules.oob, "files.oob")?;
+    let economy: RawEconomySpec =
+        take_and_parse(source, &manifest_path, &modules.economy, "files.economy")?;
+    let tech: TechSpec = take_and_parse(source, &manifest_path, &modules.tech, "files.tech")?;
+    let events: EventsSpec =
+        take_and_parse(source, &manifest_path, &modules.events, "files.events")?;
+    let roles: RolesSpec = take_and_parse(source, &manifest_path, &modules.roles, "files.roles")?;
+
+    let (assets_path, assets) = match modules.assets {
+        Some(assets_module) => {
+            let parsed_assets: AssetManifest =
+                take_and_parse(source, &manifest_path, &assets_module, "files.assets")?;
+            (Some(assets_module.path), Some(parsed_assets))
+        }
+        None => (None, None),
+    };
+
     let paths = NormalizedPackPaths {
         manifest: manifest_path,
-        map: map_path,
-        weather: weather_path,
-        factions: factions_path,
-        unit_types: unit_types_path,
-        oob: oob_path,
-        economy: economy_path,
-        tech: tech_path,
-        events: events_path,
-        roles: roles_path,
+        map: modules.map.path,
+        weather: modules.weather.path,
+        factions: modules.factions.path,
+        unit_types: modules.unit_types.path,
+        oob: modules.oob.path,
+        economy: modules.economy.path,
+        tech: modules.tech.path,
+        events: modules.events.path,
+        roles: modules.roles.path,
         assets: assets_path,
     };
 
-    let raw = RawDomainData {
+    Ok(RawDomainData {
         paths,
         manifest,
         map,
@@ -299,17 +334,6 @@ fn load_with_parsed_manifest(
         events,
         roles,
         assets,
-    };
-
-    let (bundle, validated_assets, warnings) = validate::validate_and_normalize(raw, &mut source)?;
-    let bundle_hash = hash::compute_bundle_hash(&bundle)?;
-
-    Ok(LoadedScenario {
-        bundle,
-        bundle_hash,
-        metadata,
-        assets: validated_assets,
-        warnings,
     })
 }
 
@@ -320,14 +344,14 @@ fn resolve_module_path(
     raw_path: &str,
     field_slot: &'static str,
     seen_module_paths: &mut BTreeSet<String>,
-) -> Result<(String, DataFormat), ScenarioError> {
-    let norm_path = validate_rel_path(raw_path).map_err(|_| {
+) -> Result<ResolvedModule, ScenarioError> {
+    let normalized_path = validate_rel_path(raw_path).map_err(|_| {
         ScenarioError::from_code(ErrorCode::PathInvalid)
             .with_file(manifest_path)
             .with_field_path(field_slot)
     })?;
 
-    let format = detect_data_format(&norm_path).ok_or_else(|| {
+    let format = detect_data_format(&normalized_path).ok_or_else(|| {
         ScenarioError::new(
             ErrorCode::UnsupportedFormat,
             "scenario data file must have a .json or .toml extension",
@@ -336,7 +360,7 @@ fn resolve_module_path(
         .with_field_path(field_slot)
     })?;
 
-    if !seen_module_paths.insert(norm_path.clone()) {
+    if !seen_module_paths.insert(normalized_path.clone()) {
         return Err(ScenarioError::new(
             ErrorCode::ValidationFailed,
             "pack files entry duplicates another module path",
@@ -345,17 +369,20 @@ fn resolve_module_path(
         .with_field_path(field_slot));
     }
 
-    Ok((norm_path, format))
+    Ok(ResolvedModule {
+        path: normalized_path,
+        format,
+    })
 }
 
+/// Evicts the byte buffer for `module` from `source` and parses it strictly into `T`.
 fn take_and_parse<T: DeserializeOwned>(
     source: &mut PackSource,
     manifest_path: &str,
-    norm_path: &str,
-    format: DataFormat,
+    module: &ResolvedModule,
     field_slot: &'static str,
 ) -> Result<T, ScenarioError> {
-    let Some(bytes) = source.take(norm_path) else {
+    let Some(module_bytes) = source.take(&module.path) else {
         return Err(ScenarioError::new(
             ErrorCode::ValidationFailed,
             "referenced scenario module file is missing from pack",
@@ -363,18 +390,19 @@ fn take_and_parse<T: DeserializeOwned>(
         .with_file(manifest_path)
         .with_field_path(field_slot));
     };
-    parse_document(norm_path, format, &bytes)
+    parse_document(&module.path, module.format, &module_bytes)
 }
 
-fn detect_data_format(norm_path: &str) -> Option<DataFormat> {
-    let file_name = norm_path.rsplit('/').next()?;
-    let (stem, ext) = file_name.rsplit_once('.')?;
+/// Classifies a validated pack-relative filename by its case-insensitive `.json`/`.toml` suffix.
+fn detect_data_format(normalized_path: &str) -> Option<DataFormat> {
+    let file_name = normalized_path.rsplit('/').next()?;
+    let (stem, extension) = file_name.rsplit_once('.')?;
     if stem.is_empty() {
         return None;
     }
-    if ext.eq_ignore_ascii_case("json") {
+    if extension.eq_ignore_ascii_case("json") {
         Some(DataFormat::Json)
-    } else if ext.eq_ignore_ascii_case("toml") {
+    } else if extension.eq_ignore_ascii_case("toml") {
         Some(DataFormat::Toml)
     } else {
         None
@@ -384,90 +412,102 @@ fn detect_data_format(norm_path: &str) -> Option<DataFormat> {
 /// Parses a single JSON or TOML document with global recursive unique-key enforcement (`REV-053`)
 /// and strictly non-reflecting structured error classification (`REV-020`, `REV-028`, `REV-071`).
 fn parse_document<T: DeserializeOwned>(
-    file: &str,
+    file_path: &str,
     format: DataFormat,
-    bytes: &[u8],
+    document_bytes: &[u8],
 ) -> Result<T, ScenarioError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
+    let document_text = std::str::from_utf8(document_bytes).map_err(|_| {
         ScenarioError::new(
             ErrorCode::ParseError,
             "scenario data file is not valid UTF-8",
         )
-        .with_file(file)
+        .with_file(file_path)
     })?;
 
     match format {
-        DataFormat::Json => parse_json_unique(file, text),
-        DataFormat::Toml => parse_toml_strict(file, text),
+        DataFormat::Json => parse_json_unique(file_path, document_text),
+        DataFormat::Toml => parse_toml_strict(file_path, document_text),
     }
 }
 
-fn parse_json_unique<T: DeserializeOwned>(file: &str, text: &str) -> Result<T, ScenarioError> {
+fn parse_json_unique<T: DeserializeOwned>(
+    file_path: &str,
+    document_text: &str,
+) -> Result<T, ScenarioError> {
     let state = ParseState::default();
-    let mut de = serde_json::Deserializer::from_str(text);
-    match T::deserialize(TrackedDeserializer::new(&mut de, &state)) {
-        Ok(val) => {
-            de.end().map_err(|err| map_json_error(file, &err, &state))?;
-            Ok(val)
+    let mut deserializer = serde_json::Deserializer::from_str(document_text);
+    match T::deserialize(TrackedDeserializer::new(&mut deserializer, &state)) {
+        Ok(parsed_value) => {
+            deserializer
+                .end()
+                .map_err(|json_err| map_json_error(file_path, &json_err, &state))?;
+            Ok(parsed_value)
         }
         Err(tracked_err) => {
-            let err = tracked_err.into_inner_recording(&state);
-            Err(map_json_error(file, &err, &state))
+            let json_err = tracked_err.into_inner_recording(&state);
+            Err(map_json_error(file_path, &json_err, &state))
         }
     }
 }
 
-fn parse_toml_strict<T: DeserializeOwned>(file: &str, text: &str) -> Result<T, ScenarioError> {
+fn parse_toml_strict<T: DeserializeOwned>(
+    file_path: &str,
+    document_text: &str,
+) -> Result<T, ScenarioError> {
     let state = ParseState::default();
-    let de =
-        toml::Deserializer::parse(text).map_err(|err| map_toml_error(file, text, &err, &state))?;
-    match T::deserialize(TrackedDeserializer::new(de, &state)) {
-        Ok(val) => Ok(val),
+    let deserializer = toml::Deserializer::parse(document_text)
+        .map_err(|toml_err| map_toml_error(file_path, document_text, &toml_err, &state))?;
+    match T::deserialize(TrackedDeserializer::new(deserializer, &state)) {
+        Ok(parsed_value) => Ok(parsed_value),
         Err(tracked_err) => {
-            let err = tracked_err.into_inner_recording(&state);
-            Err(map_toml_error(file, text, &err, &state))
+            let toml_err = tracked_err.into_inner_recording(&state);
+            Err(map_toml_error(file_path, document_text, &toml_err, &state))
         }
     }
 }
 
-fn map_json_error(file: &str, err: &serde_json::Error, state: &ParseState) -> ScenarioError {
-    let code = match state.kind() {
+fn map_json_error(
+    file_path: &str,
+    json_err: &serde_json::Error,
+    state: &ParseState,
+) -> ScenarioError {
+    let error_code = match state.kind() {
         Some(ClassifiedError::DuplicateKey) => ErrorCode::DuplicateKey,
         Some(ClassifiedError::UnknownField) => ErrorCode::UnknownField,
         None => ErrorCode::ParseError,
     };
-    let line = non_zero_u32(err.line());
-    let column = non_zero_u32(err.column());
-    ScenarioError::from_code(code)
-        .with_file(file)
+    let line = non_zero_u32(json_err.line());
+    let column = non_zero_u32(json_err.column());
+    ScenarioError::from_code(error_code)
+        .with_file(file_path)
         .with_location(line, column)
 }
 
 fn map_toml_error(
-    file: &str,
-    input: &str,
-    err: &toml::de::Error,
+    file_path: &str,
+    input_text: &str,
+    toml_err: &toml::de::Error,
     state: &ParseState,
 ) -> ScenarioError {
     // Classify strictly into fixed `ErrorCode` variants; NEVER copy a single byte of
-    // `err.message()` into `ScenarioError` (`REV-028`, `REV-071`).
-    let code = match state.kind() {
+    // `toml_err.message()` into `ScenarioError` (`REV-028`, `REV-071`).
+    let error_code = match state.kind() {
         Some(ClassifiedError::DuplicateKey) => ErrorCode::DuplicateKey,
         Some(ClassifiedError::UnknownField) => ErrorCode::UnknownField,
         None => {
-            if err.message().starts_with("duplicate key") {
+            if toml_err.message().starts_with("duplicate key") {
                 ErrorCode::DuplicateKey
             } else {
                 ErrorCode::ParseError
             }
         }
     };
-    let (line, column) = match err.span() {
-        Some(span) => byte_offset_to_line_col(input, span.start),
+    let (line, column) = match toml_err.span() {
+        Some(span) => byte_offset_to_line_col(input_text, span.start),
         None => (None, None),
     };
-    ScenarioError::from_code(code)
-        .with_file(file)
+    ScenarioError::from_code(error_code)
+        .with_file(file_path)
         .with_location(line, column)
 }
 
@@ -480,43 +520,47 @@ fn non_zero_u32(value: usize) -> Option<u32> {
 }
 
 /// Converts a 0-based UTF-8 byte offset into 1-based `(line, column)` (`Option<u32>`, `REV-055`).
-fn byte_offset_to_line_col(input: &str, byte_offset: usize) -> (Option<u32>, Option<u32>) {
-    let mut boundary = byte_offset.min(input.len());
-    while boundary > 0 && !input.is_char_boundary(boundary) {
+fn byte_offset_to_line_col(input_text: &str, byte_offset: usize) -> (Option<u32>, Option<u32>) {
+    let mut boundary = byte_offset.min(input_text.len());
+    while boundary > 0 && !input_text.is_char_boundary(boundary) {
         boundary -= 1;
     }
-    let Some(prefix) = input.get(..boundary) else {
+    let Some(prefix) = input_text.get(..boundary) else {
         return (None, None);
     };
     let mut line: u32 = 1;
-    let mut col: u32 = 1;
+    let mut column: u32 = 1;
     for ch in prefix.chars() {
         if ch == '\n' {
             line = line.saturating_add(1);
-            col = 1;
+            column = 1;
         } else {
-            col = col.saturating_add(1);
+            column = column.saturating_add(1);
         }
     }
-    (Some(line), Some(col))
+    (Some(line), Some(column))
 }
 
 // ============================================================================
 // Global Recursive Unique-Key & Error-Classifying Deserializer (`REV-020`, `REV-053`)
 // ============================================================================
 
+/// High-level error classification recorded out-of-band so `serde_json` / `toml` error text
+/// never needs to be inspected or reflected to classify `DuplicateKey` and `UnknownField`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClassifiedError {
     DuplicateKey,
     UnknownField,
 }
 
+/// Shared single-assignment parse-error latch for a single document deserialization pass.
 #[derive(Default)]
 struct ParseState {
     kind: Cell<Option<ClassifiedError>>,
 }
 
 impl ParseState {
+    /// Records the first classified error encountered, preserving root cause across unwinding.
     fn record(&self, kind: ClassifiedError) {
         if self.kind.get().is_none() {
             self.kind.set(Some(kind));
@@ -528,6 +572,8 @@ impl ParseState {
     }
 }
 
+/// `serde::de::Error` adapter that tags `unknown_field` and `duplicate_field` calls without
+/// altering the underlying format deserializer's line/column span.
 #[derive(Debug)]
 struct TrackedError<E> {
     inner: E,
@@ -555,28 +601,28 @@ impl<E> TrackedError<E> {
 }
 
 impl<E: fmt::Display> fmt::Display for TrackedError<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.inner.fmt(f)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.inner.fmt(formatter)
     }
 }
 
 impl<E: std::error::Error> std::error::Error for TrackedError<E> {}
 
 impl<E: de::Error> de::Error for TrackedError<E> {
-    fn custom<T: fmt::Display>(msg: T) -> Self {
-        Self::from_inner(E::custom(msg))
+    fn custom<T: fmt::Display>(message: T) -> Self {
+        Self::from_inner(E::custom(message))
     }
 
-    fn invalid_type(unexp: de::Unexpected<'_>, exp: &dyn de::Expected) -> Self {
-        Self::from_inner(E::invalid_type(unexp, exp))
+    fn invalid_type(unexpected: de::Unexpected<'_>, expected: &dyn de::Expected) -> Self {
+        Self::from_inner(E::invalid_type(unexpected, expected))
     }
 
-    fn invalid_value(unexp: de::Unexpected<'_>, exp: &dyn de::Expected) -> Self {
-        Self::from_inner(E::invalid_value(unexp, exp))
+    fn invalid_value(unexpected: de::Unexpected<'_>, expected: &dyn de::Expected) -> Self {
+        Self::from_inner(E::invalid_value(unexpected, expected))
     }
 
-    fn invalid_length(len: usize, exp: &dyn de::Expected) -> Self {
-        Self::from_inner(E::invalid_length(len, exp))
+    fn invalid_length(length: usize, expected: &dyn de::Expected) -> Self {
+        Self::from_inner(E::invalid_length(length, expected))
     }
 
     fn unknown_variant(variant: &str, expected: &'static [&'static str]) -> Self {
@@ -599,6 +645,8 @@ impl<E: de::Error> de::Error for TrackedError<E> {
     }
 }
 
+/// Recursive `Deserializer` wrapper that intercepts every nested map, sequence, enum, and
+/// internally-tagged enum buffer to enforce unique keys and classify unknown-field errors.
 struct TrackedDeserializer<'a, D> {
     inner: D,
     state: &'a ParseState,
@@ -689,12 +737,12 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for TrackedDeserializer<'_, D>
 
     fn deserialize_tuple<V: Visitor<'de>>(
         self,
-        len: usize,
+        length: usize,
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         self.inner
             .deserialize_tuple(
-                len,
+                length,
                 TrackedVisitor {
                     inner: visitor,
                     state: self.state,
@@ -706,13 +754,13 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for TrackedDeserializer<'_, D>
     fn deserialize_tuple_struct<V: Visitor<'de>>(
         self,
         name: &'static str,
-        len: usize,
+        length: usize,
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         self.inner
             .deserialize_tuple_struct(
                 name,
-                len,
+                length,
                 TrackedVisitor {
                     inner: visitor,
                     state: self.state,
@@ -758,8 +806,8 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for TrackedDeserializer<'_, D>
     }
 
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        // Route through `deserialize_any` so `serde_json` cannot skip nested maps without
-        // passing through `TrackedVisitor::visit_map`.
+        // Route through `deserialize_any` so `serde_json` cannot fast-skip nested maps without
+        // passing through `TrackedVisitor::visit_map` for duplicate-key checking.
         self.inner
             .deserialize_any(TrackedVisitor {
                 inner: visitor,
@@ -796,9 +844,9 @@ struct TrackedVisitor<'a, V> {
 macro_rules! forward_tracked_visit_prim {
     ($($method:ident($ty:ty)),* $(,)?) => {
         $(
-            fn $method<E: de::Error>(self, v: $ty) -> Result<Self::Value, E> {
+            fn $method<E: de::Error>(self, value: $ty) -> Result<Self::Value, E> {
                 self.inner
-                    .$method::<TrackedError<E>>(v)
+                    .$method::<TrackedError<E>>(value)
                     .map_err(|err| err.into_inner_recording(self.state))
             }
         )*
@@ -876,7 +924,7 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for TrackedVisitor<'_, V> {
             .visit_map(TrackedMapAccess {
                 inner: map,
                 state: self.state,
-                seen: BTreeSet::new(),
+                seen_keys: BTreeSet::new(),
             })
             .map_err(|err| err.into_inner_recording(self.state))
     }
@@ -919,7 +967,7 @@ impl<'de, A: SeqAccess<'de>> SeqAccess<'de> for TrackedSeqAccess<'_, A> {
 struct TrackedMapAccess<'a, A> {
     inner: A,
     state: &'a ParseState,
-    seen: BTreeSet<String>,
+    seen_keys: BTreeSet<String>,
 }
 
 impl<'de, A: MapAccess<'de>> MapAccess<'de> for TrackedMapAccess<'_, A> {
@@ -932,7 +980,7 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for TrackedMapAccess<'_, A> {
         self.inner
             .next_key_seed(KeySpySeed {
                 inner: seed,
-                seen: &mut self.seen,
+                seen_keys: &mut self.seen_keys,
                 state: self.state,
             })
             .map_err(TrackedError::from_inner)
@@ -952,12 +1000,12 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for TrackedMapAccess<'_, A> {
 
     fn next_entry_seed<K: DeserializeSeed<'de>, V: DeserializeSeed<'de>>(
         &mut self,
-        kseed: K,
-        vseed: V,
+        key_seed: K,
+        value_seed: V,
     ) -> Result<Option<(K::Value, V::Value)>, Self::Error> {
-        match self.next_key_seed(kseed)? {
+        match self.next_key_seed(key_seed)? {
             Some(key) => {
-                let value = self.next_value_seed(vseed)?;
+                let value = self.next_value_seed(value_seed)?;
                 Ok(Some((key, value)))
             }
             None => Ok(None),
@@ -987,9 +1035,9 @@ impl<'a, 'de, A: EnumAccess<'de>> EnumAccess<'de> for TrackedEnumAccess<'a, A> {
                 inner: seed,
                 state: self.state,
             })
-            .map(|(val, variant)| {
+            .map(|(variant_value, variant)| {
                 (
-                    val,
+                    variant_value,
                     TrackedVariantAccess {
                         inner: variant,
                         state: self.state,
@@ -1026,12 +1074,12 @@ impl<'de, V: VariantAccess<'de>> VariantAccess<'de> for TrackedVariantAccess<'_,
 
     fn tuple_variant<Vis: Visitor<'de>>(
         self,
-        len: usize,
+        length: usize,
         visitor: Vis,
     ) -> Result<Vis::Value, Self::Error> {
         self.inner
             .tuple_variant(
-                len,
+                length,
                 TrackedVisitor {
                     inner: visitor,
                     state: self.state,
@@ -1063,7 +1111,7 @@ impl<'de, V: VariantAccess<'de>> VariantAccess<'de> for TrackedVariantAccess<'_,
 
 struct KeySpySeed<'a, S> {
     inner: S,
-    seen: &'a mut BTreeSet<String>,
+    seen_keys: &'a mut BTreeSet<String>,
     state: &'a ParseState,
 }
 
@@ -1074,7 +1122,7 @@ impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for KeySpySeed<'_, S> {
         self.inner
             .deserialize(KeySpyDeserializer {
                 inner: deserializer,
-                seen: self.seen,
+                seen_keys: self.seen_keys,
                 state: self.state,
             })
             .map_err(|err| err.into_inner_recording(self.state))
@@ -1083,7 +1131,7 @@ impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for KeySpySeed<'_, S> {
 
 struct KeySpyDeserializer<'a, D> {
     inner: D,
-    seen: &'a mut BTreeSet<String>,
+    seen_keys: &'a mut BTreeSet<String>,
     state: &'a ParseState,
 }
 
@@ -1094,7 +1142,7 @@ macro_rules! forward_key_spy_deserializer {
                 self.inner
                     .$method(KeySpyVisitor {
                         inner: visitor,
-                        seen: self.seen,
+                        seen_keys: self.seen_keys,
                         state: self.state,
                     })
                     .map_err(TrackedError::from_inner)
@@ -1143,7 +1191,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for KeySpyDeserializer<'_, D> 
                 name,
                 KeySpyVisitor {
                     inner: visitor,
-                    seen: self.seen,
+                    seen_keys: self.seen_keys,
                     state: self.state,
                 },
             )
@@ -1160,7 +1208,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for KeySpyDeserializer<'_, D> 
                 name,
                 KeySpyVisitor {
                     inner: visitor,
-                    seen: self.seen,
+                    seen_keys: self.seen_keys,
                     state: self.state,
                 },
             )
@@ -1169,15 +1217,15 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for KeySpyDeserializer<'_, D> 
 
     fn deserialize_tuple<V: Visitor<'de>>(
         self,
-        len: usize,
+        length: usize,
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         self.inner
             .deserialize_tuple(
-                len,
+                length,
                 KeySpyVisitor {
                     inner: visitor,
-                    seen: self.seen,
+                    seen_keys: self.seen_keys,
                     state: self.state,
                 },
             )
@@ -1187,16 +1235,16 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for KeySpyDeserializer<'_, D> 
     fn deserialize_tuple_struct<V: Visitor<'de>>(
         self,
         name: &'static str,
-        len: usize,
+        length: usize,
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         self.inner
             .deserialize_tuple_struct(
                 name,
-                len,
+                length,
                 KeySpyVisitor {
                     inner: visitor,
-                    seen: self.seen,
+                    seen_keys: self.seen_keys,
                     state: self.state,
                 },
             )
@@ -1215,7 +1263,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for KeySpyDeserializer<'_, D> 
                 fields,
                 KeySpyVisitor {
                     inner: visitor,
-                    seen: self.seen,
+                    seen_keys: self.seen_keys,
                     state: self.state,
                 },
             )
@@ -1234,7 +1282,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for KeySpyDeserializer<'_, D> 
                 variants,
                 KeySpyVisitor {
                     inner: visitor,
-                    seen: self.seen,
+                    seen_keys: self.seen_keys,
                     state: self.state,
                 },
             )
@@ -1245,7 +1293,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for KeySpyDeserializer<'_, D> 
         self.inner
             .deserialize_any(KeySpyVisitor {
                 inner: visitor,
-                seen: self.seen,
+                seen_keys: self.seen_keys,
                 state: self.state,
             })
             .map_err(TrackedError::from_inner)
@@ -1256,20 +1304,36 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for KeySpyDeserializer<'_, D> 
     }
 }
 
+/// Intercepts every parsed map/table key (strings, all signed/unsigned integer widths, booleans,
+/// and characters) so canonical duplicates such as TOML `"1"`, `"01"`, and `"+1"` in integer-keyed
+/// maps are rejected deterministically with `ErrorCode::DuplicateKey`.
 struct KeySpyVisitor<'a, V> {
     inner: V,
-    seen: &'a mut BTreeSet<String>,
+    seen_keys: &'a mut BTreeSet<String>,
     state: &'a ParseState,
 }
 
 impl<V> KeySpyVisitor<'_, V> {
-    fn check_key<E: de::Error>(&mut self, key: String) -> Result<(), E> {
-        if !self.seen.insert(key) {
+    fn check_key<E: de::Error>(&mut self, canonical_key: String) -> Result<(), E> {
+        if !self.seen_keys.insert(canonical_key) {
             self.state.record(ClassifiedError::DuplicateKey);
             return Err(E::custom("duplicate key"));
         }
         Ok(())
     }
+}
+
+macro_rules! forward_key_spy_tracked_prim {
+    ($($method:ident($ty:ty)),* $(,)?) => {
+        $(
+            fn $method<E: de::Error>(mut self, value: $ty) -> Result<Self::Value, E> {
+                self.check_key(value.to_string())?;
+                self.inner
+                    .$method::<TrackedError<E>>(value)
+                    .map_err(|err| err.into_inner_recording(self.state))
+            }
+        )*
+    };
 }
 
 impl<'de, V: Visitor<'de>> Visitor<'de> for KeySpyVisitor<'_, V> {
@@ -1279,130 +1343,69 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for KeySpyVisitor<'_, V> {
         self.inner.expecting(formatter)
     }
 
-    fn visit_str<E: de::Error>(mut self, v: &str) -> Result<Self::Value, E> {
-        self.check_key(v.to_owned())?;
+    fn visit_str<E: de::Error>(mut self, value: &str) -> Result<Self::Value, E> {
+        self.check_key(value.to_owned())?;
         self.inner
-            .visit_str::<TrackedError<E>>(v)
+            .visit_str::<TrackedError<E>>(value)
             .map_err(|err| err.into_inner_recording(self.state))
     }
 
-    fn visit_borrowed_str<E: de::Error>(mut self, v: &'de str) -> Result<Self::Value, E> {
-        self.check_key(v.to_owned())?;
+    fn visit_borrowed_str<E: de::Error>(mut self, value: &'de str) -> Result<Self::Value, E> {
+        self.check_key(value.to_owned())?;
         self.inner
-            .visit_borrowed_str::<TrackedError<E>>(v)
+            .visit_borrowed_str::<TrackedError<E>>(value)
             .map_err(|err| err.into_inner_recording(self.state))
     }
 
-    fn visit_string<E: de::Error>(mut self, v: String) -> Result<Self::Value, E> {
-        self.check_key(v.clone())?;
+    fn visit_string<E: de::Error>(mut self, value: String) -> Result<Self::Value, E> {
+        self.check_key(value.clone())?;
         self.inner
-            .visit_string::<TrackedError<E>>(v)
+            .visit_string::<TrackedError<E>>(value)
             .map_err(|err| err.into_inner_recording(self.state))
     }
 
-    fn visit_u64<E: de::Error>(mut self, v: u64) -> Result<Self::Value, E> {
-        self.check_key(v.to_string())?;
+    forward_key_spy_tracked_prim!(
+        visit_bool(bool),
+        visit_i8(i8),
+        visit_i16(i16),
+        visit_i32(i32),
+        visit_i64(i64),
+        visit_i128(i128),
+        visit_u8(u8),
+        visit_u16(u16),
+        visit_u32(u32),
+        visit_u64(u64),
+        visit_u128(u128),
+        visit_char(char),
+    );
+
+    fn visit_f32<E: de::Error>(self, value: f32) -> Result<Self::Value, E> {
         self.inner
-            .visit_u64::<TrackedError<E>>(v)
+            .visit_f32::<TrackedError<E>>(value)
             .map_err(|err| err.into_inner_recording(self.state))
     }
 
-    fn visit_i64<E: de::Error>(mut self, v: i64) -> Result<Self::Value, E> {
-        self.check_key(v.to_string())?;
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
         self.inner
-            .visit_i64::<TrackedError<E>>(v)
+            .visit_f64::<TrackedError<E>>(value)
             .map_err(|err| err.into_inner_recording(self.state))
     }
 
-    fn visit_u128<E: de::Error>(mut self, v: u128) -> Result<Self::Value, E> {
-        self.check_key(v.to_string())?;
+    fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
         self.inner
-            .visit_u128::<TrackedError<E>>(v)
+            .visit_bytes::<TrackedError<E>>(value)
             .map_err(|err| err.into_inner_recording(self.state))
     }
 
-    fn visit_i128<E: de::Error>(mut self, v: i128) -> Result<Self::Value, E> {
-        self.check_key(v.to_string())?;
+    fn visit_borrowed_bytes<E: de::Error>(self, value: &'de [u8]) -> Result<Self::Value, E> {
         self.inner
-            .visit_i128::<TrackedError<E>>(v)
+            .visit_borrowed_bytes::<TrackedError<E>>(value)
             .map_err(|err| err.into_inner_recording(self.state))
     }
 
-    fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+    fn visit_byte_buf<E: de::Error>(self, value: Vec<u8>) -> Result<Self::Value, E> {
         self.inner
-            .visit_bool::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_i8<E: de::Error>(self, v: i8) -> Result<Self::Value, E> {
-        self.inner
-            .visit_i8::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_i16<E: de::Error>(self, v: i16) -> Result<Self::Value, E> {
-        self.inner
-            .visit_i16::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_i32<E: de::Error>(self, v: i32) -> Result<Self::Value, E> {
-        self.inner
-            .visit_i32::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_u8<E: de::Error>(self, v: u8) -> Result<Self::Value, E> {
-        self.inner
-            .visit_u8::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_u16<E: de::Error>(self, v: u16) -> Result<Self::Value, E> {
-        self.inner
-            .visit_u16::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_u32<E: de::Error>(self, v: u32) -> Result<Self::Value, E> {
-        self.inner
-            .visit_u32::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_f32<E: de::Error>(self, v: f32) -> Result<Self::Value, E> {
-        self.inner
-            .visit_f32::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
-        self.inner
-            .visit_f64::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_char<E: de::Error>(self, v: char) -> Result<Self::Value, E> {
-        self.inner
-            .visit_char::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
-        self.inner
-            .visit_bytes::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_borrowed_bytes<E: de::Error>(self, v: &'de [u8]) -> Result<Self::Value, E> {
-        self.inner
-            .visit_borrowed_bytes::<TrackedError<E>>(v)
-            .map_err(|err| err.into_inner_recording(self.state))
-    }
-
-    fn visit_byte_buf<E: de::Error>(self, v: Vec<u8>) -> Result<Self::Value, E> {
-        self.inner
-            .visit_byte_buf::<TrackedError<E>>(v)
+            .visit_byte_buf::<TrackedError<E>>(value)
             .map_err(|err| err.into_inner_recording(self.state))
     }
 
@@ -1416,7 +1419,7 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for KeySpyVisitor<'_, V> {
         self.inner
             .visit_some(KeySpyDeserializer {
                 inner: deserializer,
-                seen: self.seen,
+                seen_keys: self.seen_keys,
                 state: self.state,
             })
             .map_err(|err| err.into_inner_recording(self.state))
@@ -1435,7 +1438,7 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for KeySpyVisitor<'_, V> {
         self.inner
             .visit_newtype_struct(KeySpyDeserializer {
                 inner: deserializer,
-                seen: self.seen,
+                seen_keys: self.seen_keys,
                 state: self.state,
             })
             .map_err(|err| err.into_inner_recording(self.state))
@@ -1445,7 +1448,7 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for KeySpyVisitor<'_, V> {
         self.inner
             .visit_enum(KeySpyEnumAccess {
                 inner: data,
-                seen: self.seen,
+                seen_keys: self.seen_keys,
                 state: self.state,
             })
             .map_err(|err| err.into_inner_recording(self.state))
@@ -1454,7 +1457,7 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for KeySpyVisitor<'_, V> {
 
 struct KeySpyEnumAccess<'a, A> {
     inner: A,
-    seen: &'a mut BTreeSet<String>,
+    seen_keys: &'a mut BTreeSet<String>,
     state: &'a ParseState,
 }
 
@@ -1469,12 +1472,12 @@ impl<'a, 'de, A: EnumAccess<'de>> EnumAccess<'de> for KeySpyEnumAccess<'a, A> {
         self.inner
             .variant_seed(KeySpySeed {
                 inner: seed,
-                seen: self.seen,
+                seen_keys: self.seen_keys,
                 state: self.state,
             })
-            .map(|(val, variant)| {
+            .map(|(variant_value, variant)| {
                 (
-                    val,
+                    variant_value,
                     TrackedVariantAccess {
                         inner: variant,
                         state: self.state,
@@ -1487,354 +1490,118 @@ impl<'a, 'de, A: EnumAccess<'de>> EnumAccess<'de> for KeySpyEnumAccess<'a, A> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::{DataFormat, parse_document};
     use crate::error::ErrorCode;
-    use crate::types::{
-        AssetManifest, EventsSpec, RawMapSpec, RolesSpec, ScenarioManifest, TechSpec, WeatherSpec,
-    };
 
     #[test]
-    fn json_rejects_duplicate_keys_at_all_nesting_levels() {
-        // 1. Struct duplicate field
-        let dup_struct = r#"{
-            "width": 2,
-            "width": 3,
-            "height": 2,
-            "default_terrain": "plains",
-            "default_weather_zone": "temperate"
-        }"#;
-        let err = parse_document::<RawMapSpec>("map.json", DataFormat::Json, dup_struct.as_bytes())
-            .unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateKey);
-        assert_eq!(err.line, Some(3));
-
-        // 2. Doubly-nested BTreeMap (`TechSpec::national_affinities`)
-        let dup_nested_tech = r#"{
-            "tracks": {},
-            "national_affinities": {
-                "uk": { "armor": 1000, "armor": 2000 }
-            }
-        }"#;
-        let err =
-            parse_document::<TechSpec>("tech.json", DataFormat::Json, dup_nested_tech.as_bytes())
-                .unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateKey);
-        assert!(err.line.is_some());
-
-        // 3. Doubly-nested BTreeMap (`RolesSpec::power_roles`)
-        let dup_roles = r#"{
-            "staff_cycle": [],
-            "power_roles": {
-                "uk": {
-                    "hc": { "archetype": "high_command", "command_node_id": "uk_hc" },
-                    "hc": { "archetype": "high_command", "command_node_id": "uk_hc" }
-                }
-            }
-        }"#;
-        let err = parse_document::<RolesSpec>("roles.json", DataFormat::Json, dup_roles.as_bytes())
-            .unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateKey);
-
-        // 4. Internally-tagged enum (`EventEffect::GrantResources::materials`) top-level AND
-        //    inside `DecisionOptionDef::effects`
-        let dup_top_effect = r#"{
-            "events": {
-                "ev1": {
-                    "one_shot": true,
-                    "condition": { "kind": "turn_at_least", "turn": 1 },
-                    "effects": [
-                        {
-                            "kind": "grant_resources",
-                            "major_power": "uk",
-                            "materials": { "steel": 10, "steel": 20 },
-                            "fuel": 0,
-                            "manpower": 0
-                        }
-                    ]
-                }
-            }
-        }"#;
-        let err = parse_document::<EventsSpec>(
-            "events.json",
-            DataFormat::Json,
-            dup_top_effect.as_bytes(),
-        )
-        .unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateKey);
-
-        let dup_decision_effect = r#"{
-            "events": {
-                "ev1": {
-                    "one_shot": true,
-                    "condition": { "kind": "turn_at_least", "turn": 1 },
-                    "decision_prompt": {
-                        "target_major_power": "uk",
-                        "prompt_key": "p",
-                        "default_option_id": "opt_a",
-                        "options": {
-                            "opt_a": {
-                                "label_key": "l",
-                                "effects": [
-                                    {
-                                        "materials": { "steel": 1, "\u0073teel": 2 },
-                                        "kind": "grant_resources",
-                                        "major_power": "uk",
-                                        "fuel": 0,
-                                        "manpower": 0
-                                    }
-                                ]
-                            }
-                        }
-                    },
-                    "effects": []
-                }
-            }
-        }"#;
-        let err = parse_document::<EventsSpec>(
-            "events.json",
-            DataFormat::Json,
-            dup_decision_effect.as_bytes(),
-        )
-        .unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateKey);
-
-        // 5. AssetManifest duplicate key
-        let dup_assets = r#"{
-            "asset_manifest_version": { "major": 1, "minor": 0 },
-            "atlases": {
-                "main": { "path": "a.png", "width": 64, "height": 64 },
-                "main": { "path": "b.png", "width": 64, "height": 64 }
-            }
-        }"#;
-        let err =
-            parse_document::<AssetManifest>("assets.json", DataFormat::Json, dup_assets.as_bytes())
-                .unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateKey);
-
-        // 6. Enum-keyed map (`WeatherZoneDef::transitions` with duplicate `Season`)
-        let dup_season = r#"{
-            "zones": {
-                "temp": {
-                    "name": "Temperate",
-                    "initial_weather": "clear",
-                    "transitions": {
-                        "spring": [10000, 0, 0, 0],
-                        "spring": [10000, 0, 0, 0]
-                    }
-                }
-            }
-        }"#;
-        let err =
-            parse_document::<WeatherSpec>("weather.json", DataFormat::Json, dup_season.as_bytes())
-                .unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateKey);
-    }
-
-    #[test]
-    fn json_and_toml_unknown_fields_and_non_reflection() {
-        let canary = "sk_live_canary999";
-
-        // JSON unknown field (top-level and inside internally-tagged enum)
-        let json_unknown = format!(
-            r#"{{
-                "width": 2,
-                "height": 2,
-                "default_terrain": "plains",
-                "default_weather_zone": "temperate",
-                "{canary}": "Bearer {canary}"
-            }}"#
-        );
-        let err =
-            parse_document::<RawMapSpec>("map.json", DataFormat::Json, json_unknown.as_bytes())
-                .unwrap_err();
-        assert_eq!(err.code, ErrorCode::UnknownField);
-        assert_eq!(err.line, Some(6));
-        assert!(!err.to_string().contains(canary));
-
-        let json_tagged_unknown = format!(
-            r#"{{
-                "events": {{
-                    "ev1": {{
-                        "one_shot": true,
-                        "condition": {{ "kind": "turn_at_least", "turn": 1, "{canary}": true }},
-                        "effects": []
-                    }}
-                }}
-            }}"#
-        );
-        let err = parse_document::<EventsSpec>(
-            "events.json",
-            DataFormat::Json,
-            json_tagged_unknown.as_bytes(),
-        )
-        .unwrap_err();
-        assert_eq!(err.code, ErrorCode::UnknownField);
-        assert!(err.line.is_some());
-        assert!(!err.to_string().contains(canary));
-
-        // TOML unknown field
-        let toml_unknown = format!(
-            "scenario_id = \"demo\"\n\
-             display_name = \"Demo\"\n\
-             schema_version = \"1.0\"\n\
-             ruleset_version = \"1.0\"\n\
-             canonical_hash_version = \"1.0\"\n\
-             {canary} = \"secret\"\n\
-             [calendar]\nstart_year = 1939\nstart_month = 9\nstart_day = 1\ndays_per_round = 7\nmax_rounds = 10\n\
-             [files]\nmap = \"map.json\"\nweather = \"w.json\"\nfactions = \"f.json\"\nunit_types = \"u.json\"\noob = \"o.json\"\neconomy = \"e.json\"\ntech = \"t.json\"\nevents = \"ev.json\"\nroles = \"r.json\"\n"
-        );
-        let err = parse_document::<ScenarioManifest>(
-            "scenario.toml",
+    fn key_spy_rejects_duplicate_small_int_bool_and_char_keys() {
+        // TOML accepts distinct raw string keys `"1"`, `"01"`, `"+1"` at the syntax level, so
+        // `KeySpyVisitor::visit_u32` (and sibling integer/bool/char visitors) must catch the
+        // canonical numeric collision and report `ErrorCode::DuplicateKey`.
+        let toml_leading_zero = "\"1\" = 10\n\"01\" = 20\n";
+        let err = parse_document::<BTreeMap<u32, u32>>(
+            "ints.toml",
             DataFormat::Toml,
-            toml_unknown.as_bytes(),
+            toml_leading_zero.as_bytes(),
         )
         .unwrap_err();
-        assert_eq!(err.code, ErrorCode::UnknownField);
-        assert_eq!(err.line, Some(6));
-        assert!(!err.to_string().contains(canary));
-
-        // TOML duplicate key (key-value and table redefinition)
-        let toml_dup_kv = "width = 2\nwidth = 3\nheight = 2\ndefault_terrain = \"plains\"\ndefault_weather_zone = \"temperate\"\n";
-        let err =
-            parse_document::<RawMapSpec>("map.toml", DataFormat::Toml, toml_dup_kv.as_bytes())
-                .unwrap_err();
         assert_eq!(err.code, ErrorCode::DuplicateKey);
-        assert_eq!(err.line, Some(2));
 
-        let toml_dup_table =
-            "[zones.a]\nname = \"A\"\ninitial_weather = \"clear\"\n[zones.a]\nname = \"B\"\n";
-        let err = parse_document::<WeatherSpec>(
-            "weather.toml",
+        let toml_plus_sign = "\"1\" = 10\n\"+1\" = 30\n";
+        let err = parse_document::<BTreeMap<u32, u32>>(
+            "ints.toml",
             DataFormat::Toml,
-            toml_dup_table.as_bytes(),
+            toml_plus_sign.as_bytes(),
         )
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::DuplicateKey);
-        assert!(err.line.is_some());
 
-        // TOML type mismatch with canary value: must return ParseError without reflection
-        let toml_type_err = format!(
-            "width = \"{canary}\"\nheight = 2\ndefault_terrain = \"plains\"\ndefault_weather_zone = \"temperate\"\n"
-        );
-        let err =
-            parse_document::<RawMapSpec>("map.toml", DataFormat::Toml, toml_type_err.as_bytes())
-                .unwrap_err();
-        assert_eq!(err.code, ErrorCode::ParseError);
-        assert_eq!(err.line, Some(1));
-        assert!(!err.to_string().contains(canary));
-
-        // Trailing JSON garbage must be rejected
-        let trailing = r#"{"tracks": {}, "national_affinities": {}} {"extra": 1}"#;
-        let err = parse_document::<TechSpec>("tech.json", DataFormat::Json, trailing.as_bytes())
-            .unwrap_err();
-        assert_eq!(err.code, ErrorCode::ParseError);
-
-        // TOML duplicate keys inside inline tables and dotted keys
-        let toml_inline_dup =
-            "tracks = {}\n[national_affinities]\nuk = { armor = 100, armor = 200 }\n";
-        let err =
-            parse_document::<TechSpec>("tech.toml", DataFormat::Toml, toml_inline_dup.as_bytes())
-                .unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateKey);
-
-        let toml_dotted_dup =
-            "tracks = {}\nnational_affinities.uk.armor = 100\nnational_affinities.uk.armor = 200\n";
-        let err =
-            parse_document::<TechSpec>("tech.toml", DataFormat::Toml, toml_dotted_dup.as_bytes())
-                .unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateKey);
-
-        // TOML unknown field inside an internally-tagged enum
-        let toml_tagged_unknown = format!(
-            "[events.ev1]\n\
-             one_shot = true\n\
-             [events.ev1.condition]\n\
-             kind = \"turn_at_least\"\n\
-             turn = 1\n\
-             {canary} = true\n"
-        );
-        let err = parse_document::<EventsSpec>(
-            "events.toml",
+        let toml_all_three = "\"1\" = 10\n\"01\" = 20\n\"+1\" = 30\n";
+        let err = parse_document::<BTreeMap<u32, u32>>(
+            "ints.toml",
             DataFormat::Toml,
-            toml_tagged_unknown.as_bytes(),
+            toml_all_three.as_bytes(),
         )
         .unwrap_err();
-        assert_eq!(err.code, ErrorCode::UnknownField);
-        assert!(!err.to_string().contains(canary));
-    }
+        assert_eq!(err.code, ErrorCode::DuplicateKey);
 
-    #[test]
-    fn manifest_gate_and_pack_files_validation_behavior() {
-        use std::collections::BTreeMap;
-
-        use super::load_from_pack_source;
-        use crate::source::PackSource;
-
-        // Missing manifest
-        let empty = PackSource::from_verified_files(BTreeMap::new());
+        // Verify all smaller signed and unsigned integer widths are tracked too.
+        let toml_i8_dup = "\"7\" = 1\n\"+7\" = 2\n";
         assert_eq!(
-            load_from_pack_source(empty).unwrap_err().code,
-            ErrorCode::MissingManifest
+            parse_document::<BTreeMap<i8, u32>>(
+                "i8.toml",
+                DataFormat::Toml,
+                toml_i8_dup.as_bytes()
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::DuplicateKey
         );
-
-        // Ambiguous manifest (both scenario.toml and scenario.json)
-        let mut both = BTreeMap::new();
-        both.insert("scenario.toml".to_owned(), b"{}".to_vec());
-        both.insert("scenario.json".to_owned(), b"{}".to_vec());
         assert_eq!(
-            load_from_pack_source(PackSource::from_verified_files(both))
-                .unwrap_err()
-                .code,
-            ErrorCode::AmbiguousManifest
+            parse_document::<BTreeMap<i16, u32>>(
+                "i16.toml",
+                DataFormat::Toml,
+                toml_i8_dup.as_bytes()
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::DuplicateKey
+        );
+        assert_eq!(
+            parse_document::<BTreeMap<i32, u32>>(
+                "i32.toml",
+                DataFormat::Toml,
+                toml_i8_dup.as_bytes()
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::DuplicateKey
+        );
+        assert_eq!(
+            parse_document::<BTreeMap<u8, u32>>(
+                "u8.toml",
+                DataFormat::Toml,
+                toml_i8_dup.as_bytes()
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::DuplicateKey
+        );
+        assert_eq!(
+            parse_document::<BTreeMap<u16, u32>>(
+                "u16.toml",
+                DataFormat::Toml,
+                toml_i8_dup.as_bytes()
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::DuplicateKey
         );
 
-        // Version mismatch
-        let bad_ver = r#"{
-            "scenario_id": "demo",
-            "display_name": "Demo",
-            "schema_version": "2.0",
-            "ruleset_version": "1.0",
-            "canonical_hash_version": "1.0",
-            "calendar": { "start_year": 1939, "start_month": 9, "start_day": 1, "days_per_round": 7, "max_rounds": 10 },
-            "files": {
-                "map": "map.json", "weather": "w.json", "factions": "f.json",
-                "unit_types": "u.json", "oob": "o.json", "economy": "e.json",
-                "tech": "t.json", "events": "ev.json", "roles": "r.json"
-            }
-        }"#;
-        let mut files = BTreeMap::new();
-        files.insert("scenario.json".to_owned(), bad_ver.as_bytes().to_vec());
-        let err = load_from_pack_source(PackSource::from_verified_files(files)).unwrap_err();
-        assert_eq!(err.code, ErrorCode::VersionMismatch);
-        assert_eq!(err.field_path.as_deref(), Some("schema_version"));
-
-        // Invalid path in PackFiles must NOT reflect canary URL in ScenarioError.file
-        let canary = "https://user:sk-canary-url@host/v1";
-        let bad_path_manifest = bad_ver
-            .replace("\"2.0\"", "\"1.0\"")
-            .replace("\"map.json\"", &format!("\"{canary}\""));
-        let mut files = BTreeMap::new();
-        files.insert(
-            "scenario.json".to_owned(),
-            bad_path_manifest.as_bytes().to_vec(),
+        // Verify JSON duplicate bool and char map keys are rejected cleanly as well.
+        let json_bool_dup = r#"{"true": 1, "true": 2}"#;
+        assert_eq!(
+            parse_document::<BTreeMap<bool, u32>>(
+                "bools.json",
+                DataFormat::Json,
+                json_bool_dup.as_bytes()
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::DuplicateKey
         );
-        let err = load_from_pack_source(PackSource::from_verified_files(files)).unwrap_err();
-        assert_eq!(err.code, ErrorCode::PathInvalid);
-        assert_eq!(err.file.as_deref(), Some("scenario.json"));
-        assert_eq!(err.field_path.as_deref(), Some("files.map"));
-        assert!(!err.to_string().contains("sk-canary-url"));
-
-        // Unsupported extension (.yaml) in PackFiles
-        let yaml_manifest = bad_ver
-            .replace("\"2.0\"", "\"1.0\"")
-            .replace("\"map.json\"", "\"map.yaml\"");
-        let mut files = BTreeMap::new();
-        files.insert(
-            "scenario.json".to_owned(),
-            yaml_manifest.as_bytes().to_vec(),
+        let json_char_dup = r#"{"a": 1, "\u0061": 2}"#;
+        assert_eq!(
+            parse_document::<BTreeMap<char, u32>>(
+                "chars.json",
+                DataFormat::Json,
+                json_char_dup.as_bytes()
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::DuplicateKey
         );
-        let err = load_from_pack_source(PackSource::from_verified_files(files)).unwrap_err();
-        assert_eq!(err.code, ErrorCode::UnsupportedFormat);
-        assert_eq!(err.field_path.as_deref(), Some("files.map"));
     }
 }

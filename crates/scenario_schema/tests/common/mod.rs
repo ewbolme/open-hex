@@ -280,157 +280,67 @@ impl PackFixture {
         let hex_overrides = vec![
             // Column x = 0 (Allies + Neutral land)
             HexOverride {
-                coord: HexCoord::new(0, 0),
                 terrain: Some(TerrainType::Urban),
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("usa")),
                 city_name: Some("Washington".to_owned()),
                 victory_points: 10,
                 civilian_factories: 2,
                 military_factories: 2,
-                port_level: 0,
                 airfield_level: 1,
-                depot_level: 0,
-                fort_level: 0,
-                rail: false,
-                road: false,
                 river_edges: BTreeSet::from([HexDir::SE]),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(0, 0)
             },
             HexOverride {
-                coord: HexCoord::new(0, 1),
                 terrain: Some(TerrainType::Urban),
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("uk")),
                 city_name: Some("London".to_owned()),
                 victory_points: 10,
                 civilian_factories: 2,
                 military_factories: 2,
-                port_level: 0,
                 airfield_level: 2,
-                depot_level: 0,
-                fort_level: 0,
-                rail: false,
-                road: false,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(0, 1)
             },
             HexOverride {
-                coord: HexCoord::new(0, 2),
                 terrain: Some(TerrainType::Forest),
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(minor_nation("canada")),
                 city_name: Some("Ottawa".to_owned()),
                 victory_points: 3,
                 civilian_factories: 1,
                 military_factories: 1,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
-                fort_level: 0,
-                rail: false,
-                road: false,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(0, 2)
             },
             HexOverride {
-                coord: HexCoord::new(0, 3),
                 terrain: Some(TerrainType::Hills),
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(minor_nation("norway")),
                 city_name: Some("Oslo".to_owned()),
                 victory_points: 2,
-                civilian_factories: 0,
-                military_factories: 0,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
-                fort_level: 0,
-                rail: false,
-                road: false,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(0, 3)
             },
             // Column x = 1 (Allies + Neutral coast)
             HexOverride {
-                coord: HexCoord::new(1, 0),
-                terrain: None,
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("usa")),
-                city_name: None,
-                victory_points: 0,
-                civilian_factories: 0,
-                military_factories: 0,
                 port_level: 2,
-                airfield_level: 0,
                 depot_level: 1,
-                fort_level: 0,
                 rail: true,
                 road: true,
                 river_edges: BTreeSet::from([HexDir::NW]),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(1, 0)
             },
             HexOverride {
-                coord: HexCoord::new(1, 1),
-                terrain: None,
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("uk")),
-                city_name: None,
-                victory_points: 0,
-                civilian_factories: 0,
-                military_factories: 0,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
                 fort_level: 1,
-                rail: false,
                 road: true,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(1, 1)
             },
             HexOverride {
-                coord: HexCoord::new(1, 2),
-                terrain: None,
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("uk")),
-                city_name: None,
-                victory_points: 0,
-                civilian_factories: 0,
-                military_factories: 0,
                 port_level: 2,
-                airfield_level: 0,
-                depot_level: 0,
-                fort_level: 0,
                 rail: true,
-                road: false,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(1, 2)
             },
             HexOverride {
-                coord: HexCoord::new(1, 3),
-                terrain: None,
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(minor_nation("norway")),
-                city_name: None,
-                victory_points: 0,
-                civilian_factories: 0,
-                military_factories: 0,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
-                fort_level: 0,
-                rail: false,
-                road: false,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(1, 3)
             },
             // Column x = 2 (Coastal sea: top 2 sz_west, bottom 2 sz_east)
             sea_override(2, 0, TerrainType::Coastal, "sz_west"),
@@ -444,119 +354,47 @@ impl PackFixture {
             sea_override(3, 3, TerrainType::Ocean, "sz_east"),
             // Column x = 4 (Axis coast + unowned (4,3) omitted as default Plains)
             HexOverride {
-                coord: HexCoord::new(4, 0),
-                terrain: None,
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("germany")),
-                city_name: None,
-                victory_points: 0,
-                civilian_factories: 0,
-                military_factories: 0,
                 port_level: 2,
                 airfield_level: 2,
                 depot_level: 1,
-                fort_level: 0,
-                rail: false,
-                road: false,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(4, 0)
             },
             HexOverride {
-                coord: HexCoord::new(4, 1),
-                terrain: None,
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("germany")),
-                city_name: None,
-                victory_points: 0,
-                civilian_factories: 0,
-                military_factories: 0,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
                 fort_level: 1,
                 rail: true,
                 road: true,
-                river_edges: BTreeSet::new(),
                 strait_edges: BTreeSet::from([HexDir::SE]),
+                ..default_hex_override(4, 1)
             },
             HexOverride {
-                coord: HexCoord::new(4, 2),
-                terrain: None,
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("germany")),
-                city_name: None,
-                victory_points: 0,
-                civilian_factories: 0,
-                military_factories: 0,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
-                fort_level: 0,
-                rail: false,
                 road: true,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(4, 2)
             },
             // Column x = 5 (Axis inland + (5,3) omitted as default Plains)
             HexOverride {
-                coord: HexCoord::new(5, 0),
                 terrain: Some(TerrainType::Urban),
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("germany")),
                 city_name: Some("Berlin".to_owned()),
                 victory_points: 12,
                 civilian_factories: 3,
                 military_factories: 3,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
-                fort_level: 0,
                 rail: true,
                 road: true,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(5, 0)
             },
             HexOverride {
-                coord: HexCoord::new(5, 1),
                 terrain: Some(TerrainType::Forest),
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("germany")),
-                city_name: None,
-                victory_points: 0,
-                civilian_factories: 0,
-                military_factories: 0,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
-                fort_level: 0,
-                rail: false,
-                road: false,
-                river_edges: BTreeSet::new(),
                 strait_edges: BTreeSet::from([HexDir::NW]),
+                ..default_hex_override(5, 1)
             },
             HexOverride {
-                coord: HexCoord::new(5, 2),
                 terrain: Some(TerrainType::Mountain),
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation("germany")),
-                city_name: None,
-                victory_points: 0,
-                civilian_factories: 0,
-                military_factories: 0,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
-                fort_level: 0,
-                rail: false,
-                road: false,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(5, 2)
             },
         ];
 
@@ -1531,12 +1369,13 @@ fn format_for_path(path: &str, fallback: Format) -> Format {
     }
 }
 
-fn sea_override(x: u16, y: u16, terrain: TerrainType, sz: &str) -> HexOverride {
+/// Constructs a default (all-empty/zero) [`HexOverride`] at `(x, y)` for struct-update syntax.
+pub fn default_hex_override(x: u16, y: u16) -> HexOverride {
     HexOverride {
         coord: HexCoord::new(x, y),
-        terrain: Some(terrain),
+        terrain: None,
         weather_zone_id: None,
-        sea_zone_id: Some(sea_zone_id(sz)),
+        sea_zone_id: None,
         initial_owner: None,
         city_name: None,
         victory_points: 0,
@@ -1551,6 +1390,99 @@ fn sea_override(x: u16, y: u16, terrain: TerrainType, sz: &str) -> HexOverride {
         river_edges: BTreeSet::new(),
         strait_edges: BTreeSet::new(),
     }
+}
+
+fn sea_override(x: u16, y: u16, terrain: TerrainType, sz: &str) -> HexOverride {
+    HexOverride {
+        terrain: Some(terrain),
+        sea_zone_id: Some(sea_zone_id(sz)),
+        ..default_hex_override(x, y)
+    }
+}
+
+/// Builds a `target_bytes`-long `"a/a/.../a/<suffix>"` relative path (`CODE-001`).
+pub fn make_deep_slash_path(target_bytes: usize, suffix: &str) -> String {
+    assert!(
+        target_bytes >= suffix.len(),
+        "target_bytes must be >= suffix.len()"
+    );
+    let prefix_bytes = target_bytes - suffix.len();
+    let pairs = prefix_bytes / 2;
+    let mut out = String::with_capacity(target_bytes);
+    for _ in 0..pairs {
+        out.push_str("a/");
+    }
+    if prefix_bytes % 2 == 1 {
+        out.push('a');
+    }
+    out.push_str(suffix);
+    assert_eq!(out.len(), target_bytes);
+    out
+}
+
+/// Returns valid single-field gameplay mutations of `PackFixture::minimal(Format::Json)` used as
+/// negative hash-sensitivity controls on both native and `wasm32` (`TEST-006`).
+pub fn gameplay_mutation_variants() -> Vec<(&'static str, PackFixture)> {
+    let mut scenario_id_variant = PackFixture::minimal(Format::Json);
+    scenario_id_variant.manifest.scenario_id = "europe_mini_v2".to_owned();
+
+    let mut calendar_variant = PackFixture::minimal(Format::Json);
+    calendar_variant.manifest.calendar.days_per_round = 7;
+
+    let mut hex_vp_variant = PackFixture::minimal(Format::Json);
+    hex_vp_variant
+        .map
+        .hex_overrides
+        .iter_mut()
+        .find(|ov| ov.coord == HexCoord::new(0, 1))
+        .expect("(0,1) hex override")
+        .victory_points = 11;
+
+    let mut hex_terrain_variant = PackFixture::minimal(Format::Json);
+    hex_terrain_variant
+        .map
+        .hex_overrides
+        .iter_mut()
+        .find(|ov| ov.coord == HexCoord::new(0, 2))
+        .expect("(0,2) hex override")
+        .terrain = Some(TerrainType::Hills);
+
+    let mut unit_stats_variant = PackFixture::minimal(Format::Json);
+    unit_stats_variant
+        .unit_types
+        .ground
+        .get_mut(&unit_type_id("infantry_div"))
+        .expect("infantry_div")
+        .soft_attack = 13;
+
+    let mut stockpile_variant = PackFixture::minimal(Format::Json);
+    stockpile_variant
+        .economy
+        .initial_stockpiles
+        .get_mut(&major_id("uk"))
+        .expect("uk stockpile")
+        .fuel = 301;
+
+    let mut event_effect_variant = PackFixture::minimal(Format::Json);
+    event_effect_variant
+        .events
+        .events
+        .get_mut(&event_id("ev_usa_entry"))
+        .expect("ev_usa_entry")
+        .effects = vec![EventEffect::AdjustMorale {
+        nation: major_nation("uk"),
+        delta_bps: 600,
+    }];
+
+    vec![
+        ("scenario_id", scenario_id_variant),
+        ("calendar.days_per_round", calendar_variant),
+        ("hex.victory_points", hex_vp_variant),
+        ("hex.terrain", hex_terrain_variant),
+        ("unit_types.soft_attack", unit_stats_variant),
+        ("economy.initial_stockpiles.fuel", stockpile_variant),
+        ("events.effects.delta_bps", event_effect_variant),
+    ]
 }
 
 /// Returns a complete valid `.openhex` ZIP archive in memory for the chosen format.
@@ -1764,6 +1696,65 @@ pub fn build_zip_from_entries(entries: &[ZipEntrySpec]) -> Vec<u8> {
         writer.finish().expect("finish zip");
     }
     cursor.into_inner()
+}
+
+/// Builds a raw single-entry Stored (method 0) ZIP archive without `ZipWriter`'s 64 KiB
+/// local-header+name ceiling, allowing exact `65_535`-byte entry names (`CODE-001`).
+pub fn build_single_stored_zip_raw(name: &[u8], payload: &[u8]) -> Vec<u8> {
+    let name_len = u16::try_from(name.len()).expect("ZIP entry name fits in u16");
+    let payload_len = u32::try_from(payload.len()).expect("ZIP payload fits in u32");
+    let checksum = crc32(payload);
+    let cd_offset = u32::try_from(30 + name.len() + payload.len()).expect("cd offset fits in u32");
+    let cd_size = u32::try_from(46 + name.len()).expect("cd size fits in u32");
+
+    let mut out = Vec::with_capacity(30 + name.len() + payload.len() + 46 + name.len() + 22);
+
+    // Local File Header (30 bytes + name + payload)
+    out.extend_from_slice(b"PK\x03\x04");
+    out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+    out.extend_from_slice(&0u16.to_le_bytes()); // flags
+    out.extend_from_slice(&0u16.to_le_bytes()); // method = Stored
+    out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+    out.extend_from_slice(&0x0021u16.to_le_bytes()); // mod date (1980-01-01)
+    out.extend_from_slice(&checksum.to_le_bytes());
+    out.extend_from_slice(&payload_len.to_le_bytes());
+    out.extend_from_slice(&payload_len.to_le_bytes());
+    out.extend_from_slice(&name_len.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+    out.extend_from_slice(name);
+    out.extend_from_slice(payload);
+
+    // Central Directory Header (46 bytes + name)
+    out.extend_from_slice(b"PK\x01\x02");
+    out.extend_from_slice(&0x0314u16.to_le_bytes()); // made by Unix 2.0
+    out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+    out.extend_from_slice(&0u16.to_le_bytes()); // flags
+    out.extend_from_slice(&0u16.to_le_bytes()); // method = Stored
+    out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+    out.extend_from_slice(&0x0021u16.to_le_bytes()); // mod date
+    out.extend_from_slice(&checksum.to_le_bytes());
+    out.extend_from_slice(&payload_len.to_le_bytes());
+    out.extend_from_slice(&payload_len.to_le_bytes());
+    out.extend_from_slice(&name_len.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk number start
+    out.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+    out.extend_from_slice(&(0o100_644u32 << 16).to_le_bytes()); // external Unix regular file attrs
+    out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+    out.extend_from_slice(name);
+
+    // End of Central Directory (22 bytes)
+    out.extend_from_slice(b"PK\x05\x06");
+    out.extend_from_slice(&0u16.to_le_bytes()); // this disk
+    out.extend_from_slice(&0u16.to_le_bytes()); // cd start disk
+    out.extend_from_slice(&1u16.to_le_bytes()); // disk entries
+    out.extend_from_slice(&1u16.to_le_bytes()); // total entries
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+
+    out
 }
 
 /// Computes standard IEEE 802.3 CRC-32 for minimal PNG chunk construction.

@@ -89,6 +89,8 @@ pub const DEFAULT_MATERIAL_ID: &str = "raw_materials";
 /// Pre-allocation containment constants (`RSK-052`, v1 monster-map scale).
 pub const MAX_ARCHIVE_COMPRESSED_BYTES: usize = 256 * 1024 * 1024; // 256 MiB
 pub const MAX_ARCHIVE_ENTRIES: usize = 1_024;
+pub const MAX_REL_PATH_BYTES: usize = 1_024;
+pub const MAX_REL_PATH_SEGMENTS: usize = 32;
 pub const MAX_TOTAL_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;   // 256 MiB
 pub const MAX_SINGLE_FILE_BYTES: u64 = 64 * 1024 * 1024;           // 64 MiB
 pub const MAX_HEX_COUNT: usize = 1_048_576;
@@ -138,7 +140,7 @@ pub struct PackSummary {
 #### Build Pipeline Step 2 Interface (`crates/xtask` -> `packages/protocol-types`; Step 2 of `architecture_brief.md`'s 5-step pipeline)
 * `cargo run -p xtask -- codegen`:
   1. Exports `AssetManifest` JSON Schema Draft 2020-12 (`schemars`) -> `packages/protocol-types/generated/schemas/AssetManifest.schema.json`.
-  2. Exports `AssetManifest` TypeScript DTOs (`ts-rs` with `TS_RS_IMPORT_EXTENSION = ".js"` in `.cargo/config.toml` `[env]`) -> `packages/protocol-types/generated/ts/`.
+  2. Exports `AssetManifest` TypeScript DTOs (`ts-rs` with `TS_RS_IMPORT_EXTENSION = "js"` in `.cargo/config.toml` `[env]`, as `ts-rs 12.0.1` auto-prepends `.`) -> `packages/protocol-types/generated/ts/`.
   3. Computes deterministic `PROTOCOL_ABI_VERSION` = lowercase hex SHA-256 over a domain-separated, length-framed stream of the sorted `(relative_path, file_bytes)` pairs of strictly the canonical generated JSON schemas and TypeScript DTO files (explicitly excluding `protocol_abi.ts` and `index.ts` to prevent circular self-reference), normalized to forward-slash `/` paths and LF (`\n`) line endings for OS-independent parity.
   4. Emits `PROTOCOL_ABI_VERSION` solely into `packages/protocol-types/generated/ts/protocol_abi.ts` and re-exports it from barrel `packages/protocol-types/generated/ts/index.ts` without mutating `crates/scenario_schema` (§2.5 `INV-6`, §3.1; `RSK-126`).
 * `cargo run -p xtask -- check`: generates all outputs into memory and compares byte-for-byte against committed files, exiting `1` on any diff (`RSK-126`).
@@ -241,7 +243,7 @@ pub struct ScenarioBundle {
   * `HexCoord { pub x: u16, pub y: u16 }` and `HexId(pub u32)`: all authored hex coordinates in every input domain file (`hex_overrides`, `capital_hex`, `FieldHq`, OOB placements, `deposits`, `convoy_routes`, `HexControlledBy`, `TransferHexes`) use `HexCoord { x, y }` validated against `x < width && y < height`. `HexCoord -> HexId(u32::from(y) * u32::from(width) + u32::from(x))` normalization is scoped explicitly to `MapBundle::hex_overrides` and `EconomySpec::deposit_hexes` (both `BTreeMap<HexId, ...>` serialized with base-10 string keys in ascending numeric `HexId` order for `serde_json`), while `FactionsSpec`, `OobSpec`, `ConvoyRouteDef`, and `EventsSpec` retain validated `HexCoord`.
   * Domain `*Id` Newtypes & `NationId`: all 18 public domain `*Id` types (`WeatherZoneId`, `SeaZoneId`, `SideId`, `MajorPowerId`, `MinorNationId`, `UnitTypeId`, `CommandNodeId`, `UnitId`, `ShipId`, `TaskForceId`, `AirWingId`, `AttachmentId`, `ConvoyRouteId`, `TechTrackId`, `EventId`, `DecisionOptionId`, `StageId`, `RoleId`) are `#[serde(transparent)]` `String` newtypes validated against `^[a-z][a-z0-9_-]{0,63}$` (except `MaterialId` matching `^[a-z][a-z0-9_]{0,31}$`). `NationId` (`#[serde(tag = "kind", rename_all = "snake_case")]`) is `Major { id: MajorPowerId } | Minor { id: MinorNationId }`, and `major_powers` and `minor_nations` keys occupy globally disjoint slug namespaces.
 * **Flat-Top `odd-q` Hex Geometry (`y = 0` North, odd `x` shifted south by `+0.5` row):**
-  * `HexDir` (`#[serde(rename_all = "snake_case")]`): `N`, `NE`, `SE`, `S`, `SW`, `NW`.
+  * `HexDir` (`#[serde(rename_all = "lowercase")]` — wire strings `"n"`, `"ne"`, `"se"`, `"s"`, `"sw"`, `"nw"`): `N`, `NE`, `SE`, `S`, `SW`, `NW`.
   * Neighbor `(dx, dy)` offsets from `(x, y)`:
 
 | `HexDir` | Even `x` (`x % 2 == 0`) `(dx, dy)` | Odd `x` (`x % 2 == 1`) `(dx, dy)` | Opposite `HexDir` |
@@ -254,7 +256,7 @@ pub struct ScenarioBundle {
 | `NW` | `(-1, -1)` | `(-1, 0)` | `SE` |
 
 * **Closed Domain Vocabularies & TOML-Compatible Serde Tagging:**
-  * Every unit enum uses `#[serde(rename_all = "snake_case")]`: `HexDir`, `TerrainType` (`Ocean`, `Coastal`, `Plains`, `Forest`, `Hills`, `Mountain`, `Desert`, `Marsh`, `Urban`, `Tundra`), `Season` (`Spring`, `Summer`, `Autumn`, `Winter`), `WeatherState` (`Clear`, `MudRain`, `SnowBlizzard`, `RoughSeasStorm`; `[u16; 4]` transition array index order is `[0: Clear, 1: MudRain, 2: SnowBlizzard, 3: RoughSeasStorm]`), `PlayableSide` (`Allies`, `Axis`), `NavalShipClass` (`Surface`, `Capital`, `Carrier`, `Submarine`, `Transport`), `RoleArchetype` (`CivilianLeadership`, `IntelligenceOffice`, `HighCommand`, `TheaterBranchCommander`), and `StaffStagePhase` (`Report`, `Strategic`, `Operational`).
+  * Except for `HexDir` (which uses `#[serde(rename_all = "lowercase")]` producing `"n"`, `"ne"`, `"se"`, `"s"`, `"sw"`, `"nw"`), every unit enum uses `#[serde(rename_all = "snake_case")]`: `TerrainType` (`Ocean`, `Coastal`, `Plains`, `Forest`, `Hills`, `Mountain`, `Desert`, `Marsh`, `Urban`, `Tundra`), `Season` (`Spring`, `Summer`, `Autumn`, `Winter`), `WeatherState` (`Clear`, `MudRain`, `SnowBlizzard`, `RoughSeasStorm`; `[u16; 4]` transition array index order is `[0: Clear, 1: MudRain, 2: SnowBlizzard, 3: RoughSeasStorm]`), `PlayableSide` (`Allies`, `Axis`), `NavalShipClass` (`Surface`, `Capital`, `Carrier`, `Submarine`, `Transport`), `RoleArchetype` (`CivilianLeadership`, `IntelligenceOffice`, `HighCommand`, `TheaterBranchCommander`), and `StaffStagePhase` (`Report`, `Strategic`, `Operational`).
   * Every data-carrying enum uses `#[serde(tag = "kind", rename_all = "snake_case")]` with struct/unit variants only (zero tuple variants, ensuring JSON/TOML parity): `NationId`, `SideDef`, `CommandNodeKind`, `ConditionExpr`, and `EventEffect`.
 * **Declarative Domain Field & Range Contracts:**
 
@@ -389,7 +391,7 @@ pub struct SpriteRef {
 ### 2.4 Canonical Hashing & Containment Algorithms
 
 1. **Relative Path Normalization & Containment (`CINV-5`, `RSK-052`, `RSK-060`):**
-   * `validate_rel_path(raw: &str) -> Result<String, ScenarioError>` rejects empty strings, leading `/`, trailing `/`, empty segments (`a//b`), ASCII control characters, any `\`, any `:` (rejecting Windows drive letters and schemes), any NUL byte, and any `.` or `..` segment. Only valid UTF-8 normalized forward-slash relative paths are stored, and ASCII case-insensitive path collisions (`Map.json` vs. `map.json`) are rejected across the pack (Windows reserved device-name lists like `CON`/`AUX`/`NUL` are intentionally omitted under trusted-mods v1 scope).
+   * `validate_rel_path(raw: &str) -> Result<String, ScenarioError>` enforces bounded relative-path length (`<= 1_024` UTF-8 bytes, `MAX_REL_PATH_BYTES`) and segment depth (`<= 32` segments, `MAX_REL_PATH_SEGMENTS`), and rejects empty strings, leading `/`, trailing `/`, empty segments (`a//b`), ASCII control characters, Unicode Bidi override/isolate and invisible format characters (`U+202A..=U+202E`, `U+2066..=U+2069`, `U+200E..=U+200F`, `U+061C`, `U+200B..=U+200D`, `U+FEFF`), any `\`, any `:` (rejecting Windows drive letters and schemes), any NUL byte, and any `.` or `..` segment. Only valid UTF-8 normalized forward-slash relative paths are stored, and ASCII case-insensitive path collisions (`Map.json` vs. `map.json`) are rejected across the pack (Windows reserved device-name lists like `CON`/`AUX`/`NUL` are intentionally omitted under trusted-mods v1 scope).
    * When reading from `.openhex`/`.zip`, compressed archive input (`<= 256 MiB`) is checked prior to unpacking, raw entry names are validated via `std::str::from_utf8(entry.name_raw())`, any entry with `entry.is_symlink()` is rejected immediately, standard ZIP directory entries (`entry.is_dir()`) are counted toward `MAX_ARCHIVE_ENTRIES` (`<= 1_024`), validated on their stripped path, checked for symlinks and zero payload size, and skipped from file-map insertion, duplicate normalized or ASCII case-colliding entry names are rejected, and entry count (`<= 1_024`), single-file bytes (`<= 64 MiB`), and cumulative decompressed bytes (`<= 256 MiB`, enforced during read rather than trusting zip header `uncompressed_size`) are checked prior to allocation.
    * When reading from a local directory (`load_from_dir`), OS path separators are normalized `\` → `/` before lookup, only regular files and plain directories are accepted (rejecting symlinks, non-UTF-8 paths, and special files such as FIFOs/sockets/devices), opened files are read via bounded `Read::take`, and the directory walk enforces ASCII case-insensitive collision checks and the same entry/byte caps and stray-file rejection so directory and `.openhex` loads behave identically. Root metadata filenames allowlisted in §2.3 bypass stray-file rejection while remaining subject to containment caps and are included by `pack`.
    * When packing (`pack_dir_to_openhex`), `--out` resolving inside `<dir>` is rejected (via its existing ancestor) before `<dir>` is ingested once into an in-memory `PackSource`, validated directly from that instance (preventing TOCTOU drift), and written atomically via temp-file + rename.
@@ -426,7 +428,7 @@ pub struct SpriteRef {
 | **`thiserror`** | `2.0.21` | Typed fallible `ScenarioError` definitions | https://crates.io/crates/thiserror |
 | **`clap`** | `4.6.10` (`features = ["derive"]`, optional; `cli` feature per §2.1) | `open-hex-scenario` CLI argument parser (`validate`, `pack`) | https://crates.io/crates/clap |
 | **`schemars`** | `1.2.3` (`codegen` feature per §2.1) | JSON Schema Draft 2020-12 export for `AssetManifest` in `xtask` | https://crates.io/crates/schemars |
-| **`ts-rs`** | `12.0.1` (`codegen` feature per §2.1; `TS_RS_IMPORT_EXTENSION = ".js"`) | TypeScript ESM DTO export for `AssetManifest` in `xtask` | https://crates.io/crates/ts-rs |
+| **`ts-rs`** | `12.0.1` (`codegen` feature per §2.1; `TS_RS_IMPORT_EXTENSION = "js"`, auto-prefixed with `.`) | TypeScript ESM DTO export for `AssetManifest` in `xtask` | https://crates.io/crates/ts-rs |
 | **`wasm-bindgen` / `wasm-bindgen-cli`** | `0.2.130` (dev-dep + CLI lock) | `wasm32-unknown-unknown` test harness bridge | https://crates.io/crates/wasm-bindgen |
 | **`wasm-bindgen-test`** | `0.3.80` (dev-dep, paired with `wasm-bindgen 0.2.130`) | Node 22 LTS `wasm32` hash-parity verification (`RSK-070`, `RSK-078`) | https://crates.io/crates/wasm-bindgen-test |
 | **Node.js** | `22 LTS` | `wasm-bindgen-test-runner` host runtime and `@open-hex/protocol-types` ESM smoke verification (`RSK-016`, `RSK-070`, `RSK-136`) | https://nodejs.org/en/about/previous-releases |

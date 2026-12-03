@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use scenario_schema::{AssetManifest, AssetVersion, AtlasDef, SpriteRef};
 use sha2::{Digest, Sha256};
+use ts_rs::TS;
 use xtask::{
-    DriftKind, PROTOCOL_ABI_DOMAIN, check_generated, generate_in_memory, workspace_root,
-    write_generated,
+    DriftKind, PROTOCOL_ABI_DOMAIN, XtaskError, check_generated, default_out_dir,
+    generate_in_memory, normalize_lf, workspace_root, write_generated,
 };
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -39,18 +41,84 @@ impl Drop for TempDir {
     }
 }
 
+#[cfg(windows)]
+struct JunctionGuard(PathBuf);
+
+#[cfg(windows)]
+impl Drop for JunctionGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+#[cfg(windows)]
+fn create_windows_junction(link_path: &Path, target_dir: &Path) -> JunctionGuard {
+    let status = Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &link_path.to_string_lossy(),
+            &target_dir.to_string_lossy(),
+        ])
+        .status()
+        .expect("spawn cmd mklink /J");
+    assert!(
+        status.success(),
+        "mklink /J {} -> {} must succeed",
+        link_path.display(),
+        target_dir.display()
+    );
+    JunctionGuard(link_path.to_path_buf())
+}
+
 fn xtask_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_xtask"))
 }
 
 fn lower_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
+    const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut hex_output = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        hex_output.push(HEX_DIGITS[(byte >> 4) as usize] as char);
+        hex_output.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
     }
-    s
+    hex_output
+}
+
+/// Recursively snapshots every regular file under `root_dir` as `(forward_slash_rel_path -> sha256_hex)`.
+fn snapshot_dir_tree_hashes(root_dir: &Path) -> BTreeMap<String, String> {
+    let mut snapshot = BTreeMap::new();
+    let mut stack = vec![(root_dir.to_path_buf(), String::new())];
+
+    while let Some((current_dir, rel_prefix)) = stack.pop() {
+        let dir_entries = fs::read_dir(&current_dir).expect("read directory for snapshot");
+        for entry_result in dir_entries {
+            let entry = entry_result.expect("directory entry");
+            let entry_path = entry.path();
+            let entry_name = entry
+                .file_name()
+                .into_string()
+                .expect("UTF-8 filename in crate directory");
+            let rel_path = if rel_prefix.is_empty() {
+                entry_name
+            } else {
+                format!("{rel_prefix}/{entry_name}")
+            };
+            let metadata = fs::symlink_metadata(&entry_path).expect("inspect snapshot entry");
+            if metadata.is_dir() {
+                stack.push((entry_path, rel_path));
+            } else if metadata.is_file() {
+                let bytes = fs::read(&entry_path).expect("read file for snapshot");
+                let digest = lower_hex(&Sha256::digest(&bytes));
+                snapshot.insert(rel_path, digest);
+            } else {
+                snapshot.insert(rel_path, "<non-file>".to_string());
+            }
+        }
+    }
+
+    snapshot
 }
 
 #[test]
@@ -385,23 +453,61 @@ fn codegen_creates_zero_stray_bindings_or_scenario_schema_mutations() {
     let scenario_schema_dir = root.join("crates").join("scenario_schema");
     let xtask_dir = root.join("crates").join("xtask");
 
-    // Verify `assets.rs` does not attach `#[ts(export)]` (which would emit stray bindings/).
-    let assets_rs = fs::read_to_string(
-        scenario_schema_dir
-            .join("src")
-            .join("types")
-            .join("assets.rs"),
-    )
-    .expect("read assets.rs");
-    assert!(
-        !assets_rs.contains("#[ts(export)]"),
-        "assets.rs must not use #[ts(export)] (REV-036)"
+    // Verify at the type level (via `ts_rs::TS::output_path()`, NOT fragile raw text grep) that
+    // each exported DTO resolves cleanly to its expected top-level `.ts` filename (`TEST-001`).
+    assert_eq!(
+        AssetManifest::output_path(),
+        Some(PathBuf::from("AssetManifest.ts")),
+        "AssetManifest must resolve to AssetManifest.ts"
+    );
+    assert_eq!(
+        AssetVersion::output_path(),
+        Some(PathBuf::from("AssetVersion.ts")),
+        "AssetVersion must resolve to AssetVersion.ts"
+    );
+    assert_eq!(
+        AtlasDef::output_path(),
+        Some(PathBuf::from("AtlasDef.ts")),
+        "AtlasDef must resolve to AtlasDef.ts"
+    );
+    assert_eq!(
+        SpriteRef::output_path(),
+        Some(PathBuf::from("SpriteRef.ts")),
+        "SpriteRef must resolve to SpriteRef.ts"
     );
 
-    // Run codegen into an isolated temp directory and verify zero stray bindings/ or protocol_abi.rs appear.
-    let tmp = TempDir::new("no-stray-bindings");
-    write_generated(tmp.path()).expect("write_generated succeeds");
+    // Snapshot every file path + SHA-256 content hash under `crates/scenario_schema` before
+    // running BOTH library codegen and CLI codegen from an isolated working directory.
+    let before_snapshot = snapshot_dir_tree_hashes(&scenario_schema_dir);
 
+    let tmp = TempDir::new("no-stray-bindings");
+    let tmp_out = tmp.path().join("generated");
+
+    let _bundle = generate_in_memory().expect("generate_in_memory succeeds");
+    write_generated(&tmp_out).expect("write_generated succeeds");
+
+    let cli_codegen = Command::new(xtask_bin())
+        .current_dir(tmp.path())
+        .args(["codegen", "--out-dir"])
+        .arg(&tmp_out)
+        .output()
+        .expect("run xtask codegen in temp cwd");
+    assert!(
+        cli_codegen.status.success(),
+        "CLI codegen failed: stderr={}",
+        String::from_utf8_lossy(&cli_codegen.stderr)
+    );
+
+    let after_snapshot = snapshot_dir_tree_hashes(&scenario_schema_dir);
+    assert_eq!(
+        before_snapshot, after_snapshot,
+        "running codegen must not add, delete, or modify any file under crates/scenario_schema"
+    );
+
+    assert!(
+        !tmp.path().join("bindings").exists(),
+        "CLI codegen must not create stray bindings/ in current working directory"
+    );
     assert!(
         !scenario_schema_dir.join("bindings").exists(),
         "stray crates/scenario_schema/bindings/ must not exist"
@@ -424,18 +530,333 @@ fn codegen_creates_zero_stray_bindings_or_scenario_schema_mutations() {
 }
 
 #[test]
-fn cli_usage_and_help_exit_codes() {
+fn default_out_dir_and_read_only_default_check_succeed() {
+    let default_dir = default_out_dir().expect("resolve default_out_dir");
+    assert!(
+        default_dir.ends_with(
+            Path::new("packages")
+                .join("protocol-types")
+                .join("generated")
+        ),
+        "default_out_dir must end with packages/protocol-types/generated, got: {}",
+        default_dir.display()
+    );
+
+    let report = check_generated(&default_dir).expect("read-only check_generated on default dir");
+    assert!(
+        report.is_clean(),
+        "committed packages/protocol-types/generated must match codegen:\n{}",
+        report.format_human_report(&default_dir)
+    );
+
+    // Invoking `xtask check` with no `--out-dir` checks the default workspace directory.
+    let cli_check = Command::new(xtask_bin())
+        .arg("check")
+        .output()
+        .expect("run default xtask check");
+    assert!(
+        cli_check.status.success(),
+        "default xtask check failed: stderr={}",
+        String::from_utf8_lossy(&cli_check.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&cli_check.stdout).contains("PROTOCOL_ABI_VERSION = "),
+        "default xtask check stdout should print PROTOCOL_ABI_VERSION"
+    );
+}
+
+#[test]
+fn normalize_lf_normalizes_crlf_lone_cr_and_missing_trailing_lf() {
+    assert_eq!(normalize_lf("line1\r\nline2\r\n"), "line1\nline2\n");
+    assert_eq!(normalize_lf("line1\rline2"), "line1\nline2\n");
+    assert_eq!(normalize_lf("single line"), "single line\n");
+    assert_eq!(normalize_lf("already\nlf\n"), "already\nlf\n");
+    assert_eq!(normalize_lf(""), "\n");
+}
+
+#[test]
+fn check_detects_stale_empty_subdirs_as_extra_and_codegen_prunes_them() {
+    let tmp = TempDir::new("empty-subdirs");
+    let out_dir = tmp.path().join("generated");
+    write_generated(&out_dir).expect("initial codegen");
+
+    let empty_ts_dir = out_dir.join("ts").join("empty_ts_sub");
+    let empty_schema_dir = out_dir.join("schemas").join("empty_schema_sub");
+    fs::create_dir_all(&empty_ts_dir).expect("create empty ts subdir");
+    fs::create_dir_all(&empty_schema_dir).expect("create empty schema subdir");
+
+    let drift = check_generated(&out_dir).expect("check with empty subdirs");
+    assert!(!drift.is_clean());
+    assert!(
+        drift
+            .items
+            .iter()
+            .any(|item| { item.rel_path == "ts/empty_ts_sub" && item.kind == DriftKind::Extra })
+    );
+    assert!(drift.items.iter().any(|item| {
+        item.rel_path == "schemas/empty_schema_sub" && item.kind == DriftKind::Extra
+    }));
+
+    let report = write_generated(&out_dir).expect("codegen prunes empty subdirs");
+    assert!(
+        report
+            .pruned_entries
+            .contains(&"ts/empty_ts_sub".to_string())
+    );
+    assert!(
+        report
+            .pruned_entries
+            .contains(&"schemas/empty_schema_sub".to_string())
+    );
+    assert!(!empty_ts_dir.exists());
+    assert!(!empty_schema_dir.exists());
+    assert!(
+        check_generated(&out_dir)
+            .expect("clean after prune")
+            .is_clean()
+    );
+}
+
+#[test]
+fn cli_usage_help_equals_flag_and_parser_error_branches() {
+    // `--help` exits 0 and warns that `codegen --out-dir <DIR>` exclusively owns and prunes
+    // `<DIR>/schemas` and `<DIR>/ts` (Reviewer2 #1).
     let help = Command::new(xtask_bin())
         .arg("--help")
         .output()
         .expect("run --help");
     assert!(help.status.success());
-    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage:"));
+    let help_stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(help_stdout.contains("Usage:"));
+    assert!(help_stdout.contains("exclusive ownership"));
+    assert!(help_stdout.contains("<DIR>/schemas"));
+    assert!(help_stdout.contains("<DIR>/ts"));
+    assert!(help_stdout.contains("prunes"));
 
+    // `--out-dir=<DIR>` equals syntax works for both `codegen` and `check`.
+    let tmp = TempDir::new("cli-equals-flag");
+    let eq_dir = tmp.path().join("eq_generated");
+    let eq_flag = format!("--out-dir={}", eq_dir.display());
+
+    let eq_codegen = Command::new(xtask_bin())
+        .args(["codegen", &eq_flag])
+        .output()
+        .expect("run codegen --out-dir=...");
+    assert!(
+        eq_codegen.status.success(),
+        "codegen --out-dir=<DIR> failed: stderr={}",
+        String::from_utf8_lossy(&eq_codegen.stderr)
+    );
+
+    let eq_check = Command::new(xtask_bin())
+        .args(["check", &eq_flag])
+        .output()
+        .expect("run check --out-dir=...");
+    assert!(
+        eq_check.status.success(),
+        "check --out-dir=<DIR> failed: stderr={}",
+        String::from_utf8_lossy(&eq_check.stderr)
+    );
+
+    // Unknown subcommand -> exit 1.
     let bad = Command::new(xtask_bin())
         .arg("unknown-subcommand")
         .output()
         .expect("run unknown subcommand");
     assert_eq!(bad.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("unrecognized argument"));
+
+    // Missing subcommand -> exit 1.
+    let missing_sub = Command::new(xtask_bin())
+        .output()
+        .expect("run with no args");
+    assert_eq!(missing_sub.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing_sub.stderr).contains("missing subcommand"));
+
+    // Duplicate `--out-dir` -> exit 1.
+    let dup_flag = Command::new(xtask_bin())
+        .args(["check", "--out-dir", "dir_a", "--out-dir=dir_b"])
+        .output()
+        .expect("run with duplicate --out-dir");
+    assert_eq!(dup_flag.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&dup_flag.stderr).contains("duplicate `--out-dir`"));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_write_generated_rejects_junctioned_managed_dir_without_deleting_target() {
+    let tmp = TempDir::new("win-junction-managed-dir");
+    let target_dir = tmp.path().join("external_target");
+    let out_dir = tmp.path().join("out");
+    fs::create_dir_all(&target_dir).expect("create target dir");
+    fs::create_dir_all(&out_dir).expect("create out dir");
+
+    let sentinel = target_dir.join("keep_me.txt");
+    fs::write(&sentinel, b"precious external file\n").expect("write sentinel");
+
+    let ts_junction = out_dir.join("ts");
+    let _guard = create_windows_junction(&ts_junction, &target_dir);
+
+    let err = write_generated(&out_dir).expect_err("junctioned ts/ must be rejected");
+    assert!(
+        matches!(err, XtaskError::SymlinkRejected { .. }),
+        "expected SymlinkRejected, got: {err:?}"
+    );
+    assert_eq!(
+        fs::read(&sentinel).expect("target sentinel must remain intact"),
+        b"precious external file\n"
+    );
+
+    // `check_generated` must also refuse to descend into junctioned `ts/` and report it as Extra.
+    let drift = check_generated(&out_dir).expect("check on junctioned ts/ terminates cleanly");
+    assert!(
+        drift
+            .items
+            .iter()
+            .any(|item| item.rel_path == "ts" && item.kind == DriftKind::Extra),
+        "expected ts junction to be reported as DriftKind::Extra, got: {:?}",
+        drift.items
+    );
+    // Also reject a junctioned `schemas/` managed subdirectory without deleting target contents.
+    let out_dir_schemas = tmp.path().join("out_schemas");
+    fs::create_dir_all(&out_dir_schemas).expect("create out_schemas dir");
+    let schemas_junction = out_dir_schemas.join("schemas");
+    let _schemas_guard = create_windows_junction(&schemas_junction, &target_dir);
+    let schemas_err =
+        write_generated(&out_dir_schemas).expect_err("junctioned schemas/ must be rejected");
+    assert!(
+        matches!(schemas_err, XtaskError::SymlinkRejected { .. }),
+        "expected SymlinkRejected for schemas/, got: {schemas_err:?}"
+    );
+    assert_eq!(
+        fs::read(&sentinel).expect("target sentinel must remain intact after schemas/ rejection"),
+        b"precious external file\n"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_prune_removes_stale_junction_without_deleting_target_contents() {
+    let tmp = TempDir::new("win-prune-junction");
+    let target_dir = tmp.path().join("external_target");
+    let out_dir = tmp.path().join("out");
+    fs::create_dir_all(&target_dir).expect("create target dir");
+
+    let sentinel = target_dir.join("preserve.txt");
+    fs::write(&sentinel, b"do not delete target\n").expect("write target sentinel");
+
+    write_generated(&out_dir).expect("initial codegen");
+
+    let stale_junction = out_dir.join("ts").join("stale_junction");
+    let _guard = create_windows_junction(&stale_junction, &target_dir);
+
+    let nested_dir = out_dir.join("ts").join("nested_unmanaged");
+    fs::create_dir_all(&nested_dir).expect("create nested unmanaged dir");
+    let nested_junction = nested_dir.join("deep_junction");
+    let _nested_guard = create_windows_junction(&nested_junction, &target_dir);
+
+    let report = write_generated(&out_dir).expect("codegen safely unlinks stale junctions");
+    assert!(
+        report
+            .pruned_entries
+            .contains(&"ts/stale_junction".to_string()),
+        "expected ts/stale_junction in pruned_entries: {:?}",
+        report.pruned_entries
+    );
+    assert!(
+        report
+            .pruned_entries
+            .contains(&"ts/nested_unmanaged".to_string()),
+        "expected ts/nested_unmanaged in pruned_entries: {:?}",
+        report.pruned_entries
+    );
+    assert!(
+        fs::symlink_metadata(&stale_junction).is_err(),
+        "stale junction itself must be removed"
+    );
+    assert!(
+        fs::symlink_metadata(&nested_dir).is_err(),
+        "nested unmanaged dir with junction must be removed"
+    );
+    assert_eq!(
+        fs::read(&sentinel).expect("target sentinel must survive junction prune"),
+        b"do not delete target\n"
+    );
+    assert!(
+        check_generated(&out_dir)
+            .expect("clean after prune")
+            .is_clean()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_check_terminates_immediately_on_cyclic_junction_and_reports_extra() {
+    let tmp = TempDir::new("win-cyclic-junction");
+    let out_dir = tmp.path().join("out");
+    write_generated(&out_dir).expect("initial codegen");
+
+    let cyclic_junction = out_dir.join("ts").join("cycle_back");
+    let _guard = create_windows_junction(&cyclic_junction, &out_dir);
+
+    let drift =
+        check_generated(&out_dir).expect("check_generated must terminate on cyclic junction");
+    assert!(
+        drift
+            .items
+            .iter()
+            .any(|item| item.rel_path == "ts/cycle_back" && item.kind == DriftKind::Extra),
+        "expected ts/cycle_back reported as Extra, got: {:?}",
+        drift.items
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_symlink_managed_dir_prune_and_cyclic_check_safety() {
+    let tmp = TempDir::new("unix-symlink-safety");
+    let target_dir = tmp.path().join("external_target");
+    fs::create_dir_all(&target_dir).expect("create target dir");
+    let sentinel = target_dir.join("keep_me.txt");
+    fs::write(&sentinel, b"precious external file\n").expect("write sentinel");
+
+    // (a) Symlinked `ts/` managed directory is rejected by `write_generated` without touching target.
+    let out_a = tmp.path().join("out_a");
+    fs::create_dir_all(&out_a).expect("create out_a");
+    std::os::unix::fs::symlink(&target_dir, out_a.join("ts")).expect("symlink ts/");
+    let err = write_generated(&out_a).expect_err("symlinked ts/ must be rejected");
+    assert!(matches!(err, XtaskError::SymlinkRejected { .. }));
+    assert_eq!(
+        fs::read(&sentinel).expect("target sentinel intact"),
+        b"precious external file\n"
+    );
+
+    // (b) Stale symlink inside `ts/` is unlinked by `write_generated` without deleting target contents.
+    let out_b = tmp.path().join("out_b");
+    write_generated(&out_b).expect("initial codegen");
+    let stale_link = out_b.join("ts").join("stale_link");
+    std::os::unix::fs::symlink(&target_dir, &stale_link).expect("create stale symlink");
+    let report = write_generated(&out_b).expect("prune stale symlink");
+    assert!(report.pruned_entries.contains(&"ts/stale_link".to_string()));
+    assert!(fs::symlink_metadata(&stale_link).is_err());
+    assert_eq!(
+        fs::read(&sentinel).expect("target sentinel intact after prune"),
+        b"precious external file\n"
+    );
+    assert!(
+        check_generated(&out_b)
+            .expect("clean after prune")
+            .is_clean()
+    );
+
+    // (c) Cyclic symlink inside `ts/` terminates immediately and is reported as `DriftKind::Extra`.
+    let cyclic_link = out_b.join("ts").join("cycle_back");
+    std::os::unix::fs::symlink(&out_b, &cyclic_link).expect("create cyclic symlink");
+    let drift = check_generated(&out_b).expect("check terminates on cyclic symlink");
+    assert!(
+        drift
+            .items
+            .iter()
+            .any(|item| item.rel_path == "ts/cycle_back" && item.kind == DriftKind::Extra)
+    );
 }

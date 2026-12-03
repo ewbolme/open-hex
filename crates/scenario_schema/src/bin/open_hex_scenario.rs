@@ -11,13 +11,16 @@
     )
 )]
 
+//! Native CLI binary (`open-hex-scenario`) for validating scenario packs and writing
+//! reproducible `.openhex` archives with strictly non-reflecting diagnostics.
+
 #[cfg(target_arch = "wasm32")]
 compile_error!("open-hex-scenario CLI is native-only");
 
 use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
@@ -28,6 +31,9 @@ use scenario_schema::{
     ErrorCode, LoadedScenario, MAX_ARCHIVE_COMPRESSED_BYTES, PackSummary, ScenarioBundleHash,
     ScenarioError, ScenarioWarning, load_from_dir, load_from_zip_bytes, pack_dir_to_openhex,
 };
+
+const EXIT_CODE_SUCCESS: u8 = 0;
+const EXIT_CODE_IO_OR_USAGE: u8 = 3;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -81,6 +87,21 @@ struct ValidateSuccessJson<'a> {
     warnings: &'a [ScenarioWarning],
 }
 
+impl<'a> ValidateSuccessJson<'a> {
+    fn from_loaded(loaded: &'a LoadedScenario) -> Self {
+        Self {
+            ok: true,
+            scenario_id: &loaded.bundle.meta.scenario_id,
+            display_name: &loaded.metadata.display_name,
+            schema_version: &loaded.bundle.meta.schema_version,
+            ruleset_version: &loaded.bundle.meta.ruleset_version,
+            canonical_hash_version: &loaded.bundle.meta.canonical_hash_version,
+            bundle_hash: loaded.bundle_hash,
+            warnings: &loaded.warnings,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 struct PackSuccessJson<'a> {
     ok: bool,
@@ -89,6 +110,19 @@ struct PackSuccessJson<'a> {
     archive_bytes: u64,
     bundle_hash: ScenarioBundleHash,
     warnings: &'a [ScenarioWarning],
+}
+
+impl<'a> PackSuccessJson<'a> {
+    fn from_summary(summary: &'a PackSummary) -> Self {
+        Self {
+            ok: true,
+            out_path: &summary.out_path,
+            entry_count: summary.entry_count,
+            archive_bytes: summary.archive_bytes,
+            bundle_hash: summary.bundle_hash,
+            warnings: &summary.warnings,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -102,18 +136,20 @@ const FALLBACK_JSON_SERIALIZE_ERROR: &str =
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
-        Err(err) => return handle_clap_error(&err, raw_args_request_json(std::env::args_os())),
+        Ok(parsed_cli) => parsed_cli,
+        Err(clap_error) => {
+            return handle_clap_error(&clap_error, raw_args_request_json(std::env::args_os()));
+        }
     };
 
     match cli.command {
         Command::Validate { path, format } => match run_validate(&path) {
-            Ok(loaded) => emit_validate_success(&loaded, format),
-            Err(err) => emit_runtime_error(&err, format, false),
+            Ok(loaded_scenario) => emit_validate_success(&loaded_scenario, format),
+            Err(scenario_error) => emit_runtime_error(&scenario_error, format, false),
         },
         Command::Pack { dir, out, format } => match pack_dir_to_openhex(&dir, &out) {
-            Ok(summary) => emit_pack_success(&summary, format),
-            Err(err) => emit_runtime_error(&err, format, true),
+            Ok(pack_summary) => emit_pack_success(&pack_summary, format),
+            Err(scenario_error) => emit_runtime_error(&scenario_error, format, true),
         },
     }
 }
@@ -123,31 +159,31 @@ fn main() -> ExitCode {
 /// - `DisplayHelp` and `DisplayVersion` print clap's help/version output and exit `0`.
 /// - All other argument errors emit strictly non-reflecting diagnostics on `stderr` and exit `3`
 ///   (never clap's default exit `2` and never reflecting user argument values).
-fn handle_clap_error(err: &clap::Error, json_requested: bool) -> ExitCode {
-    match err.kind() {
+fn handle_clap_error(clap_error: &clap::Error, json_requested: bool) -> ExitCode {
+    match clap_error.kind() {
         ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
-            let _ = err.print();
+            let _ = clap_error.print();
             ExitCode::SUCCESS
         }
         _ => {
-            let usage_err = ScenarioError::from_code(ErrorCode::UsageError);
+            let usage_error = ScenarioError::from_code(ErrorCode::UsageError);
             let mut stderr = io::stderr().lock();
             if json_requested {
                 let _ = write_json_line(
                     &mut stderr,
                     &ErrorEnvelopeJson {
                         ok: false,
-                        error: &usage_err,
+                        error: &usage_error,
                     },
                 );
             } else {
-                let _ = writeln!(stderr, "Error: {usage_err}");
+                let _ = writeln!(stderr, "Error: {usage_error}");
                 let _ = writeln!(
                     stderr,
                     "Hint: Run 'open-hex-scenario --help' to inspect valid subcommands and flags."
                 );
             }
-            ExitCode::from(3)
+            ExitCode::from(EXIT_CODE_IO_OR_USAGE)
         }
     }
 }
@@ -158,66 +194,75 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut requested = false;
-    let mut iter = args.into_iter().skip(1);
-    while let Some(arg) = iter.next() {
-        let os = arg.as_ref();
-        if os == OsStr::new("--") {
+    let mut json_requested = false;
+    let mut arg_iter = args.into_iter().skip(1);
+    while let Some(arg) = arg_iter.next() {
+        let raw_arg = arg.as_ref();
+        if raw_arg == OsStr::new("--") {
             break;
         }
-        if let Some(s) = os.to_str()
-            && let Some(val) = s.strip_prefix("--format=")
+        if let Some(arg_str) = raw_arg.to_str()
+            && let Some(format_value) = arg_str.strip_prefix("--format=")
         {
-            requested = val == "json";
+            json_requested = format_value == "json";
             continue;
         }
-        if os == OsStr::new("--format")
-            && let Some(value) = iter.next()
+        if raw_arg == OsStr::new("--format")
+            && let Some(format_value) = arg_iter.next()
         {
-            requested = value.as_ref() == OsStr::new("json");
+            json_requested = format_value.as_ref() == OsStr::new("json");
         }
     }
-    requested
+    json_requested
 }
 
 /// Returns `true` when `path` explicitly ends with a directory indicator (trailing separator
 /// or trailing `.` component) so regular files passed as `pack.openhex/` fail with `IoError`.
 fn path_expects_dir(path: &Path) -> bool {
-    let bytes = path.as_os_str().as_encoded_bytes();
-    let ends_with_sep = bytes
+    let raw_bytes = path.as_os_str().as_encoded_bytes();
+    let ends_with_separator = raw_bytes
         .last()
-        .is_some_and(|&b| b == b'/' || (cfg!(windows) && b == b'\\'));
-    let ends_with_dot = bytes.ends_with(b"/.") || (cfg!(windows) && bytes.ends_with(b"\\."));
-    ends_with_sep || ends_with_dot
+        .is_some_and(|&byte| byte == b'/' || (cfg!(windows) && byte == b'\\'));
+    let ends_with_dot =
+        raw_bytes.ends_with(b"/.") || (cfg!(windows) && raw_bytes.ends_with(b"\\."));
+    ends_with_separator || ends_with_dot
 }
 
 /// Strips trailing separators and trailing `.` components from non-root paths so
 /// `std::fs::symlink_metadata` inspects the entry itself rather than dereferencing a symlink
-/// or Windows NTFS junction (`REV-014`).
+/// or Windows NTFS junction (`REV-014`, `CODE-004`).
+///
+/// Explicitly pops trailing [`Component::CurDir`] entries (while keeping at least one component)
+/// so Windows verbatim paths such as `\\?\C:\tmp\root_junction\.` normalize cleanly to
+/// `\\?\C:\tmp\root_junction`.
 fn normalize_path_for_lstat(path: &Path) -> PathBuf {
-    path.components().collect()
+    let mut components: Vec<Component<'_>> = path.components().collect();
+    while components.len() > 1 && matches!(components.last(), Some(Component::CurDir)) {
+        components.pop();
+    }
+    components.into_iter().collect()
 }
 
 /// Auto-detects unpacked directory vs. `.openhex`/`.zip` file and validates it (`REV-016`, `REV-037`).
 fn run_validate(path: &Path) -> Result<LoadedScenario, ScenarioError> {
     let expects_dir = path_expects_dir(path);
-    let normalized = normalize_path_for_lstat(path);
+    let normalized_path = normalize_path_for_lstat(path);
 
-    let meta = std::fs::symlink_metadata(&normalized)
+    let entry_metadata = std::fs::symlink_metadata(&normalized_path)
         .map_err(|_| ScenarioError::from_code(ErrorCode::IoError))?;
 
-    if is_symlink_or_reparse(&meta) {
+    if is_symlink_or_reparse(&entry_metadata) {
         return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
     }
 
-    if meta.is_dir() {
-        load_from_dir(&normalized)
-    } else if meta.is_file() {
+    if entry_metadata.is_dir() {
+        load_from_dir(&normalized_path)
+    } else if entry_metadata.is_file() {
         if expects_dir {
             return Err(ScenarioError::from_code(ErrorCode::IoError));
         }
-        let bytes = read_bounded_archive(&normalized)?;
-        load_from_zip_bytes(&bytes)
+        let archive_bytes = read_bounded_archive(&normalized_path)?;
+        load_from_zip_bytes(&archive_bytes)
     } else {
         Err(ScenarioError::from_code(ErrorCode::SymlinkRejected))
     }
@@ -225,13 +270,13 @@ fn run_validate(path: &Path) -> Result<LoadedScenario, ScenarioError> {
 
 /// Reads an archive file strictly bounded by `MAX_ARCHIVE_COMPRESSED_BYTES` (`REV-037`).
 fn read_bounded_archive(path: &Path) -> Result<Vec<u8>, ScenarioError> {
-    let file =
+    let archive_file =
         std::fs::File::open(path).map_err(|_| ScenarioError::from_code(ErrorCode::IoError))?;
-    if let Ok(open_meta) = file.metadata() {
-        if !open_meta.is_file() {
+    if let Ok(opened_metadata) = archive_file.metadata() {
+        if !opened_metadata.is_file() {
             return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
         }
-        if open_meta.len() > MAX_ARCHIVE_COMPRESSED_BYTES as u64 {
+        if opened_metadata.len() > MAX_ARCHIVE_COMPRESSED_BYTES as u64 {
             return Err(ScenarioError::new(
                 ErrorCode::SizeLimitExceeded,
                 "scenario archive exceeds maximum compressed size limit",
@@ -239,95 +284,93 @@ fn read_bounded_archive(path: &Path) -> Result<Vec<u8>, ScenarioError> {
         }
     }
 
-    let cap_plus_one = (MAX_ARCHIVE_COMPRESSED_BYTES as u64).saturating_add(1);
-    let mut bytes = Vec::new();
-    file.take(cap_plus_one)
-        .read_to_end(&mut bytes)
+    let read_limit = (MAX_ARCHIVE_COMPRESSED_BYTES as u64).saturating_add(1);
+    let mut archive_bytes = Vec::new();
+    archive_file
+        .take(read_limit)
+        .read_to_end(&mut archive_bytes)
         .map_err(|_| ScenarioError::from_code(ErrorCode::IoError))?;
 
-    if bytes.len() > MAX_ARCHIVE_COMPRESSED_BYTES {
+    if archive_bytes.len() > MAX_ARCHIVE_COMPRESSED_BYTES {
         return Err(ScenarioError::new(
             ErrorCode::SizeLimitExceeded,
             "scenario archive exceeds maximum compressed size limit",
         ));
     }
 
-    Ok(bytes)
+    Ok(archive_bytes)
 }
 
-/// Returns `true` if `meta` represents a symlink or (on Windows) a reparse point.
-fn is_symlink_or_reparse(meta: &Metadata) -> bool {
-    if meta.file_type().is_symlink() {
+/// Returns `true` if `metadata` represents a symlink or (on Windows) a reparse point.
+fn is_symlink_or_reparse(metadata: &Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
         return true;
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        if (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
             return true;
         }
     }
     false
 }
 
+/// Formats a successful `validate` result to `stdout`, returning Exit `3` on write failure (`CODE-003`).
 fn emit_validate_success(loaded: &LoadedScenario, format: OutputFormat) -> ExitCode {
     let mut stdout = io::stdout().lock();
-    match format {
-        OutputFormat::Json => {
-            let envelope = ValidateSuccessJson {
-                ok: true,
-                scenario_id: &loaded.bundle.meta.scenario_id,
-                display_name: &loaded.metadata.display_name,
-                schema_version: &loaded.bundle.meta.schema_version,
-                ruleset_version: &loaded.bundle.meta.ruleset_version,
-                canonical_hash_version: &loaded.bundle.meta.canonical_hash_version,
-                bundle_hash: loaded.bundle_hash,
-                warnings: &loaded.warnings,
-            };
-            if write_json_line(&mut stdout, &envelope).is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(3)
-            }
-        }
-        OutputFormat::Text => {
-            let _ = write_validate_text(&mut stdout, loaded);
-            ExitCode::SUCCESS
-        }
+    let summary = ValidateSuccessJson::from_loaded(loaded);
+    ExitCode::from(emit_validate_success_to(&mut stdout, &summary, format))
+}
+
+fn emit_validate_success_to<W: Write>(
+    out: &mut W,
+    summary: &ValidateSuccessJson<'_>,
+    format: OutputFormat,
+) -> u8 {
+    let write_succeeded = match format {
+        OutputFormat::Json => write_json_line(out, summary).is_ok(),
+        OutputFormat::Text => write_validate_text(out, summary).is_ok(),
+    };
+    if write_succeeded {
+        EXIT_CODE_SUCCESS
+    } else {
+        EXIT_CODE_IO_OR_USAGE
     }
 }
 
+/// Formats a successful `pack` result to `stdout`, returning Exit `3` on write failure (`CODE-003`).
 fn emit_pack_success(summary: &PackSummary, format: OutputFormat) -> ExitCode {
     let mut stdout = io::stdout().lock();
-    match format {
+    ExitCode::from(emit_pack_success_to(&mut stdout, summary, format))
+}
+
+fn emit_pack_success_to<W: Write>(out: &mut W, summary: &PackSummary, format: OutputFormat) -> u8 {
+    let write_succeeded = match format {
         OutputFormat::Json => {
-            let envelope = PackSuccessJson {
-                ok: true,
-                out_path: &summary.out_path,
-                entry_count: summary.entry_count,
-                archive_bytes: summary.archive_bytes,
-                bundle_hash: summary.bundle_hash,
-                warnings: &summary.warnings,
-            };
-            if write_json_line(&mut stdout, &envelope).is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(3)
-            }
+            let envelope = PackSuccessJson::from_summary(summary);
+            write_json_line(out, &envelope).is_ok()
         }
-        OutputFormat::Text => {
-            let _ = write_pack_text(&mut stdout, summary);
-            ExitCode::SUCCESS
-        }
+        OutputFormat::Text => write_pack_text(out, summary).is_ok(),
+    };
+    if write_succeeded {
+        EXIT_CODE_SUCCESS
+    } else {
+        EXIT_CODE_IO_OR_USAGE
     }
 }
 
 /// Routes runtime errors per `REV-055`:
 /// - `--format json` Exit `2` and runtime Exit `3` error envelopes -> `stdout`.
 /// - `--format text` errors -> `stderr` (with modder reassurance on `pack` failure per `REV-017`).
-fn emit_runtime_error(err: &ScenarioError, format: OutputFormat, is_pack: bool) -> ExitCode {
-    let exit_code = u8::try_from(err.code.cli_exit_code()).unwrap_or(3);
+fn emit_runtime_error(
+    scenario_error: &ScenarioError,
+    format: OutputFormat,
+    is_pack: bool,
+) -> ExitCode {
+    let exit_code =
+        u8::try_from(scenario_error.code.cli_exit_code()).unwrap_or(EXIT_CODE_IO_OR_USAGE);
     match format {
         OutputFormat::Json => {
             let mut stdout = io::stdout().lock();
@@ -335,24 +378,23 @@ fn emit_runtime_error(err: &ScenarioError, format: OutputFormat, is_pack: bool) 
                 &mut stdout,
                 &ErrorEnvelopeJson {
                     ok: false,
-                    error: err,
+                    error: scenario_error,
                 },
             );
         }
         OutputFormat::Text => {
             let mut stderr = io::stderr().lock();
-            let _ = write_error_text(&mut stderr, err, is_pack);
+            let _ = write_error_text(&mut stderr, scenario_error, is_pack);
         }
     }
     ExitCode::from(exit_code)
 }
 
+/// Serializes `value` as a single JSON line and writes it to `out`, propagating both
+/// serialization and I/O write failures as `Err(())` (`CODE-003`).
 fn write_json_line<W: Write, T: Serialize>(out: &mut W, value: &T) -> Result<(), ()> {
     match serde_json::to_string(value) {
-        Ok(line) => {
-            let _ = writeln!(out, "{line}");
-            Ok(())
-        }
+        Ok(json_line) => writeln!(out, "{json_line}").map_err(|_| ()),
         Err(_) => {
             let _ = writeln!(out, "{FALLBACK_JSON_SERIALIZE_ERROR}");
             Err(())
@@ -360,29 +402,21 @@ fn write_json_line<W: Write, T: Serialize>(out: &mut W, value: &T) -> Result<(),
     }
 }
 
-fn write_validate_text<W: Write>(out: &mut W, loaded: &LoadedScenario) -> io::Result<()> {
+fn write_validate_text<W: Write>(out: &mut W, summary: &ValidateSuccessJson<'_>) -> io::Result<()> {
     writeln!(
         out,
         "Scenario valid: {} ({})",
-        loaded.metadata.display_name, loaded.bundle.meta.scenario_id
+        summary.display_name, summary.scenario_id
     )?;
-    writeln!(
-        out,
-        "  Schema version:         {}",
-        loaded.bundle.meta.schema_version
-    )?;
-    writeln!(
-        out,
-        "  Ruleset version:        {}",
-        loaded.bundle.meta.ruleset_version
-    )?;
+    writeln!(out, "  Schema version:         {}", summary.schema_version)?;
+    writeln!(out, "  Ruleset version:        {}", summary.ruleset_version)?;
     writeln!(
         out,
         "  Canonical hash version: {}",
-        loaded.bundle.meta.canonical_hash_version
+        summary.canonical_hash_version
     )?;
-    writeln!(out, "  Bundle hash:            {}", loaded.bundle_hash)?;
-    write_warnings_text(out, &loaded.warnings)
+    writeln!(out, "  Bundle hash:            {}", summary.bundle_hash)?;
+    write_warnings_text(out, summary.warnings)
 }
 
 fn write_pack_text<W: Write>(out: &mut W, summary: &PackSummary) -> io::Result<()> {
@@ -413,14 +447,29 @@ fn write_warnings_text<W: Write>(out: &mut W, warnings: &[ScenarioWarning]) -> i
     Ok(())
 }
 
-fn write_error_text<W: Write>(out: &mut W, err: &ScenarioError, is_pack: bool) -> io::Result<()> {
+/// Formats a strictly non-reflecting plain-English diagnostic for `stderr` (`REV-017`, `CODE-007`).
+fn write_error_text<W: Write>(
+    out: &mut W,
+    scenario_error: &ScenarioError,
+    is_pack: bool,
+) -> io::Result<()> {
     if is_pack {
-        writeln!(out, "Scenario packaging failed: {err}")?;
+        writeln!(out, "Scenario packaging failed: {scenario_error}")?;
         writeln!(out, "The output .openhex file was NOT created or modified.")?;
     } else {
-        writeln!(out, "Scenario validation failed: {err}")?;
+        writeln!(out, "Scenario validation failed: {scenario_error}")?;
     }
-    writeln!(out, "Hint: {}", corrective_hint(err.code))
+    if scenario_error
+        .field_path
+        .as_deref()
+        .is_some_and(|field_path| field_path.contains('['))
+    {
+        writeln!(
+            out,
+            "Note: [N] denotes the 0-based alphabetically sorted entry index."
+        )?;
+    }
+    writeln!(out, "Hint: {}", corrective_hint(scenario_error.code))
 }
 
 /// Returns a plain-English, strictly static corrective hint for modders (`REV-017`).
@@ -488,6 +537,51 @@ mod tests {
     use super::*;
     use scenario_schema::AssetOverrideSection;
 
+    /// Always-failing `io::Write` sink used to test broken-pipe / I/O write error handling (`CODE-003`).
+    struct FailingWriter;
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "simulated broken pipe",
+            ))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "simulated broken pipe",
+            ))
+        }
+    }
+
+    fn sample_validate_summary<'a>(warnings: &'a [ScenarioWarning]) -> ValidateSuccessJson<'a> {
+        ValidateSuccessJson {
+            ok: true,
+            scenario_id: "europe_mini",
+            display_name: "Europe Mini Test",
+            schema_version: "1.0",
+            ruleset_version: "1.0",
+            canonical_hash_version: "1.0",
+            bundle_hash: ScenarioBundleHash([0xcd; 32]),
+            warnings,
+        }
+    }
+
+    fn sample_pack_summary() -> PackSummary {
+        PackSummary {
+            out_path: "out.openhex".to_owned(),
+            entry_count: 10,
+            archive_bytes: 2048,
+            bundle_hash: ScenarioBundleHash([0xab; 32]),
+            warnings: vec![ScenarioWarning::UnknownSpriteKey {
+                section: AssetOverrideSection::UnitOverrides,
+                index: 2,
+            }],
+        }
+    }
+
     #[test]
     fn raw_args_json_detection_handles_flag_forms_and_terminator() {
         assert!(raw_args_request_json([
@@ -519,144 +613,53 @@ mod tests {
     }
 
     #[test]
-    fn clap_defaults_format_to_text_and_maps_unknown_flag_to_usage_exit_3() {
-        let parsed =
-            Cli::try_parse_from(["open-hex-scenario", "validate", "my_pack"]).expect("parse");
-        match parsed.command {
-            Command::Validate { path, format } => {
-                assert_eq!(path, PathBuf::from("my_pack"));
-                assert_eq!(format, OutputFormat::Text);
-            }
-            Command::Pack { .. } => panic!("expected validate subcommand"),
-        }
+    fn failing_writer_propagates_errors_and_returns_exit_code_3() {
+        let warnings = vec![];
+        let validate_summary = sample_validate_summary(&warnings);
+        let pack_summary = sample_pack_summary();
+        let pack_envelope = PackSuccessJson::from_summary(&pack_summary);
 
-        let parsed_pack =
-            Cli::try_parse_from(["open-hex-scenario", "pack", "my_dir", "--out", "my.openhex"])
-                .expect("parse pack");
-        match parsed_pack.command {
-            Command::Pack { dir, out, format } => {
-                assert_eq!(dir, PathBuf::from("my_dir"));
-                assert_eq!(out, PathBuf::from("my.openhex"));
-                assert_eq!(format, OutputFormat::Text);
-            }
-            Command::Validate { .. } => panic!("expected pack subcommand"),
-        }
+        // Direct write helpers must return `Err` on write failure (never silently ignore).
+        assert!(write_json_line(&mut FailingWriter, &validate_summary).is_err());
+        assert!(write_json_line(&mut FailingWriter, &pack_envelope).is_err());
+        assert!(write_validate_text(&mut FailingWriter, &validate_summary).is_err());
+        assert!(write_pack_text(&mut FailingWriter, &pack_summary).is_err());
 
-        let err = Cli::try_parse_from([
-            "open-hex-scenario",
-            "validate",
-            "--unknown-secret=sk_live_canary123",
-            "--format",
-            "json",
-        ])
-        .expect_err("unknown flag must fail");
-        assert!(!matches!(
-            err.kind(),
-            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
-        ));
-    }
-
-    #[test]
-    fn text_formatting_explains_nato_fallback_and_pack_reassurance() {
-        let mut buf = Vec::new();
-        let summary = PackSummary {
-            out_path: "out.openhex".to_owned(),
-            entry_count: 10,
-            archive_bytes: 2048,
-            bundle_hash: ScenarioBundleHash([0xab; 32]),
-            warnings: vec![ScenarioWarning::UnknownSpriteKey {
-                section: AssetOverrideSection::UnitOverrides,
-                index: 2,
-            }],
-        };
-        write_pack_text(&mut buf, &summary).expect("format pack text");
-        let rendered = String::from_utf8(buf).expect("utf8");
-        assert!(rendered.contains("out.openhex"));
-        assert!(rendered.contains("procedural NATO counters"));
-        assert!(rendered.contains("unit_overrides"));
-
-        let mut err_buf = Vec::new();
-        let err = ScenarioError::from_code(ErrorCode::ValidationFailed);
-        write_error_text(&mut err_buf, &err, true).expect("format pack error");
-        let err_rendered = String::from_utf8(err_buf).expect("utf8");
-        assert!(err_rendered.contains("NOT created or modified"));
-        assert!(err_rendered.contains("Hint:"));
-    }
-
-    #[test]
-    fn error_envelope_json_shape_matches_locked_contract() {
-        let err = ScenarioError::new(
-            ErrorCode::UsageError,
-            "invalid CLI invocation or output path",
-        );
-        let mut buf = Vec::new();
-        write_json_line(
-            &mut buf,
-            &ErrorEnvelopeJson {
-                ok: false,
-                error: &err,
-            },
-        )
-        .expect("serialize json");
-        let val: serde_json::Value = serde_json::from_slice(&buf).expect("valid json");
-        assert_eq!(val["ok"], serde_json::Value::Bool(false));
-        assert_eq!(val["error"]["code"], serde_json::json!("USAGE_ERROR"));
+        // Factored emit helpers must return Exit 3 on write failure in BOTH json and text modes.
         assert_eq!(
-            val["error"]["message"],
-            serde_json::json!("invalid CLI invocation or output path")
-        );
-    }
-
-    #[test]
-    fn validate_rejects_regular_file_with_trailing_separator_and_normalizes_lstat_paths() {
-        assert_eq!(
-            normalize_path_for_lstat(Path::new("my_link/")),
-            PathBuf::from("my_link")
+            emit_validate_success_to(&mut FailingWriter, &validate_summary, OutputFormat::Json),
+            EXIT_CODE_IO_OR_USAGE
         );
         assert_eq!(
-            normalize_path_for_lstat(Path::new("my_link/.")),
-            PathBuf::from("my_link")
+            emit_validate_success_to(&mut FailingWriter, &validate_summary, OutputFormat::Text),
+            EXIT_CODE_IO_OR_USAGE
         );
-        assert!(path_expects_dir(Path::new("pack.openhex/")));
-        assert!(path_expects_dir(Path::new("pack.openhex/.")));
-        assert!(!path_expects_dir(Path::new("pack.openhex")));
-        #[cfg(windows)]
-        {
-            assert_eq!(
-                normalize_path_for_lstat(Path::new(r"my_link\")),
-                PathBuf::from("my_link")
-            );
-            assert!(path_expects_dir(Path::new(r"pack.openhex\")));
-            assert!(path_expects_dir(Path::new(r"pack.openhex\.")));
-        }
+        assert_eq!(
+            emit_pack_success_to(&mut FailingWriter, &pack_summary, OutputFormat::Json),
+            EXIT_CODE_IO_OR_USAGE
+        );
+        assert_eq!(
+            emit_pack_success_to(&mut FailingWriter, &pack_summary, OutputFormat::Text),
+            EXIT_CODE_IO_OR_USAGE
+        );
 
-        let dir =
-            std::env::temp_dir().join(format!("open_hex_cli_trailing_sep_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-        let file_path = dir.join("pack.openhex");
-        std::fs::write(&file_path, b"not-a-dir").expect("write temp file");
-
-        let mut with_slash = file_path.as_os_str().to_os_string();
-        with_slash.push("/");
-        let err = run_validate(Path::new(&with_slash))
-            .expect_err("regular file with trailing slash must fail");
-        assert_eq!(err.code, ErrorCode::IoError);
-
-        let mut with_dot = file_path.as_os_str().to_os_string();
-        with_dot.push("/.");
-        let err_dot = run_validate(Path::new(&with_dot))
-            .expect_err("regular file with trailing /. must fail");
-        assert_eq!(err_dot.code, ErrorCode::IoError);
-
-        #[cfg(windows)]
-        {
-            let mut with_backslash = file_path.as_os_str().to_os_string();
-            with_backslash.push(r"\");
-            let err_bs = run_validate(Path::new(&with_backslash))
-                .expect_err("regular file with trailing backslash must fail");
-            assert_eq!(err_bs.code, ErrorCode::IoError);
-        }
-
-        let _ = std::fs::remove_dir_all(&dir);
+        // Succeeding writer returns Exit 0 in both modes.
+        let mut ok_buf = Vec::new();
+        assert_eq!(
+            emit_validate_success_to(&mut ok_buf, &validate_summary, OutputFormat::Json),
+            EXIT_CODE_SUCCESS
+        );
+        assert_eq!(
+            emit_validate_success_to(&mut ok_buf, &validate_summary, OutputFormat::Text),
+            EXIT_CODE_SUCCESS
+        );
+        assert_eq!(
+            emit_pack_success_to(&mut ok_buf, &pack_summary, OutputFormat::Json),
+            EXIT_CODE_SUCCESS
+        );
+        assert_eq!(
+            emit_pack_success_to(&mut ok_buf, &pack_summary, OutputFormat::Text),
+            EXIT_CODE_SUCCESS
+        );
     }
 }

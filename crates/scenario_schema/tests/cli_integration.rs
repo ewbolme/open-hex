@@ -6,8 +6,10 @@ use std::io::Cursor;
 use std::process::{Command, Output};
 
 use common::{Format, PackFixture, TempDir, assert_no_canary_in_str};
-use scenario_schema::{SpriteRef, load_from_dir, load_from_zip_bytes, pack_dir_to_openhex};
-use zip::ZipArchive;
+use scenario_schema::{
+    ErrorCode, SpriteRef, load_from_dir, load_from_zip_bytes, pack_dir_to_openhex,
+};
+use zip::{CompressionMethod, System, ZipArchive};
 
 const BIN: &str = env!("CARGO_BIN_EXE_open-hex-scenario");
 const CANARY_SLUG: &str = "sk_live_canary999";
@@ -161,6 +163,42 @@ fn validate_invalid_pack_exit_2_json_stdout_text_stderr() {
     assert_eq!(out_text.status.code(), Some(2));
     assert!(stdout_str(&out_text).is_empty());
     assert!(!stderr_str(&out_text).is_empty());
+
+    // validate <bad.openhex> (invalid manifest & corrupt archive) -> Exit 2 under both text & json (TEST-009).
+    let archive_holder = TempDir::new("cli_invalid_openhex");
+    let bad_zip_path = archive_holder.path().join("bad_version.openhex");
+    std::fs::write(&bad_zip_path, bad.to_zip_bytes()).expect("write bad_version.openhex");
+    let bad_zip_str = bad_zip_path.to_str().expect("utf8");
+
+    let zip_text = run_cli(&["validate", bad_zip_str, "--format", "text"]);
+    assert_eq!(zip_text.status.code(), Some(2));
+    assert!(stdout_str(&zip_text).is_empty());
+    assert!(!stderr_str(&zip_text).is_empty());
+
+    let zip_json = run_cli(&["validate", bad_zip_str, "--format", "json"]);
+    assert_eq!(zip_json.status.code(), Some(2));
+    assert!(stderr_str(&zip_json).is_empty());
+    let zip_parsed: serde_json::Value =
+        serde_json::from_str(&stdout_str(&zip_json)).expect("parse bad.openhex JSON envelope");
+    assert_eq!(zip_parsed["ok"], serde_json::Value::Bool(false));
+    assert_eq!(zip_parsed["error"]["code"], "VERSION_MISMATCH");
+
+    let corrupt_zip_path = archive_holder.path().join("corrupt.openhex");
+    std::fs::write(&corrupt_zip_path, b"not a valid openhex zip").expect("write corrupt.openhex");
+    let corrupt_zip_str = corrupt_zip_path.to_str().expect("utf8");
+
+    let corrupt_text = run_cli(&["validate", corrupt_zip_str, "--format", "text"]);
+    assert_eq!(corrupt_text.status.code(), Some(2));
+    assert!(stdout_str(&corrupt_text).is_empty());
+    assert!(!stderr_str(&corrupt_text).is_empty());
+
+    let corrupt_json = run_cli(&["validate", corrupt_zip_str, "--format", "json"]);
+    assert_eq!(corrupt_json.status.code(), Some(2));
+    assert!(stderr_str(&corrupt_json).is_empty());
+    let corrupt_parsed: serde_json::Value =
+        serde_json::from_str(&stdout_str(&corrupt_json)).expect("parse corrupt.openhex JSON");
+    assert_eq!(corrupt_parsed["ok"], serde_json::Value::Bool(false));
+    assert_eq!(corrupt_parsed["error"]["code"], "PARSE_ERROR");
 }
 
 #[test]
@@ -184,10 +222,9 @@ fn cli_bad_flag_exit_3_stderr_help_exit_0_and_missing_path_exit_3() {
     assert_eq!(bad_subcmd.status.code(), Some(3));
     assert!(!stderr_str(&bad_subcmd).is_empty());
 
-    // Missing path -> Exit 3 (text on stderr, json on stdout).
-    let missing = TempDir::new("cli_missing_parent")
-        .path()
-        .join("does_not_exist_pack");
+    // Missing path -> Exit 3 (text on stderr, json on stdout). Bind TempDir so parent stays alive (TEST-015).
+    let missing_parent = TempDir::new("cli_missing_parent");
+    let missing = missing_parent.path().join("does_not_exist_pack");
     let missing_str = missing.to_str().expect("utf8 path");
 
     let out_text = run_cli(&["validate", missing_str, "--format", "text"]);
@@ -244,12 +281,32 @@ fn pack_dir_to_openhex_exit_0_text_and_json_reproducible_archive() {
     );
     assert_eq!(bytes_a.len() as u64, archive_bytes);
 
-    // 4. Inspect deterministic ZIP metadata (file-only, sorted paths, 1980-01-01 00:00:00, 0644).
+    // 4. Inspect deterministic ZIP metadata (file-only, sorted paths, System::Unix, Deflated,
+    //    empty extra_data, 1980-01-01 00:00:00, 0644) (TEST-014).
     let mut archive = ZipArchive::new(Cursor::new(&bytes_a)).expect("open packed zip");
     let mut names = Vec::with_capacity(archive.len());
     for i in 0..archive.len() {
         let entry = archive.by_index(i).expect("zip entry");
         assert!(!entry.is_dir(), "packed archive must be file-only");
+        assert_eq!(
+            entry.system(),
+            System::Unix,
+            "packed entry system must be System::Unix"
+        );
+        assert_eq!(
+            entry.compression(),
+            CompressionMethod::Deflated,
+            "packed entry compression must be CompressionMethod::Deflated"
+        );
+        assert!(
+            entry.extra_data().is_none_or(|data| data.is_empty()),
+            "packed entry extra_data must be empty"
+        );
+        assert_eq!(
+            entry.extra_data_fields().count(),
+            0,
+            "packed entry must emit zero extra data fields"
+        );
         let name = entry
             .name()
             .expect("valid UTF-8 packed zip entry name")
@@ -553,6 +610,29 @@ fn cli_json_canary_secret_non_reflection() {
         assert_eq!(parsed["error"]["code"], "USAGE_ERROR");
     }
 
+    // 4b. Pre-parse clap usage errors under default `--format text` and explicit `--format text`
+    //     with canary flags: Exit 3, empty stdout, zero canary reflection in stderr (TEST-009).
+    for args in [
+        vec!["validate", "--sk_live_canary999", "foo"],
+        vec!["validate", "--format", "text", "--ghp_secretcanary42"],
+        vec!["pack", "--https://user:canarytok@host/v1"],
+    ] {
+        let out = run_cli(&args);
+        assert_eq!(out.status.code(), Some(3));
+        let so = stdout_str(&out);
+        let se = stderr_str(&out);
+        assert!(
+            so.is_empty(),
+            "pre-parse clap error under text format must leave stdout empty, got: {so}"
+        );
+        assert!(
+            !se.is_empty(),
+            "pre-parse clap error under text format must emit diagnostic on stderr"
+        );
+        assert_no_canary_in_str("cli clap text stdout", &so, ALL_CANARIES);
+        assert_no_canary_in_str("cli clap text stderr", &se, ALL_CANARIES);
+    }
+
     // 5. Missing-path `validate <CANARY_PATH>` and `pack <CANARY_DIR> --out <CANARY_OUT>`
     //    must exit 3 without reflecting canary path names in stdout or stderr (ADVISORY-1).
     {
@@ -681,6 +761,230 @@ fn windows_cli_root_junction_trailing_sep_rejected() {
     assert!(!out_file.exists());
 }
 
+#[test]
+fn pack_rejects_regular_file_input_and_existing_directory_out_exit_3() {
+    let fixture = PackFixture::minimal(Format::Json);
+    let src_dir = fixture.to_temp_dir("cli_pack_edge_src");
+    let scratch = TempDir::new("cli_pack_edge_scratch");
+
+    // 1. `pack <regular_file>` -> Exit 3 under both text and json, output not created (TEST-009).
+    let regular_file = scratch.path().join("not_a_dir.openhex");
+    std::fs::write(&regular_file, fixture.to_zip_bytes()).expect("write regular file");
+    let blocked_out = scratch.path().join("from_regular_file.openhex");
+    let reg_str = regular_file.to_str().expect("utf8");
+    let blocked_str = blocked_out.to_str().expect("utf8");
+
+    let reg_text = run_cli(&["pack", reg_str, "--out", blocked_str, "--format", "text"]);
+    assert_eq!(reg_text.status.code(), Some(3));
+    assert!(stdout_str(&reg_text).is_empty());
+    assert!(!stderr_str(&reg_text).is_empty());
+    assert!(!blocked_out.exists());
+
+    let reg_json = run_cli(&["pack", reg_str, "--out", blocked_str, "--format", "json"]);
+    assert_eq!(reg_json.status.code(), Some(3));
+    assert!(stderr_str(&reg_json).is_empty());
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout_str(&reg_json)).expect("parse USAGE_ERROR json");
+    assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed["error"]["code"], "USAGE_ERROR");
+    assert!(!blocked_out.exists());
+
+    // 2. Existing directory as `--out` -> Exit 3, directory contents untouched (TEST-009).
+    let existing_out_dir = scratch.path().join("out_is_existing_dir");
+    std::fs::create_dir_all(&existing_out_dir).expect("mkdir out_is_existing_dir");
+    let dir_sentinel = existing_out_dir.join("keep.txt");
+    std::fs::write(&dir_sentinel, b"DIR_SENTINEL").expect("write dir sentinel");
+    let src_str = src_dir.path().to_str().expect("utf8");
+    let out_dir_str = existing_out_dir.to_str().expect("utf8");
+
+    let dir_text = run_cli(&["pack", src_str, "--out", out_dir_str, "--format", "text"]);
+    assert_eq!(dir_text.status.code(), Some(3));
+    assert!(stdout_str(&dir_text).is_empty());
+    assert!(!stderr_str(&dir_text).is_empty());
+    assert_eq!(
+        std::fs::read(&dir_sentinel).expect("read dir sentinel"),
+        b"DIR_SENTINEL"
+    );
+
+    let dir_json = run_cli(&["pack", src_str, "--out", out_dir_str, "--format", "json"]);
+    assert_eq!(dir_json.status.code(), Some(3));
+    assert!(stderr_str(&dir_json).is_empty());
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout_str(&dir_json)).expect("parse dir out USAGE_ERROR json");
+    assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed["error"]["code"], "USAGE_ERROR");
+    assert_eq!(
+        std::fs::read(&dir_sentinel).expect("read dir sentinel"),
+        b"DIR_SENTINEL"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_cli_pack_rejects_junction_out_exit_3() {
+    let fixture = PackFixture::minimal(Format::Json);
+    let src_dir = fixture.to_temp_dir("cli_pack_junc_out_src");
+    let scratch = TempDir::new("cli_pack_junc_out_scratch");
+    let src_str = src_dir.path().to_str().expect("utf8");
+
+    let junc_target = scratch.path().join("out_junc_target");
+    std::fs::create_dir_all(&junc_target).expect("mkdir junc target");
+    let target_sentinel = junc_target.join("sentinel.txt");
+    std::fs::write(&target_sentinel, b"JUNCTION_TARGET_SENTINEL").expect("write sentinel");
+    let out_junction = scratch.path().join("out_junction.openhex");
+    let status = Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &out_junction.to_string_lossy(),
+            &junc_target.to_string_lossy(),
+        ])
+        .status()
+        .expect("spawn cmd mklink /J for --out junction");
+    assert!(status.success(), "mklink /J for --out must succeed");
+
+    let out_junc_str = out_junction.to_str().expect("utf8");
+    let res_text = run_cli(&["pack", src_str, "--out", out_junc_str, "--format", "text"]);
+    let res_json = run_cli(&["pack", src_str, "--out", out_junc_str, "--format", "json"]);
+    let _ = std::fs::remove_dir(&out_junction);
+
+    assert_eq!(res_text.status.code(), Some(3));
+    assert!(stdout_str(&res_text).is_empty());
+    assert!(!stderr_str(&res_text).is_empty());
+
+    assert_eq!(res_json.status.code(), Some(3));
+    assert!(stderr_str(&res_json).is_empty());
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout_str(&res_json)).expect("parse junction --out json");
+    assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed["error"]["code"], "USAGE_ERROR");
+    assert_eq!(
+        std::fs::read(&target_sentinel).expect("read junction target sentinel"),
+        b"JUNCTION_TARGET_SENTINEL"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_cli_pack_rejects_symlink_out_exit_3() {
+    let fixture = PackFixture::minimal(Format::Json);
+    let src_dir = fixture.to_temp_dir("cli_pack_sym_out_src");
+    let scratch = TempDir::new("cli_pack_sym_out_scratch");
+    let src_str = src_dir.path().to_str().expect("utf8");
+
+    let target_file = scratch.path().join("symlink_target.openhex");
+    std::fs::write(&target_file, b"SYMLINK_TARGET_SENTINEL").expect("write target file");
+    let out_link = scratch.path().join("out_symlink.openhex");
+    std::os::unix::fs::symlink(&target_file, &out_link).expect("create --out symlink");
+
+    let out_link_str = out_link.to_str().expect("utf8");
+    let res_text = run_cli(&["pack", src_str, "--out", out_link_str, "--format", "text"]);
+    assert_eq!(res_text.status.code(), Some(3));
+    assert!(stdout_str(&res_text).is_empty());
+    assert!(!stderr_str(&res_text).is_empty());
+
+    let res_json = run_cli(&["pack", src_str, "--out", out_link_str, "--format", "json"]);
+    assert_eq!(res_json.status.code(), Some(3));
+    assert!(stderr_str(&res_json).is_empty());
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout_str(&res_json)).expect("parse symlink --out json");
+    assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed["error"]["code"], "USAGE_ERROR");
+    assert_eq!(
+        std::fs::read(&target_file).expect("read symlink target sentinel"),
+        b"SYMLINK_TARGET_SENTINEL"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_cli_verbatim_dot_valid_pack_and_root_junction() {
+    let pack_dir = PackFixture::minimal(Format::Json).to_temp_dir("cli_win_verbatim_valid");
+    let expected = load_from_dir(pack_dir.path()).expect("baseline load_from_dir");
+    let expected_hex = expected.bundle_hash.to_hex();
+
+    let canon_pack = std::fs::canonicalize(pack_dir.path()).expect("canonicalize valid pack");
+    let canon_pack_str = canon_pack.to_string_lossy().into_owned();
+    assert!(
+        canon_pack_str.starts_with(r"\\?\"),
+        "expected Windows verbatim prefix, got `{canon_pack_str}`"
+    );
+    let verbatim_valid_dot = format!(r"{canon_pack_str}\.");
+
+    // 1. CLI validate & pack on verbatim `\\?\...\valid_pack\.` succeed with Exit 0 (CODE-004).
+    let out_dir = TempDir::new("cli_win_verbatim_out");
+    let out_ok = out_dir.path().join("verbatim_ok.openhex");
+    let out_ok_str = out_ok.to_str().expect("utf8");
+
+    let val_ok = run_cli(&["validate", &verbatim_valid_dot, "--format", "json"]);
+    assert_eq!(val_ok.status.code(), Some(0));
+    let val_parsed: serde_json::Value =
+        serde_json::from_str(&stdout_str(&val_ok)).expect("parse verbatim validate json");
+    assert_eq!(val_parsed["ok"], serde_json::Value::Bool(true));
+    assert_eq!(val_parsed["bundle_hash"], expected_hex);
+
+    let pack_ok = run_cli(&[
+        "pack",
+        &verbatim_valid_dot,
+        "--out",
+        out_ok_str,
+        "--format",
+        "json",
+    ]);
+    assert_eq!(pack_ok.status.code(), Some(0));
+    let pack_parsed: serde_json::Value =
+        serde_json::from_str(&stdout_str(&pack_ok)).expect("parse verbatim pack json");
+    assert_eq!(pack_parsed["ok"], serde_json::Value::Bool(true));
+    assert_eq!(pack_parsed["bundle_hash"], expected_hex);
+    assert!(out_ok.is_file());
+
+    // 2. CLI validate & pack on verbatim `\\?\...\root_junction\.` fail with Exit 2 SYMLINK_REJECTED (CODE-004).
+    let holder = TempDir::new("cli_win_verbatim_junc_holder");
+    let root_junction = holder.path().join("root_junction");
+    let status = Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &root_junction.to_string_lossy(),
+            &pack_dir.path().to_string_lossy(),
+        ])
+        .status()
+        .expect("spawn cmd mklink /J");
+    assert!(status.success(), "mklink /J must succeed in temp dir");
+
+    let canon_holder = std::fs::canonicalize(holder.path()).expect("canonicalize holder");
+    let canon_holder_str = canon_holder.to_string_lossy().into_owned();
+    let verbatim_junc_dot = format!(r"{canon_holder_str}\root_junction\.");
+    let out_blocked = out_dir.path().join("verbatim_blocked.openhex");
+    let out_blocked_str = out_blocked.to_str().expect("utf8");
+
+    let val_junc = run_cli(&["validate", &verbatim_junc_dot, "--format", "json"]);
+    let pack_junc = run_cli(&[
+        "pack",
+        &verbatim_junc_dot,
+        "--out",
+        out_blocked_str,
+        "--format",
+        "json",
+    ]);
+    let _ = std::fs::remove_dir(&root_junction);
+
+    for (cmd, output) in [("validate", val_junc), ("pack", pack_junc)] {
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "CLI {cmd} on verbatim junction `{verbatim_junc_dot}` must exit 2"
+        );
+        let parsed: serde_json::Value =
+            serde_json::from_str(&stdout_str(&output)).expect("parse SYMLINK_REJECTED json");
+        assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+        assert_eq!(parsed["error"]["code"], "SYMLINK_REJECTED");
+    }
+    assert!(!out_blocked.exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_cli_root_symlink_trailing_sep_rejected() {
@@ -707,4 +1011,58 @@ fn unix_cli_root_symlink_trailing_sep_rejected() {
         assert_eq!(parsed["error"]["code"], "SYMLINK_REJECTED");
     }
     assert!(!out_file.exists());
+}
+
+#[test]
+fn all_error_codes_map_to_expected_cli_exit_code() {
+    const ALL_CODES: [ErrorCode; 18] = [
+        ErrorCode::MissingManifest,
+        ErrorCode::AmbiguousManifest,
+        ErrorCode::VersionMismatch,
+        ErrorCode::UnsupportedFormat,
+        ErrorCode::PathInvalid,
+        ErrorCode::SymlinkRejected,
+        ErrorCode::CaseCollision,
+        ErrorCode::DuplicateEntry,
+        ErrorCode::StrayFile,
+        ErrorCode::SizeLimitExceeded,
+        ErrorCode::EntryLimitExceeded,
+        ErrorCode::DuplicateKey,
+        ErrorCode::UnknownField,
+        ErrorCode::ParseError,
+        ErrorCode::InvalidAsset,
+        ErrorCode::ValidationFailed,
+        ErrorCode::IoError,
+        ErrorCode::UsageError,
+    ];
+
+    let unique: std::collections::BTreeSet<ErrorCode> = ALL_CODES.into_iter().collect();
+    assert_eq!(unique.len(), ALL_CODES.len());
+
+    for code in ALL_CODES {
+        let expected = match code {
+            ErrorCode::IoError | ErrorCode::UsageError => 3,
+            ErrorCode::MissingManifest
+            | ErrorCode::AmbiguousManifest
+            | ErrorCode::VersionMismatch
+            | ErrorCode::UnsupportedFormat
+            | ErrorCode::PathInvalid
+            | ErrorCode::SymlinkRejected
+            | ErrorCode::CaseCollision
+            | ErrorCode::DuplicateEntry
+            | ErrorCode::StrayFile
+            | ErrorCode::SizeLimitExceeded
+            | ErrorCode::EntryLimitExceeded
+            | ErrorCode::DuplicateKey
+            | ErrorCode::UnknownField
+            | ErrorCode::ParseError
+            | ErrorCode::InvalidAsset
+            | ErrorCode::ValidationFailed => 2,
+        };
+        assert_eq!(
+            code.cli_exit_code(),
+            expected,
+            "unexpected CLI exit code for {code:?}"
+        );
+    }
 }

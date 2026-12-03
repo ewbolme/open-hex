@@ -2,4 +2,4 @@
 runner = "wasm-bindgen-test-runner"
 
 [env]
-TS_RS_IMPORT_EXTENSION = { value = ".js", force = true }
+TS_RS_IMPORT_EXTENSION = { value = "js", force = true }

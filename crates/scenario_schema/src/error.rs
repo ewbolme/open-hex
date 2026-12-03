@@ -8,23 +8,41 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
+    /// Pack contains neither `scenario.toml` nor `scenario.json` at its root.
     MissingManifest,
+    /// Pack contains both `scenario.toml` and `scenario.json` at its root.
     AmbiguousManifest,
+    /// Schema, ruleset, canonical-hash, or asset-manifest major version is unsupported.
     VersionMismatch,
+    /// File uses an unsupported extension (only `.json`/`.toml` modules and `.png` atlases).
     UnsupportedFormat,
+    /// Relative path violates containment, length/depth caps, or forbidden character rules.
     PathInvalid,
+    /// Symbolic link, Windows NTFS reparse point, or special file was encountered.
     SymlinkRejected,
+    /// Two pack paths collide when compared ASCII case-insensitively.
     CaseCollision,
+    /// Duplicate normalized entry path detected in an archive or pack source.
     DuplicateEntry,
+    /// Pack contains an unreferenced file outside manifest/asset/root-doc allowlists.
     StrayFile,
+    /// Archive, single file, or cumulative decompressed payload exceeds containment size caps.
     SizeLimitExceeded,
+    /// Pack exceeds the maximum permitted entry count (`MAX_ARCHIVE_ENTRIES`).
     EntryLimitExceeded,
+    /// Duplicate key detected in a JSON or TOML object/table.
     DuplicateKey,
+    /// Unknown or disallowed field rejected under `#[serde(deny_unknown_fields)]`.
     UnknownField,
+    /// Malformed ZIP container, invalid UTF-8, syntax error, or deserialization failure.
     ParseError,
+    /// `AssetManifest`, PNG `IHDR` metadata, or `SpriteRef` bounds check failed.
     InvalidAsset,
+    /// Static structural, referential, graph, basing, or domain-range check failed.
     ValidationFailed,
+    /// Native filesystem or archive I/O operation failed.
     IoError,
+    /// Invalid CLI invocation, flags, or `--out` destination path.
     UsageError,
 }
 
@@ -111,8 +129,8 @@ impl ErrorCode {
 }
 
 impl fmt::Display for ErrorCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
     }
 }
 
@@ -123,14 +141,20 @@ impl fmt::Display for ErrorCode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
 #[error("{}", format_scenario_error(*code, message, file.as_deref(), *line, *column, field_path.as_deref()))]
 pub struct ScenarioError {
+    /// Machine-readable failure classification.
     pub code: ErrorCode,
+    /// Fixed static diagnostic summary (never contains reflected user input).
     pub message: &'static str,
+    /// Validated pack-relative file path or static slot label, if attributable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// 1-based line number within `file`, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
+    /// 1-based column number within `file`, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub column: Option<u32>,
+    /// Static schema path (using 0-based sorted indices `[N]` for map tables; never user keys).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field_path: Option<String>,
 }
@@ -179,6 +203,8 @@ impl ScenarioError {
     }
 }
 
+/// Formats a `ScenarioError` into a single-line human-readable diagnostic without
+/// reflecting any untrusted input beyond validated pack-relative paths and static metadata.
 fn format_scenario_error(
     code: ErrorCode,
     message: &'static str,
@@ -187,32 +213,35 @@ fn format_scenario_error(
     column: Option<u32>,
     field_path: Option<&str>,
 ) -> String {
-    let mut out = format!("[{}]", code.as_str());
-    if let Some(f) = file {
-        out.push_str(" file=");
-        out.push_str(f);
+    let mut formatted = format!("[{}]", code.as_str());
+    if let Some(file_path) = file {
+        formatted.push_str(" file=");
+        formatted.push_str(file_path);
     }
-    if let Some(l) = line {
-        out.push_str(&format!(" line={l}"));
+    if let Some(line_num) = line {
+        formatted.push_str(&format!(" line={line_num}"));
     }
-    if let Some(c) = column {
-        out.push_str(&format!(" col={c}"));
+    if let Some(column_num) = column {
+        formatted.push_str(&format!(" col={column_num}"));
     }
-    if let Some(fp) = field_path {
-        out.push_str(" field=");
-        out.push_str(fp);
+    if let Some(schema_field_path) = field_path {
+        formatted.push_str(" field=");
+        formatted.push_str(schema_field_path);
     }
-    out.push_str(": ");
-    out.push_str(message);
-    out
+    formatted.push_str(": ");
+    formatted.push_str(message);
+    formatted
 }
 
 /// Static override table identifier for non-reflecting asset warnings (`REV-015`, `REV-071`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetOverrideSection {
+    /// Entry originated from `AssetManifest::terrain_overrides`.
     TerrainOverrides,
+    /// Entry originated from `AssetManifest::unit_overrides`.
     UnitOverrides,
+    /// Entry originated from `AssetManifest::stamp_overrides`.
     StampOverrides,
 }
 
@@ -228,8 +257,8 @@ impl AssetOverrideSection {
 }
 
 impl fmt::Display for AssetOverrideSection {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
     }
 }
 
@@ -241,7 +270,9 @@ pub enum ScenarioWarning {
     /// terrain, unit type, or canonical stamp key. The raw key string is never echoed;
     /// `index` is the 0-based lexicographical position within `section`.
     UnknownSpriteKey {
+        /// Static override table in `AssetManifest` containing the unrecognized key.
         section: AssetOverrideSection,
+        /// 0-based lexicographical index of the stripped key inside `section`.
         index: u32,
     },
 }

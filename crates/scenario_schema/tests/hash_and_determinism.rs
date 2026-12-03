@@ -6,20 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use common::{
-    Format, PackFixture, TempDir, air_id, attach_id, cmd_id, convoy_id, event_id, major_id,
-    major_nation, manual_canonical_bundle_hash, mat_id, materials, minor_id, minor_nation, opt_id,
-    role_id, sea_zone_id, ship_id, side_id, stage_id, tech_id, tf_id, unit_id, unit_type_id,
-    weather_zone_id,
+    Format, PackFixture, TempDir, attach_id, default_hex_override, event_id,
+    gameplay_mutation_variants, major_id, major_nation, manual_canonical_bundle_hash, mat_id,
+    materials, minor_id, opt_id, sea_zone_id, tech_id, unit_type_id, weather_zone_id,
 };
 use scenario_schema::{
-    AirWingId, AssetManifest, AssetVersion, AtlasDef, AttachmentId, CommandNodeId, ConditionExpr,
-    ConvoyRouteId, DecisionOptionId, DepositPlacement, ErrorCode, EventEffect, EventId,
-    FixedAttachmentPlacement, HexCoord, HexDir, HexOverride, InitialAlignment, MajorPowerId,
-    MaterialId, MinorNationId, MobilizationUnitDef, PlayableSide, RoleId, ScenarioBundleHash,
-    SeaZoneId, ShipId, SideId, SpriteRef, StageId, TaskForceId, TechTrackId, TerrainType, UnitId,
-    UnitTypeId, WeatherZoneId, compute_bundle_hash, load_from_dir, load_from_zip_bytes,
-    pack_dir_to_openhex,
+    AirWingId, AssetManifest, AssetVersion, AtlasDef, AttachmentId, CommandNodeId, ConvoyRouteId,
+    DecisionOptionId, DepositPlacement, ErrorCode, EventEffect, EventId, HexCoord, HexDir,
+    HexOverride, InitialAlignment, MajorPowerId, MaterialId, MinorNationId, MobilizationUnitDef,
+    PackMetadata, PlayableSide, RoleId, ScenarioBundleHash, SeaZoneId, ShipId, SideId, SpriteRef,
+    StageId, TaskForceId, TechTrackId, TerrainType, UnitId, UnitTypeId, WeatherZoneId,
+    compute_bundle_hash, load_from_dir, load_from_zip_bytes, pack_dir_to_openhex,
 };
+use serde::de::DeserializeOwned;
 
 #[test]
 fn dir_vs_zip_and_json_vs_toml_yield_identical_bundle_and_hash() {
@@ -182,6 +181,45 @@ fn compute_bundle_hash_matches_loader_and_manual_sha256() {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "digest hex must be lowercase"
+    );
+}
+
+#[test]
+fn bundle_hash_changes_on_canonical_gameplay_mutations() {
+    let base = load_from_zip_bytes(&PackFixture::minimal(Format::Json).to_zip_bytes())
+        .expect("load baseline");
+    let variants = gameplay_mutation_variants();
+    let mut distinct_hashes = BTreeSet::new();
+
+    for (label, variant) in &variants {
+        let mutated = load_from_zip_bytes(&variant.to_zip_bytes())
+            .unwrap_or_else(|err| panic!("load gameplay mutation `{label}`: {err}"));
+        assert_ne!(
+            mutated.bundle, base.bundle,
+            "mutation `{label}` must alter canonical ScenarioBundle"
+        );
+        assert_ne!(
+            mutated.bundle_hash, base.bundle_hash,
+            "mutation `{label}` must alter ScenarioBundleHash"
+        );
+        let recomputed = compute_bundle_hash(&mutated.bundle)
+            .unwrap_or_else(|err| panic!("compute_bundle_hash for `{label}`: {err}"));
+        let manual = manual_canonical_bundle_hash(&mutated.bundle);
+        assert_eq!(
+            mutated.bundle_hash, recomputed,
+            "mutation `{label}` loader hash must match compute_bundle_hash"
+        );
+        assert_eq!(
+            mutated.bundle_hash, manual,
+            "mutation `{label}` loader hash must match manual_canonical_bundle_hash"
+        );
+        distinct_hashes.insert(mutated.bundle_hash);
+    }
+
+    assert_eq!(
+        distinct_hashes.len(),
+        variants.len(),
+        "each distinct canonical gameplay mutation must produce a unique bundle_hash"
     );
 }
 
@@ -350,49 +388,52 @@ fn canonicalization_zero_tech_affinities_and_empty_power_map_stripped() {
 #[test]
 fn canonicalization_collection_ordering_and_empty_mobilization_stripped() {
     let mut base_fix = PackFixture::minimal(Format::Json);
-    // Give poland 3 mobilization units (in canonical (y, x, unit_type_id) order)
-    // and remove norway's entry completely in baseline.
+    // Give poland 4 mobilization units in canonical row-major (y, x, unit_type_id) order:
+    //   (4, 0) destroyer    [y=0, x=4]
+    //   (4, 0) fighter_wing [y=0, x=4, tie-break on unit_type_id]
+    //   (5, 0) infantry_div [y=0, x=5]  <-- precedes (4, 2) under row-major (y, x), unlike (x, y)!
+    //   (4, 2) infantry_div [y=2, x=4]
+    // Remove norway's entry completely in baseline.
+    let expected_poland_order = vec![
+        MobilizationUnitDef {
+            unit_type_id: unit_type_id("destroyer"),
+            hex: HexCoord::new(4, 0),
+        },
+        MobilizationUnitDef {
+            unit_type_id: unit_type_id("fighter_wing"),
+            hex: HexCoord::new(4, 0),
+        },
+        MobilizationUnitDef {
+            unit_type_id: unit_type_id("infantry_div"),
+            hex: HexCoord::new(5, 0),
+        },
+        MobilizationUnitDef {
+            unit_type_id: unit_type_id("infantry_div"),
+            hex: HexCoord::new(4, 2),
+        },
+    ];
     base_fix
         .oob
         .minor_mobilization_forces
         .remove(&minor_id("norway"));
-    base_fix.oob.minor_mobilization_forces.insert(
-        minor_id("poland"),
-        vec![
-            MobilizationUnitDef {
-                unit_type_id: unit_type_id("fighter_wing"),
-                hex: HexCoord::new(4, 0), // y=0, x=4 (airfield_level=2)
-            },
-            MobilizationUnitDef {
-                unit_type_id: unit_type_id("destroyer"),
-                hex: HexCoord::new(4, 0), // y=0, x=4 (port_level=2) -> "destroyer" < "fighter_wing"
-            },
-            MobilizationUnitDef {
-                unit_type_id: unit_type_id("infantry_div"),
-                hex: HexCoord::new(5, 2), // y=2, x=5
-            },
-        ],
-    );
-    // Ensure canonical order in base_fix: (y=0,x=4,"destroyer"), (y=0,x=4,"fighter_wing"), (y=2,x=5,"infantry_div")
     base_fix
         .oob
         .minor_mobilization_forces
-        .get_mut(&minor_id("poland"))
-        .expect("poland")
-        .swap(0, 1);
+        .insert(minor_id("poland"), expected_poland_order.clone());
 
     // Top-level AND nested TransferHexes with 3 land hexes in canonical (y, x) order.
+    let expected_transfer_hexes = vec![
+        HexCoord::new(4, 2),
+        HexCoord::new(5, 2),
+        HexCoord::new(4, 3),
+    ];
     let ev = base_fix
         .events
         .events
         .get_mut(&event_id("ev_usa_entry"))
         .expect("ev_usa_entry");
     ev.effects.push(EventEffect::TransferHexes {
-        hexes: vec![
-            HexCoord::new(4, 2),
-            HexCoord::new(5, 2),
-            HexCoord::new(4, 3),
-        ],
+        hexes: expected_transfer_hexes.clone(),
         new_owner: major_nation("uk"),
     });
     let opt = ev
@@ -404,11 +445,7 @@ fn canonicalization_collection_ordering_and_empty_mobilization_stripped() {
         .expect("opt_join");
     for eff in &mut opt.effects {
         if let EventEffect::TransferHexes { hexes, .. } = eff {
-            *hexes = vec![
-                HexCoord::new(4, 2),
-                HexCoord::new(5, 2),
-                HexCoord::new(4, 3),
-            ];
+            *hexes = expected_transfer_hexes.clone();
         }
     }
 
@@ -419,7 +456,8 @@ fn canonicalization_collection_ordering_and_empty_mobilization_stripped() {
         .oob
         .minor_mobilization_forces
         .insert(minor_id("norway"), vec![]);
-    // 2. Reversed minor_mobilization_forces for poland.
+    // 2. Column-major / reversed minor_mobilization_forces for poland: (4,2) before (5,0) and
+    //    "fighter_wing" before "destroyer".
     scrambled
         .oob
         .minor_mobilization_forces
@@ -474,6 +512,11 @@ fn canonicalization_collection_ordering_and_empty_mobilization_stripped() {
         "empty minor_mobilization_forces vec must be stripped"
     );
     assert_eq!(
+        scrambled_loaded.bundle.oob.minor_mobilization_forces[&minor_id("poland")],
+        expected_poland_order,
+        "minor_mobilization_forces must sort strictly in row-major (y, x, unit_type_id) order"
+    );
+    assert_eq!(
         scrambled_loaded.bundle.oob.fixed_attachments[0].id,
         attach_id("ger_fort_1")
     );
@@ -481,6 +524,12 @@ fn canonicalization_collection_ordering_and_empty_mobilization_stripped() {
         scrambled_loaded.bundle.oob.fixed_attachments[1].id,
         attach_id("uk_coastal_1")
     );
+    let loaded_ev = &scrambled_loaded.bundle.events.events[&event_id("ev_usa_entry")];
+    for eff in &loaded_ev.effects {
+        if let EventEffect::TransferHexes { hexes, .. } = eff {
+            assert_eq!(hexes, &expected_transfer_hexes);
+        }
+    }
 }
 
 #[test]
@@ -539,23 +588,9 @@ fn canonicalization_explicit_default_hex_overrides_and_ocean_default_map() {
     let mut explicit = PackFixture::minimal(Format::Json);
     // Add wholly no-op explicit-default override on (5, 3).
     explicit.map.hex_overrides.push(HexOverride {
-        coord: HexCoord::new(5, 3),
         terrain: Some(TerrainType::Plains),
         weather_zone_id: Some(weather_zone_id("temperate")),
-        sea_zone_id: None,
-        initial_owner: None,
-        city_name: None,
-        victory_points: 0,
-        civilian_factories: 0,
-        military_factories: 0,
-        port_level: 0,
-        airfield_level: 0,
-        depot_level: 0,
-        fort_level: 0,
-        rail: false,
-        road: false,
-        river_edges: BTreeSet::new(),
-        strait_edges: BTreeSet::new(),
+        ..default_hex_override(5, 3)
     });
     // Populate default-matching terrain and weather_zone_id on (1, 0) which is already non-noop.
     let ov_1_0 = explicit
@@ -598,45 +633,17 @@ fn canonicalization_explicit_default_hex_overrides_and_ocean_default_map() {
         .retain(|ov| !(ov.coord.x == 3 && ov.terrain == Some(TerrainType::Ocean)));
     // Add (4,3) as explicit Plains land hex (used by TransferHexes event).
     ocean_base.map.hex_overrides.push(HexOverride {
-        coord: HexCoord::new(4, 3),
         terrain: Some(TerrainType::Plains),
-        weather_zone_id: None,
-        sea_zone_id: None,
-        initial_owner: None,
-        city_name: None,
-        victory_points: 0,
-        civilian_factories: 0,
-        military_factories: 0,
-        port_level: 0,
-        airfield_level: 0,
-        depot_level: 0,
-        fort_level: 0,
-        rail: false,
-        road: false,
-        river_edges: BTreeSet::new(),
-        strait_edges: BTreeSet::new(),
+        ..default_hex_override(4, 3)
     });
 
     // Variant with explicit-default Ocean override on (3, 1) and explicit default_sea_zone_id on Coastal (2, 2).
     let mut ocean_explicit = ocean_base.clone();
     ocean_explicit.map.hex_overrides.push(HexOverride {
-        coord: HexCoord::new(3, 1),
         terrain: Some(TerrainType::Ocean),
         weather_zone_id: Some(weather_zone_id("temperate")),
         sea_zone_id: Some(sea_zone_id("sz_east")),
-        initial_owner: None,
-        city_name: None,
-        victory_points: 0,
-        civilian_factories: 0,
-        military_factories: 0,
-        port_level: 0,
-        airfield_level: 0,
-        depot_level: 0,
-        fort_level: 0,
-        rail: false,
-        road: false,
-        river_edges: BTreeSet::new(),
-        strait_edges: BTreeSet::new(),
+        ..default_hex_override(3, 1)
     });
 
     let loaded_ocean_base =
@@ -922,30 +929,6 @@ fn id_newtype_validation_constructors_and_deserialize() {
     check_domain_id!(DecisionOptionId);
     check_domain_id!(StageId);
     check_domain_id!(RoleId);
-
-    // Reference our test helpers so every helper is exercised.
-    let _ = (
-        air_id("a"),
-        cmd_id("c"),
-        convoy_id("r"),
-        role_id("r"),
-        ship_id("s"),
-        side_id("s"),
-        stage_id("s"),
-        tf_id("t"),
-        unit_id("u"),
-        major_nation("uk"),
-        minor_nation("norway"),
-        FixedAttachmentPlacement {
-            id: attach_id("a"),
-            owner_power: major_id("uk"),
-            hex: HexCoord::new(0, 0),
-            fort_bonus: 0,
-            aa_rating: 0,
-            coastal_battery: 0,
-        },
-        ConditionExpr::TurnAtLeast { turn: 1 },
-    );
 }
 
 #[test]
@@ -982,7 +965,7 @@ fn pack_dir_to_openhex_works_without_cli_feature_and_preserves_hash() {
 }
 
 #[test]
-fn odd_q_neighbor_checked_arithmetic_and_symmetry() {
+fn odd_q_neighbor_checked_arithmetic_symmetry_and_hex_dir_serde() {
     // Boundary safety at (0, 0) and (u16::MAX, u16::MAX) (REV-073).
     assert_eq!(HexDir::N.neighbor(HexCoord::new(0, 0), 6, 4), None);
     assert_eq!(HexDir::NW.neighbor(HexCoord::new(0, 0), 6, 4), None);
@@ -991,6 +974,64 @@ fn odd_q_neighbor_checked_arithmetic_and_symmetry() {
         HexDir::SE.neighbor(HexCoord::new(u16::MAX, u16::MAX), u16::MAX, u16::MAX),
         None
     );
+
+    // Pin exact odd-q neighbor coordinates for an interior even column (2, 1) across all 6 HexDirs.
+    let even_cell = HexCoord::new(2, 1);
+    let expected_even = [
+        (HexDir::N, HexCoord::new(2, 0)),
+        (HexDir::NE, HexCoord::new(3, 0)),
+        (HexDir::SE, HexCoord::new(3, 1)),
+        (HexDir::S, HexCoord::new(2, 2)),
+        (HexDir::SW, HexCoord::new(1, 1)),
+        (HexDir::NW, HexCoord::new(1, 0)),
+    ];
+    for (dir, expected_coord) in expected_even {
+        assert_eq!(
+            dir.neighbor(even_cell, 6, 4),
+            Some(expected_coord),
+            "even-column odd-q neighbor mismatch for (2, 1) {dir:?}"
+        );
+    }
+
+    // Pin exact odd-q neighbor coordinates for an interior odd column (1, 1) across all 6 HexDirs.
+    let odd_cell = HexCoord::new(1, 1);
+    let expected_odd = [
+        (HexDir::N, HexCoord::new(1, 0)),
+        (HexDir::NE, HexCoord::new(2, 1)),
+        (HexDir::SE, HexCoord::new(2, 2)),
+        (HexDir::S, HexCoord::new(1, 2)),
+        (HexDir::SW, HexCoord::new(0, 2)),
+        (HexDir::NW, HexCoord::new(0, 1)),
+    ];
+    for (dir, expected_coord) in expected_odd {
+        assert_eq!(
+            dir.neighbor(odd_cell, 6, 4),
+            Some(expected_coord),
+            "odd-column odd-q neighbor mismatch for (1, 1) {dir:?}"
+        );
+    }
+
+    // Pin lowercase HexDir wire encoding ("n", "ne", "se", "s", "sw", "nw") and reject uppercase.
+    let expected_wire = [
+        (HexDir::N, "n"),
+        (HexDir::NE, "ne"),
+        (HexDir::SE, "se"),
+        (HexDir::S, "s"),
+        (HexDir::SW, "sw"),
+        (HexDir::NW, "nw"),
+    ];
+    for (dir, expected_str) in expected_wire {
+        let json = serde_json::to_string(&dir).expect("serialize HexDir");
+        assert_eq!(json, format!("\"{expected_str}\""));
+        let parsed: HexDir = serde_json::from_str(&json).expect("deserialize HexDir");
+        assert_eq!(parsed, dir);
+    }
+    for upper in ["\"N\"", "\"NE\"", "\"SE\"", "\"S\"", "\"SW\"", "\"NW\""] {
+        assert!(
+            serde_json::from_str::<HexDir>(upper).is_err(),
+            "uppercase HexDir `{upper}` must be rejected"
+        );
+    }
 
     // Exhaustive symmetry across all interior and boundary cells of a 6x4 grid.
     for x in 0..6u16 {
@@ -1009,6 +1050,18 @@ fn odd_q_neighbor_checked_arithmetic_and_symmetry() {
     }
 }
 
+fn parse_fixture_doc<T: DeserializeOwned>(bytes: &[u8], format: Format, label: &str) -> T {
+    match format {
+        Format::Json => {
+            serde_json::from_slice(bytes).unwrap_or_else(|err| panic!("parse {label} JSON: {err}"))
+        }
+        Format::Toml => {
+            let text = std::str::from_utf8(bytes).expect("utf8 toml");
+            toml::from_str(text).unwrap_or_else(|err| panic!("parse {label} TOML: {err}"))
+        }
+    }
+}
+
 #[test]
 fn minimal_fixture_json_and_toml_roundtrip_into_public_types() {
     use scenario_schema::{
@@ -1019,117 +1072,258 @@ fn minimal_fixture_json_and_toml_roundtrip_into_public_types() {
     for format in [Format::Json, Format::Toml] {
         let fix = PackFixture::minimal(format).with_valid_assets();
         let files = fix.render_files();
-        let parse = |path: &str| -> &[u8] { files[path].as_slice() };
+        let bytes_for = |path: &str| -> &[u8] { files[path].as_slice() };
 
-        match format {
-            Format::Json => {
-                let m: ScenarioManifest =
-                    serde_json::from_slice(parse("scenario.json")).expect("manifest json");
-                assert_eq!(m, fix.manifest);
-                assert_eq!(
-                    serde_json::from_slice::<RawMapSpec>(parse(&m.files.map)).expect("map json"),
-                    fix.map
-                );
-                assert_eq!(
-                    serde_json::from_slice::<WeatherSpec>(parse(&m.files.weather))
-                        .expect("weather json"),
-                    fix.weather
-                );
-                assert_eq!(
-                    serde_json::from_slice::<FactionsSpec>(parse(&m.files.factions))
-                        .expect("factions json"),
-                    fix.factions
-                );
-                assert_eq!(
-                    serde_json::from_slice::<UnitTypesSpec>(parse(&m.files.unit_types))
-                        .expect("unit_types json"),
-                    fix.unit_types
-                );
-                assert_eq!(
-                    serde_json::from_slice::<OobSpec>(parse(&m.files.oob)).expect("oob json"),
-                    fix.oob
-                );
-                assert_eq!(
-                    serde_json::from_slice::<RawEconomySpec>(parse(&m.files.economy))
-                        .expect("economy json"),
-                    fix.economy
-                );
-                assert_eq!(
-                    serde_json::from_slice::<TechSpec>(parse(&m.files.tech)).expect("tech json"),
-                    fix.tech
-                );
-                assert_eq!(
-                    serde_json::from_slice::<EventsSpec>(parse(&m.files.events))
-                        .expect("events json"),
-                    fix.events
-                );
-                assert_eq!(
-                    serde_json::from_slice::<RolesSpec>(parse(&m.files.roles)).expect("roles json"),
-                    fix.roles
-                );
-                assert_eq!(
-                    serde_json::from_slice::<AssetManifest>(parse(
-                        m.files.assets.as_deref().expect("assets path")
-                    ))
-                    .expect("assets json"),
-                    fix.assets.expect("assets")
-                );
-            }
-            Format::Toml => {
-                let as_str = |p: &str| std::str::from_utf8(parse(p)).expect("utf8 toml");
-                let m: ScenarioManifest =
-                    toml::from_str(as_str("scenario.toml")).expect("manifest toml");
-                assert_eq!(m, fix.manifest);
-                assert_eq!(
-                    toml::from_str::<RawMapSpec>(as_str(&m.files.map)).expect("map toml"),
-                    fix.map
-                );
-                assert_eq!(
-                    toml::from_str::<WeatherSpec>(as_str(&m.files.weather)).expect("weather toml"),
-                    fix.weather
-                );
-                assert_eq!(
-                    toml::from_str::<FactionsSpec>(as_str(&m.files.factions))
-                        .expect("factions toml"),
-                    fix.factions
-                );
-                assert_eq!(
-                    toml::from_str::<UnitTypesSpec>(as_str(&m.files.unit_types))
-                        .expect("unit_types toml"),
-                    fix.unit_types
-                );
-                assert_eq!(
-                    toml::from_str::<OobSpec>(as_str(&m.files.oob)).expect("oob toml"),
-                    fix.oob
-                );
-                assert_eq!(
-                    toml::from_str::<RawEconomySpec>(as_str(&m.files.economy))
-                        .expect("economy toml"),
-                    fix.economy
-                );
-                assert_eq!(
-                    toml::from_str::<TechSpec>(as_str(&m.files.tech)).expect("tech toml"),
-                    fix.tech
-                );
-                assert_eq!(
-                    toml::from_str::<EventsSpec>(as_str(&m.files.events)).expect("events toml"),
-                    fix.events
-                );
-                assert_eq!(
-                    toml::from_str::<RolesSpec>(as_str(&m.files.roles)).expect("roles toml"),
-                    fix.roles
-                );
-                assert_eq!(
-                    toml::from_str::<AssetManifest>(as_str(
-                        m.files.assets.as_deref().expect("assets path")
-                    ))
-                    .expect("assets toml"),
-                    fix.assets.expect("assets")
-                );
-            }
-        }
+        let manifest: ScenarioManifest =
+            parse_fixture_doc(bytes_for(format.manifest_name()), format, "manifest");
+        assert_eq!(manifest, fix.manifest);
+        assert_eq!(
+            parse_fixture_doc::<RawMapSpec>(bytes_for(&manifest.files.map), format, "map"),
+            fix.map
+        );
+        assert_eq!(
+            parse_fixture_doc::<WeatherSpec>(bytes_for(&manifest.files.weather), format, "weather"),
+            fix.weather
+        );
+        assert_eq!(
+            parse_fixture_doc::<FactionsSpec>(
+                bytes_for(&manifest.files.factions),
+                format,
+                "factions"
+            ),
+            fix.factions
+        );
+        assert_eq!(
+            parse_fixture_doc::<UnitTypesSpec>(
+                bytes_for(&manifest.files.unit_types),
+                format,
+                "unit_types"
+            ),
+            fix.unit_types
+        );
+        assert_eq!(
+            parse_fixture_doc::<OobSpec>(bytes_for(&manifest.files.oob), format, "oob"),
+            fix.oob
+        );
+        assert_eq!(
+            parse_fixture_doc::<RawEconomySpec>(
+                bytes_for(&manifest.files.economy),
+                format,
+                "economy"
+            ),
+            fix.economy
+        );
+        assert_eq!(
+            parse_fixture_doc::<TechSpec>(bytes_for(&manifest.files.tech), format, "tech"),
+            fix.tech
+        );
+        assert_eq!(
+            parse_fixture_doc::<EventsSpec>(bytes_for(&manifest.files.events), format, "events"),
+            fix.events
+        );
+        assert_eq!(
+            parse_fixture_doc::<RolesSpec>(bytes_for(&manifest.files.roles), format, "roles"),
+            fix.roles
+        );
+        assert_eq!(
+            parse_fixture_doc::<AssetManifest>(
+                bytes_for(manifest.files.assets.as_deref().expect("assets path")),
+                format,
+                "assets"
+            ),
+            fix.assets.expect("assets")
+        );
     }
 
     let expected_hash = manual_canonical_bundle_hash(&common::expected_minimal_bundle());
     assert_eq!(expected_hash.to_hex(), common::EXPECTED_MINIMAL_BUNDLE_HASH);
+}
+
+fn strip_empty_object_keys(value: &mut serde_json::Value, keys: &[&str]) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.retain(|k, v| {
+                !(keys.contains(&k.as_str())
+                    && matches!(v, serde_json::Value::Object(inner) if inner.is_empty()))
+            });
+            for v in map.values_mut() {
+                strip_empty_object_keys(v, keys);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                strip_empty_object_keys(item, keys);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn omitted_empty_material_map_fields_round_trip_in_json_and_toml() {
+    // Build a valid baseline where every MaterialMap field across unit_types, economy, and events
+    // is empty, then literally omit those keys from both JSON and TOML serialized documents.
+    let mut base_fix = PackFixture::minimal(Format::Json);
+    for def in base_fix.unit_types.ground.values_mut() {
+        def.material_costs.clear();
+        def.refit_material_costs.clear();
+    }
+    for def in base_fix.unit_types.naval.values_mut() {
+        def.material_costs.clear();
+        def.refit_material_costs.clear();
+    }
+    for def in base_fix.unit_types.air.values_mut() {
+        def.material_costs.clear();
+        def.refit_material_costs.clear();
+    }
+    for init in base_fix.economy.initial_stockpiles.values_mut() {
+        init.materials.clear();
+    }
+    base_fix.economy.factory_rules.input_recipe.clear();
+    for dep in &mut base_fix.economy.deposits {
+        dep.yield_per_turn.clear();
+    }
+    for route in base_fix.economy.convoy_routes.values_mut() {
+        route.materials.clear();
+    }
+    let usa_ev = base_fix
+        .events
+        .events
+        .get_mut(&event_id("ev_usa_entry"))
+        .expect("ev_usa_entry");
+    usa_ev.effects.push(EventEffect::GrantResources {
+        major_power: major_id("uk"),
+        materials: BTreeMap::new(),
+        fuel: 10,
+        manpower: 50,
+    });
+    for eff in &mut usa_ev
+        .decision_prompt
+        .as_mut()
+        .expect("prompt")
+        .options
+        .get_mut(&opt_id("opt_join"))
+        .expect("opt_join")
+        .effects
+    {
+        if let EventEffect::GrantResources { materials, .. } = eff {
+            materials.clear();
+        }
+    }
+
+    let base_loaded = load_from_zip_bytes(&base_fix.to_zip_bytes())
+        .expect("load explicit empty MaterialMap baseline");
+
+    let material_keys = [
+        "material_costs",
+        "refit_material_costs",
+        "materials",
+        "input_recipe",
+        "yield_per_turn",
+    ];
+
+    for format in [Format::Json, Format::Toml] {
+        let ext = format.ext();
+        let mut omitted = base_fix.clone();
+        omitted.format = format;
+        omitted.manifest.files.map = format!("data/map.{ext}");
+        omitted.manifest.files.weather = format!("data/weather.{ext}");
+        omitted.manifest.files.factions = format!("data/factions.{ext}");
+        omitted.manifest.files.unit_types = format!("data/unit_types.{ext}");
+        omitted.manifest.files.oob = format!("data/oob.{ext}");
+        omitted.manifest.files.economy = format!("data/economy.{ext}");
+        omitted.manifest.files.tech = format!("data/tech.{ext}");
+        omitted.manifest.files.events = format!("data/events.{ext}");
+        omitted.manifest.files.roles = format!("data/roles.{ext}");
+
+        let serialize_omitted = |val: &serde_json::Value| -> Vec<u8> {
+            let mut stripped = val.clone();
+            strip_empty_object_keys(&mut stripped, &material_keys);
+            let bytes = common::serialize_for_format(&stripped, format);
+            let text = std::str::from_utf8(&bytes).expect("utf8 serialized doc");
+            for key in material_keys {
+                assert!(
+                    !text.contains(key),
+                    "{format:?} document must literally omit empty `{key}` field, got:\n{text}"
+                );
+            }
+            bytes
+        };
+
+        omitted.raw_overrides.insert(
+            omitted.manifest.files.unit_types.clone(),
+            serialize_omitted(&serde_json::to_value(&omitted.unit_types).expect("unit_types val")),
+        );
+        omitted.raw_overrides.insert(
+            omitted.manifest.files.economy.clone(),
+            serialize_omitted(&serde_json::to_value(&omitted.economy).expect("economy val")),
+        );
+        omitted.raw_overrides.insert(
+            omitted.manifest.files.events.clone(),
+            serialize_omitted(&serde_json::to_value(&omitted.events).expect("events val")),
+        );
+
+        let loaded = load_from_zip_bytes(&omitted.to_zip_bytes())
+            .unwrap_or_else(|err| panic!("load omitted MaterialMaps ({format:?}): {err}"));
+        assert_eq!(loaded.bundle, base_loaded.bundle);
+        assert_eq!(loaded.bundle_hash, base_loaded.bundle_hash);
+
+        // Verify omitted MaterialMaps remain strictly empty (never auto-populated).
+        assert!(loaded.bundle.economy.factory_rules.input_recipe.is_empty());
+        assert!(
+            loaded
+                .bundle
+                .economy
+                .initial_stockpiles
+                .values()
+                .all(|s| s.materials.is_empty())
+        );
+        assert!(
+            loaded
+                .bundle
+                .unit_types
+                .ground
+                .values()
+                .all(|u| u.material_costs.is_empty() && u.refit_material_costs.is_empty())
+        );
+    }
+}
+
+#[test]
+fn pack_metadata_direct_deserialization_optionals_and_unknown_fields() {
+    // Omitted optionals deserialize to None in both JSON and TOML.
+    let json_minimal: PackMetadata =
+        serde_json::from_str(r#"{"display_name":"Europe Mini"}"#).expect("minimal JSON metadata");
+    assert_eq!(
+        json_minimal,
+        PackMetadata {
+            display_name: "Europe Mini".to_owned(),
+            license: None,
+            attribution: None,
+        }
+    );
+
+    let toml_minimal: PackMetadata =
+        toml::from_str("display_name = \"Europe Mini\"\n").expect("minimal TOML metadata");
+    assert_eq!(toml_minimal, json_minimal);
+
+    // Populated optionals round-trip cleanly.
+    let json_full: PackMetadata = serde_json::from_str(
+        r#"{"display_name":"Europe Mini","license":"MIT","attribution":"Open Hex"}"#,
+    )
+    .expect("full JSON metadata");
+    assert_eq!(json_full.license.as_deref(), Some("MIT"));
+    assert_eq!(json_full.attribution.as_deref(), Some("Open Hex"));
+
+    // Unknown fields are rejected in both JSON and TOML (`#[serde(deny_unknown_fields)]`).
+    assert!(
+        serde_json::from_str::<PackMetadata>(r#"{"display_name":"Europe Mini","unexpected":true}"#)
+            .is_err(),
+        "PackMetadata JSON must reject unknown fields"
+    );
+    assert!(
+        toml::from_str::<PackMetadata>("display_name = \"Europe Mini\"\nunexpected = true\n")
+            .is_err(),
+        "PackMetadata TOML must reject unknown fields"
+    );
 }

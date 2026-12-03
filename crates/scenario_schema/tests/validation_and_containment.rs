@@ -3,30 +3,48 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Cursor, Write};
 
 use common::{
-    Format, PackFixture, TempDir, ZipEntrySpec, assert_no_canary_in_error,
-    assert_no_canary_in_warnings, attach_id, build_zip_from_entries, cmd_id, convoy_id, event_id,
-    major_id, major_nation, make_ihdr_only_png, make_png, make_truncated_png, make_valid_png,
+    Format, PackFixture, TempDir, ZipEntrySpec, air_id, assert_no_canary_in_error,
+    assert_no_canary_in_warnings, attach_id, build_single_stored_zip_raw, build_zip_from_entries,
+    cmd_id, convoy_id, default_hex_override, event_id, major_id, major_nation,
+    make_deep_slash_path, make_ihdr_only_png, make_png, make_truncated_png, make_valid_png,
     materials, minor_id, minor_nation, opt_id, role_id, sea_zone_id, ship_id, side_id, stage_id,
     tech_id, tf_id, unit_id, unit_type_id, weather_zone_id,
 };
 use scenario_schema::{
-    AssetOverrideSection, AssetVersion, CANONICAL_STAMP_KEYS, CommandNodeDef, CommandNodeKind,
-    ConditionExpr, ErrorCode, EventEffect, FixedAttachmentPlacement, GroundUnitPlacement, HexCoord,
-    HexDir, HexOverride, InitialAlignment, MAX_ARCHIVE_ENTRIES, MAX_MAJOR_POWERS,
-    MAX_SINGLE_FILE_BYTES, MAX_TECH_AFFINITY_BPS, MAX_THEATERS_PER_POWER, MajorPowerDef,
+    AirWingPlacement, AssetOverrideSection, AssetVersion, CANONICAL_STAMP_KEYS, CommandNodeDef,
+    CommandNodeKind, ConditionExpr, ErrorCode, EventEffect, FixedAttachmentPlacement,
+    GroundUnitPlacement, HexCoord, HexDir, HexOverride, InitialAlignment, MAX_ARCHIVE_ENTRIES,
+    MAX_MAJOR_POWERS, MAX_REL_PATH_BYTES, MAX_REL_PATH_SEGMENTS, MAX_SINGLE_FILE_BYTES,
+    MAX_TECH_AFFINITY_BPS, MAX_THEATERS_PER_POWER, MAX_TOTAL_DECOMPRESSED_BYTES, MajorPowerDef,
     MinorNationDef, MobilizationUnitDef, NationEconomyInit, NavalShipClass, NavalShipPlacement,
-    NavalShipTypeDef, PlayableSide, RoleArchetype, RoleBindingDef, ScenarioWarning, Season,
-    SideDef, SpriteRef, StaffStageDef, StaffStagePhase, TerrainType, load_from_dir,
+    NavalShipTypeDef, PlayableSide, RoleArchetype, RoleBindingDef, ScenarioError, ScenarioWarning,
+    Season, SideDef, SpriteRef, StaffStageDef, StaffStagePhase, TerrainType, load_from_dir,
     load_from_zip_bytes, pack_dir_to_openhex,
 };
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, DateTime, ZipWriter};
 
 const CANARY_SLUG: &str = "sk_live_canary999";
 const CANARY_TOKEN: &str = "ghp_secretcanary42";
 const CANARY_URL: &str = "https://user:canarytok@host/v1";
 const CANARY_BOT: &str = "bearer_xoxb_canary77";
 const ALL_CANARIES: &[&str] = &[CANARY_SLUG, CANARY_TOKEN, CANARY_URL, CANARY_BOT];
+
+/// Serializes `fixture` to `.openhex` ZIP bytes, asserts loading fails with `expected_code`,
+/// and returns the [`ScenarioError`] for additional `file` / `field_path` assertions (`TEST-016`).
+fn assert_zip_err(fixture: &PackFixture, expected_code: ErrorCode, context: &str) -> ScenarioError {
+    let err =
+        load_from_zip_bytes(&fixture.to_zip_bytes()).expect_err(&format!("{context} must fail"));
+    assert_eq!(
+        err.code, expected_code,
+        "{context}: expected {expected_code:?}, got {:?} ({})",
+        err.code, err.message
+    );
+    err
+}
 
 /// Helper that wraps `ConditionExpr::TurnAtLeast { turn: 1 }` in `depth - 1` `Not` wrappers
 /// so the resulting AST has exact depth `depth` (leaf depth = 1).
@@ -35,6 +53,30 @@ fn condition_of_depth(depth: usize) -> ConditionExpr {
     for _ in 1..depth {
         expr = ConditionExpr::Not {
             condition: Box::new(expr),
+        };
+    }
+    expr
+}
+
+/// Helper that wraps `ConditionExpr::TurnAtLeast { turn: 1 }` in `depth - 1` `All` wrappers
+/// so the resulting AST has exact depth `depth` (leaf depth = 1).
+fn condition_of_depth_via_all(depth: usize) -> ConditionExpr {
+    let mut expr = ConditionExpr::TurnAtLeast { turn: 1 };
+    for _ in 1..depth {
+        expr = ConditionExpr::All {
+            conditions: vec![expr],
+        };
+    }
+    expr
+}
+
+/// Helper that wraps `ConditionExpr::TurnAtLeast { turn: 1 }` in `depth - 1` `Any` wrappers
+/// so the resulting AST has exact depth `depth` (leaf depth = 1).
+fn condition_of_depth_via_any(depth: usize) -> ConditionExpr {
+    let mut expr = ConditionExpr::TurnAtLeast { turn: 1 };
+    for _ in 1..depth {
+        expr = ConditionExpr::Any {
+            conditions: vec![expr],
         };
     }
     expr
@@ -512,6 +554,65 @@ fn duplicate_json_keys_rejected_recursively() {
     }
 }
 
+#[test]
+fn duplicate_toml_keys_rejected() {
+    // 1. Duplicate scalar field in TOML document (`data/map.toml`).
+    {
+        let mut fix = PackFixture::minimal(Format::Toml);
+        let base_map = common::to_toml_string(&fix.map);
+        let dup_map = base_map.replacen("width = 6", "width = 6\nwidth = 6", 1);
+        assert_ne!(dup_map, base_map);
+        fix.raw_overrides
+            .insert("data/map.toml".to_owned(), dup_map.into_bytes());
+        let err = assert_zip_err(&fix, ErrorCode::DuplicateKey, "duplicate TOML scalar key");
+        assert_eq!(err.file.as_deref(), Some("data/map.toml"));
+    }
+
+    // 2. Duplicate nested map key in TOML (`data/economy.toml`).
+    {
+        let mut fix = PackFixture::minimal(Format::Toml);
+        let base_econ = common::to_toml_string(&fix.economy);
+        let dup_econ = base_econ.replacen(
+            "raw_materials = 500",
+            "raw_materials = 500\nraw_materials = 600",
+            1,
+        );
+        assert_ne!(dup_econ, base_econ);
+        fix.raw_overrides
+            .insert("data/economy.toml".to_owned(), dup_econ.into_bytes());
+        let err = assert_zip_err(&fix, ErrorCode::DuplicateKey, "duplicate TOML nested key");
+        assert_eq!(err.file.as_deref(), Some("data/economy.toml"));
+    }
+
+    // 3. Duplicate TOML table header with canary payload must classify as DuplicateKey
+    //    without reflecting any secret content.
+    {
+        let mut fix = PackFixture::minimal(Format::Toml);
+        let dup_weather = format!(
+            r#"
+[zones.temperate]
+name = "{CANARY_SLUG}"
+initial_weather = "clear"
+
+[zones.temperate.transitions]
+spring = [10000, 0, 0, 0]
+summer = [10000, 0, 0, 0]
+autumn = [10000, 0, 0, 0]
+winter = [10000, 0, 0, 0]
+
+[zones.temperate]
+name = "{CANARY_TOKEN}"
+initial_weather = "clear"
+"#
+        );
+        fix.raw_overrides
+            .insert("data/weather.toml".to_owned(), dup_weather.into_bytes());
+        let err = assert_zip_err(&fix, ErrorCode::DuplicateKey, "duplicate TOML table header");
+        assert_eq!(err.file.as_deref(), Some("data/weather.toml"));
+        assert_no_canary_in_error(&err, ALL_CANARIES);
+    }
+}
+
 // ============================================================================
 // C. Containment & Archive Boundaries (REV-014, REV-018, REV-037, REV-054, REV-090)
 // ============================================================================
@@ -681,14 +782,7 @@ fn exact_hex_cap_1048576_passes_and_1048577_fails() {
     over_cap.map.height = 61_681;
     let err = load_from_zip_bytes(&over_cap.to_zip_bytes())
         .expect_err("17x61_681 == 1_048_577 hexes must fail");
-    assert!(
-        matches!(
-            err.code,
-            ErrorCode::SizeLimitExceeded | ErrorCode::ValidationFailed
-        ),
-        "unexpected error code for hex cap overflow: {:?}",
-        err.code
-    );
+    assert_eq!(err.code, ErrorCode::ValidationFailed);
 }
 
 #[test]
@@ -1147,6 +1241,406 @@ fn manifest_first_fail_fast_checks_version_before_inflating_corrupt_domain_entry
     assert_eq!(err.code, ErrorCode::VersionMismatch);
 }
 
+#[test]
+fn cumulative_total_decompressed_cap_256_mib_rejected() {
+    // Construct 5 valid JSON domain files each padded with ~55 MiB of leading ASCII spaces
+    // (~275 MiB total > 256 MiB MAX_TOTAL_DECOMPRESSED_BYTES, while every individual entry
+    // stays strictly below the 64 MiB MAX_SINGLE_FILE_BYTES ceiling and deflates tiny).
+    const PAD_BYTES: usize = 55 * 1024 * 1024;
+    assert!((PAD_BYTES as u64) < MAX_SINGLE_FILE_BYTES);
+    assert!((PAD_BYTES as u64) * 5 > MAX_TOTAL_DECOMPRESSED_BYTES);
+
+    let fixture = PackFixture::minimal(Format::Json);
+    let rendered = fixture.render_files();
+    let padded_targets = [
+        "data/map.json",
+        "data/weather.json",
+        "data/factions.json",
+        "data/unit_types.json",
+        "data/oob.json",
+    ];
+
+    let zip_bytes = {
+        let spaces = vec![b' '; PAD_BYTES];
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            let fast_opts = SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .compression_level(Some(1))
+                .unix_permissions(0o644)
+                .last_modified_time(DateTime::default());
+            for (path, body) in &rendered {
+                writer.start_file(path, fast_opts).expect("start zip entry");
+                if padded_targets.contains(&path.as_str()) {
+                    writer.write_all(&spaces).expect("write space padding");
+                }
+                writer.write_all(body).expect("write json body");
+            }
+            writer.finish().expect("finish zip");
+        }
+        cursor.into_inner()
+    };
+
+    assert!(
+        zip_bytes.len() < 2 * 1024 * 1024,
+        "deflated 275 MiB space-padded archive should stay small on wire, got {} bytes",
+        zip_bytes.len()
+    );
+    let err = load_from_zip_bytes(&zip_bytes)
+        .expect_err("cumulative 275 MiB archive must exceed MAX_TOTAL_DECOMPRESSED_BYTES");
+    assert_eq!(err.code, ErrorCode::SizeLimitExceeded);
+}
+
+#[test]
+fn raw_patched_non_utf8_zip_entry_name_rejected_without_reflection() {
+    let base_files = PackFixture::minimal(Format::Json).render_files();
+    let mut entries: Vec<ZipEntrySpec> = base_files
+        .iter()
+        .map(|(path, bytes)| ZipEntrySpec::File {
+            name: path.clone(),
+            data: bytes.clone(),
+            unix_mode: None,
+        })
+        .collect();
+    let placeholder = format!("extra_{CANARY_SLUG}_X.json");
+    entries.push(ZipEntrySpec::File {
+        name: placeholder.clone(),
+        data: b"{}".to_vec(),
+        unix_mode: None,
+    });
+
+    let mut zip_bytes = build_zip_from_entries(&entries);
+    let (lfh, cdh) = find_zip_entry_offsets(&zip_bytes, &placeholder);
+    let x_offset = placeholder.rfind('X').expect("placeholder X");
+    assert_eq!(zip_bytes[lfh + 30 + x_offset], b'X');
+    assert_eq!(zip_bytes[cdh + 46 + x_offset], b'X');
+    zip_bytes[lfh + 30 + x_offset] = 0xFF;
+    zip_bytes[cdh + 46 + x_offset] = 0xFF;
+
+    let err = load_from_zip_bytes(&zip_bytes)
+        .expect_err("non-UTF-8 0xFF ZIP entry name must be rejected");
+    assert_eq!(err.code, ErrorCode::PathInvalid);
+    assert_eq!(err.file, None);
+    assert_no_canary_in_error(&err, ALL_CANARIES);
+}
+
+#[test]
+fn non_utf8_json_and_toml_module_bytes_rejected() {
+    for format in [Format::Json, Format::Toml] {
+        // 1. Non-UTF-8 bytes in a domain module file.
+        let mut domain_fix = PackFixture::minimal(format);
+        let weather_path = domain_fix.manifest.files.weather.clone();
+        domain_fix
+            .raw_overrides
+            .insert(weather_path.clone(), vec![0xFF, 0xFE, b'{', b'}']);
+        let err = assert_zip_err(
+            &domain_fix,
+            ErrorCode::ParseError,
+            "non-UTF-8 domain module bytes",
+        );
+        assert_eq!(err.file.as_deref(), Some(weather_path.as_str()));
+
+        // 2. Non-UTF-8 bytes in the root manifest file.
+        let mut manifest_fix = PackFixture::minimal(format);
+        let manifest_path = format.manifest_name().to_owned();
+        manifest_fix
+            .raw_overrides
+            .insert(manifest_path.clone(), vec![0xFF, 0xFE, b'a', b'=', b'1']);
+        let err = assert_zip_err(
+            &manifest_fix,
+            ErrorCode::ParseError,
+            "non-UTF-8 root manifest bytes",
+        );
+        assert_eq!(err.file.as_deref(), Some(manifest_path.as_str()));
+    }
+}
+
+#[test]
+fn duplicate_and_missing_pack_files_targets_rejected() {
+    // 1. Two PackFiles slots pointing to the same relative path -> ValidationFailed.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.manifest.files.weather = fix.manifest.files.map.clone();
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "duplicate PackFiles module path",
+        );
+        assert_eq!(err.file.as_deref(), Some("scenario.json"));
+        assert_eq!(err.field_path.as_deref(), Some("files.weather"));
+    }
+
+    // 2. PackFiles slot pointing back at the root manifest -> ValidationFailed.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        let mut bad_manifest = fix.manifest.clone();
+        bad_manifest.files.map = "scenario.json".to_owned();
+        fix.raw_overrides.insert(
+            "scenario.json".to_owned(),
+            serde_json::to_vec(&bad_manifest).expect("manifest json"),
+        );
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "PackFiles module path duplicating root manifest",
+        );
+        assert_eq!(err.file.as_deref(), Some("scenario.json"));
+        assert_eq!(err.field_path.as_deref(), Some("files.map"));
+    }
+
+    // 3. Missing PackFiles target omitted from archive -> ValidationFailed.
+    {
+        let fix = PackFixture::minimal(Format::Json);
+        let mut files = fix.render_files();
+        assert!(files.remove("data/weather.json").is_some());
+        let zip_bytes = common::zip_files_map(&files);
+        let err = load_from_zip_bytes(&zip_bytes).expect_err("missing PackFiles target must fail");
+        assert_eq!(err.code, ErrorCode::ValidationFailed);
+        assert_eq!(err.file.as_deref(), Some("scenario.json"));
+        assert_eq!(err.field_path.as_deref(), Some("files.weather"));
+    }
+}
+
+#[test]
+fn relative_path_byte_and_segment_caps_enforced_with_zero_reflection() {
+    // 1. 65,535-byte "a/a/.../a/<CANARY_SLUG>" ZIP entry fails fast with PathInvalid
+    //    and zero reflection (CODE-001).
+    let pathological_65k = make_deep_slash_path(65_535, CANARY_SLUG);
+    let zip_65k = build_single_stored_zip_raw(pathological_65k.as_bytes(), b"{}");
+    let err = load_from_zip_bytes(&zip_65k)
+        .expect_err("65,535-byte slash-heavy ZIP entry must fail fast");
+    assert_eq!(err.code, ErrorCode::PathInvalid);
+    assert_eq!(err.file, None);
+    assert_no_canary_in_error(&err, ALL_CANARIES);
+
+    // 2. Exact MAX_REL_PATH_BYTES (1,024) passes; MAX_REL_PATH_BYTES + 1 (1,025) fails.
+    let suffix = format!("_{CANARY_SLUG}.json");
+    let exact_max_bytes_path = format!("{}{suffix}", "p".repeat(MAX_REL_PATH_BYTES - suffix.len()));
+    assert_eq!(exact_max_bytes_path.len(), MAX_REL_PATH_BYTES);
+    let mut at_byte_cap = PackFixture::minimal(Format::Json);
+    at_byte_cap.manifest.files.map = exact_max_bytes_path;
+    load_from_zip_bytes(&at_byte_cap.to_zip_bytes())
+        .expect("exact MAX_REL_PATH_BYTES (1,024) path must pass");
+
+    let over_byte_cap_path = format!(
+        "{}{suffix}",
+        "p".repeat(MAX_REL_PATH_BYTES + 1 - suffix.len())
+    );
+    assert_eq!(over_byte_cap_path.len(), MAX_REL_PATH_BYTES + 1);
+    let mut over_bytes_manifest_fix = PackFixture::minimal(Format::Json);
+    let mut bad_manifest = over_bytes_manifest_fix.manifest.clone();
+    bad_manifest.files.map = over_byte_cap_path.clone();
+    over_bytes_manifest_fix.raw_overrides.insert(
+        "scenario.json".to_owned(),
+        serde_json::to_vec(&bad_manifest).expect("manifest json"),
+    );
+    let err = assert_zip_err(
+        &over_bytes_manifest_fix,
+        ErrorCode::PathInvalid,
+        "1,025-byte manifest PackFiles path",
+    );
+    assert_no_canary_in_error(&err, ALL_CANARIES);
+
+    let zip_over_bytes = build_zip_from_entries(&[ZipEntrySpec::File {
+        name: over_byte_cap_path,
+        data: b"{}".to_vec(),
+        unix_mode: None,
+    }]);
+    let err =
+        load_from_zip_bytes(&zip_over_bytes).expect_err("1,025-byte ZIP entry path must fail");
+    assert_eq!(err.code, ErrorCode::PathInvalid);
+    assert_eq!(err.file, None);
+    assert_no_canary_in_error(&err, ALL_CANARIES);
+
+    // 3. Exact MAX_REL_PATH_SEGMENTS (32) passes; MAX_REL_PATH_SEGMENTS + 1 (33) fails.
+    let exact_max_segments_path = format!(
+        "{}{CANARY_SLUG}.json",
+        "d/".repeat(MAX_REL_PATH_SEGMENTS - 1)
+    );
+    assert_eq!(
+        exact_max_segments_path.split('/').count(),
+        MAX_REL_PATH_SEGMENTS
+    );
+    let mut at_seg_cap = PackFixture::minimal(Format::Json);
+    at_seg_cap.manifest.files.map = exact_max_segments_path;
+    load_from_zip_bytes(&at_seg_cap.to_zip_bytes())
+        .expect("exact MAX_REL_PATH_SEGMENTS (32) path must pass");
+
+    let over_segments_path = format!("{}{CANARY_SLUG}.json", "d/".repeat(MAX_REL_PATH_SEGMENTS));
+    assert_eq!(
+        over_segments_path.split('/').count(),
+        MAX_REL_PATH_SEGMENTS + 1
+    );
+    let mut over_seg_manifest_fix = PackFixture::minimal(Format::Json);
+    let mut bad_seg_manifest = over_seg_manifest_fix.manifest.clone();
+    bad_seg_manifest.files.map = over_segments_path.clone();
+    over_seg_manifest_fix.raw_overrides.insert(
+        "scenario.json".to_owned(),
+        serde_json::to_vec(&bad_seg_manifest).expect("manifest json"),
+    );
+    let err = assert_zip_err(
+        &over_seg_manifest_fix,
+        ErrorCode::PathInvalid,
+        "33-segment manifest PackFiles path",
+    );
+    assert_no_canary_in_error(&err, ALL_CANARIES);
+
+    let zip_over_seg = build_zip_from_entries(&[ZipEntrySpec::File {
+        name: over_segments_path,
+        data: b"{}".to_vec(),
+        unix_mode: None,
+    }]);
+    let err = load_from_zip_bytes(&zip_over_seg).expect_err("33-segment ZIP entry path must fail");
+    assert_eq!(err.code, ErrorCode::PathInvalid);
+    assert_eq!(err.file, None);
+    assert_no_canary_in_error(&err, ALL_CANARIES);
+}
+
+#[test]
+fn zip_repeated_tail_eocds_and_oversized_cdh_name_len_fail_fast() {
+    // Build a 512-entry ZIP archive to serve as a shared Central Directory target.
+    let shared_entries: Vec<ZipEntrySpec> = (0..512)
+        .map(|i| ZipEntrySpec::Dir {
+            name: format!("d{i:04}/"),
+            unix_mode: None,
+        })
+        .collect();
+    let base_zip = build_zip_from_entries(&shared_entries);
+    assert!(base_zip.len() >= 22);
+    let eocd_start = base_zip.len() - 22;
+    let base_eocd: [u8; 22] = base_zip[eocd_start..]
+        .try_into()
+        .expect("22-byte standard EOCD");
+    assert_eq!(&base_eocd[0..4], b"PK\x05\x06");
+    let prefix_without_eocd = &base_zip[..eocd_start];
+
+    // 1. 2,500 repeated tail EOCDs with `this_disk = 1` pointing at the shared 512-entry CD
+    //    must deduplicate the CD span and fail fast within bounded work (CODE-002).
+    {
+        let mut multi_disk_eocd = base_eocd;
+        multi_disk_eocd[4..6].copy_from_slice(&1u16.to_le_bytes());
+        let mut crafted = Vec::with_capacity(prefix_without_eocd.len() + 2_500 * 22);
+        crafted.extend_from_slice(prefix_without_eocd);
+        for _ in 0..2_500 {
+            crafted.extend_from_slice(&multi_disk_eocd);
+        }
+        let err = load_from_zip_bytes(&crafted)
+            .expect_err("repeated multi-disk tail EOCDs must fail fast");
+        assert_eq!(err.code, ErrorCode::ParseError);
+    }
+
+    // 2. 2,500 repeated single-disk tail EOCDs pointing at the shared 512-entry CD followed
+    //    by 1 trailing garbage byte (so no EOCD sits at exact EOF) must also deduplicate and fail fast.
+    {
+        let mut crafted = Vec::with_capacity(prefix_without_eocd.len() + 2_500 * 22 + 1);
+        crafted.extend_from_slice(prefix_without_eocd);
+        for _ in 0..2_500 {
+            crafted.extend_from_slice(&base_eocd);
+        }
+        crafted.push(0x00);
+        let err = load_from_zip_bytes(&crafted)
+            .expect_err("repeated tail EOCDs with trailing byte must fail fast");
+        assert!(
+            matches!(err.code, ErrorCode::ParseError | ErrorCode::MissingManifest),
+            "unexpected error code for repeated EOCDs with trailing byte: {:?}",
+            err.code
+        );
+    }
+
+    // 3. Oversized CDH `name_len` (> MAX_REL_PATH_BYTES + 1) fails fast with PathInvalid
+    //    during raw Central Directory pre-scan (before ZipArchive opens).
+    {
+        let oversized_name = format!("{}.json", "n".repeat(MAX_REL_PATH_BYTES + 512));
+        let oversized_zip = build_zip_from_entries(&[ZipEntrySpec::File {
+            name: oversized_name,
+            data: b"{}".to_vec(),
+            unix_mode: None,
+        }]);
+        let err =
+            load_from_zip_bytes(&oversized_zip).expect_err("oversized CDH name_len must fail fast");
+        assert_eq!(err.code, ErrorCode::PathInvalid);
+        assert_eq!(err.file, None);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_verbatim_dot_valid_pack_and_root_junction() {
+    let pack_dir = PackFixture::minimal(Format::Json).to_temp_dir("win_verbatim_valid");
+    let expected = load_from_dir(pack_dir.path()).expect("baseline load_from_dir");
+    let canon_pack = std::fs::canonicalize(pack_dir.path()).expect("canonicalize valid pack");
+    let canon_pack_str = canon_pack.to_string_lossy().into_owned();
+    assert!(
+        canon_pack_str.starts_with(r"\\?\"),
+        "expected Windows verbatim prefix on canonicalized path, got `{canon_pack_str}`"
+    );
+
+    // 1. Verbatim `\\?\...\valid_pack\.` succeeds for both load_from_dir and pack_dir_to_openhex.
+    let verbatim_valid_dot = std::path::PathBuf::from(format!(r"{canon_pack_str}\."));
+    let loaded_verbatim = load_from_dir(&verbatim_valid_dot)
+        .expect("load_from_dir on verbatim \\\\?\\...\\valid_pack\\. must succeed");
+    assert_eq!(loaded_verbatim.bundle_hash, expected.bundle_hash);
+
+    let out_dir = TempDir::new("win_verbatim_valid_out");
+    let out_ok = out_dir.path().join("verbatim_ok.openhex");
+    let summary = pack_dir_to_openhex(&verbatim_valid_dot, &out_ok)
+        .expect("pack_dir_to_openhex on verbatim \\\\?\\...\\valid_pack\\. must succeed");
+    assert_eq!(summary.bundle_hash, expected.bundle_hash);
+    assert!(out_ok.is_file());
+
+    // 2. Verbatim `\\?\...\root_junction\.` fails with SymlinkRejected for both APIs (CODE-004).
+    let holder = TempDir::new("win_verbatim_junc_holder");
+    let root_junction = holder.path().join("root_junction");
+    let status = std::process::Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &root_junction.to_string_lossy(),
+            &pack_dir.path().to_string_lossy(),
+        ])
+        .status()
+        .expect("spawn cmd mklink /J");
+    assert!(status.success(), "mklink /J must succeed in temp dir");
+
+    // Canonicalize the parent holder (not the junction itself!) to build the verbatim junction path.
+    let canon_holder = std::fs::canonicalize(holder.path()).expect("canonicalize holder");
+    let canon_holder_str = canon_holder.to_string_lossy().into_owned();
+    let verbatim_junc_base = format!(r"{canon_holder_str}\root_junction");
+    let verbatim_junc_variants = [
+        std::path::PathBuf::from(&verbatim_junc_base),
+        std::path::PathBuf::from(format!(r"{verbatim_junc_base}\")),
+        std::path::PathBuf::from(format!(r"{verbatim_junc_base}\.")),
+    ];
+
+    let out_blocked = out_dir.path().join("verbatim_blocked.openhex");
+    let mut outcomes = Vec::new();
+    for path in &verbatim_junc_variants {
+        outcomes.push((
+            "load_from_dir",
+            path.clone(),
+            load_from_dir(path).map(|_| ()),
+        ));
+        outcomes.push((
+            "pack_dir_to_openhex",
+            path.clone(),
+            pack_dir_to_openhex(path, &out_blocked).map(|_| ()),
+        ));
+    }
+    let _ = std::fs::remove_dir(&root_junction);
+
+    for (op, path, outcome) in outcomes {
+        let err = outcome.expect_err(&format!("{op} must reject verbatim junction `{path:?}`"));
+        assert_eq!(
+            err.code,
+            ErrorCode::SymlinkRejected,
+            "{op} on `{path:?}` must return SymlinkRejected"
+        );
+    }
+    assert!(!out_blocked.exists());
+}
+
 // ============================================================================
 // D. Assets & PNG IHDR (REV-015, REV-018)
 // ============================================================================
@@ -1305,7 +1799,7 @@ fn png_dimensions_floor_magic_extension_and_ihdr_checks() {
 }
 
 #[test]
-fn asset_manifest_sprite_bounds_version_stamps_and_unknown_key_warnings() {
+fn asset_manifest_sprite_bounds_and_version_rejections() {
     // 1. Zero-dimension, out-of-bounds, overflow, and unknown-atlas SpriteRefs fail.
     let bad_refs = [
         SpriteRef {
@@ -1358,12 +1852,7 @@ fn asset_manifest_sprite_bounds_version_stamps_and_unknown_key_warnings() {
             .expect("assets")
             .terrain_overrides
             .insert("plains".to_owned(), sprite);
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("bad SpriteRef must fail")
-                .code,
-            ErrorCode::InvalidAsset
-        );
+        assert_zip_err(&fix, ErrorCode::InvalidAsset, "bad SpriteRef");
     }
 
     // 2. Out-of-bounds SpriteRef EVEN ON AN UNKNOWN KEY under major == 1 fails closed (REV-015).
@@ -1379,11 +1868,10 @@ fn asset_manifest_sprite_bounds_version_stamps_and_unknown_key_warnings() {
                 h: 32,
             },
         );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("out-of-bounds SpriteRef on unknown key must fail")
-                .code,
-            ErrorCode::InvalidAsset
+        assert_zip_err(
+            &fix,
+            ErrorCode::InvalidAsset,
+            "out-of-bounds SpriteRef on unknown key",
         );
     }
 
@@ -1394,15 +1882,17 @@ fn asset_manifest_sprite_bounds_version_stamps_and_unknown_key_warnings() {
             major: bad_major,
             minor: 0,
         };
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("asset_manifest_version.major != 1 must fail")
-                .code,
-            ErrorCode::VersionMismatch
+        assert_zip_err(
+            &fix,
+            ErrorCode::VersionMismatch,
+            "asset_manifest_version.major != 1",
         );
     }
+}
 
-    // 4. All 14 CANONICAL_STAMP_KEYS accepted with zero warnings.
+#[test]
+fn asset_manifest_canonical_stamps_and_unknown_key_warnings() {
+    // 1. All 14 CANONICAL_STAMP_KEYS accepted with zero warnings.
     {
         let mut fix = PackFixture::minimal(Format::Json).with_valid_assets();
         let stamps = &mut fix.assets.as_mut().expect("assets").stamp_overrides;
@@ -1433,7 +1923,7 @@ fn asset_manifest_sprite_bounds_version_stamps_and_unknown_key_warnings() {
         );
     }
 
-    // 5. major == 1 unknown keys emit sorted ScenarioWarning::UnknownSpriteKey and are stripped.
+    // 2. major == 1 unknown keys emit sorted ScenarioWarning::UnknownSpriteKey and are stripped.
     {
         let mut fix = PackFixture::minimal(Format::Json).with_valid_assets();
         let assets = fix.assets.as_mut().expect("assets");
@@ -1499,7 +1989,7 @@ fn asset_manifest_sprite_bounds_version_stamps_and_unknown_key_warnings() {
 // ============================================================================
 
 #[test]
-fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
+fn map_river_and_strait_symmetry_boundary_sea_and_overlap_rejected() {
     // 1. Asymmetric river on even column ((0,0) has SE, remove NW on (1,0)).
     {
         let mut fix = PackFixture::minimal(Format::Json);
@@ -1510,11 +2000,10 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             .expect("(1,0)")
             .river_edges
             .clear();
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("asymmetric river even col")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "asymmetric river even col",
         );
     }
 
@@ -1528,11 +2017,10 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             .expect("(4,1)")
             .strait_edges
             .clear();
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("asymmetric strait odd col")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "asymmetric strait odd col",
         );
     }
 
@@ -1546,12 +2034,7 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             .expect("(0,0)")
             .river_edges
             .insert(HexDir::N);
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("river on map edge")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "river on map edge");
     }
 
     // 4. River or strait on sea hex rejected (REV-073).
@@ -1571,12 +2054,7 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             .expect("(2,1)")
             .river_edges
             .insert(HexDir::N);
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("river on sea hex")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "river on sea hex");
     }
     {
         let mut fix = PackFixture::minimal(Format::Json);
@@ -1594,12 +2072,7 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             .expect("(3,1)")
             .strait_edges
             .insert(HexDir::N);
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("strait on sea hex")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "strait on sea hex");
     }
 
     // 5. Simultaneous river + strait on the same edge rejected (REV-073).
@@ -1619,15 +2092,13 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             .expect("(1,0)")
             .strait_edges
             .insert(HexDir::NW);
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("river + strait overlap")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "river + strait overlap");
     }
+}
 
-    // 6. Land override with sea_zone_id: Some(_) on Ocean-default map rejected (REV-051).
+#[test]
+fn map_sea_zone_factories_inland_ports_duplicates_and_adjacency_rejected() {
+    // 1. Land override with sea_zone_id: Some(_) on Ocean-default map rejected (REV-051).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.map.default_terrain = TerrainType::Ocean;
@@ -1638,63 +2109,29 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             }
         }
         fix.map.hex_overrides.push(HexOverride {
-            coord: HexCoord::new(4, 3),
             terrain: Some(TerrainType::Plains),
-            weather_zone_id: None,
             sea_zone_id: Some(sea_zone_id("sz_east")),
-            initial_owner: None,
-            city_name: None,
-            victory_points: 0,
-            civilian_factories: 0,
-            military_factories: 0,
-            port_level: 0,
-            airfield_level: 0,
-            depot_level: 0,
-            fort_level: 0,
-            rail: false,
-            road: false,
-            river_edges: BTreeSet::new(),
-            strait_edges: BTreeSet::new(),
+            ..default_hex_override(4, 3)
         });
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("land override with sea_zone_id on ocean-default map")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "land override with sea_zone_id on ocean-default map",
         );
     }
 
-    // 7. Factory on unowned hex rejected.
+    // 2. Factory on unowned hex rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.map.hex_overrides.push(HexOverride {
-            coord: HexCoord::new(4, 3),
             terrain: Some(TerrainType::Plains),
-            weather_zone_id: None,
-            sea_zone_id: None,
-            initial_owner: None,
-            city_name: None,
-            victory_points: 0,
             civilian_factories: 1,
-            military_factories: 0,
-            port_level: 0,
-            airfield_level: 0,
-            depot_level: 0,
-            fort_level: 0,
-            rail: false,
-            road: false,
-            river_edges: BTreeSet::new(),
-            strait_edges: BTreeSet::new(),
+            ..default_hex_override(4, 3)
         });
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("factory on unowned hex")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "factory on unowned hex");
     }
 
-    // 8. Port on inland hex (5,2) without any sea neighbor rejected.
+    // 3. Port on inland hex (5,2) without any sea neighbor rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.map
@@ -1703,55 +2140,22 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             .find(|ov| ov.coord == HexCoord::new(5, 2))
             .expect("(5,2)")
             .port_level = 1;
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("inland port")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "inland port");
     }
 
-    // 9. city_name: Some("") and Some("   ") rejected (REV-080), plus control char in display_name (REV-055).
-    for bad_city in ["", "   ", "Lon\x1bdon"] {
-        let mut fix = PackFixture::minimal(Format::Json);
-        fix.map
-            .hex_overrides
-            .iter_mut()
-            .find(|ov| ov.coord == HexCoord::new(0, 1))
-            .expect("(0,1)")
-            .city_name = Some(bad_city.to_owned());
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("invalid city_name")
-                .code,
-            ErrorCode::ValidationFailed
-        );
-    }
-    {
-        let mut fix = PackFixture::minimal(Format::Json);
-        fix.manifest.display_name = "Bad\x1b[31mTitle".to_owned();
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("ANSI control char in display_name")
-                .code,
-            ErrorCode::ValidationFailed
-        );
-    }
-
-    // 10. Duplicate hex_overrides coordinate rejected.
+    // 4. Duplicate hex_overrides coordinate rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         let dup = fix.map.hex_overrides[0].clone();
         fix.map.hex_overrides.push(dup);
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("duplicate hex_overrides coord")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "duplicate hex_overrides coord",
         );
     }
 
-    // 11. Asymmetric and self-referential sea_zones adjacency rejected.
+    // 5. Asymmetric and self-referential sea_zones adjacency rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.map
@@ -1760,11 +2164,10 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             .expect("sz_east")
             .adjacent_sea_zones
             .clear();
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("asymmetric sea_zone adjacency")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "asymmetric sea_zone adjacency",
         );
     }
     {
@@ -1775,11 +2178,235 @@ fn map_edge_symmetry_sea_edges_land_sea_zone_factories_ports_and_strings() {
             .expect("sz_west")
             .adjacent_sea_zones
             .insert(sea_zone_id("sz_west"));
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "self-referential sea_zone adjacency",
+        );
+    }
+}
+
+#[test]
+fn manifest_scenario_id_and_string_hygiene_including_unicode_bidi_and_zero_width() {
+    // 1. scenario_id 2-char floor: "a" fails, "ab" passes (TEST-010).
+    {
+        let mut too_short = PackFixture::minimal(Format::Json);
+        too_short.manifest.scenario_id = "a".to_owned();
+        let err = assert_zip_err(
+            &too_short,
+            ErrorCode::ValidationFailed,
+            "1-char scenario_id",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("scenario_id"));
+
+        let mut floor_ok = PackFixture::minimal(Format::Json);
+        floor_ok.manifest.scenario_id = "ab".to_owned();
+        load_from_zip_bytes(&floor_ok.to_zip_bytes()).expect("2-char scenario_id `ab` must pass");
+    }
+
+    // 2. Empty/whitespace/control city_name and ANSI escape in display_name rejected (REV-055, REV-080).
+    for bad_city in ["", "   ", "Lon\x1bdon"] {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.map
+            .hex_overrides
+            .iter_mut()
+            .find(|ov| ov.coord == HexCoord::new(0, 1))
+            .expect("(0,1)")
+            .city_name = Some(bad_city.to_owned());
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "invalid city_name");
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.manifest.display_name = "Bad\x1b[31mTitle".to_owned();
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "ANSI control char in display_name",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("display_name"));
+    }
+
+    // 3. Unicode Bidi overrides/isolates and zero-width/BOM characters rejected across
+    //    display_name, city_name, prompt_key, flag, and pack file paths (Reviewer2 #5).
+    let universal_forbidden = [
+        ("U+202E RLO", '\u{202E}'),
+        ("U+200B ZWSP", '\u{200B}'),
+        ("U+FEFF BOM", '\u{FEFF}'),
+        ("U+061C ALM", '\u{061C}'),
+        ("U+200E LRM", '\u{200E}'),
+        ("U+2066 LRI", '\u{2066}'),
+    ];
+    for (label, ch) in universal_forbidden {
+        // display_name
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.manifest.display_name = format!("Europe{ch}Mini");
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            &format!("{label} in display_name"),
+        );
+        assert_eq!(err.field_path.as_deref(), Some("display_name"));
+
+        // city_name
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.map
+            .hex_overrides
+            .iter_mut()
+            .find(|ov| ov.coord == HexCoord::new(0, 1))
+            .expect("(0,1)")
+            .city_name = Some(format!("Lon{ch}don"));
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            &format!("{label} in city_name"),
+        );
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".city_name")),
+            "expected .city_name field_path for {label}, got {:?}",
+            err.field_path
+        );
+
+        // prompt_key
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.events
+            .events
+            .get_mut(&event_id("ev_usa_entry"))
+            .expect("ev_usa_entry")
+            .decision_prompt
+            .as_mut()
+            .expect("prompt")
+            .prompt_key = format!("prompt.{ch}usa");
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            &format!("{label} in prompt_key"),
+        );
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".prompt_key")),
+            "expected .prompt_key field_path for {label}, got {:?}",
+            err.field_path
+        );
+
+        // SetDecisionFlag::flag
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.events
+            .events
+            .get_mut(&event_id("ev_usa_entry"))
+            .expect("ev_usa_entry")
+            .effects
+            .push(EventEffect::SetDecisionFlag {
+                flag: format!("flag{ch}one"),
+                value: true,
+            });
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            &format!("{label} in SetDecisionFlag::flag"),
+        );
+
+        // ConditionExpr::DecisionFlagSet::flag
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.events
+            .events
+            .get_mut(&event_id("ev_poland_spawn"))
+            .expect("ev_poland_spawn")
+            .condition = ConditionExpr::DecisionFlagSet {
+            flag: format!("flag{ch}cond"),
+        };
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            &format!("{label} in DecisionFlagSet::flag"),
+        );
+
+        // Pack file path in manifest PackFiles and raw ZIP entry name (zero canary reflection).
+        let bad_rel_path = format!("data/{CANARY_SLUG}{ch}map.json");
+        let mut fix = PackFixture::minimal(Format::Json);
+        let mut bad_manifest = fix.manifest.clone();
+        bad_manifest.files.map = bad_rel_path.clone();
+        fix.raw_overrides.insert(
+            "scenario.json".to_owned(),
+            serde_json::to_vec(&bad_manifest).expect("manifest json"),
+        );
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::PathInvalid,
+            &format!("{label} in manifest PackFiles path"),
+        );
+        assert_no_canary_in_error(&err, ALL_CANARIES);
+
+        let zip = build_zip_from_entries(&[ZipEntrySpec::File {
+            name: bad_rel_path,
+            data: b"{}".to_vec(),
+            unix_mode: None,
+        }]);
+        let zip_err =
+            load_from_zip_bytes(&zip).expect_err(&format!("{label} in ZIP entry path must fail"));
+        assert_eq!(zip_err.code, ErrorCode::PathInvalid);
+        assert_no_canary_in_error(&zip_err, ALL_CANARIES);
+    }
+
+    // 4. U+200C (ZWNJ) and U+200D (ZWJ) rejected in paths and identifier/key/flag fields.
+    for (label, ch) in [("U+200C ZWNJ", '\u{200C}'), ("U+200D ZWJ", '\u{200D}')] {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.events
+            .events
+            .get_mut(&event_id("ev_usa_entry"))
+            .expect("ev_usa_entry")
+            .decision_prompt
+            .as_mut()
+            .expect("prompt")
+            .prompt_key = format!("prompt.{ch}usa");
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            &format!("{label} in prompt_key"),
+        );
+
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.events
+            .events
+            .get_mut(&event_id("ev_usa_entry"))
+            .expect("ev_usa_entry")
+            .effects
+            .push(EventEffect::SetDecisionFlag {
+                flag: format!("flag{ch}joiner"),
+                value: true,
+            });
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            &format!("{label} in SetDecisionFlag::flag"),
+        );
+
+        let bad_path = format!("data/map{ch}.json");
+        let mut fix = PackFixture::minimal(Format::Json);
+        let mut bad_manifest = fix.manifest.clone();
+        bad_manifest.files.map = bad_path.clone();
+        fix.raw_overrides.insert(
+            "scenario.json".to_owned(),
+            serde_json::to_vec(&bad_manifest).expect("manifest json"),
+        );
+        assert_zip_err(
+            &fix,
+            ErrorCode::PathInvalid,
+            &format!("{label} in manifest PackFiles path"),
+        );
+
+        let zip = build_zip_from_entries(&[ZipEntrySpec::File {
+            name: bad_path,
+            data: b"{}".to_vec(),
+            unix_mode: None,
+        }]);
         assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("self-referential sea_zone adjacency")
+            load_from_zip_bytes(&zip)
+                .expect_err(&format!("{label} in ZIP entry path must fail"))
                 .code,
-            ErrorCode::ValidationFailed
+            ErrorCode::PathInvalid
         );
     }
 }
@@ -1822,34 +2449,117 @@ fn weather_missing_season_and_invalid_transition_sum() {
 }
 
 #[test]
-fn factions_sides_minors_capitals_and_slug_disjointness() {
-    // 1. Missing playable Axis side (change axis to neutral -> only 1 playable side).
+fn factions_playable_sides_cardinality_and_major_power_coverage() {
+    // 1. Missing Axis playable side -> field_path == "sides" (TEST-002).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.factions.sides.insert(side_id("axis"), SideDef::Neutral);
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("missing Axis playable side")
-                .code,
-            ErrorCode::ValidationFailed
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "missing Axis playable side",
         );
+        assert_eq!(err.field_path.as_deref(), Some("sides"));
     }
 
-    // 2. Unused Neutral side rejected (REV-049).
+    // 2. Missing Allies playable side -> field_path == "sides" (TEST-002).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.factions
+            .sides
+            .insert(side_id("allies"), SideDef::Neutral);
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "missing Allies playable side",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("sides"));
+    }
+
+    // 3. Duplicate Allies playable side -> field_path == "sides" (TEST-002).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.factions.sides.insert(
+            side_id("allies_extra"),
+            SideDef::Playable {
+                side: PlayableSide::Allies,
+            },
+        );
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "duplicate Allies playable side",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("sides"));
+    }
+
+    // 4. Duplicate Axis playable side -> field_path == "sides" (TEST-002).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.factions.sides.insert(
+            side_id("axis_extra"),
+            SideDef::Playable {
+                side: PlayableSide::Axis,
+            },
+        );
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "duplicate Axis playable side",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("sides"));
+    }
+
+    // 5. Valid 1 Allies + 1 Axis sides where Axis has 0 major_powers -> field_path == "major_powers".
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.factions
+            .major_powers
+            .get_mut(&major_id("germany"))
+            .expect("germany")
+            .side_id = side_id("allies");
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "Axis playable side with 0 major_powers",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("major_powers"));
+    }
+
+    // 6. Valid 1 Allies + 1 Axis sides where Allies has 0 major_powers -> field_path == "major_powers".
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.factions
+            .major_powers
+            .get_mut(&major_id("uk"))
+            .expect("uk")
+            .side_id = side_id("axis");
+        fix.factions
+            .major_powers
+            .get_mut(&major_id("usa"))
+            .expect("usa")
+            .side_id = side_id("axis");
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "Allies playable side with 0 major_powers",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("major_powers"));
+    }
+}
+
+#[test]
+fn factions_neutral_sides_minors_capitals_and_slug_disjointness() {
+    // 1. Unused Neutral side rejected (REV-049).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.factions
             .sides
             .insert(side_id("unused_neutral"), SideDef::Neutral);
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("unused Neutral side")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "unused Neutral side");
     }
 
-    // 3. Two minors sharing the same Neutral side rejected.
+    // 2. Two minors sharing the same Neutral side rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.factions
@@ -1858,15 +2568,10 @@ fn factions_sides_minors_capitals_and_slug_disjointness() {
             .expect("poland")
             .side_id = side_id("neutral_norway");
         fix.factions.sides.remove(&side_id("neutral_poland"));
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("shared Neutral side")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "shared Neutral side");
     }
 
-    // 4. Aligned minor with initial_alignment: Some(_) rejected (REV-070).
+    // 3. Aligned minor with initial_alignment: Some(_) rejected (REV-070).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.factions
@@ -1877,15 +2582,14 @@ fn factions_sides_minors_capitals_and_slug_disjointness() {
             side: PlayableSide::Allies,
             bps: 5_000,
         });
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("aligned minor with initial_alignment")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "aligned minor with initial_alignment",
         );
     }
 
-    // 5. Aligned minor with initial_belligerent mismatch vs controlling_major_power rejected (REV-049).
+    // 4. Aligned minor with initial_belligerent mismatch vs controlling_major_power rejected (REV-049).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.factions
@@ -1893,15 +2597,14 @@ fn factions_sides_minors_capitals_and_slug_disjointness() {
             .get_mut(&minor_id("canada"))
             .expect("canada")
             .initial_belligerent = false; // uk is true
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("aligned minor belligerent mismatch")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "aligned minor belligerent mismatch",
         );
     }
 
-    // 6. spawnable_midgame minor with owned hex rejected.
+    // 5. spawnable_midgame minor with owned hex rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.map
@@ -1910,15 +2613,14 @@ fn factions_sides_minors_capitals_and_slug_disjointness() {
             .find(|ov| ov.coord == HexCoord::new(5, 2))
             .expect("(5,2)")
             .initial_owner = Some(minor_nation("poland"));
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("spawnable_midgame minor owning hex")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "spawnable_midgame minor owning hex",
         );
     }
 
-    // 7. spawnable_midgame minor with active ground unit rejected.
+    // 6. spawnable_midgame minor with active ground unit rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.oob.ground_units.insert(
@@ -1932,15 +2634,14 @@ fn factions_sides_minors_capitals_and_slug_disjointness() {
                 experience_bps: 0,
             },
         );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("spawnable_midgame minor with active unit")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "spawnable_midgame minor with active unit",
         );
     }
 
-    // 8. Non-spawnable capital not owned by nation rejected (REV-032).
+    // 7. Non-spawnable capital not owned by nation rejected (REV-032).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.factions
@@ -1948,15 +2649,14 @@ fn factions_sides_minors_capitals_and_slug_disjointness() {
             .get_mut(&major_id("uk"))
             .expect("uk")
             .capital_hex = HexCoord::new(0, 2); // owned by canada, not uk
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("capital not owned by nation")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "capital not owned by nation",
         );
     }
 
-    // 9. major_powers / minor_nations slug collision rejected.
+    // 8. major_powers / minor_nations slug collision rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.factions
@@ -1977,17 +2677,162 @@ fn factions_sides_minors_capitals_and_slug_disjointness() {
                 spawnable_midgame: true,
             },
         );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("major/minor slug collision")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "major/minor slug collision",
         );
     }
 }
 
 #[test]
-fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
+fn unit_types_bounds_costs_and_tech_track_references() {
+    type FixtureMutation = (&'static str, fn(&mut PackFixture));
+
+    // 1. Ground unit bounds: max_strength == 0, hardness_bps > 10_000, movement_points == 0,
+    //    negative ic_cost / manpower_cost / material_costs, unknown tech_track (TEST-010).
+    let ground_mutations: &[FixtureMutation] = &[
+        ("ground max_strength == 0", |f| {
+            f.unit_types
+                .ground
+                .get_mut(&unit_type_id("infantry_div"))
+                .expect("inf")
+                .max_strength = 0;
+        }),
+        ("ground hardness_bps > 10_000", |f| {
+            f.unit_types
+                .ground
+                .get_mut(&unit_type_id("infantry_div"))
+                .expect("inf")
+                .hardness_bps = 10_001;
+        }),
+        ("ground movement_points == 0", |f| {
+            f.unit_types
+                .ground
+                .get_mut(&unit_type_id("infantry_div"))
+                .expect("inf")
+                .movement_points = 0;
+        }),
+        ("ground negative ic_cost", |f| {
+            f.unit_types
+                .ground
+                .get_mut(&unit_type_id("infantry_div"))
+                .expect("inf")
+                .ic_cost = -1;
+        }),
+        ("ground negative manpower_cost", |f| {
+            f.unit_types
+                .ground
+                .get_mut(&unit_type_id("infantry_div"))
+                .expect("inf")
+                .manpower_cost = -1;
+        }),
+        ("ground negative material_costs", |f| {
+            f.unit_types
+                .ground
+                .get_mut(&unit_type_id("infantry_div"))
+                .expect("inf")
+                .material_costs = materials(&[("raw_materials", -1)]);
+        }),
+        ("ground unknown tech_track", |f| {
+            f.unit_types
+                .ground
+                .get_mut(&unit_type_id("infantry_div"))
+                .expect("inf")
+                .tech_track = Some(tech_id("missing_track"));
+        }),
+    ];
+    for &(label, mutate) in ground_mutations {
+        let mut fix = PackFixture::minimal(Format::Json);
+        mutate(&mut fix);
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, label);
+    }
+
+    // 2. Naval ship bounds: max_hp == 0, speed_knots == 0, range_hexes == 0, negative costs,
+    //    unknown tech_track (TEST-010).
+    let naval_mutations: &[FixtureMutation] = &[
+        ("naval max_hp == 0", |f| {
+            f.unit_types
+                .naval
+                .get_mut(&unit_type_id("destroyer"))
+                .expect("dd")
+                .max_hp = 0;
+        }),
+        ("naval speed_knots == 0", |f| {
+            f.unit_types
+                .naval
+                .get_mut(&unit_type_id("destroyer"))
+                .expect("dd")
+                .speed_knots = 0;
+        }),
+        ("naval range_hexes == 0", |f| {
+            f.unit_types
+                .naval
+                .get_mut(&unit_type_id("destroyer"))
+                .expect("dd")
+                .range_hexes = 0;
+        }),
+        ("naval negative ic_cost", |f| {
+            f.unit_types
+                .naval
+                .get_mut(&unit_type_id("destroyer"))
+                .expect("dd")
+                .ic_cost = -1;
+        }),
+        ("naval unknown tech_track", |f| {
+            f.unit_types
+                .naval
+                .get_mut(&unit_type_id("destroyer"))
+                .expect("dd")
+                .tech_track = Some(tech_id("missing_track"));
+        }),
+    ];
+    for &(label, mutate) in naval_mutations {
+        let mut fix = PackFixture::minimal(Format::Json);
+        mutate(&mut fix);
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, label);
+    }
+
+    // 3. Air wing bounds: max_strength == 0, range_hexes == 0, negative costs, unknown tech_track.
+    let air_mutations: &[FixtureMutation] = &[
+        ("air max_strength == 0", |f| {
+            f.unit_types
+                .air
+                .get_mut(&unit_type_id("fighter_wing"))
+                .expect("fighter")
+                .max_strength = 0;
+        }),
+        ("air range_hexes == 0", |f| {
+            f.unit_types
+                .air
+                .get_mut(&unit_type_id("fighter_wing"))
+                .expect("fighter")
+                .range_hexes = 0;
+        }),
+        ("air negative manpower_cost", |f| {
+            f.unit_types
+                .air
+                .get_mut(&unit_type_id("fighter_wing"))
+                .expect("fighter")
+                .manpower_cost = -5;
+        }),
+        ("air unknown tech_track", |f| {
+            f.unit_types
+                .air
+                .get_mut(&unit_type_id("fighter_wing"))
+                .expect("fighter")
+                .tech_track = Some(tech_id("missing_track"));
+        }),
+    ];
+    for &(label, mutate) in air_mutations {
+        let mut fix = PackFixture::minimal(Format::Json);
+        mutate(&mut fix);
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, label);
+    }
+}
+
+#[test]
+fn oob_command_tree_hierarchy_nhc_cardinality_and_parent_bounds() {
     // 1. FieldHq -> FieldHq chain rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
@@ -2001,16 +2846,10 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
                 },
             },
         );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("FieldHq -> FieldHq")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "FieldHq -> FieldHq");
     }
 
-    // 2. Missing NationalHighCommand rejected (usa has zero command nodes so validation reaches
-    //    the exact missing-NHC check rather than failing earlier on an orphaned theater parent).
+    // 2. Missing NationalHighCommand rejected with structured file & field_path (TEST-012).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.oob.command_nodes.remove(&cmd_id("usa_nhc"));
@@ -2021,14 +2860,9 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
             .get_mut(&major_id("usa"))
             .expect("usa")
             .clear();
-        let err = load_from_zip_bytes(&fix.to_zip_bytes()).expect_err("missing NHC");
-        assert_eq!(err.code, ErrorCode::ValidationFailed);
-        assert!(
-            err.message.contains("NationalHighCommand")
-                && !err.message.contains("TheaterBranchCommand"),
-            "expected missing NationalHighCommand diagnostic, got: {}",
-            err.message
-        );
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "missing NHC");
+        assert_eq!(err.file.as_deref(), Some("data/oob.json"));
+        assert_eq!(err.field_path.as_deref(), Some("command_nodes"));
     }
 
     // 3. Multiple NationalHighCommand nodes for one MajorPower rejected.
@@ -2042,15 +2876,32 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
                 kind: CommandNodeKind::NationalHighCommand,
             },
         );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("multiple NHC")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "multiple NHC");
+    }
+
+    // 4. NationalHighCommand with parent: Some(_) rejected (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .command_nodes
+            .get_mut(&cmd_id("uk_nhc"))
+            .expect("uk_nhc")
+            .parent = Some(cmd_id("uk_theater_west"));
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "NationalHighCommand with parent: Some(_)",
+        );
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".parent")),
+            "expected .parent field_path, got {:?}",
+            err.field_path
         );
     }
 
-    // 4. Active unit attached directly to NationalHighCommand rejected.
+    // 5. Active unit attached directly to NationalHighCommand rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.oob
@@ -2058,15 +2909,13 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
             .get_mut(&unit_id("uk_inf_1"))
             .expect("uk_inf_1")
             .command_node_id = cmd_id("uk_nhc");
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("unit attached to NHC")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "unit attached to NHC");
     }
+}
 
-    // 5. >1 ground unit on same hex rejected (CINV-6).
+#[test]
+fn oob_occupancy_ship_conservation_ports_airfields_task_forces_and_coastal_battery() {
+    // 1. >1 ground unit on same hex rejected (CINV-6).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.oob.ground_units.insert(
@@ -2080,15 +2929,14 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
                 experience_bps: 0,
             },
         );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("ground unit hex stacking")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "ground unit hex stacking",
         );
     }
 
-    // 6. Duplicate ShipId across port_ships and task_forces rejected (CINV-6).
+    // 2. Duplicate ShipId across port_ships and task_forces rejected (CINV-6).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.oob
@@ -2103,15 +2951,51 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
                     hp_bps: 10_000,
                 },
             );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("duplicate ShipId across port & task_force")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "duplicate ShipId across port & task_force",
         );
     }
 
-    // 7. Opposing-side TaskForce overlap on same sea hex rejected (REV-096).
+    // 3. Empty TaskForce::ships rejected (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .task_forces
+            .get_mut(&tf_id("tf_home"))
+            .expect("tf_home")
+            .ships
+            .clear();
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "empty TaskForce::ships");
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".ships")),
+            "expected .ships field_path, got {:?}",
+            err.field_path
+        );
+    }
+
+    // 4. TaskForce placed on a land hex rejected (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .task_forces
+            .get_mut(&tf_id("tf_home"))
+            .expect("tf_home")
+            .sea_hex = HexCoord::new(0, 1); // land hex
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "land TaskForce");
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".sea_hex")),
+            "expected .sea_hex field_path, got {:?}",
+            err.field_path
+        );
+    }
+
+    // 5. Opposing-side TaskForce overlap on same sea hex rejected (REV-096).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.oob
@@ -2119,11 +3003,54 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
             .get_mut(&tf_id("tf_km"))
             .expect("tf_km")
             .sea_hex = HexCoord::new(2, 1); // same sea hex as Allied tf_home
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("opposing-side TaskForce overlap")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "opposing-side TaskForce overlap",
+        );
+    }
+
+    // 6. PortShip stationed on hex with port_level == 0 rejected (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .port_ships
+            .get_mut(&ship_id("hms_dd_1"))
+            .expect("hms_dd_1")
+            .port_hex = HexCoord::new(0, 1); // owned by uk, port_level == 0
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "PortShip on port_level == 0 hex",
+        );
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".port_hex")),
+            "expected .port_hex field_path, got {:?}",
+            err.field_path
+        );
+    }
+
+    // 7. AirWing stationed on hex with airfield_level == 0 rejected (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .air_wings
+            .get_mut(&air_id("raf_1"))
+            .expect("raf_1")
+            .airfield_hex = HexCoord::new(1, 1); // owned by uk, airfield_level == 0
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "AirWing on airfield_level == 0 hex",
+        );
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".airfield_hex")),
+            "expected .airfield_hex field_path, got {:?}",
+            err.field_path
         );
     }
 
@@ -2138,18 +3065,82 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
             aa_rating: 0,
             coastal_battery: 3,
         });
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("coastal_battery on inland hex")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "coastal_battery on inland hex",
+        );
+    }
+}
+
+#[test]
+fn oob_basing_rules_across_sides_belligerence_unowned_neutral_and_entity_types() {
+    // 1. Opposing-side basing: belligerent uk (Allies) on germany (Axis) hex (4,2) rejected (TEST-005).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob.ground_units.insert(
+            unit_id("uk_on_ger"),
+            GroundUnitPlacement {
+                unit_type_id: unit_type_id("infantry_div"),
+                owner_nation: major_nation("uk"),
+                command_node_id: cmd_id("uk_hq_1"),
+                hex: HexCoord::new(4, 2), // owned by germany
+                strength_bps: 10_000,
+                experience_bps: 0,
+            },
+        );
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "opposing-side basing (uk on germany hex)",
         );
     }
 
-    // 9. Cross-power basing rejected when initial_belligerent == false, allowed when == true (RSK-121).
+    // 2. Off-diagonal (actor_belligerent=true, hex_belligerent=false): belligerent uk on
+    //    non-belligerent same-side usa hex (1,0) rejected (TEST-005).
     {
         let mut fix = PackFixture::minimal(Format::Json);
-        // usa is initial_belligerent == false; placing usa unit on uk hex (1,1) must fail.
+        fix.oob.ground_units.insert(
+            unit_id("uk_on_usa"),
+            GroundUnitPlacement {
+                unit_type_id: unit_type_id("infantry_div"),
+                owner_nation: major_nation("uk"),
+                command_node_id: cmd_id("uk_hq_1"),
+                hex: HexCoord::new(1, 0), // owned by non-belligerent usa
+                strength_bps: 10_000,
+                experience_bps: 0,
+            },
+        );
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "belligerent uk basing on non-belligerent usa hex",
+        );
+    }
+
+    // 3. Unowned hex (4,3) and unaligned neutral minor hex (0,3 norway) basing rejected (TEST-005).
+    for (label, target_hex) in [
+        ("unowned hex basing", HexCoord::new(4, 3)),
+        ("unaligned neutral minor hex basing", HexCoord::new(0, 3)),
+    ] {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob.ground_units.insert(
+            unit_id("uk_bad_base"),
+            GroundUnitPlacement {
+                unit_type_id: unit_type_id("infantry_div"),
+                owner_nation: major_nation("uk"),
+                command_node_id: cmd_id("uk_hq_1"),
+                hex: target_hex,
+                strength_bps: 10_000,
+                experience_bps: 0,
+            },
+        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, label);
+    }
+
+    // 4. Cross-power basing rejected when initial_belligerent == false, allowed when == true (RSK-121).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
         fix.oob.ground_units.insert(
             unit_id("usa_on_uk"),
             GroundUnitPlacement {
@@ -2161,25 +3152,126 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
                 experience_bps: 0,
             },
         );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("cross-power basing while non-belligerent must fail")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "ground cross-power basing while non-belligerent",
         );
 
-        // Once usa.initial_belligerent == true, same-side cross-power basing on uk hex passes!
         fix.factions
             .major_powers
             .get_mut(&major_id("usa"))
             .expect("usa")
             .initial_belligerent = true;
         load_from_zip_bytes(&fix.to_zip_bytes())
-            .expect("cross-power basing while both belligerent on same side must pass");
+            .expect("ground cross-power basing while both belligerent on same side must pass");
     }
 
-    // 10. Intra-power basing between MajorPower and its own aligned MinorNation allowed
-    //     even when initial_belligerent == false (REV-070).
+    // 5. Cross-power basing violations across FieldHq, port_ships, air_wings, and fixed_attachments
+    //    (rejected while usa is non-belligerent, accepted once usa.initial_belligerent == true, TEST-005).
+    // 5a. FieldHq
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob.command_nodes.insert(
+            cmd_id("usa_hq_on_uk"),
+            CommandNodeDef {
+                major_power_id: major_id("usa"),
+                parent: Some(cmd_id("usa_theater_atl")),
+                kind: CommandNodeKind::FieldHq {
+                    hex: HexCoord::new(1, 1), // owned by uk
+                },
+            },
+        );
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "FieldHq cross-power basing while non-belligerent",
+        );
+        fix.factions
+            .major_powers
+            .get_mut(&major_id("usa"))
+            .expect("usa")
+            .initial_belligerent = true;
+        load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect("FieldHq cross-power basing while both belligerent must pass");
+    }
+
+    // 5b. port_ships
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .port_ships
+            .get_mut(&ship_id("uss_dd_1"))
+            .expect("uss_dd_1")
+            .port_hex = HexCoord::new(1, 2); // uk port_level == 2
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "port_ships cross-power basing while non-belligerent",
+        );
+        fix.factions
+            .major_powers
+            .get_mut(&major_id("usa"))
+            .expect("usa")
+            .initial_belligerent = true;
+        load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect("port_ships cross-power basing while both belligerent must pass");
+    }
+
+    // 5c. air_wings
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob.air_wings.insert(
+            air_id("usaaf_on_uk"),
+            AirWingPlacement {
+                unit_type_id: unit_type_id("fighter_wing"),
+                owner_nation: major_nation("usa"),
+                command_node_id: cmd_id("usa_theater_atl"),
+                airfield_hex: HexCoord::new(0, 1), // uk airfield_level == 2
+                strength_bps: 10_000,
+            },
+        );
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "air_wings cross-power basing while non-belligerent",
+        );
+        fix.factions
+            .major_powers
+            .get_mut(&major_id("usa"))
+            .expect("usa")
+            .initial_belligerent = true;
+        load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect("air_wings cross-power basing while both belligerent must pass");
+    }
+
+    // 5d. fixed_attachments
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob.fixed_attachments.push(FixedAttachmentPlacement {
+            id: attach_id("usa_aa_on_uk"),
+            owner_power: major_id("usa"),
+            hex: HexCoord::new(1, 1), // owned by uk
+            fort_bonus: 1,
+            aa_rating: 2,
+            coastal_battery: 0,
+        });
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "fixed_attachments cross-power basing while non-belligerent",
+        );
+        fix.factions
+            .major_powers
+            .get_mut(&major_id("usa"))
+            .expect("usa")
+            .initial_belligerent = true;
+        load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect("fixed_attachments cross-power basing while both belligerent must pass");
+    }
+
+    // 6. Intra-power basing between MajorPower and its own aligned MinorNation allowed
+    //    even when initial_belligerent == false (REV-070).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.factions
@@ -2192,7 +3284,6 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
             .get_mut(&minor_id("canada"))
             .expect("canada")
             .initial_belligerent = false;
-        // Move uk_inf_1 onto canada's hex (0,2) and can_inf_1 onto uk's hex (0,1).
         fix.oob
             .ground_units
             .get_mut(&unit_id("uk_inf_1"))
@@ -2209,6 +3300,146 @@ fn oob_command_trees_occupancy_ship_conservation_coastal_battery_and_basing() {
 }
 
 #[test]
+fn oob_minor_mobilization_forces_rejections() {
+    // 1. Pre-aligned minor (canada) cannot declare minor_mobilization_forces (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob.minor_mobilization_forces.insert(
+            minor_id("canada"),
+            vec![MobilizationUnitDef {
+                unit_type_id: unit_type_id("infantry_div"),
+                hex: HexCoord::new(0, 2),
+            }],
+        );
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "pre-aligned minor in minor_mobilization_forces",
+        );
+    }
+
+    // 2. Non-spawnable minor (norway) placing mobilization unit on unowned hex (4,3) or
+    //    foreign-owned hex (0,1) rejected (TEST-010).
+    for (label, target_hex) in [
+        (
+            "non-spawnable minor mobilization on unowned hex",
+            HexCoord::new(4, 3),
+        ),
+        (
+            "non-spawnable minor mobilization on foreign hex",
+            HexCoord::new(0, 1),
+        ),
+    ] {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob.minor_mobilization_forces.insert(
+            minor_id("norway"),
+            vec![MobilizationUnitDef {
+                unit_type_id: unit_type_id("infantry_div"),
+                hex: target_hex,
+            }],
+        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, label);
+    }
+
+    // 3. >1 ground mobilization unit on the same hex for a minor rejected (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .minor_mobilization_forces
+            .get_mut(&minor_id("norway"))
+            .expect("norway")
+            .push(MobilizationUnitDef {
+                unit_type_id: unit_type_id("armor_div"),
+                hex: HexCoord::new(1, 3), // already has norway's infantry_div
+            });
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "duplicate ground mobilization unit on same hex",
+        );
+    }
+}
+
+#[test]
+fn convoy_origin_port_not_adjacent_to_first_sea_zone() {
+    // origin_port (1,0) borders sz_west only; dest_port (1,2) borders sz_east only.
+    // A single-zone path `[sz_east]` satisfies dest_port while violating origin_port (TEST-004).
+    let mut fix = PackFixture::minimal(Format::Json);
+    fix.economy
+        .convoy_routes
+        .get_mut(&convoy_id("atlantic_lend_lease"))
+        .expect("route")
+        .sea_zone_path = vec![sea_zone_id("sz_east")];
+    let err = assert_zip_err(
+        &fix,
+        ErrorCode::ValidationFailed,
+        "convoy origin_port not adjacent to sea_zone_path[0]",
+    );
+    assert_eq!(
+        err.field_path.as_deref(),
+        Some("convoy_routes[0].origin_port")
+    );
+}
+
+#[test]
+fn convoy_dest_port_not_adjacent_to_last_sea_zone() {
+    // origin_port (1,0) borders sz_west only; dest_port (1,2) borders sz_east only.
+    // A single-zone path `[sz_west]` satisfies origin_port while violating dest_port (TEST-004).
+    let mut fix = PackFixture::minimal(Format::Json);
+    fix.economy
+        .convoy_routes
+        .get_mut(&convoy_id("atlantic_lend_lease"))
+        .expect("route")
+        .sea_zone_path = vec![sea_zone_id("sz_west")];
+    let err = assert_zip_err(
+        &fix,
+        ErrorCode::ValidationFailed,
+        "convoy dest_port not adjacent to sea_zone_path[last]",
+    );
+    assert_eq!(
+        err.field_path.as_deref(),
+        Some("convoy_routes[0].dest_port")
+    );
+}
+
+#[test]
+fn convoy_sender_receiver_self_and_opposing_side_rejected() {
+    // 1. sender == receiver rejected (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.economy
+            .convoy_routes
+            .get_mut(&convoy_id("atlantic_lend_lease"))
+            .expect("route")
+            .receiver = major_id("usa");
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "convoy sender == receiver",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("convoy_routes[0]"));
+    }
+
+    // 2. Opposing-side convoy (Allies usa -> Axis germany) rejected (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        let route = fix
+            .economy
+            .convoy_routes
+            .get_mut(&convoy_id("atlantic_lend_lease"))
+            .expect("route");
+        route.receiver = major_id("germany");
+        route.dest_port = HexCoord::new(4, 0); // germany port bordering sz_east
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "opposing-side convoy route",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("convoy_routes[0]"));
+    }
+}
+
+#[test]
 fn economy_convoys_stockpiles_and_tech_validation() {
     // 1. origin_port == dest_port rejected (REV-070).
     {
@@ -2220,32 +3451,14 @@ fn economy_convoys_stockpiles_and_tech_validation() {
             .expect("route");
         route.dest_port = route.origin_port;
         route.sea_zone_path = vec![sea_zone_id("sz_west")];
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("origin_port == dest_port")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "origin_port == dest_port",
         );
     }
 
-    // 2. Port not adjacent to sea_zone_path[0] / [last] rejected (REV-032).
-    {
-        let mut fix = PackFixture::minimal(Format::Json);
-        // Reverse path: origin (1,0) borders sz_west (NOT sz_east), dest (1,2) borders sz_east (NOT sz_west).
-        fix.economy
-            .convoy_routes
-            .get_mut(&convoy_id("atlantic_lend_lease"))
-            .expect("route")
-            .sea_zone_path = vec![sea_zone_id("sz_east"), sea_zone_id("sz_west")];
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("port not adjacent to sea_zone_path endpoint")
-                .code,
-            ErrorCode::ValidationFailed
-        );
-    }
-
-    // 3. Repeated sea zone in sea_zone_path rejected.
+    // 2. Repeated sea zone in sea_zone_path rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.economy
@@ -2258,27 +3471,21 @@ fn economy_convoys_stockpiles_and_tech_validation() {
             sea_zone_id("sz_west"),
             sea_zone_id("sz_east"),
         ];
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("repeated sea zone in convoy path")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "repeated sea zone in convoy path",
         );
     }
 
-    // 4. Missing initial_stockpiles key for a MajorPower rejected.
+    // 3. Missing initial_stockpiles key for a MajorPower rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.economy.initial_stockpiles.remove(&major_id("usa"));
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("missing stockpile key")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "missing stockpile key");
     }
 
-    // 5. Mismatched tier_costs_ic.len() and tier_modifiers.len() rejected.
+    // 4. Mismatched tier_costs_ic.len() and tier_modifiers.len() rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.tech
@@ -2287,11 +3494,10 @@ fn economy_convoys_stockpiles_and_tech_validation() {
             .expect("armor")
             .tier_costs_ic
             .pop();
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("tier_costs_ic length mismatch")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "tier_costs_ic length mismatch",
         );
     }
     {
@@ -2302,15 +3508,14 @@ fn economy_convoys_stockpiles_and_tech_validation() {
             .expect("armor")
             .tier_modifiers
             .pop();
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("tier_modifiers length mismatch")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "tier_modifiers length mismatch",
         );
     }
 
-    // 6. national_affinities > MAX_TECH_AFFINITY_BPS rejected.
+    // 5. national_affinities > MAX_TECH_AFFINITY_BPS rejected.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.tech
@@ -2318,42 +3523,48 @@ fn economy_convoys_stockpiles_and_tech_validation() {
             .get_mut(&major_id("germany"))
             .expect("germany")
             .insert(tech_id("armor"), MAX_TECH_AFFINITY_BPS + 1);
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("affinity exceeding MAX_TECH_AFFINITY_BPS")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "affinity exceeding MAX_TECH_AFFINITY_BPS",
         );
     }
 }
 
 #[test]
-fn events_conditions_calendar_and_effects_top_level_and_nested() {
-    // 1. ConditionExpr depth 8 passes vs depth 9 fails (REV-018, REV-030).
-    {
+fn events_condition_depth_not_all_any_and_condition_bounds() {
+    type DepthConditionBuilder = (&'static str, fn(usize) -> ConditionExpr);
+
+    // 1. ConditionExpr depth 8 passes vs depth 9 fails through Not, All, AND Any (REV-018, TEST-010).
+    let depth_builders: [DepthConditionBuilder; 3] = [
+        ("Not", condition_of_depth),
+        ("All", condition_of_depth_via_all),
+        ("Any", condition_of_depth_via_any),
+    ];
+    for (kind, build) in depth_builders {
         let mut d8 = PackFixture::minimal(Format::Json);
         d8.events
             .events
             .get_mut(&event_id("ev_poland_spawn"))
             .expect("ev")
-            .condition = condition_of_depth(8);
-        load_from_zip_bytes(&d8.to_zip_bytes()).expect("ConditionExpr depth 8 must pass");
+            .condition = build(8);
+        load_from_zip_bytes(&d8.to_zip_bytes())
+            .unwrap_or_else(|err| panic!("ConditionExpr depth 8 via {kind} must pass: {err}"));
 
         let mut d9 = PackFixture::minimal(Format::Json);
         d9.events
             .events
             .get_mut(&event_id("ev_poland_spawn"))
             .expect("ev")
-            .condition = condition_of_depth(9);
-        assert_eq!(
-            load_from_zip_bytes(&d9.to_zip_bytes())
-                .expect_err("ConditionExpr depth 9 must fail")
-                .code,
-            ErrorCode::ValidationFailed
+            .condition = build(9);
+        assert_zip_err(
+            &d9,
+            ErrorCode::ValidationFailed,
+            &format!("ConditionExpr depth 9 via {kind}"),
         );
     }
 
-    // 2. TurnAtLeast(0), empty All, and empty Any fail (REV-073).
+    // 2. TurnAtLeast(0), empty All, empty Any, and sea HexControlledBy fail (REV-049, REV-073).
     for bad_cond in [
         ConditionExpr::TurnAtLeast { turn: 0 },
         ConditionExpr::All { conditions: vec![] },
@@ -2369,72 +3580,115 @@ fn events_conditions_calendar_and_effects_top_level_and_nested() {
             .get_mut(&event_id("ev_poland_spawn"))
             .expect("ev")
             .condition = bad_cond;
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("invalid ConditionExpr")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, "invalid ConditionExpr");
+    }
+}
+
+#[test]
+fn calendar_and_event_date_proleptic_gregorian_and_round_bounds() {
+    // 1. CalendarSpec days_per_round == 0 and max_rounds == 0 fail (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.manifest.calendar.days_per_round = 0;
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "calendar.days_per_round == 0",
         );
+        assert_eq!(err.field_path.as_deref(), Some("calendar.days_per_round"));
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.manifest.calendar.max_rounds = 0;
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "calendar.max_rounds == 0",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("calendar.max_rounds"));
     }
 
-    // 3. Proleptic Gregorian leap years & year bounds 1..=9999 (CalendarSpec & DateAtLeast, REV-039/REV-073).
-    {
-        // Valid leap year 2000-02-29 passes in both CalendarSpec and DateAtLeast.
-        let mut leap_ok = PackFixture::minimal(Format::Json);
-        leap_ok.manifest.calendar.start_year = 2_000;
-        leap_ok.manifest.calendar.start_month = 2;
-        leap_ok.manifest.calendar.start_day = 29;
-        leap_ok
+    // 2. Valid leap year 2000-02-29 passes in both CalendarSpec and DateAtLeast.
+    let mut leap_ok = PackFixture::minimal(Format::Json);
+    leap_ok.manifest.calendar.start_year = 2_000;
+    leap_ok.manifest.calendar.start_month = 2;
+    leap_ok.manifest.calendar.start_day = 29;
+    leap_ok
+        .events
+        .events
+        .get_mut(&event_id("ev_poland_spawn"))
+        .expect("ev")
+        .condition = ConditionExpr::DateAtLeast {
+        year: 2_000,
+        month: 2,
+        day: 29,
+    };
+    load_from_zip_bytes(&leap_ok.to_zip_bytes()).expect("2000-02-29 must pass");
+
+    // 3. Invalid non-leap 1900-02-29, year 0, and year 10000 fail in BOTH CalendarSpec and DateAtLeast.
+    for (y, m, d) in [(1_900, 2, 29), (0, 1, 1), (10_000, 1, 1)] {
+        let mut cal_bad = PackFixture::minimal(Format::Json);
+        cal_bad.manifest.calendar.start_year = y;
+        cal_bad.manifest.calendar.start_month = m;
+        cal_bad.manifest.calendar.start_day = d;
+        assert_zip_err(
+            &cal_bad,
+            ErrorCode::ValidationFailed,
+            "invalid CalendarSpec date",
+        );
+
+        let mut ev_bad = PackFixture::minimal(Format::Json);
+        ev_bad
             .events
             .events
             .get_mut(&event_id("ev_poland_spawn"))
             .expect("ev")
             .condition = ConditionExpr::DateAtLeast {
-            year: 2_000,
-            month: 2,
-            day: 29,
+            year: y,
+            month: m,
+            day: d,
         };
-        load_from_zip_bytes(&leap_ok.to_zip_bytes()).expect("2000-02-29 must pass");
+        assert_zip_err(&ev_bad, ErrorCode::ValidationFailed, "invalid DateAtLeast");
+    }
+}
 
-        // Invalid non-leap 1900-02-29, year 0, and year 10000 fail in BOTH CalendarSpec and DateAtLeast.
-        for (y, m, d) in [(1_900, 2, 29), (0, 1, 1), (10_000, 1, 1)] {
-            let mut cal_bad = PackFixture::minimal(Format::Json);
-            cal_bad.manifest.calendar.start_year = y;
-            cal_bad.manifest.calendar.start_month = m;
-            cal_bad.manifest.calendar.start_day = d;
-            assert_eq!(
-                load_from_zip_bytes(&cal_bad.to_zip_bytes())
-                    .expect_err("invalid CalendarSpec date")
-                    .code,
-                ErrorCode::ValidationFailed
-            );
-
-            let mut ev_bad = PackFixture::minimal(Format::Json);
-            ev_bad
-                .events
-                .events
-                .get_mut(&event_id("ev_poland_spawn"))
-                .expect("ev")
-                .condition = ConditionExpr::DateAtLeast {
-                year: y,
-                month: m,
-                day: d,
-            };
-            assert_eq!(
-                load_from_zip_bytes(&ev_bad.to_zip_bytes())
-                    .expect_err("invalid DateAtLeast")
-                    .code,
-                ErrorCode::ValidationFailed
-            );
-        }
+#[test]
+fn events_effects_and_decisions_validated_top_level_and_nested() {
+    // 1. DecisionSpec with invalid default_option_id fails (TEST-010).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.events
+            .events
+            .get_mut(&event_id("ev_usa_entry"))
+            .expect("ev")
+            .decision_prompt
+            .as_mut()
+            .expect("prompt")
+            .default_option_id = opt_id("opt_missing");
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "DecisionSpec invalid default_option_id",
+        );
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".decision_prompt.default_option_id")),
+            "expected .decision_prompt.default_option_id, got {:?}",
+            err.field_path
+        );
     }
 
-    // 4. Effects validated identically in BOTH top-level DeclarativeEventDef::effects AND
-    //    nested DecisionOptionDef::effects (REV-029, REV-049, REV-070, REV-080).
+    // 2. Effects validated identically in BOTH top-level DeclarativeEventDef::effects AND
+    //    nested DecisionOptionDef::effects (REV-029, REV-049, REV-070, REV-080, TEST-010).
     let bad_effects = [
         EventEffect::SetBelligerent {
             nation: major_nation("uk"),
             belligerent: false,
+        },
+        EventEffect::SetBelligerent {
+            nation: minor_nation("norway"), // unaligned neutral minor (TEST-010)
+            belligerent: true,
         },
         EventEffect::AlignMinor {
             minor_nation: minor_id("poland"), // spawnable_midgame
@@ -2443,6 +3697,14 @@ fn events_conditions_calendar_and_effects_top_level_and_nested() {
         EventEffect::AlignMinor {
             minor_nation: minor_id("canada"), // already aligned
             controlling_major_power: major_id("usa"),
+        },
+        EventEffect::SpawnMinorNation {
+            minor_nation: minor_id("norway"), // non-spawnable unaligned minor (TEST-010)
+            controlling_major_power: major_id("uk"),
+        },
+        EventEffect::SpawnMinorNation {
+            minor_nation: minor_id("canada"), // non-spawnable aligned minor (TEST-010)
+            controlling_major_power: major_id("uk"),
         },
         EventEffect::DeclareWar {
             aggressor: major_id("uk"),
@@ -2511,12 +3773,10 @@ fn events_conditions_calendar_and_effects_top_level_and_nested() {
             .expect("ev")
             .effects
             .push(bad_effect.clone());
-        assert_eq!(
-            load_from_zip_bytes(&top.to_zip_bytes())
-                .expect_err("invalid top-level EventEffect")
-                .code,
+        assert_zip_err(
+            &top,
             ErrorCode::ValidationFailed,
-            "top-level effect should fail: {bad_effect:?}"
+            &format!("top-level bad effect {bad_effect:?}"),
         );
 
         // Nested DecisionOptionDef::effects
@@ -2534,16 +3794,14 @@ fn events_conditions_calendar_and_effects_top_level_and_nested() {
             .expect("opt_neutral")
             .effects
             .push(bad_effect.clone());
-        assert_eq!(
-            load_from_zip_bytes(&nested.to_zip_bytes())
-                .expect_err("invalid nested DecisionOptionDef::effects EventEffect")
-                .code,
+        assert_zip_err(
+            &nested,
             ErrorCode::ValidationFailed,
-            "nested effect should fail: {bad_effect:?}"
+            &format!("nested bad effect {bad_effect:?}"),
         );
     }
 
-    // Positive control: naval SpawnUnit on a valid port hex (1,2) passes.
+    // 3. Positive control: naval SpawnUnit on a valid port hex (1,2) passes.
     {
         let mut good_naval = PackFixture::minimal(Format::Json);
         good_naval
@@ -2566,8 +3824,8 @@ fn events_conditions_calendar_and_effects_top_level_and_nested() {
 }
 
 #[test]
-fn roles_staff_cycle_ceiling_monotonicity_duplicates_and_bijection() {
-    // 1. staff_cycle.len() == 17 fails (MAX_STAFF_STAGES = 16, REV-092).
+fn roles_staff_cycle_ceiling_empty_duplicates_monotonicity_and_phase_rules() {
+    // 1. staff_cycle.len() == 17 fails with field_path == "staff_cycle" BEFORE duplicate-pair check (TEST-003).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.roles.staff_cycle = (0..17)
@@ -2577,15 +3835,39 @@ fn roles_staff_cycle_ceiling_monotonicity_duplicates_and_bijection() {
                 roles: BTreeSet::from([RoleArchetype::HighCommand]),
             })
             .collect();
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("staff_cycle len 17 must fail")
-                .code,
-            ErrorCode::ValidationFailed
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "staff_cycle len 17 (> MAX_STAFF_STAGES)",
         );
+        assert_eq!(err.field_path.as_deref(), Some("staff_cycle"));
     }
 
-    // 2. Non-monotonic phase ordering (Operational before Strategic) fails.
+    // 2. Empty staff_cycle fails with field_path == "staff_cycle" (TEST-003).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.roles.staff_cycle.clear();
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "empty staff_cycle");
+        assert_eq!(err.field_path.as_deref(), Some("staff_cycle"));
+    }
+
+    // 3. Empty stage.roles fails with field_path == "staff_cycle[0].roles" (TEST-003).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.roles.staff_cycle[0].roles.clear();
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "empty stage.roles");
+        assert_eq!(err.field_path.as_deref(), Some("staff_cycle[0].roles"));
+    }
+
+    // 4. Duplicate stage_id fails with field_path == "staff_cycle[1].stage_id" (TEST-003).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.roles.staff_cycle[1].stage_id = fix.roles.staff_cycle[0].stage_id.clone();
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "duplicate stage_id");
+        assert_eq!(err.field_path.as_deref(), Some("staff_cycle[1].stage_id"));
+    }
+
+    // 5. Non-monotonic phase ordering (Operational before Strategic) fails.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.roles.staff_cycle = vec![
@@ -2600,15 +3882,15 @@ fn roles_staff_cycle_ceiling_monotonicity_duplicates_and_bijection() {
                 roles: BTreeSet::from([RoleArchetype::HighCommand]),
             },
         ];
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("non-monotonic staff_cycle phase")
-                .code,
-            ErrorCode::ValidationFailed
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "non-monotonic staff_cycle phase",
         );
+        assert_eq!(err.field_path.as_deref(), Some("staff_cycle[1].phase"));
     }
 
-    // 3. Duplicate (phase, RoleArchetype) across stages fails.
+    // 6. Duplicate (phase, RoleArchetype) across stages fails.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.roles.staff_cycle = vec![
@@ -2623,15 +3905,15 @@ fn roles_staff_cycle_ceiling_monotonicity_duplicates_and_bijection() {
                 roles: BTreeSet::from([RoleArchetype::HighCommand]),
             },
         ];
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("duplicate (phase, RoleArchetype)")
-                .code,
-            ErrorCode::ValidationFailed
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "duplicate (phase, RoleArchetype)",
         );
+        assert_eq!(err.field_path.as_deref(), Some("staff_cycle[1].roles"));
     }
 
-    // 4. Role-to-phase incompatibility (HighCommand in Operational) fails.
+    // 7. Role-to-phase incompatibility (HighCommand in Operational) fails.
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.roles.staff_cycle = vec![StaffStageDef {
@@ -2639,15 +3921,14 @@ fn roles_staff_cycle_ceiling_monotonicity_duplicates_and_bijection() {
             phase: StaffStagePhase::Operational,
             roles: BTreeSet::from([RoleArchetype::HighCommand]),
         }];
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("role-to-phase mismatch")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "role-to-phase mismatch");
+        assert_eq!(err.field_path.as_deref(), Some("staff_cycle[0].roles"));
     }
+}
 
-    // 5. 0 national roles in power_roles for a MajorPower PASSES (REV-092).
+#[test]
+fn roles_power_roles_bindings_archetypes_key_match_and_bijection() {
+    // 1. 0 national roles in power_roles for a MajorPower PASSES (REV-092).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.roles
@@ -2659,7 +3940,83 @@ fn roles_staff_cycle_ceiling_monotonicity_duplicates_and_bijection() {
             .expect("0 national roles in power_roles (only theater bijection) must pass");
     }
 
-    // 6. Missing TheaterBranchCommander bijection fails (both missing role and duplicate node binding).
+    // 2. Duplicate national archetype in power_roles fails (TEST-003).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.roles
+            .power_roles
+            .get_mut(&major_id("uk"))
+            .expect("uk")
+            .insert(
+                role_id("high_cmd_dup"),
+                RoleBindingDef {
+                    archetype: RoleArchetype::HighCommand,
+                    command_node_id: cmd_id("uk_nhc"),
+                },
+            );
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "duplicate national archetype in power_roles",
+        );
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".archetype")),
+            "expected .archetype field_path, got {:?}",
+            err.field_path
+        );
+    }
+
+    // 3. National role bound to non-NHC node (TheaterBranchCommand & FieldHq) fails (TEST-003).
+    for non_nhc_node in ["uk_theater_west", "uk_hq_1"] {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.roles
+            .power_roles
+            .get_mut(&major_id("uk"))
+            .expect("uk")
+            .get_mut(&role_id("high_cmd"))
+            .expect("high_cmd")
+            .command_node_id = cmd_id(non_nhc_node);
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            &format!("national role bound to non-NHC node {non_nhc_node}"),
+        );
+        assert!(
+            err.field_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with(".command_node_id")),
+            "expected .command_node_id field_path, got {:?}",
+            err.field_path
+        );
+    }
+
+    // 4. power_roles key mismatch vs major_powers (missing key AND extra unknown key) fails (TEST-003).
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.roles.power_roles.remove(&major_id("usa"));
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "power_roles missing major_power key",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("power_roles"));
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.roles
+            .power_roles
+            .insert(major_id("france"), BTreeMap::new());
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "power_roles extra unknown major_power key",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("power_roles"));
+    }
+
+    // 5. Missing TheaterBranchCommander bijection fails (both missing role and duplicate node binding).
     {
         let mut fix = PackFixture::minimal(Format::Json);
         fix.roles
@@ -2667,11 +4024,10 @@ fn roles_staff_cycle_ceiling_monotonicity_duplicates_and_bijection() {
             .get_mut(&major_id("uk"))
             .expect("uk")
             .remove(&role_id("theater_west"));
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("missing TheaterBranchCommander bijection")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "missing TheaterBranchCommander bijection",
         );
     }
     {
@@ -2687,11 +4043,10 @@ fn roles_staff_cycle_ceiling_monotonicity_duplicates_and_bijection() {
                     command_node_id: cmd_id("uk_theater_west"),
                 },
             );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("duplicate TheaterBranchCommander node binding")
-                .code,
-            ErrorCode::ValidationFailed
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "duplicate TheaterBranchCommander node binding",
         );
     }
 }
@@ -2821,12 +4176,10 @@ fn topology_ceilings_max_major_powers_and_max_theaters_per_power() {
                     command_node_id: cid_over,
                 },
             );
-        assert_eq!(
-            load_from_zip_bytes(&fix.to_zip_bytes())
-                .expect_err("MAX_THEATERS_PER_POWER + 1 (33) theaters must fail")
-                .code,
-            ErrorCode::ValidationFailed
-        );
+        let err = load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect_err("MAX_THEATERS_PER_POWER + 1 (33) theaters must fail");
+        assert_eq!(err.code, ErrorCode::ValidationFailed);
+        assert_eq!(err.field_path.as_deref(), Some("command_nodes"));
     }
 
     // 2. MAX_MAJOR_POWERS: 32 passes, 33 fails (RSK-041).
@@ -2844,23 +4197,10 @@ fn topology_ceilings_max_major_powers_and_max_theaters_per_power() {
             let cap = HexCoord::new(x, y);
 
             fix.map.hex_overrides.push(HexOverride {
-                coord: cap,
                 terrain: Some(TerrainType::Urban),
-                weather_zone_id: None,
-                sea_zone_id: None,
                 initial_owner: Some(major_nation(pid.as_str())),
-                city_name: None,
                 victory_points: 1,
-                civilian_factories: 0,
-                military_factories: 0,
-                port_level: 0,
-                airfield_level: 0,
-                depot_level: 0,
-                fort_level: 0,
-                rail: false,
-                road: false,
-                river_edges: BTreeSet::new(),
-                strait_edges: BTreeSet::new(),
+                ..default_hex_override(cap.x, cap.y)
             });
             fix.factions.major_powers.insert(
                 pid.clone(),

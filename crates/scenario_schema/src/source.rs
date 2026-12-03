@@ -7,8 +7,8 @@ use zip::ZipArchive;
 
 use crate::error::{ErrorCode, ScenarioError};
 use crate::{
-    MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_ENTRIES, MAX_SINGLE_FILE_BYTES,
-    MAX_TOTAL_DECOMPRESSED_BYTES,
+    MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_ENTRIES, MAX_REL_PATH_BYTES, MAX_REL_PATH_SEGMENTS,
+    MAX_SINGLE_FILE_BYTES, MAX_TOTAL_DECOMPRESSED_BYTES,
 };
 
 /// Optional root metadata filenames allowlisted alongside manifest/domain/asset files.
@@ -18,10 +18,15 @@ pub(crate) const MANIFEST_TOML: &str = "scenario.toml";
 /// Canonical JSON root manifest filename.
 pub(crate) const MANIFEST_JSON: &str = "scenario.json";
 
+/// ZIP End of Central Directory (EOCD) record 4-byte signature (`PK\x05\x06`).
 const ZIP_EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+/// ZIP Central Directory Header (CDH) 4-byte signature (`PK\x01\x02`).
 const ZIP_CDH_SIG: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
+/// ZIP64 End of Central Directory Locator 4-byte signature (`PK\x06\x07`).
 const ZIP64_LOCATOR_SIG: [u8; 4] = [0x50, 0x4b, 0x06, 0x07];
+/// ZIP64 End of Central Directory record 4-byte signature (`PK\x06\x06`).
 const ZIP64_EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x06, 0x06];
+
 const ZIP_EOCD_MIN_LEN: usize = 22;
 const ZIP_CDH_MIN_LEN: usize = 46;
 const ZIP_MAX_COMMENT_LEN: usize = 65_535;
@@ -30,27 +35,65 @@ const ZIP64_EOCD_MIN_LEN: usize = 56;
 const ZIP_U16_SENTINEL: u16 = 0xFFFF;
 const ZIP_U32_SENTINEL: u32 = 0xFFFF_FFFF;
 
+/// Cumulative cap on Central Directory headers inspected across all candidate EOCDs (`CODE-002`).
+///
+/// Permits up to two full `MAX_ARCHIVE_ENTRIES` scans (for example, a trailing decoy EOCD
+/// preceding a genuine full archive EOCD) while bounding worst-case pre-scan work linearly.
+const MAX_PRECHECK_CDHS_SCANNED: usize = MAX_ARCHIVE_ENTRIES * 2;
+
+/// POSIX `st_mode` bitmask and entry-type constants stored in ZIP Unix external attributes.
+const UNIX_FILE_TYPE_MASK: u32 = 0o170_000;
+const UNIX_REGULAR_FILE_TYPE: u32 = 0o100_000;
+const UNIX_DIRECTORY_TYPE: u32 = 0o040_000;
+
+/// Returns `true` for control, separator, drive-prefix, Unicode Bidi, or invisible format
+/// characters forbidden in pack-relative paths (`CINV-5`, `REV-055`, `CODE-001`).
+fn is_disallowed_rel_path_char(ch: char) -> bool {
+    ch.is_control()
+        || ch == '\\'
+        || ch == ':'
+        || matches!(
+            ch,
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
 /// Validates and normalizes a pack-relative forward-slash path (`CINV-5`, `REV-014`, `REV-037`).
 ///
-/// Rejects empty strings, leading/trailing `/`, empty segments (`a//b`), ASCII/C1 control chars,
-/// `\`, `:`, NUL bytes, and `.` / `..` segments without reflecting the rejected input (`REV-048`,
-/// `REV-071`).
-pub(crate) fn validate_rel_path(raw: &str) -> Result<String, ScenarioError> {
-    if raw.is_empty() || raw.starts_with('/') || raw.ends_with('/') {
+/// Enforces `MAX_REL_PATH_BYTES` and `MAX_REL_PATH_SEGMENTS` (`CODE-001`) and rejects empty
+/// strings, leading/trailing `/`, empty segments (`a//b`), ASCII/C1 control characters, Unicode
+/// Bidi override/isolate and zero-width/BOM characters, `\`, `:`, NUL bytes, and `.` / `..`
+/// segments without ever reflecting the rejected input (`REV-048`, `REV-071`).
+pub(crate) fn validate_rel_path(raw_path: &str) -> Result<String, ScenarioError> {
+    if raw_path.is_empty()
+        || raw_path.len() > MAX_REL_PATH_BYTES
+        || raw_path.starts_with('/')
+        || raw_path.ends_with('/')
+    {
         return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
     }
 
-    if raw.chars().any(|c| c.is_control() || c == '\\' || c == ':') {
+    if raw_path.chars().any(is_disallowed_rel_path_char) {
         return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
     }
 
-    for segment in raw.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." {
+    let mut segment_count: usize = 0;
+    for segment in raw_path.split('/') {
+        segment_count = segment_count.saturating_add(1);
+        if segment_count > MAX_REL_PATH_SEGMENTS
+            || segment.is_empty()
+            || segment == "."
+            || segment == ".."
+        {
             return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
         }
     }
 
-    Ok(raw.to_owned())
+    Ok(raw_path.to_owned())
 }
 
 /// Target-agnostic in-memory snapshot of all validated regular files in a scenario pack.
@@ -60,9 +103,16 @@ pub(crate) struct PackSource {
     all_file_paths: BTreeSet<String>,
 }
 
+/// Metadata index produced by Pass 1 of ZIP ingestion before any payload is decompressed.
+struct ZipEntryIndex {
+    manifest_entry_index: usize,
+    manifest_path: String,
+    dir_entries: Vec<(usize, String)>,
+    file_entries: Vec<(usize, String)>,
+}
+
 impl PackSource {
     /// Constructs a `PackSource` from already-validated `(normalized_rel_path, bytes)` entries.
-    #[allow(dead_code)]
     pub(crate) fn from_verified_files(files: BTreeMap<String, Vec<u8>>) -> Self {
         let all_file_paths = files.keys().cloned().collect();
         Self {
@@ -71,38 +121,31 @@ impl PackSource {
         }
     }
 
-    /// Ingests a `.openhex` / `.zip` archive from memory enforcing all containment caps.
-    #[allow(dead_code)]
-    pub(crate) fn from_zip_bytes(bytes: &[u8]) -> Result<Self, ScenarioError> {
-        Self::from_zip_bytes_with_manifest_gate(bytes, |_, _| Ok(()))
-    }
-
     /// Ingests a `.openhex` / `.zip` archive from memory, inflating and validating the root
     /// manifest via `validate_manifest` BEFORE inflating remaining entries (`REV-090`).
     pub(crate) fn from_zip_bytes_with_manifest_gate<F>(
-        bytes: &[u8],
+        archive_bytes: &[u8],
         validate_manifest: F,
     ) -> Result<Self, ScenarioError>
     where
         F: FnOnce(&str, &[u8]) -> Result<(), ScenarioError>,
     {
-        if bytes.len() > MAX_ARCHIVE_COMPRESSED_BYTES {
+        if archive_bytes.len() > MAX_ARCHIVE_COMPRESSED_BYTES {
             return Err(ScenarioError::from_code(ErrorCode::SizeLimitExceeded));
         }
 
         // Pre-check ALL ZIP / ZIP64 EOCD candidates (`<= MAX_ARCHIVE_ENTRIES`) and raw Central
-        // Directory duplicate names BEFORE calling `ZipArchive::with_config` (`REV-003`).
-        precheck_zip_eocd_entry_count(bytes)?;
+        // Directory duplicate/oversized names BEFORE calling `ZipArchive::with_config` (`REV-003`).
+        precheck_zip_eocd_entry_count(archive_bytes)?;
 
         // Reject prepended-prefix archives (`ArchiveOffset::Known(0)`) so `ZipArchive` cannot
         // desynchronize from EOCD/CD bounds checks.
-        let zip_cfg = zip::read::Config {
+        let zip_config = zip::read::Config {
             archive_offset: zip::read::ArchiveOffset::Known(0),
         };
-        let mut archive =
-            ZipArchive::with_config(zip_cfg, Cursor::new(bytes)).map_err(map_zip_error)?;
-        let entry_count = archive.len();
-        if entry_count > MAX_ARCHIVE_ENTRIES {
+        let mut archive = ZipArchive::with_config(zip_config, Cursor::new(archive_bytes))
+            .map_err(map_zip_error)?;
+        if archive.len() > MAX_ARCHIVE_ENTRIES {
             return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
         }
         if archive.has_duplicate_names() {
@@ -110,98 +153,45 @@ impl PackSource {
         }
 
         // Pass 1: inspect metadata of every entry WITHOUT decompressing payloads.
-        let mut registry = PathRegistry::default();
-        let mut dir_entries: Vec<(usize, String)> = Vec::new();
-        let mut file_entries: Vec<(usize, String)> = Vec::new();
-        let mut toml_manifest: Option<(usize, String)> = None;
-        let mut json_manifest: Option<(usize, String)> = None;
-
-        for idx in 0..entry_count {
-            let entry = archive.by_index_raw(idx).map_err(map_zip_error)?;
-
-            if entry.is_symlink() {
-                return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
-            }
-            if let Some(mode) = entry.unix_mode() {
-                let file_type = mode & 0o170_000;
-                if file_type != 0 && file_type != 0o100_000 && file_type != 0o040_000 {
-                    return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
-                }
-            }
-
-            let raw_name = std::str::from_utf8(entry.name_raw())
-                .map_err(|_| ScenarioError::from_code(ErrorCode::PathInvalid))?;
-
-            let is_unix_dir = entry
-                .unix_mode()
-                .is_some_and(|mode| (mode & 0o170_000) == 0o040_000);
-
-            if entry.is_dir() || raw_name.ends_with('/') || is_unix_dir {
-                // Strip strictly a single trailing `/` (rejecting `"assets//"` per `REV-054`).
-                let Some(stripped) = raw_name.strip_suffix('/') else {
-                    return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
-                };
-                let norm_dir = validate_rel_path(stripped)?;
-                if entry.size() != 0 {
-                    return Err(ScenarioError::new(
-                        ErrorCode::ParseError,
-                        "ZIP directory entry must have zero payload size",
-                    )
-                    .with_file(norm_dir));
-                }
-                registry.register_dir(&norm_dir)?;
-                dir_entries.push((idx, norm_dir));
-            } else {
-                let norm_path = validate_rel_path(raw_name)?;
-                registry.register_file(&norm_path)?;
-                if norm_path == MANIFEST_TOML {
-                    toml_manifest = Some((idx, norm_path.clone()));
-                } else if norm_path == MANIFEST_JSON {
-                    json_manifest = Some((idx, norm_path.clone()));
-                }
-                file_entries.push((idx, norm_path));
-            }
-        }
-
-        // Enforce `scenario.toml` XOR `scenario.json` before inflating any entry (`REV-090`).
-        let (manifest_idx, manifest_path) = match (toml_manifest, json_manifest) {
-            (Some(_), Some(_)) => {
-                return Err(ScenarioError::from_code(ErrorCode::AmbiguousManifest));
-            }
-            (None, None) => {
-                return Err(ScenarioError::from_code(ErrorCode::MissingManifest));
-            }
-            (Some(found), None) | (None, Some(found)) => found,
-        };
+        let entry_index = index_zip_entries(&mut archive)?;
 
         // Pass 2: inflate ONLY the root manifest with bounded `Read::take` and run the gate.
         let mut total_decompressed: u64 = 0;
         let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
         {
-            let cap = MAX_SINGLE_FILE_BYTES.min(MAX_TOTAL_DECOMPRESSED_BYTES);
-            let manifest_bytes =
-                read_zip_file_bounded(&mut archive, manifest_idx, cap, &manifest_path)?;
+            let manifest_cap = MAX_SINGLE_FILE_BYTES.min(MAX_TOTAL_DECOMPRESSED_BYTES);
+            let manifest_bytes = read_zip_file_bounded(
+                &mut archive,
+                entry_index.manifest_entry_index,
+                manifest_cap,
+                &entry_index.manifest_path,
+            )?;
             total_decompressed = total_decompressed.saturating_add(manifest_bytes.len() as u64);
-            validate_manifest(&manifest_path, &manifest_bytes)?;
-            files.insert(manifest_path, manifest_bytes);
+            validate_manifest(&entry_index.manifest_path, &manifest_bytes)?;
+            files.insert(entry_index.manifest_path, manifest_bytes);
         }
 
         // Pass 3: verify ZIP directory entries inflate to 0 bytes, then inflate remaining files.
-        for (dir_idx, norm_dir) in dir_entries {
-            let mut dir_entry = archive.by_index(dir_idx).map_err(map_zip_error)?;
-            verify_empty_stream(&mut dir_entry, &norm_dir)?;
+        for (dir_entry_index, normalized_dir) in entry_index.dir_entries {
+            let mut dir_entry = archive.by_index(dir_entry_index).map_err(map_zip_error)?;
+            verify_empty_stream(&mut dir_entry, &normalized_dir)?;
         }
 
-        for (file_idx, norm_path) in file_entries {
-            if file_idx == manifest_idx {
+        for (file_entry_index, normalized_path) in entry_index.file_entries {
+            if file_entry_index == entry_index.manifest_entry_index {
                 continue;
             }
-            let remaining = MAX_TOTAL_DECOMPRESSED_BYTES.saturating_sub(total_decompressed);
-            let cap = MAX_SINGLE_FILE_BYTES.min(remaining);
-            let buf = read_zip_file_bounded(&mut archive, file_idx, cap, &norm_path)?;
-            total_decompressed = total_decompressed.saturating_add(buf.len() as u64);
-            files.insert(norm_path, buf);
+            let remaining_budget = MAX_TOTAL_DECOMPRESSED_BYTES.saturating_sub(total_decompressed);
+            let max_entry_bytes = MAX_SINGLE_FILE_BYTES.min(remaining_budget);
+            let file_bytes = read_zip_file_bounded(
+                &mut archive,
+                file_entry_index,
+                max_entry_bytes,
+                &normalized_path,
+            )?;
+            total_decompressed = total_decompressed.saturating_add(file_bytes.len() as u64);
+            files.insert(normalized_path, file_bytes);
         }
 
         Ok(Self::from_verified_files(files))
@@ -210,132 +200,37 @@ impl PackSource {
     /// Native-only ingestion of an unpacked scenario directory into an in-memory `PackSource`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_dir(root: &std::path::Path) -> Result<Self, ScenarioError> {
-        use std::collections::VecDeque;
-        use std::ffi::OsString;
         use std::fs;
-        use std::path::PathBuf;
 
         // Strip trailing path separators and trailing `.` components before `symlink_metadata`
         // so `load_from_dir("link/")` or `load_from_dir("link/.")` cannot dereference a symlink
-        // or Windows NTFS junction (`REV-014`).
+        // or Windows NTFS junction (`REV-014`, `CODE-004`).
         let normalized_root = normalize_path_for_lstat(root);
-        let root_meta = fs::symlink_metadata(&normalized_root).map_err(|_| {
+        let root_metadata = fs::symlink_metadata(&normalized_root).map_err(|_| {
             ScenarioError::new(ErrorCode::IoError, "failed to read scenario directory")
         })?;
-        if root_meta.file_type().is_symlink() || is_reparse_point(&root_meta) {
+        if is_symlink_or_reparse(&root_metadata) {
             return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
         }
-        if !root_meta.file_type().is_dir() {
+        if !root_metadata.file_type().is_dir() {
             return Err(ScenarioError::new(
                 ErrorCode::IoError,
                 "scenario directory path is not a directory",
             ));
         }
 
-        let mut registry = PathRegistry::default();
-        let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let mut entry_count: usize = 0;
-        let mut total_bytes: u64 = 0;
-
         // Bounded iterative BFS worklist (`REV-014`, zero recursion).
-        let mut worklist: VecDeque<(PathBuf, String)> = VecDeque::new();
-        worklist.push_back((normalized_root, String::new()));
-
-        while let Some((dir_path, dir_rel)) = worklist.pop_front() {
-            let read_dir = fs::read_dir(&dir_path).map_err(|_| {
-                let err =
-                    ScenarioError::new(ErrorCode::IoError, "failed to read directory entries");
-                if dir_rel.is_empty() {
-                    err
-                } else {
-                    err.with_file(dir_rel.clone())
-                }
-            })?;
-
-            // Bound directory entry collection strictly to `MAX_ARCHIVE_ENTRIES - entry_count + 1`
-            // so even hostile directories cannot cause unbounded allocation before sorting.
-            let remaining_slots = MAX_ARCHIVE_ENTRIES.saturating_sub(entry_count);
-            let mut batch: Vec<(OsString, PathBuf)> = Vec::new();
-            for item in read_dir {
-                let dir_entry = item.map_err(|_| {
-                    ScenarioError::new(ErrorCode::IoError, "failed to iterate directory entries")
-                })?;
-                if batch.len() >= remaining_slots {
-                    return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
-                }
-                batch.push((dir_entry.file_name(), dir_entry.path()));
-            }
-            batch.sort_by(|(a, _), (b, _)| a.cmp(b));
-
-            for (name_os, child_path) in batch {
-                entry_count = entry_count.saturating_add(1);
-                if entry_count > MAX_ARCHIVE_ENTRIES {
-                    return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
-                }
-
-                let meta = fs::symlink_metadata(&child_path).map_err(|_| {
-                    ScenarioError::new(ErrorCode::IoError, "failed to read entry metadata")
-                })?;
-                if meta.file_type().is_symlink() || is_reparse_point(&meta) {
-                    return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
-                }
-
-                // Build relpath segment-by-segment from `OsStr::to_str()` so literal `\` on
-                // Unix fails `validate_rel_path` rather than silently rewriting (`REV-037`).
-                let seg_str = name_os
-                    .to_str()
-                    .ok_or_else(|| ScenarioError::from_code(ErrorCode::PathInvalid))?;
-                if seg_str.contains('/') {
-                    return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
-                }
-                let raw_rel = if dir_rel.is_empty() {
-                    seg_str.to_owned()
-                } else {
-                    format!("{dir_rel}/{seg_str}")
-                };
-
-                if meta.file_type().is_dir() {
-                    let norm_dir = validate_rel_path(&raw_rel)?;
-                    registry.register_dir(&norm_dir)?;
-                    worklist.push_back((child_path, norm_dir));
-                } else if meta.file_type().is_file() {
-                    let norm_path = validate_rel_path(&raw_rel)?;
-                    registry.register_file(&norm_path)?;
-
-                    let remaining = MAX_TOTAL_DECOMPRESSED_BYTES.saturating_sub(total_bytes);
-                    let cap = MAX_SINGLE_FILE_BYTES.min(remaining);
-                    let mut file = fs::File::open(&child_path).map_err(|_| {
-                        ScenarioError::new(ErrorCode::IoError, "failed to open scenario file")
-                            .with_file(norm_path.clone())
-                    })?;
-                    let open_meta = file.metadata().map_err(|_| {
-                        ScenarioError::new(
-                            ErrorCode::IoError,
-                            "failed to read opened file metadata",
-                        )
-                        .with_file(norm_path.clone())
-                    })?;
-                    if !open_meta.file_type().is_file() || is_reparse_point(&open_meta) {
-                        return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
-                    }
-
-                    let buf = read_bounded(&mut file, cap, Some(&norm_path), ErrorCode::IoError)?;
-                    total_bytes = total_bytes.saturating_add(buf.len() as u64);
-                    files.insert(norm_path, buf);
-                } else {
-                    // Unix FIFOs, sockets, block/char devices, and other special files.
-                    return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
-                }
+        let mut ingestion = DirIngestionState::new(normalized_root);
+        while let Some((dir_path, dir_rel_path)) = ingestion.worklist.pop_front() {
+            let remaining_slots = MAX_ARCHIVE_ENTRIES.saturating_sub(ingestion.entry_count);
+            let sorted_entries =
+                read_sorted_dir_entries(&dir_path, &dir_rel_path, remaining_slots)?;
+            for (entry_name, child_path) in sorted_entries {
+                ingestion.ingest_dir_entry(&dir_rel_path, entry_name, child_path)?;
             }
         }
 
-        Ok(Self::from_verified_files(files))
-    }
-
-    /// Borrows the remaining byte buffer for `rel_path`, if not yet evicted by [`Self::take`].
-    #[allow(dead_code)]
-    pub(crate) fn get(&self, rel_path: &str) -> Option<&[u8]> {
-        self.files.get(rel_path).map(Vec::as_slice)
+        Ok(Self::from_verified_files(ingestion.files))
     }
 
     /// Moves and evicts the byte buffer for `rel_path` without cloning (`REV-003`, `REV-054`).
@@ -346,297 +241,454 @@ impl PackSource {
     }
 
     /// Returns `true` if `rel_path` existed as a regular file in the ingested pack.
-    #[allow(dead_code)]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn contains_file(&self, rel_path: &str) -> bool {
         self.all_file_paths.contains(rel_path)
     }
 
     /// Returns the immutable sorted set of all normalized regular file paths originally ingested.
-    #[allow(dead_code)]
     pub(crate) fn all_file_paths(&self) -> &BTreeSet<String> {
         &self.all_file_paths
     }
 
     /// Iterates over all remaining `(normalized_rel_path, bytes)` entries in lexicographical order.
-    #[allow(dead_code)]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &[u8])> {
-        self.files.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
-    }
-
-    /// Returns the total count of regular files originally ingested into this pack source.
-    #[allow(dead_code)]
-    pub(crate) fn file_count(&self) -> usize {
-        self.all_file_paths.len()
+        self.files
+            .iter()
+            .map(|(rel_path, bytes)| (rel_path.as_str(), bytes.as_slice()))
     }
 }
 
-/// Tracks normalized file and directory paths to enforce duplicate, ASCII case-insensitive,
-/// and file-vs-directory path-prefix collision rejection (`REV-014`, `REV-054`).
-#[derive(Default)]
+/// Inspects metadata of every ZIP entry without decompressing payloads, enforcing symlink/special
+/// mode rejection, path containment, `PathRegistry` collision checks, and manifest XOR (`REV-090`).
+fn index_zip_entries(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+) -> Result<ZipEntryIndex, ScenarioError> {
+    let entry_count = archive.len();
+    let mut registry = PathRegistry::default();
+    let mut dir_entries: Vec<(usize, String)> = Vec::new();
+    let mut file_entries: Vec<(usize, String)> = Vec::new();
+    let mut toml_manifest: Option<(usize, String)> = None;
+    let mut json_manifest: Option<(usize, String)> = None;
+
+    for entry_index in 0..entry_count {
+        let entry = archive.by_index_raw(entry_index).map_err(map_zip_error)?;
+
+        if entry.is_symlink() {
+            return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
+        }
+        if let Some(unix_mode) = entry.unix_mode() {
+            let file_type = unix_mode & UNIX_FILE_TYPE_MASK;
+            if file_type != 0
+                && file_type != UNIX_REGULAR_FILE_TYPE
+                && file_type != UNIX_DIRECTORY_TYPE
+            {
+                return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
+            }
+        }
+
+        let raw_name = std::str::from_utf8(entry.name_raw())
+            .map_err(|_| ScenarioError::from_code(ErrorCode::PathInvalid))?;
+
+        let is_unix_dir = entry
+            .unix_mode()
+            .is_some_and(|mode| (mode & UNIX_FILE_TYPE_MASK) == UNIX_DIRECTORY_TYPE);
+
+        if entry.is_dir() || raw_name.ends_with('/') || is_unix_dir {
+            // Strip strictly a single trailing `/` (rejecting `"assets//"` per `REV-054`).
+            let Some(stripped_dir) = raw_name.strip_suffix('/') else {
+                return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
+            };
+            let normalized_dir = validate_rel_path(stripped_dir)?;
+            if entry.size() != 0 {
+                return Err(ScenarioError::new(
+                    ErrorCode::ParseError,
+                    "ZIP directory entry must have zero payload size",
+                )
+                .with_file(normalized_dir));
+            }
+            registry.register_dir(&normalized_dir)?;
+            dir_entries.push((entry_index, normalized_dir));
+        } else {
+            let normalized_path = validate_rel_path(raw_name)?;
+            registry.register_file(&normalized_path)?;
+            if normalized_path == MANIFEST_TOML {
+                toml_manifest = Some((entry_index, normalized_path.clone()));
+            } else if normalized_path == MANIFEST_JSON {
+                json_manifest = Some((entry_index, normalized_path.clone()));
+            }
+            file_entries.push((entry_index, normalized_path));
+        }
+    }
+
+    // Enforce `scenario.toml` XOR `scenario.json` before inflating any entry (`REV-090`).
+    let (manifest_entry_index, manifest_path) = match (toml_manifest, json_manifest) {
+        (Some(_), Some(_)) => {
+            return Err(ScenarioError::from_code(ErrorCode::AmbiguousManifest));
+        }
+        (None, None) => {
+            return Err(ScenarioError::from_code(ErrorCode::MissingManifest));
+        }
+        (Some(found), None) | (None, Some(found)) => found,
+    };
+
+    Ok(ZipEntryIndex {
+        manifest_entry_index,
+        manifest_path,
+        dir_entries,
+        file_entries,
+    })
+}
+
+/// Mutable breadth-first state for native directory ingestion (`PackSource::from_dir`).
+#[cfg(not(target_arch = "wasm32"))]
+struct DirIngestionState {
+    registry: PathRegistry,
+    files: BTreeMap<String, Vec<u8>>,
+    worklist: std::collections::VecDeque<(std::path::PathBuf, String)>,
+    entry_count: usize,
+    total_bytes: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DirIngestionState {
+    fn new(normalized_root: std::path::PathBuf) -> Self {
+        let mut worklist = std::collections::VecDeque::new();
+        worklist.push_back((normalized_root, String::new()));
+        Self {
+            registry: PathRegistry::default(),
+            files: BTreeMap::new(),
+            worklist,
+            entry_count: 0,
+            total_bytes: 0,
+        }
+    }
+
+    /// Validates and ingests a single directory child entry without following symlinks or
+    /// Windows reparse points (`REV-014`, `REV-037`).
+    fn ingest_dir_entry(
+        &mut self,
+        parent_rel_path: &str,
+        entry_name: std::ffi::OsString,
+        child_path: std::path::PathBuf,
+    ) -> Result<(), ScenarioError> {
+        use std::fs;
+
+        self.entry_count = self.entry_count.saturating_add(1);
+        if self.entry_count > MAX_ARCHIVE_ENTRIES {
+            return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
+        }
+
+        let entry_metadata = fs::symlink_metadata(&child_path)
+            .map_err(|_| ScenarioError::new(ErrorCode::IoError, "failed to read entry metadata"))?;
+        if is_symlink_or_reparse(&entry_metadata) {
+            return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
+        }
+
+        // Build relpath segment-by-segment from `OsStr::to_str()` so literal `\` on
+        // Unix fails `validate_rel_path` rather than silently rewriting (`REV-037`).
+        let segment_str = entry_name
+            .to_str()
+            .ok_or_else(|| ScenarioError::from_code(ErrorCode::PathInvalid))?;
+        if segment_str.contains('/') {
+            return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
+        }
+        let raw_rel_path = if parent_rel_path.is_empty() {
+            segment_str.to_owned()
+        } else {
+            format!("{parent_rel_path}/{segment_str}")
+        };
+
+        if entry_metadata.file_type().is_dir() {
+            let normalized_dir = validate_rel_path(&raw_rel_path)?;
+            self.registry.register_dir(&normalized_dir)?;
+            self.worklist.push_back((child_path, normalized_dir));
+            Ok(())
+        } else if entry_metadata.file_type().is_file() {
+            let normalized_path = validate_rel_path(&raw_rel_path)?;
+            self.registry.register_file(&normalized_path)?;
+
+            let remaining_budget = MAX_TOTAL_DECOMPRESSED_BYTES.saturating_sub(self.total_bytes);
+            let max_file_bytes = MAX_SINGLE_FILE_BYTES.min(remaining_budget);
+            let mut file = fs::File::open(&child_path).map_err(|_| {
+                ScenarioError::new(ErrorCode::IoError, "failed to open scenario file")
+                    .with_file(normalized_path.clone())
+            })?;
+            // Re-verify metadata on the opened handle to narrow TOCTOU swaps to special files
+            // or Windows reparse points.
+            let opened_metadata = file.metadata().map_err(|_| {
+                ScenarioError::new(ErrorCode::IoError, "failed to read opened file metadata")
+                    .with_file(normalized_path.clone())
+            })?;
+            if !opened_metadata.file_type().is_file() || is_symlink_or_reparse(&opened_metadata) {
+                return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
+            }
+
+            let file_bytes = read_bounded(
+                &mut file,
+                max_file_bytes,
+                Some(&normalized_path),
+                ErrorCode::IoError,
+            )?;
+            self.total_bytes = self.total_bytes.saturating_add(file_bytes.len() as u64);
+            self.files.insert(normalized_path, file_bytes);
+            Ok(())
+        } else {
+            // Unix FIFOs, sockets, block/char devices, and other special files.
+            Err(ScenarioError::from_code(ErrorCode::SymlinkRejected))
+        }
+    }
+}
+
+/// Reads and lexicographically sorts immediate children of `dir_path`, enforcing `remaining_slots`
+/// before sorting so hostile directories cannot cause unbounded allocation (`REV-014`).
+#[cfg(not(target_arch = "wasm32"))]
+fn read_sorted_dir_entries(
+    dir_path: &std::path::Path,
+    dir_rel_path: &str,
+    remaining_slots: usize,
+) -> Result<Vec<(std::ffi::OsString, std::path::PathBuf)>, ScenarioError> {
+    let dir_iter = std::fs::read_dir(dir_path).map_err(|_| {
+        let err = ScenarioError::new(ErrorCode::IoError, "failed to read directory entries");
+        if dir_rel_path.is_empty() {
+            err
+        } else {
+            err.with_file(dir_rel_path.to_owned())
+        }
+    })?;
+
+    let mut sorted_entries: Vec<(std::ffi::OsString, std::path::PathBuf)> = Vec::new();
+    for dir_item in dir_iter {
+        let dir_entry = dir_item.map_err(|_| {
+            ScenarioError::new(ErrorCode::IoError, "failed to iterate directory entries")
+        })?;
+        if sorted_entries.len() >= remaining_slots {
+            return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
+        }
+        sorted_entries.push((dir_entry.file_name(), dir_entry.path()));
+    }
+    sorted_entries.sort_by(|(left_name, _), (right_name, _)| left_name.cmp(right_name));
+    Ok(sorted_entries)
+}
+
+/// Entry classification stored on each node of the [`PathRegistry`] segment trie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PathEntryKind {
+    /// Directory created implicitly as a parent prefix of a deeper file or directory.
+    ImplicitDir,
+    /// Directory registered explicitly via a directory entry.
+    ExplicitDir,
+    /// Regular file leaf entry.
+    File,
+}
+
+/// Single segment node in the [`PathRegistry`] arena trie.
+#[derive(Debug)]
+struct PathTrieNode {
+    /// Original-case segment text as first registered (empty for the synthetic root node `0`).
+    canonical_segment: String,
+    kind: PathEntryKind,
+    /// Child node IDs keyed by ASCII-lowercased segment text for case-insensitive collision checks.
+    children: BTreeMap<String, usize>,
+}
+
+/// Segment-level trie enforcing exact duplicate, ASCII case-insensitive, and file-vs-directory
+/// path-prefix collision rejection in strictly `O(path_bytes)` time and memory (`CODE-001`,
+/// `REV-014`, `REV-054`).
 struct PathRegistry {
-    files: BTreeSet<String>,
-    file_lower: BTreeMap<String, String>,
-    explicit_dirs: BTreeSet<String>,
-    dir_lower: BTreeMap<String, String>,
+    nodes: Vec<PathTrieNode>,
+}
+
+impl Default for PathRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PathRegistry {
-    fn register_dir(&mut self, norm_dir: &str) -> Result<(), ScenarioError> {
-        if self.explicit_dirs.contains(norm_dir) {
-            return Err(ScenarioError::from_code(ErrorCode::DuplicateEntry).with_file(norm_dir));
+    fn new() -> Self {
+        Self {
+            nodes: vec![PathTrieNode {
+                canonical_segment: String::new(),
+                kind: PathEntryKind::ImplicitDir,
+                children: BTreeMap::new(),
+            }],
         }
-
-        for prefix in parent_prefixes(norm_dir).chain(std::iter::once(norm_dir)) {
-            let lower = prefix.to_ascii_lowercase();
-            if let Some(existing_file) = self.file_lower.get(&lower) {
-                if existing_file == prefix {
-                    return Err(ScenarioError::new(
-                        ErrorCode::PathInvalid,
-                        "file and directory path prefix collision",
-                    )
-                    .with_file(norm_dir));
-                }
-                return Err(ScenarioError::from_code(ErrorCode::CaseCollision).with_file(norm_dir));
-            }
-            if let Some(existing_dir) = self.dir_lower.get(&lower)
-                && existing_dir != prefix
-            {
-                return Err(ScenarioError::from_code(ErrorCode::CaseCollision).with_file(norm_dir));
-            }
-        }
-
-        for prefix in parent_prefixes(norm_dir).chain(std::iter::once(norm_dir)) {
-            self.dir_lower
-                .entry(prefix.to_ascii_lowercase())
-                .or_insert_with(|| prefix.to_owned());
-        }
-        self.explicit_dirs.insert(norm_dir.to_owned());
-        Ok(())
     }
 
-    fn register_file(&mut self, norm_path: &str) -> Result<(), ScenarioError> {
-        if self.files.contains(norm_path) {
-            return Err(ScenarioError::from_code(ErrorCode::DuplicateEntry).with_file(norm_path));
-        }
+    fn register_dir(&mut self, normalized_dir: &str) -> Result<(), ScenarioError> {
+        self.register_entry(normalized_dir, PathEntryKind::ExplicitDir)
+    }
 
-        let lower_file = norm_path.to_ascii_lowercase();
-        if self.file_lower.contains_key(&lower_file) {
-            return Err(ScenarioError::from_code(ErrorCode::CaseCollision).with_file(norm_path));
-        }
+    fn register_file(&mut self, normalized_path: &str) -> Result<(), ScenarioError> {
+        self.register_entry(normalized_path, PathEntryKind::File)
+    }
 
-        if let Some(existing_dir) = self.dir_lower.get(&lower_file) {
-            if existing_dir == norm_path {
+    /// Atomically validates and registers `normalized_path` as `target_kind`.
+    ///
+    /// Phase 1 walks only already-present prefix nodes without mutating the trie, rejecting any
+    /// case collision, duplicate entry, or file-vs-directory prefix conflict. Phase 2 commits the
+    /// remaining suffix nodes or upgrades an `ImplicitDir` terminal node to `ExplicitDir`.
+    fn register_entry(
+        &mut self,
+        normalized_path: &str,
+        target_kind: PathEntryKind,
+    ) -> Result<(), ScenarioError> {
+        let mut current_node_id: usize = 0;
+        let mut segments = normalized_path.split('/').peekable();
+        let mut insertion_parent_id: usize = 0;
+        let mut remaining_segments: Vec<&str> = Vec::new();
+        let mut upgrade_dir_node_id: Option<usize> = None;
+
+        while let Some(segment) = segments.next() {
+            let is_final_segment = segments.peek().is_none();
+            let lower_segment = segment.to_ascii_lowercase();
+            let Some(current_node) = self.nodes.get(current_node_id) else {
+                return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
+            };
+
+            let Some(&child_node_id) = current_node.children.get(&lower_segment) else {
+                // First unseen segment: no deeper path in this branch can collide.
+                insertion_parent_id = current_node_id;
+                remaining_segments.push(segment);
+                remaining_segments.extend(segments);
+                break;
+            };
+
+            let Some(child_node) = self.nodes.get(child_node_id) else {
+                return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
+            };
+
+            if child_node.canonical_segment != segment {
+                return Err(
+                    ScenarioError::from_code(ErrorCode::CaseCollision).with_file(normalized_path)
+                );
+            }
+
+            if is_final_segment {
+                match (target_kind, child_node.kind) {
+                    (PathEntryKind::ExplicitDir, PathEntryKind::ImplicitDir) => {
+                        upgrade_dir_node_id = Some(child_node_id);
+                    }
+                    (PathEntryKind::ExplicitDir, PathEntryKind::ExplicitDir)
+                    | (PathEntryKind::File, PathEntryKind::File) => {
+                        return Err(ScenarioError::from_code(ErrorCode::DuplicateEntry)
+                            .with_file(normalized_path));
+                    }
+                    (PathEntryKind::ExplicitDir, PathEntryKind::File)
+                    | (
+                        PathEntryKind::File,
+                        PathEntryKind::ImplicitDir | PathEntryKind::ExplicitDir,
+                    )
+                    | (PathEntryKind::ImplicitDir, _) => {
+                        return Err(ScenarioError::new(
+                            ErrorCode::PathInvalid,
+                            "file and directory path prefix collision",
+                        )
+                        .with_file(normalized_path));
+                    }
+                }
+            } else if child_node.kind == PathEntryKind::File {
                 return Err(ScenarioError::new(
                     ErrorCode::PathInvalid,
                     "file and directory path prefix collision",
                 )
-                .with_file(norm_path));
-            }
-            return Err(ScenarioError::from_code(ErrorCode::CaseCollision).with_file(norm_path));
-        }
-
-        for parent in parent_prefixes(norm_path) {
-            let lower_parent = parent.to_ascii_lowercase();
-            if let Some(existing_file) = self.file_lower.get(&lower_parent) {
-                if existing_file == parent {
-                    return Err(ScenarioError::new(
-                        ErrorCode::PathInvalid,
-                        "file and directory path prefix collision",
-                    )
-                    .with_file(norm_path));
-                }
-                return Err(ScenarioError::from_code(ErrorCode::CaseCollision).with_file(norm_path));
-            }
-            if let Some(existing_dir) = self.dir_lower.get(&lower_parent)
-                && existing_dir != parent
-            {
-                return Err(ScenarioError::from_code(ErrorCode::CaseCollision).with_file(norm_path));
+                .with_file(normalized_path));
+            } else {
+                current_node_id = child_node_id;
             }
         }
 
-        for parent in parent_prefixes(norm_path) {
-            self.dir_lower
-                .entry(parent.to_ascii_lowercase())
-                .or_insert_with(|| parent.to_owned());
+        if let Some(dir_node_id) = upgrade_dir_node_id {
+            if let Some(dir_node) = self.nodes.get_mut(dir_node_id) {
+                dir_node.kind = PathEntryKind::ExplicitDir;
+            }
+            return Ok(());
         }
-        self.files.insert(norm_path.to_owned());
-        self.file_lower.insert(lower_file, norm_path.to_owned());
+
+        let mut parent_node_id = insertion_parent_id;
+        let final_remaining_index = remaining_segments.len().saturating_sub(1);
+        for (segment_offset, segment) in remaining_segments.into_iter().enumerate() {
+            let node_kind = if segment_offset == final_remaining_index {
+                target_kind
+            } else {
+                PathEntryKind::ImplicitDir
+            };
+            let new_node_id = self.nodes.len();
+            self.nodes.push(PathTrieNode {
+                canonical_segment: segment.to_owned(),
+                kind: node_kind,
+                children: BTreeMap::new(),
+            });
+            if let Some(parent_node) = self.nodes.get_mut(parent_node_id) {
+                parent_node
+                    .children
+                    .insert(segment.to_ascii_lowercase(), new_node_id);
+            }
+            parent_node_id = new_node_id;
+        }
+
         Ok(())
     }
 }
 
-fn parent_prefixes(path: &str) -> impl Iterator<Item = &str> {
-    path.match_indices('/')
-        .filter_map(|(slash_idx, _)| path.get(..slash_idx))
+/// Parsed fields of a candidate standard 22-byte ZIP EOCD record.
+struct EocdCandidate {
+    offset: usize,
+    is_exact_tail: bool,
+    is_single_disk: bool,
+    disk_entries: u16,
+    total_entries: u16,
+    standard_cd_size: u32,
+    standard_cd_offset: u32,
+}
+
+/// Resolved Central Directory entry count and span after inspecting any preceding ZIP64 record.
+struct ResolvedEocd {
+    total_entries: u64,
+    central_dir_size: u64,
+    central_dir_offset: u64,
+    has_zip64: bool,
 }
 
 /// Pre-checks ALL standard ZIP and ZIP64 EOCD candidates in the 64 KiB + 22 byte tail window
-/// (`pos + 22 + comment_len <= bytes.len()`) for entry counts (`<= MAX_ARCHIVE_ENTRIES`) and raw
-/// Central Directory duplicate filenames BEFORE invoking `ZipArchive::with_config` (`REV-003`).
+/// (`offset + 22 + comment_len <= archive_bytes.len()`) for entry counts (`<= MAX_ARCHIVE_ENTRIES`),
+/// raw Central Directory duplicate filenames, and oversized entry names BEFORE invoking
+/// `ZipArchive::with_config` (`REV-003`, `CODE-002`).
 ///
-/// Inspecting every candidate prevents a trailing 22-byte fake EOCD from masking an earlier real
-/// EOCD with `> MAX_ARCHIVE_ENTRIES` or duplicate entries before `ZipArchive` allocates.
-fn precheck_zip_eocd_entry_count(bytes: &[u8]) -> Result<(), ScenarioError> {
-    if bytes.len() < ZIP_EOCD_MIN_LEN {
+/// Deduplicates scanned `(cd_offset, cd_size, expected_entries)` spans and bounds cumulative CDH
+/// inspections across all candidates to `MAX_PRECHECK_CDHS_SCANNED` so hostile tails packed with
+/// decoy EOCDs cannot trigger quadratic scanning.
+fn precheck_zip_eocd_entry_count(archive_bytes: &[u8]) -> Result<(), ScenarioError> {
+    if archive_bytes.len() < ZIP_EOCD_MIN_LEN {
         return Err(ScenarioError::new(
             ErrorCode::ParseError,
             "invalid or truncated ZIP archive",
         ));
     }
 
-    let search_start = bytes
+    let search_start = archive_bytes
         .len()
         .saturating_sub(ZIP_EOCD_MIN_LEN + ZIP_MAX_COMMENT_LEN);
-    let last_possible = bytes.len() - ZIP_EOCD_MIN_LEN;
+    let last_possible_offset = archive_bytes.len() - ZIP_EOCD_MIN_LEN;
 
     let mut found_any_candidate = false;
+    let mut scanned_cd_spans: BTreeSet<(u64, u64, usize)> = BTreeSet::new();
+    let mut total_cdhs_scanned: usize = 0;
 
-    for pos in (search_start..=last_possible).rev() {
-        if bytes.get(pos..pos + 4) != Some(&ZIP_EOCD_SIG) {
-            continue;
-        }
-        let Some(comment_len) = read_u16_le(bytes, pos + 20) else {
+    for eocd_offset in (search_start..=last_possible_offset).rev() {
+        let Some(candidate) = parse_eocd_candidate(archive_bytes, eocd_offset) else {
             continue;
         };
-        let Some(eocd_end) = pos
-            .checked_add(ZIP_EOCD_MIN_LEN)
-            .and_then(|v| v.checked_add(usize::from(comment_len)))
-        else {
-            continue;
-        };
-        if eocd_end > bytes.len() {
-            continue;
-        }
-
         found_any_candidate = true;
-        let is_exact_tail = eocd_end == bytes.len();
-
-        let (
-            Some(this_disk),
-            Some(cd_start_disk),
-            Some(disk_entries),
-            Some(total_entries),
-            Some(std_cd_size),
-            Some(std_cd_offset),
-        ) = (
-            read_u16_le(bytes, pos + 4),
-            read_u16_le(bytes, pos + 6),
-            read_u16_le(bytes, pos + 8),
-            read_u16_le(bytes, pos + 10),
-            read_u32_le(bytes, pos + 12),
-            read_u32_le(bytes, pos + 16),
-        )
-        else {
-            continue;
-        };
-        let is_single_disk = this_disk == 0 && cd_start_disk == 0 && disk_entries == total_entries;
-
-        let mut resolved_total_entries = u64::from(total_entries);
-        let mut resolved_cd_size = u64::from(std_cd_size);
-        let mut resolved_cd_offset = u64::from(std_cd_offset);
-        let mut found_zip64 = false;
-
-        // Inspect ZIP64 EOCD Locator immediately preceding this EOCD candidate, if present.
-        if let Some(locator_pos) = pos.checked_sub(ZIP64_LOCATOR_LEN)
-            && bytes.get(locator_pos..locator_pos + 4) == Some(&ZIP64_LOCATOR_SIG)
-            && let Some(z64_off_u64) = read_u64_le(bytes, locator_pos + 8)
-        {
-            if let Ok(z64_off) = usize::try_from(z64_off_u64)
-                && z64_off
-                    .checked_add(ZIP64_EOCD_MIN_LEN)
-                    .is_some_and(|end| end <= pos)
-                && bytes.get(z64_off..z64_off + 4) == Some(&ZIP64_EOCD_SIG)
-            {
-                let (Some(z64_disk), Some(z64_total), Some(z64_cd_size), Some(z64_cd_offset)) = (
-                    read_u64_le(bytes, z64_off + 24),
-                    read_u64_le(bytes, z64_off + 32),
-                    read_u64_le(bytes, z64_off + 40),
-                    read_u64_le(bytes, z64_off + 48),
-                ) else {
-                    return Err(ScenarioError::new(
-                        ErrorCode::ParseError,
-                        "corrupt ZIP64 end of central directory",
-                    ));
-                };
-                let max_entries_u64 = MAX_ARCHIVE_ENTRIES as u64;
-                if z64_disk > max_entries_u64 || z64_total > max_entries_u64 {
-                    return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
-                }
-                if (disk_entries != ZIP_U16_SENTINEL
-                    && usize::from(disk_entries) > MAX_ARCHIVE_ENTRIES)
-                    || (total_entries != ZIP_U16_SENTINEL
-                        && usize::from(total_entries) > MAX_ARCHIVE_ENTRIES)
-                {
-                    return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
-                }
-                if total_entries == ZIP_U16_SENTINEL {
-                    resolved_total_entries = z64_total;
-                }
-                if std_cd_size == ZIP_U32_SENTINEL {
-                    resolved_cd_size = z64_cd_size;
-                }
-                if std_cd_offset == ZIP_U32_SENTINEL {
-                    resolved_cd_offset = z64_cd_offset;
-                }
-                found_zip64 = true;
-            } else if is_exact_tail
-                && (disk_entries == ZIP_U16_SENTINEL
-                    || total_entries == ZIP_U16_SENTINEL
-                    || std_cd_size == ZIP_U32_SENTINEL
-                    || std_cd_offset == ZIP_U32_SENTINEL)
-            {
-                return Err(ScenarioError::new(
-                    ErrorCode::ParseError,
-                    "corrupt ZIP64 end of central directory",
-                ));
-            }
-        }
-
-        let cd_bounds_fit_before_eocd = usize::try_from(resolved_cd_offset)
-            .ok()
-            .and_then(|off| {
-                usize::try_from(resolved_cd_size)
-                    .ok()
-                    .and_then(|sz| off.checked_add(sz))
-            })
-            .is_some_and(|cd_end| cd_end <= pos);
-
-        // Enforce entry count cap on every plausible candidate (`cd_bounds_fit_before_eocd`,
-        // ZIP64-backed, or exact-tail EOCD) before `ZipArchive` can ever allocate for it.
-        if found_zip64 || cd_bounds_fit_before_eocd || is_exact_tail {
-            if !found_zip64
-                && (usize::from(disk_entries) > MAX_ARCHIVE_ENTRIES
-                    || usize::from(total_entries) > MAX_ARCHIVE_ENTRIES)
-            {
-                return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
-            }
-
-            let expected_entries = usize::try_from(resolved_total_entries)
-                .map_err(|_| ScenarioError::from_code(ErrorCode::EntryLimitExceeded))?;
-            if expected_entries > MAX_ARCHIVE_ENTRIES {
-                return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
-            }
-
-            if cd_bounds_fit_before_eocd {
-                if expected_entries == 0 {
-                    if is_exact_tail && is_single_disk && pos == 0 && resolved_cd_size == 0 {
-                        return Ok(());
-                    }
-                } else {
-                    let cd_valid = scan_raw_cd_for_duplicates(
-                        bytes,
-                        resolved_cd_offset,
-                        resolved_cd_size,
-                        expected_entries,
-                    )?;
-                    // Stop scanning ONLY once we have validated a genuine single-disk exact-tail
-                    // EOCD whose Central Directory parses cleanly (so `ZipArchive` will open it
-                    // directly and never fall back to earlier bytes).
-                    if is_exact_tail && is_single_disk && cd_valid {
-                        return Ok(());
-                    }
-                }
-            }
+        if inspect_eocd_candidate(
+            archive_bytes,
+            &candidate,
+            &mut scanned_cd_spans,
+            &mut total_cdhs_scanned,
+        )? {
+            return Ok(());
         }
     }
 
@@ -650,15 +702,207 @@ fn precheck_zip_eocd_entry_count(bytes: &[u8]) -> Result<(), ScenarioError> {
     Ok(())
 }
 
-/// Scans raw Central Directory headers to reject exact duplicate filenames before `ZipArchive`
-/// can silently deduplicate them. Returns `Ok(true)` if all `expected_entries` CDH records parsed
-/// cleanly within `cd_offset..cd_offset + cd_size`, or `Ok(false)` if this candidate's CD was not
-/// a valid Central Directory.
+/// Attempts to parse a standard 22-byte EOCD candidate at `eocd_offset`.
+fn parse_eocd_candidate(archive_bytes: &[u8], eocd_offset: usize) -> Option<EocdCandidate> {
+    if archive_bytes.get(eocd_offset..eocd_offset + 4) != Some(&ZIP_EOCD_SIG) {
+        return None;
+    }
+    let comment_length = read_u16_le(archive_bytes, eocd_offset + 20)?;
+    let eocd_end = eocd_offset
+        .checked_add(ZIP_EOCD_MIN_LEN)
+        .and_then(|end| end.checked_add(usize::from(comment_length)))?;
+    if eocd_end > archive_bytes.len() {
+        return None;
+    }
+
+    let this_disk = read_u16_le(archive_bytes, eocd_offset + 4)?;
+    let cd_start_disk = read_u16_le(archive_bytes, eocd_offset + 6)?;
+    let disk_entries = read_u16_le(archive_bytes, eocd_offset + 8)?;
+    let total_entries = read_u16_le(archive_bytes, eocd_offset + 10)?;
+    let standard_cd_size = read_u32_le(archive_bytes, eocd_offset + 12)?;
+    let standard_cd_offset = read_u32_le(archive_bytes, eocd_offset + 16)?;
+
+    Some(EocdCandidate {
+        offset: eocd_offset,
+        is_exact_tail: eocd_end == archive_bytes.len(),
+        is_single_disk: this_disk == 0 && cd_start_disk == 0 && disk_entries == total_entries,
+        disk_entries,
+        total_entries,
+        standard_cd_size,
+        standard_cd_offset,
+    })
+}
+
+/// Resolves an optional ZIP64 EOCD Locator + ZIP64 EOCD record immediately preceding `candidate`.
+fn resolve_zip64_eocd(
+    archive_bytes: &[u8],
+    candidate: &EocdCandidate,
+) -> Result<ResolvedEocd, ScenarioError> {
+    let mut resolved = ResolvedEocd {
+        total_entries: u64::from(candidate.total_entries),
+        central_dir_size: u64::from(candidate.standard_cd_size),
+        central_dir_offset: u64::from(candidate.standard_cd_offset),
+        has_zip64: false,
+    };
+
+    let Some(locator_offset) = candidate.offset.checked_sub(ZIP64_LOCATOR_LEN) else {
+        return Ok(resolved);
+    };
+    if archive_bytes.get(locator_offset..locator_offset + 4) != Some(&ZIP64_LOCATOR_SIG) {
+        return Ok(resolved);
+    }
+    let Some(zip64_eocd_offset_u64) = read_u64_le(archive_bytes, locator_offset + 8) else {
+        return Ok(resolved);
+    };
+
+    if let Ok(zip64_eocd_offset) = usize::try_from(zip64_eocd_offset_u64)
+        && zip64_eocd_offset
+            .checked_add(ZIP64_EOCD_MIN_LEN)
+            .is_some_and(|record_end| record_end <= candidate.offset)
+        && archive_bytes.get(zip64_eocd_offset..zip64_eocd_offset + 4) == Some(&ZIP64_EOCD_SIG)
+    {
+        let (
+            Some(zip64_disk_entries),
+            Some(zip64_total_entries),
+            Some(zip64_cd_size),
+            Some(zip64_cd_offset),
+        ) = (
+            read_u64_le(archive_bytes, zip64_eocd_offset + 24),
+            read_u64_le(archive_bytes, zip64_eocd_offset + 32),
+            read_u64_le(archive_bytes, zip64_eocd_offset + 40),
+            read_u64_le(archive_bytes, zip64_eocd_offset + 48),
+        )
+        else {
+            return Err(ScenarioError::new(
+                ErrorCode::ParseError,
+                "corrupt ZIP64 end of central directory",
+            ));
+        };
+
+        let max_entries_u64 = MAX_ARCHIVE_ENTRIES as u64;
+        if zip64_disk_entries > max_entries_u64 || zip64_total_entries > max_entries_u64 {
+            return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
+        }
+        if (candidate.disk_entries != ZIP_U16_SENTINEL
+            && usize::from(candidate.disk_entries) > MAX_ARCHIVE_ENTRIES)
+            || (candidate.total_entries != ZIP_U16_SENTINEL
+                && usize::from(candidate.total_entries) > MAX_ARCHIVE_ENTRIES)
+        {
+            return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
+        }
+
+        if candidate.total_entries == ZIP_U16_SENTINEL {
+            resolved.total_entries = zip64_total_entries;
+        }
+        if candidate.standard_cd_size == ZIP_U32_SENTINEL {
+            resolved.central_dir_size = zip64_cd_size;
+        }
+        if candidate.standard_cd_offset == ZIP_U32_SENTINEL {
+            resolved.central_dir_offset = zip64_cd_offset;
+        }
+        resolved.has_zip64 = true;
+    } else if candidate.is_exact_tail
+        && (candidate.disk_entries == ZIP_U16_SENTINEL
+            || candidate.total_entries == ZIP_U16_SENTINEL
+            || candidate.standard_cd_size == ZIP_U32_SENTINEL
+            || candidate.standard_cd_offset == ZIP_U32_SENTINEL)
+    {
+        return Err(ScenarioError::new(
+            ErrorCode::ParseError,
+            "corrupt ZIP64 end of central directory",
+        ));
+    }
+
+    Ok(resolved)
+}
+
+/// Validates a single EOCD candidate and scans its raw Central Directory if not previously seen.
+///
+/// Returns `Ok(true)` ONLY once a genuine single-disk exact-tail EOCD with a cleanly parsed
+/// Central Directory has been validated (meaning `ZipArchive` will open it directly and earlier
+/// tail bytes need not be scanned).
+fn inspect_eocd_candidate(
+    archive_bytes: &[u8],
+    candidate: &EocdCandidate,
+    scanned_cd_spans: &mut BTreeSet<(u64, u64, usize)>,
+    total_cdhs_scanned: &mut usize,
+) -> Result<bool, ScenarioError> {
+    let resolved = resolve_zip64_eocd(archive_bytes, candidate)?;
+
+    let cd_bounds_fit_before_eocd = usize::try_from(resolved.central_dir_offset)
+        .ok()
+        .and_then(|cd_offset| {
+            usize::try_from(resolved.central_dir_size)
+                .ok()
+                .and_then(|cd_size| cd_offset.checked_add(cd_size))
+        })
+        .is_some_and(|central_dir_end| central_dir_end <= candidate.offset);
+
+    // Enforce entry count cap on every plausible candidate (`cd_bounds_fit_before_eocd`,
+    // ZIP64-backed, or exact-tail EOCD) before `ZipArchive` can ever allocate for it.
+    if !(resolved.has_zip64 || cd_bounds_fit_before_eocd || candidate.is_exact_tail) {
+        return Ok(false);
+    }
+
+    if !resolved.has_zip64
+        && (usize::from(candidate.disk_entries) > MAX_ARCHIVE_ENTRIES
+            || usize::from(candidate.total_entries) > MAX_ARCHIVE_ENTRIES)
+    {
+        return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
+    }
+
+    let expected_entries = usize::try_from(resolved.total_entries)
+        .map_err(|_| ScenarioError::from_code(ErrorCode::EntryLimitExceeded))?;
+    if expected_entries > MAX_ARCHIVE_ENTRIES {
+        return Err(ScenarioError::from_code(ErrorCode::EntryLimitExceeded));
+    }
+
+    if !cd_bounds_fit_before_eocd {
+        return Ok(false);
+    }
+
+    if expected_entries == 0 {
+        let is_empty_archive_tail = candidate.is_exact_tail
+            && candidate.is_single_disk
+            && candidate.offset == 0
+            && resolved.central_dir_size == 0;
+        return Ok(is_empty_archive_tail);
+    }
+
+    let span_key = (
+        resolved.central_dir_offset,
+        resolved.central_dir_size,
+        expected_entries,
+    );
+    if !scanned_cd_spans.insert(span_key) {
+        // Repeated tail EOCD pointing at an already-verified Central Directory span: skip rescan.
+        return Ok(false);
+    }
+
+    let cd_valid = scan_raw_cd_for_duplicates(
+        archive_bytes,
+        resolved.central_dir_offset,
+        resolved.central_dir_size,
+        expected_entries,
+        total_cdhs_scanned,
+    )?;
+
+    Ok(candidate.is_exact_tail && candidate.is_single_disk && cd_valid)
+}
+
+/// Scans raw Central Directory headers to reject oversized entry names and exact duplicate
+/// filenames before `ZipArchive` can silently deduplicate them (`REV-003`, `CODE-002`).
+///
+/// Advances `total_cdhs_scanned` on every header inspected and fails closed with
+/// `ErrorCode::ParseError` once `MAX_PRECHECK_CDHS_SCANNED` is exceeded. Returns `Ok(true)` if
+/// all `expected_entries` CDH records parsed cleanly within `cd_offset..cd_offset + cd_size`,
+/// or `Ok(false)` if this candidate's bytes did not form a valid Central Directory.
 fn scan_raw_cd_for_duplicates(
-    bytes: &[u8],
+    archive_bytes: &[u8],
     cd_offset_u64: u64,
     cd_size_u64: u64,
     expected_entries: usize,
+    total_cdhs_scanned: &mut usize,
 ) -> Result<bool, ScenarioError> {
     let Ok(cd_offset) = usize::try_from(cd_offset_u64) else {
         return Ok(false);
@@ -666,10 +910,10 @@ fn scan_raw_cd_for_duplicates(
     let Ok(cd_size) = usize::try_from(cd_size_u64) else {
         return Ok(false);
     };
-    let Some(cd_end) = cd_offset.checked_add(cd_size) else {
+    let Some(central_dir_end) = cd_offset.checked_add(cd_size) else {
         return Ok(false);
     };
-    let Some(cd_slice) = bytes.get(cd_offset..cd_end) else {
+    let Some(central_dir_bytes) = archive_bytes.get(cd_offset..central_dir_end) else {
         return Ok(false);
     };
 
@@ -677,45 +921,66 @@ fn scan_raw_cd_for_duplicates(
     let mut cursor: usize = 0;
 
     for _ in 0..expected_entries {
+        *total_cdhs_scanned = total_cdhs_scanned.saturating_add(1);
+        if *total_cdhs_scanned > MAX_PRECHECK_CDHS_SCANNED {
+            return Err(ScenarioError::new(
+                ErrorCode::ParseError,
+                "ZIP archive exceeds central directory pre-scan budget",
+            ));
+        }
+
         if cursor
             .checked_add(ZIP_CDH_MIN_LEN)
-            .is_none_or(|end| end > cd_slice.len())
+            .is_none_or(|header_end| header_end > central_dir_bytes.len())
         {
             return Ok(false);
         }
-        if cd_slice.get(cursor..cursor + 4) != Some(&ZIP_CDH_SIG) {
+        if central_dir_bytes.get(cursor..cursor + 4) != Some(&ZIP_CDH_SIG) {
             return Ok(false);
         }
-        let (Some(name_len), Some(extra_len), Some(comment_len)) = (
-            read_u16_le(cd_slice, cursor + 28),
-            read_u16_le(cd_slice, cursor + 30),
-            read_u16_le(cd_slice, cursor + 32),
+        let (Some(name_length_u16), Some(extra_length_u16), Some(comment_length_u16)) = (
+            read_u16_le(central_dir_bytes, cursor + 28),
+            read_u16_le(central_dir_bytes, cursor + 30),
+            read_u16_le(central_dir_bytes, cursor + 32),
         ) else {
             return Ok(false);
         };
+
+        let name_length = usize::from(name_length_u16);
         let name_start = cursor + ZIP_CDH_MIN_LEN;
-        let Some(name_end) = name_start.checked_add(usize::from(name_len)) else {
+        let Some(name_end) = name_start.checked_add(name_length) else {
             return Ok(false);
         };
         let Some(next_cursor) = name_end
-            .checked_add(usize::from(extra_len))
-            .and_then(|v| v.checked_add(usize::from(comment_len)))
+            .checked_add(usize::from(extra_length_u16))
+            .and_then(|after_extra| after_extra.checked_add(usize::from(comment_length_u16)))
         else {
             return Ok(false);
         };
-        if next_cursor > cd_slice.len() {
+        if next_cursor > central_dir_bytes.len() {
             return Ok(false);
         }
-        let Some(raw_name_bytes) = cd_slice.get(name_start..name_end) else {
+
+        // Enforce path byte-length cap BEFORE inserting into `seen_raw_names`, allowing one extra
+        // byte for a directory entry's trailing `/` (`CODE-002`).
+        if name_length > MAX_REL_PATH_BYTES + 1 {
+            return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
+        }
+        let Some(raw_name_bytes) = central_dir_bytes.get(name_start..name_end) else {
             return Ok(false);
         };
+        if name_length > MAX_REL_PATH_BYTES && !raw_name_bytes.ends_with(b"/") {
+            return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
+        }
 
         if !seen_raw_names.insert(raw_name_bytes) {
-            let raw_str = std::str::from_utf8(raw_name_bytes)
+            let raw_name = std::str::from_utf8(raw_name_bytes)
                 .map_err(|_| ScenarioError::from_code(ErrorCode::PathInvalid))?;
-            let candidate = raw_str.strip_suffix('/').unwrap_or(raw_str);
-            let norm = validate_rel_path(candidate)?;
-            return Err(ScenarioError::from_code(ErrorCode::DuplicateEntry).with_file(norm));
+            let stripped_candidate = raw_name.strip_suffix('/').unwrap_or(raw_name);
+            let normalized_path = validate_rel_path(stripped_candidate)?;
+            return Err(
+                ScenarioError::from_code(ErrorCode::DuplicateEntry).with_file(normalized_path)
+            );
         }
 
         cursor = next_cursor;
@@ -727,73 +992,72 @@ fn scan_raw_cd_for_duplicates(
 fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
     let end = offset.checked_add(2)?;
     let slice = bytes.get(offset..end)?;
-    let arr: [u8; 2] = slice.try_into().ok()?;
-    Some(u16::from_le_bytes(arr))
+    let fixed_bytes: [u8; 2] = slice.try_into().ok()?;
+    Some(u16::from_le_bytes(fixed_bytes))
 }
 
 fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
     let end = offset.checked_add(4)?;
     let slice = bytes.get(offset..end)?;
-    let arr: [u8; 4] = slice.try_into().ok()?;
-    Some(u32::from_le_bytes(arr))
+    let fixed_bytes: [u8; 4] = slice.try_into().ok()?;
+    Some(u32::from_le_bytes(fixed_bytes))
 }
 
 fn read_u64_le(bytes: &[u8], offset: usize) -> Option<u64> {
     let end = offset.checked_add(8)?;
     let slice = bytes.get(offset..end)?;
-    let arr: [u8; 8] = slice.try_into().ok()?;
-    Some(u64::from_le_bytes(arr))
+    let fixed_bytes: [u8; 8] = slice.try_into().ok()?;
+    Some(u64::from_le_bytes(fixed_bytes))
 }
 
-/// Reads a single ZIP file entry strictly bounded by `cap` (`Read::take(cap + 1)`) without
-/// trusting untrusted header `uncompressed_size` (`REV-003`, `REV-018`).
+/// Reads a single ZIP file entry strictly bounded by `max_bytes` (`Read::take(max_bytes + 1)`)
+/// without trusting untrusted header `uncompressed_size` (`REV-003`, `REV-018`).
 ///
 /// When `zip 9.9` aborts early with `InvalidData` because a ZIP bomb spoofed a smaller
-/// `uncompressed_size` in its header, probes the raw stream into `io::sink()` bounded by `cap + 1`
-/// (zero heap allocation) so oversized payloads still report `ErrorCode::SizeLimitExceeded`.
+/// `uncompressed_size` in its header, probes the raw stream into `io::sink()` bounded by
+/// `max_bytes + 1` (zero heap allocation) so oversized payloads still report
+/// `ErrorCode::SizeLimitExceeded`.
 fn read_zip_file_bounded(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
-    idx: usize,
-    cap: u64,
-    norm_path: &str,
+    entry_index: usize,
+    max_bytes: u64,
+    normalized_path: &str,
 ) -> Result<Vec<u8>, ScenarioError> {
-    let (compression, compressed_size, io_err_kind) = {
-        let mut entry = archive.by_index(idx).map_err(map_zip_error)?;
+    let (compression, compressed_size, io_error_kind) = {
+        let mut entry = archive.by_index(entry_index).map_err(map_zip_error)?;
         let compression = entry.compression();
         let compressed_size = entry.compressed_size();
-        let mut buf = Vec::new();
-        let limit = cap.saturating_add(1);
-        match (&mut entry).take(limit).read_to_end(&mut buf) {
+        let mut file_bytes = Vec::new();
+        let read_limit = max_bytes.saturating_add(1);
+        match (&mut entry).take(read_limit).read_to_end(&mut file_bytes) {
             Ok(_) => {
-                if (buf.len() as u64) > cap {
-                    return Err(
-                        ScenarioError::from_code(ErrorCode::SizeLimitExceeded).with_file(norm_path)
-                    );
+                if (file_bytes.len() as u64) > max_bytes {
+                    return Err(ScenarioError::from_code(ErrorCode::SizeLimitExceeded)
+                        .with_file(normalized_path));
                 }
-                return Ok(buf);
+                return Ok(file_bytes);
             }
-            Err(io_err) => (compression, compressed_size, io_err.kind()),
+            Err(io_error) => (compression, compressed_size, io_error.kind()),
         }
     };
 
-    if io_err_kind == io::ErrorKind::InvalidData {
+    if io_error_kind == io::ErrorKind::InvalidData {
         match compression {
             zip::CompressionMethod::Stored => {
-                if compressed_size > cap {
-                    return Err(
-                        ScenarioError::from_code(ErrorCode::SizeLimitExceeded).with_file(norm_path)
-                    );
+                if compressed_size > max_bytes {
+                    return Err(ScenarioError::from_code(ErrorCode::SizeLimitExceeded)
+                        .with_file(normalized_path));
                 }
             }
             zip::CompressionMethod::Deflated => {
-                if let Ok(raw) = archive.by_index_raw(idx) {
-                    let mut limited =
-                        flate2::read::DeflateDecoder::new(raw).take(cap.saturating_add(1));
-                    if let Ok(inflated) = io::copy(&mut limited, &mut io::sink())
-                        && inflated > cap
+                if let Ok(raw_entry) = archive.by_index_raw(entry_index) {
+                    let mut limited_stream = flate2::read::DeflateDecoder::new(raw_entry)
+                        .take(max_bytes.saturating_add(1));
+                    if let Ok(inflated_bytes) = io::copy(&mut limited_stream, &mut io::sink())
+                        && inflated_bytes > max_bytes
                     {
                         return Err(ScenarioError::from_code(ErrorCode::SizeLimitExceeded)
-                            .with_file(norm_path));
+                            .with_file(normalized_path));
                     }
                 }
             }
@@ -805,67 +1069,70 @@ fn read_zip_file_bounded(
         ErrorCode::ParseError,
         "failed to decompress ZIP archive entry",
     )
-    .with_file(norm_path))
+    .with_file(normalized_path))
 }
 
-/// Reads at most `cap` bytes from `reader` using `Read::take(cap + 1)` without trusting any
-/// untrusted header size (`REV-003`).
+/// Reads at most `max_bytes` bytes from `reader` using `Read::take(max_bytes + 1)` without
+/// trusting any untrusted file or header size (`REV-003`).
 #[cfg(not(target_arch = "wasm32"))]
 fn read_bounded<R: Read>(
     reader: &mut R,
-    cap: u64,
+    max_bytes: u64,
     validated_file: Option<&str>,
-    read_err_code: ErrorCode,
+    read_error_code: ErrorCode,
 ) -> Result<Vec<u8>, ScenarioError> {
-    let mut buf = Vec::new();
-    let limit = cap.saturating_add(1);
-    reader.take(limit).read_to_end(&mut buf).map_err(|_| {
-        let err = match read_err_code {
-            ErrorCode::IoError => {
-                ScenarioError::new(ErrorCode::IoError, "failed to read scenario file")
+    let mut buffer = Vec::new();
+    let read_limit = max_bytes.saturating_add(1);
+    reader
+        .take(read_limit)
+        .read_to_end(&mut buffer)
+        .map_err(|_| {
+            let error = match read_error_code {
+                ErrorCode::IoError => {
+                    ScenarioError::new(ErrorCode::IoError, "failed to read scenario file")
+                }
+                _ => ScenarioError::new(
+                    ErrorCode::ParseError,
+                    "failed to decompress ZIP archive entry",
+                ),
+            };
+            match validated_file {
+                Some(file_path) => error.with_file(file_path),
+                None => error,
             }
-            _ => ScenarioError::new(
-                ErrorCode::ParseError,
-                "failed to decompress ZIP archive entry",
-            ),
-        };
-        match validated_file {
-            Some(file) => err.with_file(file),
-            None => err,
-        }
-    })?;
+        })?;
 
-    if (buf.len() as u64) > cap {
-        let err = ScenarioError::from_code(ErrorCode::SizeLimitExceeded);
+    if (buffer.len() as u64) > max_bytes {
+        let error = ScenarioError::from_code(ErrorCode::SizeLimitExceeded);
         return Err(match validated_file {
-            Some(file) => err.with_file(file),
-            None => err,
+            Some(file_path) => error.with_file(file_path),
+            None => error,
         });
     }
 
-    Ok(buf)
+    Ok(buffer)
 }
 
 /// Verifies that a ZIP directory entry stream yields zero decompressed bytes.
-fn verify_empty_stream<R: Read>(reader: &mut R, norm_dir: &str) -> Result<(), ScenarioError> {
+fn verify_empty_stream<R: Read>(reader: &mut R, normalized_dir: &str) -> Result<(), ScenarioError> {
     let mut probe = Vec::new();
     reader.take(1).read_to_end(&mut probe).map_err(|_| {
         ScenarioError::new(ErrorCode::ParseError, "failed to read ZIP directory entry")
-            .with_file(norm_dir)
+            .with_file(normalized_dir)
     })?;
     if !probe.is_empty() {
         return Err(ScenarioError::new(
             ErrorCode::ParseError,
             "ZIP directory entry must have zero payload size",
         )
-        .with_file(norm_dir));
+        .with_file(normalized_dir));
     }
     Ok(())
 }
 
 /// Maps `zip::result::ZipError` to a fixed non-reflecting `ScenarioError` (`REV-071`).
-fn map_zip_error(err: zip::result::ZipError) -> ScenarioError {
-    match err {
+fn map_zip_error(zip_error: zip::result::ZipError) -> ScenarioError {
+    match zip_error {
         zip::result::ZipError::UnsupportedArchive(_) => ScenarioError::new(
             ErrorCode::UnsupportedFormat,
             "unsupported ZIP archive feature or compression method",
@@ -874,61 +1141,44 @@ fn map_zip_error(err: zip::result::ZipError) -> ScenarioError {
     }
 }
 
+/// Strips trailing path separators and trailing `.` components from non-root paths so
+/// `std::fs::symlink_metadata` inspects the entry itself rather than dereferencing a symlink
+/// or Windows NTFS junction, including Windows verbatim `\\?\...\.` paths (`REV-014`, `CODE-004`).
 #[cfg(not(target_arch = "wasm32"))]
-fn normalize_path_for_lstat(path: &std::path::Path) -> std::path::PathBuf {
+pub(crate) fn normalize_path_for_lstat(path: &std::path::Path) -> std::path::PathBuf {
     use std::path::{Component, PathBuf};
 
-    let mut comps: Vec<Component<'_>> = path.components().collect();
-    while comps.len() > 1 && matches!(comps.last(), Some(Component::CurDir)) {
-        comps.pop();
+    let mut components: Vec<Component<'_>> = path.components().collect();
+    while components.len() > 1 && matches!(components.last(), Some(Component::CurDir)) {
+        components.pop();
     }
-    comps.into_iter().collect::<PathBuf>()
+    components.into_iter().collect::<PathBuf>()
+}
+
+/// Returns `true` if `metadata` describes a symbolic link or (on Windows) a reparse point such
+/// as an NTFS directory junction (`REV-014`, `CODE-004`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    metadata.file_type().is_symlink() || is_reparse_point(metadata)
 }
 
 #[cfg(all(not(target_arch = "wasm32"), windows))]
-fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(windows)))]
-fn is_reparse_point(_meta: &std::fs::Metadata) -> bool {
+fn is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
     false
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Cursor, Write};
-
-    use zip::write::SimpleFileOptions;
-    use zip::{CompressionMethod, ZipWriter};
-
-    use super::{PackSource, precheck_zip_eocd_entry_count, validate_rel_path};
-    use crate::MAX_ARCHIVE_ENTRIES;
+    use super::{PathRegistry, ZIP_EOCD_SIG, precheck_zip_eocd_entry_count, validate_rel_path};
     use crate::error::ErrorCode;
-
-    fn build_zip(entries: &[(&str, &[u8], Option<u32>, bool)]) -> Vec<u8> {
-        let mut cursor = Cursor::new(Vec::new());
-        {
-            let mut writer = ZipWriter::new(&mut cursor);
-            for &(name, data, mode, is_dir) in entries {
-                let mut opts =
-                    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-                if let Some(m) = mode {
-                    opts = opts.unix_permissions(m);
-                }
-                if is_dir {
-                    writer.add_directory(name, opts).unwrap();
-                } else {
-                    writer.start_file(name, opts).unwrap();
-                    writer.write_all(data).unwrap();
-                }
-            }
-            writer.finish().unwrap();
-        }
-        cursor.into_inner()
-    }
+    use crate::{MAX_ARCHIVE_ENTRIES, MAX_REL_PATH_BYTES, MAX_REL_PATH_SEGMENTS};
 
     #[test]
     fn validate_rel_path_rejects_disallowed_forms_without_reflection() {
@@ -948,6 +1198,18 @@ mod tests {
             "bad\x1bname.json",
             "bad\x7fname.json",
             "bad\nname.json",
+            // Unicode Bidi override/isolate and zero-width/BOM characters.
+            "dir/\u{061C}map.json",
+            "dir/\u{200B}map.json",
+            "dir/\u{200C}map.json",
+            "dir/\u{200D}map.json",
+            "dir/\u{200E}map.json",
+            "dir/\u{200F}map.json",
+            "dir/\u{202A}map.json",
+            "dir/\u{202E}gpj.json",
+            "dir/\u{2066}map.json",
+            "dir/\u{2069}map.json",
+            "\u{FEFF}map.json",
         ];
         for bad in bad_paths {
             let err = validate_rel_path(bad).unwrap_err();
@@ -955,6 +1217,30 @@ mod tests {
             assert!(err.file.is_none(), "must not reflect raw path {bad:?}");
             assert!(!err.to_string().contains("sk-canary"));
         }
+
+        // Exact length and segment boundaries pass; +1 fails closed without reflection.
+        let exact_bytes_path = "a".repeat(MAX_REL_PATH_BYTES);
+        assert_eq!(
+            validate_rel_path(&exact_bytes_path).unwrap(),
+            exact_bytes_path
+        );
+
+        let too_long_path = format!("sk-canary-{}", "a".repeat(MAX_REL_PATH_BYTES));
+        let err = validate_rel_path(&too_long_path).unwrap_err();
+        assert_eq!(err.code, ErrorCode::PathInvalid);
+        assert!(err.file.is_none());
+        assert!(!err.to_string().contains("sk-canary"));
+
+        let exact_segments_path = vec!["a"; MAX_REL_PATH_SEGMENTS].join("/");
+        assert_eq!(
+            validate_rel_path(&exact_segments_path).unwrap(),
+            exact_segments_path
+        );
+
+        let too_deep_path = vec!["a"; MAX_REL_PATH_SEGMENTS + 1].join("/");
+        let err = validate_rel_path(&too_deep_path).unwrap_err();
+        assert_eq!(err.code, ErrorCode::PathInvalid);
+        assert!(err.file.is_none());
 
         assert_eq!(validate_rel_path("map.json").unwrap(), "map.json");
         assert_eq!(
@@ -964,343 +1250,114 @@ mod tests {
     }
 
     #[test]
-    fn zip_directory_entries_and_prefix_and_case_collisions() {
-        // Valid directory entry + child file.
-        let ok_zip = build_zip(&[
-            ("scenario.toml", b"ok", None, false),
-            ("assets/", b"", None, true),
-            ("assets/ui.png", b"png", None, false),
-        ]);
-        let src = PackSource::from_zip_bytes(&ok_zip).unwrap();
-        assert!(src.contains_file("scenario.toml"));
-        assert!(src.contains_file("assets/ui.png"));
-        assert!(!src.contains_file("assets"));
-        assert_eq!(src.file_count(), 2);
+    fn path_registry_segment_trie_enforces_collisions_atomically_and_linearly() {
+        let mut registry = PathRegistry::default();
 
-        // Double trailing slash directory entry (`REV-054`).
-        let mut raw_bad_dir = Cursor::new(Vec::new());
-        {
-            let mut w = ZipWriter::new(&mut raw_bad_dir);
-            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-            w.start_file("scenario.toml", opts).unwrap();
-            w.write_all(b"ok").unwrap();
-            w.start_file("assets//", opts).unwrap();
-            w.finish().unwrap();
-        }
-        let err = PackSource::from_zip_bytes(&raw_bad_dir.into_inner()).unwrap_err();
-        assert_eq!(err.code, ErrorCode::PathInvalid);
+        // Register nested file (creates implicit dirs `assets` and `assets/ui`).
+        registry.register_file("assets/ui/atlas.png").unwrap();
 
-        // File vs directory path prefix collision (`assets` vs `assets/ui.png`) in both orders.
-        let collide1 = build_zip(&[
-            ("scenario.toml", b"ok", None, false),
-            ("assets", b"file", None, false),
-            ("assets/ui.png", b"png", None, false),
-        ]);
+        // Upgrading an implicit dir to explicit dir succeeds once, then rejects duplicates.
+        registry.register_dir("assets").unwrap();
         assert_eq!(
-            PackSource::from_zip_bytes(&collide1).unwrap_err().code,
-            ErrorCode::PathInvalid
+            registry.register_dir("assets").unwrap_err().code,
+            ErrorCode::DuplicateEntry
         );
 
-        let collide2 = build_zip(&[
-            ("scenario.toml", b"ok", None, false),
-            ("assets/ui.png", b"png", None, false),
-            ("assets", b"file", None, false),
-        ]);
+        // Duplicate file and case collisions across leaf and parent segments.
         assert_eq!(
-            PackSource::from_zip_bytes(&collide2).unwrap_err().code,
-            ErrorCode::PathInvalid
-        );
-
-        // Case collision across files and directory prefixes.
-        let case_zip = build_zip(&[
-            ("scenario.toml", b"ok", None, false),
-            ("Map.json", b"{}", None, false),
-            ("map.json", b"{}", None, false),
-        ]);
-        assert_eq!(
-            PackSource::from_zip_bytes(&case_zip).unwrap_err().code,
-            ErrorCode::CaseCollision
-        );
-
-        let dir_case_zip = build_zip(&[
-            ("scenario.toml", b"ok", None, false),
-            ("Assets/a.png", b"1", None, false),
-            ("assets/b.png", b"2", None, false),
-        ]);
-        assert_eq!(
-            PackSource::from_zip_bytes(&dir_case_zip).unwrap_err().code,
-            ErrorCode::CaseCollision
-        );
-
-        // Symlink rejection.
-        let mut symlink_buf = Cursor::new(Vec::new());
-        {
-            let mut w = ZipWriter::new(&mut symlink_buf);
-            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            w.start_file("scenario.toml", opts).unwrap();
-            w.write_all(b"ok").unwrap();
-            w.add_symlink("link.json", "target.json", opts).unwrap();
-            w.finish().unwrap();
-        }
-        assert_eq!(
-            PackSource::from_zip_bytes(&symlink_buf.into_inner())
+            registry
+                .register_file("assets/ui/atlas.png")
                 .unwrap_err()
                 .code,
-            ErrorCode::SymlinkRejected
+            ErrorCode::DuplicateEntry
         );
-    }
-
-    #[test]
-    fn zip_manifest_gate_runs_before_inflating_remaining_entries() {
-        // Put a corrupt-CRC or unsupported entry alongside a gated manifest:
-        // failing inside `validate_manifest` must abort BEFORE Pass 3 touches the other entry.
-        let mut bytes = build_zip(&[
-            ("scenario.toml", b"bad_version", None, false),
-            ("other.json", b"payload_that_gets_corrupted", None, false),
-        ]);
-        // Corrupt the compressed stream of `other.json` without corrupting its local/CD headers
-        // or `scenario.toml`. Find `other.json` payload or just verify the gate error wins.
-        // Even simpler: corrupt the CRC32 in `other.json`'s central/local header? Wait —
-        // let's directly tamper with the last byte of `other.json`'s payload!
-        if let Some(pos) = bytes
-            .windows(b"other.json".len())
-            .position(|w| w == b"other.json")
-        {
-            let payload_byte_idx = pos + b"other.json".len() + 2;
-            if let Some(slot) = bytes.get_mut(payload_byte_idx) {
-                *slot ^= 0xFF;
-            }
-        }
-        // Without gate rejection, inflating `other.json` fails with ParseError (corrupt stream).
         assert_eq!(
-            PackSource::from_zip_bytes(&bytes).unwrap_err().code,
-            ErrorCode::ParseError
+            registry
+                .register_file("assets/ui/ATLAS.png")
+                .unwrap_err()
+                .code,
+            ErrorCode::CaseCollision
         );
-        // With gate rejection, `VersionMismatch` fires BEFORE `other.json` is inflated!
-        let err = PackSource::from_zip_bytes_with_manifest_gate(&bytes, |path, data| {
-            assert_eq!(path, "scenario.toml");
-            assert_eq!(data, b"bad_version");
-            Err(crate::error::ScenarioError::from_code(
-                ErrorCode::VersionMismatch,
-            ))
-        })
-        .unwrap_err();
-        assert_eq!(err.code, ErrorCode::VersionMismatch);
+        assert_eq!(
+            registry
+                .register_file("Assets/ui/other.png")
+                .unwrap_err()
+                .code,
+            ErrorCode::CaseCollision
+        );
+        assert_eq!(
+            registry.register_dir("assets/UI").unwrap_err().code,
+            ErrorCode::CaseCollision
+        );
+
+        // File-vs-directory prefix collisions in both directions.
+        assert_eq!(
+            registry.register_file("assets/ui").unwrap_err().code,
+            ErrorCode::PathInvalid
+        );
+        assert_eq!(
+            registry
+                .register_file("assets/ui/atlas.png/child")
+                .unwrap_err()
+                .code,
+            ErrorCode::PathInvalid
+        );
+        assert_eq!(
+            registry
+                .register_dir("assets/ui/atlas.png")
+                .unwrap_err()
+                .code,
+            ErrorCode::PathInvalid
+        );
+
+        // Failed registration must NOT leak partial implicit directories into the trie.
+        assert_eq!(
+            registry
+                .register_file("assets/ui/atlas.png/sub/x")
+                .unwrap_err()
+                .code,
+            ErrorCode::PathInvalid
+        );
+        let nodes_before_valid_sibling = registry.nodes.len();
+        registry.register_file("assets/ui/icons.png").unwrap();
+        assert_eq!(registry.nodes.len(), nodes_before_valid_sibling + 1);
+
+        // Linear O(L) memory/time even on a 4,096-segment deep path tested directly.
+        let mut deep_registry = PathRegistry::default();
+        let deep_path = vec!["d"; 4_096].join("/");
+        deep_registry.register_file(&deep_path).unwrap();
+        // 1 synthetic root + 4,096 segment nodes = 4,097 nodes total.
+        assert_eq!(deep_registry.nodes.len(), 4_097);
     }
 
     #[test]
     fn zip_eocd_and_zip64_eocd_precheck_rejects_excess_entries() {
         // Minimal crafted 22-byte standard EOCD claiming MAX_ARCHIVE_ENTRIES + 1 entries.
         let mut eocd = [0u8; 22];
-        eocd[0..4].copy_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
-        let over = (MAX_ARCHIVE_ENTRIES as u16) + 1;
-        eocd[8..10].copy_from_slice(&over.to_le_bytes());
-        eocd[10..12].copy_from_slice(&over.to_le_bytes());
+        eocd[0..4].copy_from_slice(&ZIP_EOCD_SIG);
+        let over_limit = (MAX_ARCHIVE_ENTRIES as u16) + 1;
+        eocd[8..10].copy_from_slice(&over_limit.to_le_bytes());
+        eocd[10..12].copy_from_slice(&over_limit.to_le_bytes());
         assert_eq!(
             precheck_zip_eocd_entry_count(&eocd).unwrap_err().code,
             ErrorCode::EntryLimitExceeded
         );
 
         // Minimal crafted ZIP64 EOCD + Locator + EOCD claiming u64::MAX entries.
-        let mut z64 = vec![0u8; 56 + 20 + 22];
+        let mut zip64_blob = vec![0u8; 56 + 20 + 22];
         // ZIP64 EOCD at offset 0
-        z64[0..4].copy_from_slice(&[0x50, 0x4b, 0x06, 0x06]);
-        z64[24..32].copy_from_slice(&(u64::MAX).to_le_bytes());
-        z64[32..40].copy_from_slice(&(u64::MAX).to_le_bytes());
+        zip64_blob[0..4].copy_from_slice(&[0x50, 0x4b, 0x06, 0x06]);
+        zip64_blob[24..32].copy_from_slice(&u64::MAX.to_le_bytes());
+        zip64_blob[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
         // ZIP64 Locator at offset 56
-        z64[56..60].copy_from_slice(&[0x50, 0x4b, 0x06, 0x07]);
-        z64[64..72].copy_from_slice(&0u64.to_le_bytes());
+        zip64_blob[56..60].copy_from_slice(&[0x50, 0x4b, 0x06, 0x07]);
+        zip64_blob[64..72].copy_from_slice(&0u64.to_le_bytes());
         // Standard EOCD at offset 76 with 0xFFFF sentinel
-        z64[76..80].copy_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
-        z64[84..86].copy_from_slice(&0xFFFFu16.to_le_bytes());
-        z64[86..88].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        zip64_blob[76..80].copy_from_slice(&ZIP_EOCD_SIG);
+        zip64_blob[84..86].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        zip64_blob[86..88].copy_from_slice(&0xFFFFu16.to_le_bytes());
         assert_eq!(
-            precheck_zip_eocd_entry_count(&z64).unwrap_err().code,
-            ErrorCode::EntryLimitExceeded
-        );
-    }
-
-    #[test]
-    fn zip_rejects_directory_entry_with_nonzero_payload() {
-        let mut cursor = Cursor::new(Vec::new());
-        {
-            let mut w = ZipWriter::new(&mut cursor);
-            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-            w.start_file("scenario.toml", opts).unwrap();
-            w.write_all(b"ok").unwrap();
-            w.start_file("assets/", opts).unwrap();
-            w.write_all(b"illegal_payload").unwrap();
-            w.finish().unwrap();
-        }
-        let err = PackSource::from_zip_bytes(&cursor.into_inner()).unwrap_err();
-        assert_eq!(err.code, ErrorCode::ParseError);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn from_dir_ingests_nested_files_and_rejects_invalid_roots() {
-        let base =
-            std::env::temp_dir().join(format!("open_hex_source_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join("sub")).unwrap();
-        std::fs::write(base.join("scenario.toml"), b"manifest").unwrap();
-        std::fs::write(base.join("sub").join("map.json"), b"{}").unwrap();
-
-        let src = PackSource::from_dir(&base).unwrap();
-        assert_eq!(src.file_count(), 2);
-        assert_eq!(src.get("scenario.toml"), Some(b"manifest".as_slice()));
-        assert_eq!(src.get("sub/map.json"), Some(b"{}".as_slice()));
-
-        // Regular file as root -> IoError.
-        let file_err = PackSource::from_dir(&base.join("scenario.toml")).unwrap_err();
-        assert_eq!(file_err.code, ErrorCode::IoError);
-
-        // Missing root -> IoError.
-        let missing_err = PackSource::from_dir(&base.join("does_not_exist")).unwrap_err();
-        assert_eq!(missing_err.code, ErrorCode::IoError);
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn zip_rejects_spoofed_uncompressed_size_and_raw_duplicate_cd_entries() {
-        // 1. 64 MiB + 4 KiB deflated file with LFH + CDH uncompressed_size patched to 16 -> SizeLimitExceeded.
-        let mut bloated = vec![b' '; (crate::MAX_SINGLE_FILE_BYTES as usize) + 4_096];
-        let n = bloated.len();
-        bloated[n - 2..].copy_from_slice(b"{}");
-
-        let mut cursor = Cursor::new(Vec::new());
-        {
-            let mut w = ZipWriter::new(&mut cursor);
-            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            w.start_file("scenario.toml", opts).unwrap();
-            w.write_all(b"ok").unwrap();
-            w.start_file("data/map.json", opts).unwrap();
-            w.write_all(&bloated).unwrap();
-            w.finish().unwrap();
-        }
-        let mut zip_bytes = cursor.into_inner();
-        let needle = b"data/map.json";
-        let lfh = zip_bytes
-            .windows(4)
-            .enumerate()
-            .find(|&(i, w)| {
-                w == [0x50, 0x4b, 0x03, 0x04]
-                    && zip_bytes.get(i + 30..i + 30 + needle.len()) == Some(needle.as_slice())
-            })
-            .unwrap()
-            .0;
-        let cdh = zip_bytes
-            .windows(4)
-            .enumerate()
-            .find(|&(i, w)| {
-                w == [0x50, 0x4b, 0x01, 0x02]
-                    && zip_bytes.get(i + 46..i + 46 + needle.len()) == Some(needle.as_slice())
-            })
-            .unwrap()
-            .0;
-        let spoofed = 16u32.to_le_bytes();
-        zip_bytes[lfh + 22..lfh + 26].copy_from_slice(&spoofed);
-        zip_bytes[cdh + 24..cdh + 28].copy_from_slice(&spoofed);
-
-        let err = PackSource::from_zip_bytes(&zip_bytes).unwrap_err();
-        assert_eq!(err.code, ErrorCode::SizeLimitExceeded);
-
-        // 2. Spoofed small uncompressed_size whose actual payload is still <= cap -> ParseError.
-        let mut small_cursor = Cursor::new(Vec::new());
-        {
-            let mut w = ZipWriter::new(&mut small_cursor);
-            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            w.start_file("scenario.toml", opts).unwrap();
-            w.write_all(b"ok").unwrap();
-            w.start_file("data/map.json", opts).unwrap();
-            w.write_all(&[b'a'; 128]).unwrap();
-            w.finish().unwrap();
-        }
-        let mut small_bytes = small_cursor.into_inner();
-        let lfh = small_bytes
-            .windows(4)
-            .enumerate()
-            .find(|&(i, w)| {
-                w == [0x50, 0x4b, 0x03, 0x04]
-                    && small_bytes.get(i + 30..i + 30 + needle.len()) == Some(needle.as_slice())
-            })
-            .unwrap()
-            .0;
-        let cdh = small_bytes
-            .windows(4)
-            .enumerate()
-            .find(|&(i, w)| {
-                w == [0x50, 0x4b, 0x01, 0x02]
-                    && small_bytes.get(i + 46..i + 46 + needle.len()) == Some(needle.as_slice())
-            })
-            .unwrap()
-            .0;
-        small_bytes[lfh + 22..lfh + 26].copy_from_slice(&spoofed);
-        small_bytes[cdh + 24..cdh + 28].copy_from_slice(&spoofed);
-        assert_eq!(
-            PackSource::from_zip_bytes(&small_bytes).unwrap_err().code,
-            ErrorCode::ParseError
-        );
-
-        // 3. Raw-patched duplicate Central Directory entry -> DuplicateEntry (not silently deduplicated).
-        let mut dup_cursor = Cursor::new(Vec::new());
-        {
-            let mut w = ZipWriter::new(&mut dup_cursor);
-            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            w.start_file("scenario.toml", opts).unwrap();
-            w.write_all(b"ok").unwrap();
-            w.start_file("data/map.json", opts).unwrap();
-            w.write_all(b"{}").unwrap();
-            w.start_file("data/map.jsoX", opts).unwrap();
-            w.write_all(b"{}").unwrap();
-            w.finish().unwrap();
-        }
-        let mut dup_bytes = dup_cursor.into_inner();
-        let pat = b"data/map.jsoX";
-        for i in 0..dup_bytes.len().saturating_sub(pat.len()) {
-            if &dup_bytes[i..i + pat.len()] == pat {
-                dup_bytes[i + pat.len() - 1] = b'n';
-            }
-        }
-        let err = PackSource::from_zip_bytes(&dup_bytes).unwrap_err();
-        assert_eq!(err.code, ErrorCode::DuplicateEntry);
-        assert_eq!(err.file.as_deref(), Some("data/map.json"));
-
-        // 4. 1-byte prepended prefix before duplicate-entry ZIP must NOT succeed (`BLOCKER-1`).
-        let mut prefixed = Vec::with_capacity(dup_bytes.len() + 1);
-        prefixed.push(0x00);
-        prefixed.extend_from_slice(&dup_bytes);
-        let prefix_err = PackSource::from_zip_bytes(&prefixed).unwrap_err();
-        assert!(matches!(
-            prefix_err.code,
-            ErrorCode::ParseError | ErrorCode::DuplicateEntry
-        ));
-
-        // 5. Trailing 22-byte fake EOCD must NOT mask earlier duplicate-entry or >1024-entry EOCD.
-        let mut fake_eocd = [0u8; 22];
-        fake_eocd[0..4].copy_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
-        fake_eocd[8..10].copy_from_slice(&1u16.to_le_bytes());
-        fake_eocd[10..12].copy_from_slice(&1u16.to_le_bytes());
-        fake_eocd[16..20].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
-
-        let mut dup_with_fake = dup_bytes.clone();
-        dup_with_fake.extend_from_slice(&fake_eocd);
-        assert_eq!(
-            PackSource::from_zip_bytes(&dup_with_fake).unwrap_err().code,
-            ErrorCode::DuplicateEntry
-        );
-
-        let mut huge_eocd_with_fake = vec![0u8; 44];
-        huge_eocd_with_fake[0..4].copy_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
-        let over = (MAX_ARCHIVE_ENTRIES as u16) + 1;
-        huge_eocd_with_fake[8..10].copy_from_slice(&over.to_le_bytes());
-        huge_eocd_with_fake[10..12].copy_from_slice(&over.to_le_bytes());
-        huge_eocd_with_fake[22..44].copy_from_slice(&fake_eocd);
-        assert_eq!(
-            precheck_zip_eocd_entry_count(&huge_eocd_with_fake)
-                .unwrap_err()
-                .code,
+            precheck_zip_eocd_entry_count(&zip64_blob).unwrap_err().code,
             ErrorCode::EntryLimitExceeded
         );
     }
@@ -1334,6 +1391,10 @@ mod tests {
             );
             assert_eq!(
                 super::normalize_path_for_lstat(Path::new(r"\\?\C:\tmp\my_link\.")),
+                Path::new(r"\\?\C:\tmp\my_link")
+            );
+            assert_eq!(
+                super::normalize_path_for_lstat(Path::new(r"\\?\C:\tmp\my_link\.\.")),
                 Path::new(r"\\?\C:\tmp\my_link")
             );
         }

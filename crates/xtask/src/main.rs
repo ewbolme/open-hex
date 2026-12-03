@@ -1,3 +1,5 @@
+//! CLI entry point for workspace `protocol-types` codegen and drift verification.
+
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,7 +15,7 @@ enum Subcommand {
 #[derive(Debug, PartialEq, Eq)]
 enum ParsedCli {
     Run {
-        cmd: Subcommand,
+        subcommand: Subcommand,
         out_dir: Option<PathBuf>,
     },
     Help,
@@ -26,10 +28,12 @@ Usage:
 
 Commands:
   codegen   Generate JSON Schema, TypeScript DTOs, protocol_abi.ts, and index.ts
-            into <out-dir> (default: packages/protocol-types/generated) and prune
-            stale files inside <out-dir>/schemas and <out-dir>/ts.
+            into <DIR> (default: packages/protocol-types/generated).
+            WARNING: `codegen --out-dir <DIR>` takes exclusive ownership of
+            <DIR>/schemas and <DIR>/ts and prunes any unrecognized files or
+            subdirectories inside those two folders.
   check     Generate outputs in memory and verify exact file-set and byte-for-byte
-            parity against <out-dir>, exiting 1 on any drift.
+            parity against <DIR>, exiting 1 on any drift.
 
 Options:
   --out-dir <DIR>   Override target output directory (defaults to
@@ -37,99 +41,103 @@ Options:
   -h, --help        Print this help message.
 ";
 
+/// Parses CLI arguments after argv[0] into a [`ParsedCli`] command or a usage error message.
 fn parse_args<I>(args: I) -> Result<ParsedCli, String>
 where
     I: IntoIterator<Item = OsString>,
 {
-    let mut iter = args.into_iter();
-    let mut cmd: Option<Subcommand> = None;
+    let mut arg_iter = args.into_iter();
+    let mut subcommand: Option<Subcommand> = None;
     let mut out_dir: Option<PathBuf> = None;
 
-    while let Some(arg) = iter.next() {
-        if let Some(s) = arg.to_str() {
-            match s {
-                "-h" | "--help" => return Ok(ParsedCli::Help),
-                "codegen" => {
-                    if cmd.is_some() {
-                        return Err("unexpected extra subcommand `codegen`".to_string());
-                    }
-                    cmd = Some(Subcommand::Codegen);
-                    continue;
+    while let Some(raw_arg) = arg_iter.next() {
+        let Some(arg_str) = raw_arg.to_str() else {
+            return Err("unrecognized non-UTF-8 argument".to_string());
+        };
+
+        match arg_str {
+            "-h" | "--help" => return Ok(ParsedCli::Help),
+            "codegen" => {
+                if subcommand.is_some() {
+                    return Err("unexpected extra subcommand `codegen`".to_string());
                 }
-                "check" => {
-                    if cmd.is_some() {
-                        return Err("unexpected extra subcommand `check`".to_string());
-                    }
-                    cmd = Some(Subcommand::Check);
-                    continue;
+                subcommand = Some(Subcommand::Codegen);
+            }
+            "check" => {
+                if subcommand.is_some() {
+                    return Err("unexpected extra subcommand `check`".to_string());
                 }
-                "--out-dir" => {
+                subcommand = Some(Subcommand::Check);
+            }
+            "--out-dir" => {
+                if out_dir.is_some() {
+                    return Err("duplicate `--out-dir` flag".to_string());
+                }
+                let dir_value = arg_iter
+                    .next()
+                    .ok_or_else(|| "missing directory path after `--out-dir`".to_string())?;
+                if dir_value.is_empty() {
+                    return Err("`--out-dir` path must not be empty".to_string());
+                }
+                out_dir = Some(PathBuf::from(dir_value));
+            }
+            _ => {
+                if let Some(dir_value) = arg_str.strip_prefix("--out-dir=") {
                     if out_dir.is_some() {
                         return Err("duplicate `--out-dir` flag".to_string());
                     }
-                    let val = iter
-                        .next()
-                        .ok_or_else(|| "missing directory path after `--out-dir`".to_string())?;
-                    if val.is_empty() {
+                    if dir_value.is_empty() {
                         return Err("`--out-dir` path must not be empty".to_string());
                     }
-                    out_dir = Some(PathBuf::from(val));
-                    continue;
-                }
-                _ => {
-                    if let Some(rest) = s.strip_prefix("--out-dir=") {
-                        if out_dir.is_some() {
-                            return Err("duplicate `--out-dir` flag".to_string());
-                        }
-                        if rest.is_empty() {
-                            return Err("`--out-dir` path must not be empty".to_string());
-                        }
-                        out_dir = Some(PathBuf::from(rest));
-                        continue;
-                    }
-                    return Err(format!("unrecognized argument `{s}`"));
+                    out_dir = Some(PathBuf::from(dir_value));
+                } else {
+                    return Err(format!("unrecognized argument `{arg_str}`"));
                 }
             }
-        } else {
-            return Err("unrecognized non-UTF-8 argument".to_string());
         }
     }
 
-    match cmd {
-        Some(cmd) => Ok(ParsedCli::Run { cmd, out_dir }),
+    match subcommand {
+        Some(subcommand) => Ok(ParsedCli::Run {
+            subcommand,
+            out_dir,
+        }),
         None => Err("missing subcommand (expected `codegen` or `check`)".to_string()),
     }
 }
 
 fn main() -> ExitCode {
-    let parsed = match parse_args(std::env::args_os().skip(1)) {
+    let parsed_cli = match parse_args(std::env::args_os().skip(1)) {
         Ok(parsed) => parsed,
-        Err(msg) => {
-            eprintln!("error: {msg}\n\n{USAGE}");
+        Err(error_message) => {
+            eprintln!("error: {error_message}\n\n{USAGE}");
             return ExitCode::FAILURE;
         }
     };
 
-    let (cmd, out_dir) = match parsed {
+    let (subcommand, out_dir) = match parsed_cli {
         ParsedCli::Help => {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
         }
-        ParsedCli::Run { cmd, out_dir } => (cmd, out_dir),
+        ParsedCli::Run {
+            subcommand,
+            out_dir,
+        } => (subcommand, out_dir),
     };
 
     let target_dir = match out_dir {
-        Some(dir) => dir,
+        Some(dir_path) => dir_path,
         None => match default_out_dir() {
-            Ok(dir) => dir,
-            Err(err) => {
-                eprintln!("error: {err}");
+            Ok(dir_path) => dir_path,
+            Err(error) => {
+                eprintln!("error: {error}");
                 return ExitCode::FAILURE;
             }
         },
     };
 
-    match cmd {
+    match subcommand {
         Subcommand::Codegen => match write_generated(&target_dir) {
             Ok(report) => {
                 println!(
@@ -141,8 +149,8 @@ fn main() -> ExitCode {
                 println!("PROTOCOL_ABI_VERSION = {}", report.protocol_abi_version);
                 ExitCode::SUCCESS
             }
-            Err(err) => {
-                eprintln!("error: {err}");
+            Err(error) => {
+                eprintln!("error: {error}");
                 ExitCode::FAILURE
             }
         },
@@ -156,8 +164,8 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
-            Err(err) => {
-                eprintln!("error: {err}");
+            Err(error) => {
+                eprintln!("error: {error}");
                 ExitCode::FAILURE
             }
         },

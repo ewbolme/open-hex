@@ -22,46 +22,48 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::{ErrorCode, ScenarioError, ScenarioWarning};
 
-/// Returns `true` if `s` matches the domain identifier slug regex `^[a-z][a-z0-9_-]{0,63}$`.
-pub fn is_valid_domain_slug(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    let Some((&first, rest)) = bytes.split_first() else {
+/// Returns `true` if `candidate` matches the domain identifier slug regex `^[a-z][a-z0-9_-]{0,63}$`.
+pub fn is_valid_domain_slug(candidate: &str) -> bool {
+    let bytes = candidate.as_bytes();
+    let Some((&first_byte, remaining_bytes)) = bytes.split_first() else {
         return false;
     };
     bytes.len() <= 64
-        && first.is_ascii_lowercase()
-        && rest
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
+        && first_byte.is_ascii_lowercase()
+        && remaining_bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_' || *byte == b'-'
+        })
 }
 
-/// Returns `true` if `s` matches the material identifier slug regex `^[a-z][a-z0-9_]{0,31}$`.
-pub fn is_valid_material_slug(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    let Some((&first, rest)) = bytes.split_first() else {
+/// Returns `true` if `candidate` matches the material identifier slug regex `^[a-z][a-z0-9_]{0,31}$`.
+pub fn is_valid_material_slug(candidate: &str) -> bool {
+    let bytes = candidate.as_bytes();
+    let Some((&first_byte, remaining_bytes)) = bytes.split_first() else {
         return false;
     };
     bytes.len() <= 32
-        && first.is_ascii_lowercase()
-        && rest
+        && first_byte.is_ascii_lowercase()
+        && remaining_bytes
             .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
 }
 
-/// Returns `true` if `s` matches the `scenario_id` slug regex `^[a-z][a-z0-9_-]{1,63}$`.
-pub fn is_valid_scenario_id(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    let Some((&first, rest)) = bytes.split_first() else {
+/// Returns `true` if `candidate` matches the `scenario_id` slug regex `^[a-z][a-z0-9_-]{1,63}$`.
+pub fn is_valid_scenario_id(candidate: &str) -> bool {
+    let bytes = candidate.as_bytes();
+    let Some((&first_byte, remaining_bytes)) = bytes.split_first() else {
         return false;
     };
     bytes.len() >= 2
         && bytes.len() <= 64
-        && first.is_ascii_lowercase()
-        && rest
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
+        && first_byte.is_ascii_lowercase()
+        && remaining_bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_' || *byte == b'-'
+        })
 }
 
+/// Generates a private-field, self-validating identifier newtype (`REV-072`) with
+/// transparent string serialization and validating deserialization.
 macro_rules! define_id_newtype {
     (
         $(#[$meta:meta])*
@@ -75,10 +77,20 @@ macro_rules! define_id_newtype {
 
         impl $name {
             /// Validates and constructs a new identifier.
+            ///
+            /// # Returns
+            ///
+            /// Returns `Ok(Self)` wrapping the validated identifier string.
+            ///
+            /// # Errors
+            ///
+            /// Returns a strictly non-reflecting [`ScenarioError`] with
+            /// [`ErrorCode::ValidationFailed`] if `value` does not satisfy this
+            /// identifier type's canonical slug grammar (`REV-072`, `INV-2`).
             pub fn new(value: impl Into<String>) -> Result<Self, ScenarioError> {
-                let s = value.into();
-                if $validator(&s) {
-                    Ok(Self(s))
+                let candidate = value.into();
+                if $validator(&candidate) {
+                    Ok(Self(candidate))
                 } else {
                     Err(ScenarioError::new(ErrorCode::ValidationFailed, $err_msg))
                 }
@@ -114,8 +126,8 @@ macro_rules! define_id_newtype {
         impl FromStr for $name {
             type Err = ScenarioError;
 
-            fn from_str(s: &str) -> Result<Self, Self::Err> {
-                Self::new(s)
+            fn from_str(raw: &str) -> Result<Self, Self::Err> {
+                Self::new(raw)
             }
         }
 
@@ -132,8 +144,8 @@ macro_rules! define_id_newtype {
         }
 
         impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(&self.0)
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(&self.0)
             }
         }
 
@@ -298,14 +310,19 @@ define_id_newtype!(
 /// Explicit `0`-valued entries are stripped during canonical normalization after validation.
 pub type MaterialMap = BTreeMap<MaterialId, i64>;
 
-/// Campaign calendar parameters.
+/// Campaign calendar parameters (validated against the proleptic Gregorian calendar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CalendarSpec {
+    /// Starting year in `1..=9999` (`REV-073`).
     pub start_year: i32,
+    /// Starting month in `1..=12`.
     pub start_month: u8,
+    /// Starting day in `1..=31`, validated against `start_year`/`start_month`.
     pub start_day: u8,
+    /// Number of calendar days elapsed per turn (`>= 1`).
     pub days_per_round: u16,
+    /// Maximum number of rounds in the campaign (`>= 1`).
     pub max_rounds: u32,
 }
 
@@ -313,7 +330,9 @@ pub struct CalendarSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HexCoord {
+    /// 0-based column index (`0..width`).
     pub x: u16,
+    /// 0-based row index (`0..height`, increasing southward).
     pub y: u16,
 }
 
@@ -329,10 +348,14 @@ impl HexCoord {
     }
 
     /// Converts `(x, y)` into row-major `HexId(y * width + x)` if strictly within bounds.
+    ///
+    /// Returns `None` when `self.x >= width` or `self.y >= height`.
     pub const fn checked_to_hex_id(self, width: u16, height: u16) -> Option<HexId> {
         if self.x >= width || self.y >= height {
             return None;
         }
+        // Widening to `u32` guarantees `y * width + x` never overflows because
+        // `u16::MAX * u16::MAX + u16::MAX <= u32::MAX`.
         Some(HexId((self.y as u32) * (width as u32) + (self.x as u32)))
     }
 }
@@ -346,8 +369,8 @@ impl HexCoord {
 pub struct HexId(pub u32);
 
 impl fmt::Display for HexId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)
     }
 }
 
@@ -355,24 +378,41 @@ impl fmt::Display for HexId {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NationId {
-    Major { id: MajorPowerId },
-    Minor { id: MinorNationId },
+    /// Reference to a playable major power.
+    Major {
+        /// Identifier in `FactionsSpec::major_powers`.
+        id: MajorPowerId,
+    },
+    /// Reference to a minor nation.
+    Minor {
+        /// Identifier in `FactionsSpec::minor_nations`.
+        id: MinorNationId,
+    },
 }
 
 /// Root scenario pack manifest (`scenario.toml` XOR `scenario.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenarioManifest {
+    /// Stable scenario slug matching `^[a-z][a-z0-9_-]{1,63}$`.
     pub scenario_id: String,
+    /// Human-readable campaign title (excluded from `ScenarioBundleHash`).
     pub display_name: String,
+    /// Required exact match against [`crate::SCHEMA_VERSION`].
     pub schema_version: String,
+    /// Required exact match against [`crate::RULESET_VERSION`].
     pub ruleset_version: String,
+    /// Required exact match against [`crate::CANONICAL_HASH_VERSION`].
     pub canonical_hash_version: String,
+    /// Optional plain-text license notice (excluded from `ScenarioBundleHash`).
     #[serde(default)]
     pub license: Option<String>,
+    /// Optional plain-text attribution notice (excluded from `ScenarioBundleHash`).
     #[serde(default)]
     pub attribution: Option<String>,
+    /// Starting date and campaign turn limits.
     pub calendar: CalendarSpec,
+    /// Explicit pack-relative paths to every declarative domain module.
     pub files: PackFiles,
 }
 
@@ -380,15 +420,25 @@ pub struct ScenarioManifest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackFiles {
+    /// Relative path to `.json` or `.toml` map specification.
     pub map: String,
+    /// Relative path to `.json` or `.toml` seasonal weather specification.
     pub weather: String,
+    /// Relative path to `.json` or `.toml` 3-tier factions specification.
     pub factions: String,
+    /// Relative path to `.json` or `.toml` unit type catalog.
     pub unit_types: String,
+    /// Relative path to `.json` or `.toml` Orders of Battle and command trees.
     pub oob: String,
+    /// Relative path to `.json` or `.toml` economy, deposits, and convoy specification.
     pub economy: String,
+    /// Relative path to `.json` or `.toml` hardware R&D specification.
     pub tech: String,
+    /// Relative path to `.json` or `.toml` declarative events specification.
     pub events: String,
+    /// Relative path to `.json` or `.toml` LLM staff topology specification.
     pub roles: String,
+    /// Optional relative path to `.json` or `.toml` cosmetic [`AssetManifest`].
     #[serde(default)]
     pub assets: Option<String>,
 }
@@ -397,9 +447,12 @@ pub struct PackFiles {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackMetadata {
+    /// Human-readable campaign title from `ScenarioManifest::display_name`.
     pub display_name: String,
+    /// Optional plain-text license string from `ScenarioManifest::license`.
     #[serde(default)]
     pub license: Option<String>,
+    /// Optional plain-text attribution string from `ScenarioManifest::attribution`.
     #[serde(default)]
     pub attribution: Option<String>,
 }
@@ -407,10 +460,15 @@ pub struct PackMetadata {
 /// Gameplay identity and calendar header included in `ScenarioBundle` and `ScenarioBundleHash`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScenarioMeta {
+    /// Validated scenario slug (`^[a-z][a-z0-9_-]{1,63}$`).
     pub scenario_id: String,
+    /// Exact schema version (`SCHEMA_VERSION`).
     pub schema_version: String,
+    /// Exact simulation ruleset version (`RULESET_VERSION`).
     pub ruleset_version: String,
+    /// Exact canonical hash algorithm version (`CANONICAL_HASH_VERSION`).
     pub canonical_hash_version: String,
+    /// Validated starting date and campaign turn limits.
     pub calendar: CalendarSpec,
 }
 
@@ -421,46 +479,60 @@ pub struct ScenarioBundleHash(pub [u8; 32]);
 impl ScenarioBundleHash {
     /// Formats the digest as a 64-character lowercase hexadecimal string.
     pub fn to_hex(&self) -> String {
-        let mut out = String::with_capacity(64);
+        let mut hex_output = String::with_capacity(64);
         for byte in self.0 {
-            out.push(nibble_to_hex(byte >> 4));
-            out.push(nibble_to_hex(byte & 0x0f));
+            hex_output.push(nibble_to_hex(byte >> 4));
+            hex_output.push(nibble_to_hex(byte & 0x0f));
         }
-        out
+        hex_output
     }
 
     /// Parses a strictly 64-character lowercase hexadecimal SHA-256 digest.
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(ScenarioBundleHash)` containing the decoded 32-byte SHA-256 digest.
+    ///
+    /// # Errors
+    ///
+    /// Returns a strictly non-reflecting [`ScenarioError`] with [`ErrorCode::ParseError`]
+    /// if `hex` is not exactly 64 bytes long or contains any character outside
+    /// `'0'..='9'` and `'a'..='f'` (uppercase hexadecimal is rejected to enforce
+    /// canonical lowercase representation).
     pub fn from_hex(hex: &str) -> Result<Self, ScenarioError> {
-        let raw = hex.as_bytes();
-        if raw.len() != 64 {
+        let hex_bytes = hex.as_bytes();
+        if hex_bytes.len() != 64 {
             return Err(ScenarioError::new(
                 ErrorCode::ParseError,
                 "expected 64-character lowercase hex SHA-256 digest",
             ));
         }
-        let (pairs, remainder) = raw.as_chunks::<2>();
+        let (byte_pairs, remainder) = hex_bytes.as_chunks::<2>();
         if !remainder.is_empty() {
             return Err(ScenarioError::new(
                 ErrorCode::ParseError,
                 "expected 64-character lowercase hex SHA-256 digest",
             ));
         }
-        let mut bytes = [0u8; 32];
-        for (dst, &[hi_b, lo_b]) in bytes.iter_mut().zip(pairs) {
-            let (Some(hi), Some(lo)) = (hex_nibble(hi_b), hex_nibble(lo_b)) else {
+        let mut digest_bytes = [0u8; 32];
+        for (dest_byte, &[high_ascii, low_ascii]) in digest_bytes.iter_mut().zip(byte_pairs) {
+            let (Some(high_nibble), Some(low_nibble)) =
+                (hex_nibble(high_ascii), hex_nibble(low_ascii))
+            else {
                 return Err(ScenarioError::new(
                     ErrorCode::ParseError,
                     "expected 64-character lowercase hex SHA-256 digest",
                 ));
             };
-            *dst = (hi << 4) | lo;
+            *dest_byte = (high_nibble << 4) | low_nibble;
         }
-        Ok(Self(bytes))
+        Ok(Self(digest_bytes))
     }
 }
 
-const fn nibble_to_hex(n: u8) -> char {
-    match n & 0x0f {
+/// Converts a 4-bit nibble (`0..=15`) into its lowercase ASCII hex digit.
+const fn nibble_to_hex(nibble: u8) -> char {
+    match nibble & 0x0f {
         0 => '0',
         1 => '1',
         2 => '2',
@@ -480,17 +552,18 @@ const fn nibble_to_hex(n: u8) -> char {
     }
 }
 
-const fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
+/// Parses a single lowercase ASCII hexadecimal byte (`'0'..='9'` or `'a'..='f'`).
+const fn hex_nibble(ascii_byte: u8) -> Option<u8> {
+    match ascii_byte {
+        b'0'..=b'9' => Some(ascii_byte - b'0'),
+        b'a'..=b'f' => Some(ascii_byte - b'a' + 10),
         _ => None,
     }
 }
 
 impl fmt::Display for ScenarioBundleHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.to_hex())
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.to_hex())
     }
 }
 
@@ -524,41 +597,63 @@ impl<'de> Deserialize<'de> for ScenarioBundleHash {
 /// Validated cosmetic sprite manifest and raw verified PNG atlas blobs (excluded from hash).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedAssets {
+    /// Sanitized asset manifest (unknown `major == 1` override keys stripped per `REV-015`).
     pub manifest: AssetManifest,
+    /// Map from canonical pack-relative `.png` path to IHDR-verified PNG bytes.
     pub png_blobs: BTreeMap<String, Vec<u8>>,
 }
 
 /// Canonical gameplay-only scenario bundle ready for `WorldState` initialization and hashing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScenarioBundle {
+    /// Gameplay identity and calendar metadata.
     pub meta: ScenarioMeta,
+    /// Canonical sparse map and sea-zone adjacency graph.
     pub map: MapBundle,
+    /// Seasonal weather zone definitions and transition probabilities.
     pub weather: WeatherSpec,
+    /// 3-tier `Side -> MajorPower -> MinorNation` faction hierarchy.
     pub factions: FactionsSpec,
+    /// Ground, naval, and air unit type definitions.
     pub unit_types: UnitTypesSpec,
+    /// Turn-0 command trees, unit placements, fixed attachments, and minor mobilization rosters.
     pub oob: OobSpec,
+    /// Initial stockpiles, industrial rules, normalized resource deposits, and convoy routes.
     pub economy: EconomySpec,
+    /// Hardware R&D technology tracks and zero-stripped national affinities.
     pub tech: TechSpec,
+    /// Declarative campaign events, boolean trigger ASTs, and decision prompts.
     pub events: EventsSpec,
+    /// Ordered LLM staff-cycle waves and per-power role bindings.
     pub roles: RolesSpec,
 }
 
-/// Complete result returned by [`crate::load_from_zip_bytes`] and [`crate::load_from_dir`].
+/// Complete result returned by [`crate::load_from_zip_bytes`] and native `load_from_dir`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedScenario {
+    /// Validated, canonically normalized gameplay bundle.
     pub bundle: ScenarioBundle,
+    /// Deterministic SHA-256 digest over `bundle` alone.
     pub bundle_hash: ScenarioBundleHash,
+    /// Non-gameplay presentation and legal metadata (excluded from `bundle_hash`).
     pub metadata: PackMetadata,
+    /// Optional validated cosmetic sprite manifest and PNG blobs (excluded from `bundle_hash`).
     pub assets: Option<ValidatedAssets>,
+    /// Deterministically ordered non-fatal warnings emitted during validation.
     pub warnings: Vec<ScenarioWarning>,
 }
 
-/// Summary returned by [`crate::pack_dir_to_openhex`] (`REV-075`).
+/// Summary returned by native `pack_dir_to_openhex` (`REV-075`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PackSummary {
+    /// Destination archive path written to disk.
     pub out_path: String,
+    /// Number of packed file entries written to the archive.
     pub entry_count: u32,
+    /// Final compressed archive size in bytes.
     pub archive_bytes: u64,
+    /// Canonical SHA-256 digest of the validated scenario bundle.
     pub bundle_hash: ScenarioBundleHash,
+    /// Deterministically ordered non-fatal warnings emitted during pre-pack validation.
     pub warnings: Vec<ScenarioWarning>,
 }
