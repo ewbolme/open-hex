@@ -180,9 +180,10 @@ pub fn compute_bundle_hash(bundle: &ScenarioBundle) -> Result<ScenarioBundleHash
 /// On any error, `out_path` is left untouched (neither created nor modified). Returns a
 /// strictly non-reflecting [`ScenarioError`] (`INV-2`) if:
 /// - `out_path` resolves inside `root`, has an invalid path structure, or targets an
-///   existing directory ([`ErrorCode::UsageError`]);
-/// - `out_path` or `root` is a symbolic link or Windows NTFS reparse point
-///   ([`ErrorCode::SymlinkRejected`]);
+///   existing directory, symbolic link, Windows NTFS reparse point, or special file; or
+///   `root` is not a directory ([`ErrorCode::UsageError`]);
+/// - `root` itself or any entry discovered while traversing `root` is a symbolic link,
+///   Windows NTFS reparse point, or special file ([`ErrorCode::SymlinkRejected`]);
 /// - `out_path`'s parent directory does not exist, reading `root` fails, or writing /
 ///   atomically replacing `out_path` fails ([`ErrorCode::IoError`]);
 /// - `root` fails any containment, manifest, version, parsing, static-validation,

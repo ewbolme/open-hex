@@ -14,15 +14,16 @@ use common::{
     tech_id, tf_id, unit_id, unit_type_id, weather_zone_id,
 };
 use scenario_schema::{
-    AirWingPlacement, AssetOverrideSection, AssetVersion, CANONICAL_STAMP_KEYS, CommandNodeDef,
-    CommandNodeKind, ConditionExpr, ErrorCode, EventEffect, FixedAttachmentPlacement,
-    GroundUnitPlacement, HexCoord, HexDir, HexOverride, InitialAlignment, MAX_ARCHIVE_ENTRIES,
-    MAX_MAJOR_POWERS, MAX_REL_PATH_BYTES, MAX_REL_PATH_SEGMENTS, MAX_SINGLE_FILE_BYTES,
-    MAX_TECH_AFFINITY_BPS, MAX_THEATERS_PER_POWER, MAX_TOTAL_DECOMPRESSED_BYTES, MajorPowerDef,
-    MinorNationDef, MobilizationUnitDef, NationEconomyInit, NavalShipClass, NavalShipPlacement,
-    NavalShipTypeDef, PlayableSide, RoleArchetype, RoleBindingDef, ScenarioError, ScenarioWarning,
-    Season, SideDef, SpriteRef, StaffStageDef, StaffStagePhase, TerrainType, load_from_dir,
-    load_from_zip_bytes, pack_dir_to_openhex,
+    AirWingPlacement, AssetOverrideSection, AssetVersion, AtlasDef, CANONICAL_STAMP_KEYS,
+    CommandNodeDef, CommandNodeKind, ConditionExpr, DepositPlacement, ErrorCode, EventEffect,
+    FixedAttachmentPlacement, GroundUnitPlacement, HexCoord, HexDir, HexOverride, InitialAlignment,
+    MAX_ARCHIVE_ENTRIES, MAX_MAJOR_POWERS, MAX_REL_PATH_BYTES, MAX_REL_PATH_SEGMENTS,
+    MAX_SINGLE_FILE_BYTES, MAX_TECH_AFFINITY_BPS, MAX_THEATERS_PER_POWER,
+    MAX_TOTAL_DECOMPRESSED_BYTES, MajorPowerDef, MinorNationDef, MobilizationUnitDef,
+    NationEconomyInit, NavalShipClass, NavalShipPlacement, NavalShipTypeDef, PlayableSide,
+    RoleArchetype, RoleBindingDef, ScenarioError, ScenarioWarning, Season, SideDef, SpriteRef,
+    StaffStageDef, StaffStagePhase, TerrainType, load_from_dir, load_from_zip_bytes,
+    pack_dir_to_openhex,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
@@ -417,6 +418,122 @@ fn canary_non_reflection_rejected_paths_and_unknown_sprite_keys() {
                 .stamp_overrides
                 .contains_key(CANARY_BOT)
         );
+    }
+}
+
+#[test]
+fn internally_tagged_unit_variants_reject_unknown_canary_fields() {
+    let canary_fields = [
+        ("api_key", CANARY_TOKEN),
+        ("baseUrl", CANARY_URL),
+        (CANARY_SLUG, "present"),
+    ];
+
+    for format in [Format::Json, Format::Toml] {
+        for (extra_key, extra_val) in canary_fields {
+            // 1. SideDef::Neutral ("kind": "neutral")
+            {
+                let mut fix = PackFixture::minimal(format);
+                let factions_path = fix.manifest.files.factions.clone();
+                let mut val = serde_json::to_value(&fix.factions).expect("factions to_value");
+                val["sides"]["neutral_norway"]
+                    .as_object_mut()
+                    .expect("neutral_norway side object")
+                    .insert(
+                        extra_key.to_owned(),
+                        serde_json::Value::String(extra_val.to_owned()),
+                    );
+                fix.raw_overrides
+                    .insert(factions_path, common::serialize_for_format(&val, format));
+                let err = assert_zip_err(
+                    &fix,
+                    ErrorCode::UnknownField,
+                    &format!("SideDef::Neutral extra field `{extra_key}` ({format:?})"),
+                );
+                assert_no_canary_in_error(&err, ALL_CANARIES);
+            }
+
+            // 2. CommandNodeKind::NationalHighCommand ("kind": "national_high_command")
+            // 3. CommandNodeKind::TheaterBranchCommand ("kind": "theater_branch_command")
+            for (node_key, variant_label) in [
+                ("uk_nhc", "NationalHighCommand"),
+                ("uk_theater_west", "TheaterBranchCommand"),
+            ] {
+                let mut fix = PackFixture::minimal(format);
+                let oob_path = fix.manifest.files.oob.clone();
+                let mut val = serde_json::to_value(&fix.oob).expect("oob to_value");
+                val["command_nodes"][node_key]["kind"]
+                    .as_object_mut()
+                    .expect("command node kind object")
+                    .insert(
+                        extra_key.to_owned(),
+                        serde_json::Value::String(extra_val.to_owned()),
+                    );
+                fix.raw_overrides
+                    .insert(oob_path, common::serialize_for_format(&val, format));
+                let err = assert_zip_err(
+                    &fix,
+                    ErrorCode::UnknownField,
+                    &format!("{variant_label} extra field `{extra_key}` ({format:?})"),
+                );
+                assert_no_canary_in_error(&err, ALL_CANARIES);
+            }
+        }
+    }
+
+    // Also verify pack_dir_to_openhex rejects an extra field on NationalHighCommand without creating <out>.
+    let mut dir_fix = PackFixture::minimal(Format::Json);
+    let mut oob_val = serde_json::to_value(&dir_fix.oob).expect("oob to_value");
+    oob_val["command_nodes"]["uk_nhc"]["kind"]
+        .as_object_mut()
+        .expect("uk_nhc kind object")
+        .insert(
+            CANARY_SLUG.to_owned(),
+            serde_json::Value::String(CANARY_TOKEN.to_owned()),
+        );
+    dir_fix.raw_overrides.insert(
+        "data/oob.json".to_owned(),
+        serde_json::to_vec_pretty(&oob_val).expect("oob vec"),
+    );
+    let src_dir = dir_fix.to_temp_dir("code001_nhc_extra_src");
+    let out_dir = TempDir::new("code001_nhc_extra_out");
+    let out_path = out_dir.path().join("blocked.openhex");
+    let err = pack_dir_to_openhex(src_dir.path(), &out_path)
+        .expect_err("pack_dir_to_openhex must reject extra field on NationalHighCommand");
+    assert_eq!(err.code, ErrorCode::UnknownField);
+    assert_no_canary_in_error(&err, ALL_CANARIES);
+    assert!(
+        !out_path.exists(),
+        "pack_dir_to_openhex must not create <out> on UnknownField"
+    );
+}
+
+#[test]
+fn parse_errors_report_exact_one_based_line_and_column() {
+    // 1. Multi-line JSON syntax error (`serde_json` reports 1-based line 3, byte column 51).
+    //    Line 3: `    "t": { "name": "Café—", "initial_weather": ! }`
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        let raw_json = "{\n  \"zones\": {\n    \"t\": { \"name\": \"Café—\", \"initial_weather\": ! }\n  }\n}\n";
+        fix.raw_overrides
+            .insert("data/weather.json".to_owned(), raw_json.as_bytes().to_vec());
+        let err = assert_zip_err(&fix, ErrorCode::ParseError, "multi-line JSON syntax error");
+        assert_eq!(err.file.as_deref(), Some("data/weather.json"));
+        assert_eq!(err.line, Some(3));
+        assert_eq!(err.column, Some(51));
+    }
+
+    // 2. Multi-line TOML parse error with multi-byte UTF-8 characters before the error so
+    //    1-based Unicode character column (16) vs UTF-8 byte column (19) is verified.
+    {
+        let mut fix = PackFixture::minimal(Format::Toml);
+        let raw_toml = "[zones.temperate]\nname = \"Café—\" bad_token\n";
+        fix.raw_overrides
+            .insert("data/weather.toml".to_owned(), raw_toml.as_bytes().to_vec());
+        let err = assert_zip_err(&fix, ErrorCode::ParseError, "multi-line TOML parse error");
+        assert_eq!(err.file.as_deref(), Some("data/weather.toml"));
+        assert_eq!(err.line, Some(2));
+        assert_eq!(err.column, Some(16));
     }
 }
 
@@ -1064,6 +1181,36 @@ fn windows_ntfs_junction_rejected_in_load_from_dir() {
         !out_file.exists(),
         "pack_dir_to_openhex must not create output when root is an NTFS junction"
     );
+
+    // CODE-003: pack_dir_to_openhex returns ErrorCode::UsageError when out_path is an NTFS junction.
+    let out_junc_target = out_dir.path().join("out_junc_target");
+    std::fs::create_dir_all(&out_junc_target).expect("mkdir out_junc_target");
+    let target_sentinel = out_junc_target.join("sentinel.txt");
+    std::fs::write(&target_sentinel, b"OUT_JUNCTION_SENTINEL").expect("write sentinel");
+    let out_junction = out_dir.path().join("out_junction.openhex");
+    let out_junc_status = std::process::Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &out_junction.to_string_lossy(),
+            &out_junc_target.to_string_lossy(),
+        ])
+        .status()
+        .expect("spawn cmd mklink /J for out_path junction");
+    assert!(
+        out_junc_status.success(),
+        "mklink /J for out_path must succeed"
+    );
+
+    let out_junc_res = pack_dir_to_openhex(pack_dir.path(), &out_junction);
+    let _ = std::fs::remove_dir(&out_junction);
+    let out_junc_err = out_junc_res.expect_err("pack_dir_to_openhex must reject junction out_path");
+    assert_eq!(out_junc_err.code, ErrorCode::UsageError);
+    assert_eq!(
+        std::fs::read(&target_sentinel).expect("read out_junc_target sentinel"),
+        b"OUT_JUNCTION_SENTINEL"
+    );
 }
 
 #[cfg(unix)]
@@ -1105,6 +1252,19 @@ fn unix_symlink_rejected_in_load_from_dir() {
         );
     }
     assert!(!out_file.exists());
+
+    // CODE-003: pack_dir_to_openhex returns ErrorCode::UsageError when out_path is a symlink.
+    let target_file = out_dir.path().join("symlink_target.openhex");
+    std::fs::write(&target_file, b"OUT_SYMLINK_SENTINEL").expect("write target sentinel");
+    let out_link = out_dir.path().join("out_symlink.openhex");
+    std::os::unix::fs::symlink(&target_file, &out_link).expect("create out_path symlink");
+    let out_sym_err = pack_dir_to_openhex(pack_dir.path(), &out_link)
+        .expect_err("pack_dir_to_openhex must reject symlink out_path");
+    assert_eq!(out_sym_err.code, ErrorCode::UsageError);
+    assert_eq!(
+        std::fs::read(&target_file).expect("read out_link target sentinel"),
+        b"OUT_SYMLINK_SENTINEL"
+    );
 }
 
 #[cfg(unix)]
@@ -1564,6 +1724,202 @@ fn zip_repeated_tail_eocds_and_oversized_cdh_name_len_fail_fast() {
     }
 }
 
+#[test]
+fn zip_decoy_eocd_inside_comment_and_trailing_cd_bytes_rejected() {
+    let build_eocd = |total_entries: u16, cd_size: u32, cd_offset: u32, comment_len: u16| {
+        let mut eocd = Vec::with_capacity(22);
+        eocd.extend_from_slice(b"PK\x05\x06");
+        eocd.extend_from_slice(&0u16.to_le_bytes()); // this_disk
+        eocd.extend_from_slice(&0u16.to_le_bytes()); // cd_start_disk
+        eocd.extend_from_slice(&total_entries.to_le_bytes()); // disk_entries
+        eocd.extend_from_slice(&total_entries.to_le_bytes()); // total_entries
+        eocd.extend_from_slice(&cd_size.to_le_bytes());
+        eocd.extend_from_slice(&cd_offset.to_le_bytes());
+        eocd.extend_from_slice(&comment_len.to_le_bytes());
+        eocd
+    };
+
+    let build_single_cdh = |name: &[u8]| {
+        let name_len = u16::try_from(name.len()).expect("cdh name_len fits in u16");
+        let mut cdh = Vec::with_capacity(46 + name.len());
+        cdh.extend_from_slice(b"PK\x01\x02");
+        cdh.extend_from_slice(&0x0314u16.to_le_bytes()); // made by Unix 2.0
+        cdh.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        cdh.extend_from_slice(&[0u8; 20]); // flags..uncomp_size
+        cdh.extend_from_slice(&name_len.to_le_bytes());
+        cdh.extend_from_slice(&[0u8; 4]); // extra_len, comment_len
+        cdh.extend_from_slice(&[0u8; 8]); // disk_start, internal_attrs, external_attrs
+        cdh.extend_from_slice(&0u32.to_le_bytes()); // local_header_offset
+        cdh.extend_from_slice(name);
+        cdh
+    };
+
+    // Build an > MAX_ARCHIVE_ENTRIES base archive (1,025 dir entries).
+    let huge_entries: Vec<ZipEntrySpec> = (0..=MAX_ARCHIVE_ENTRIES)
+        .map(|i| ZipEntrySpec::Dir {
+            name: format!("e{i:04}/"),
+            unix_mode: None,
+        })
+        .collect();
+    let huge_zip = build_zip_from_entries(&huge_entries);
+    let huge_eocd_start = huge_zip.len() - 22;
+    assert_eq!(
+        &huge_zip[huge_eocd_start..huge_eocd_start + 4],
+        b"PK\x05\x06"
+    );
+    let huge_real_cd_offset = u32::from_le_bytes(
+        huge_zip[huge_eocd_start + 16..huge_eocd_start + 20]
+            .try_into()
+            .expect("cd_offset"),
+    );
+
+    // 1. Real earlier EOCD has > MAX_ARCHIVE_ENTRIES; its 22-byte ZIP comment IS an exact-tail
+    //    decoy EOCD with total_entries = 1 pointing to a non-adjacent CD (only first CDH).
+    {
+        let mut crafted = huge_zip.clone();
+        // Declare real EOCD comment_len = 22 so the trailing decoy EOCD sits inside its comment.
+        crafted[huge_eocd_start + 20..huge_eocd_start + 22].copy_from_slice(&22u16.to_le_bytes());
+        // First CDH is "e0000/" (46 + 6 = 52 bytes); cd_offset + 52 < huge_eocd_start (non-adjacent).
+        crafted.extend_from_slice(&build_eocd(1, 52, huge_real_cd_offset, 0));
+
+        let err = load_from_zip_bytes(&crafted).expect_err(
+            "decoy exact-tail EOCD inside comment pointing to non-adjacent CD must fail closed",
+        );
+        assert!(
+            matches!(
+                err.code,
+                ErrorCode::EntryLimitExceeded | ErrorCode::DuplicateEntry | ErrorCode::ParseError
+            ),
+            "unexpected error code for non-adjacent comment-decoy EOCD: {:?}",
+            err.code
+        );
+    }
+
+    // 2. Real earlier EOCD has duplicate entry; its ZIP comment contains a fake 1-entry CDH +
+    //    4 trailing unparsed CD bytes + exact-tail decoy EOCD pointing right at that padded CD.
+    {
+        let base_files = PackFixture::minimal(Format::Json).render_files();
+        let mut entries: Vec<ZipEntrySpec> = base_files
+            .iter()
+            .map(|(k, v)| ZipEntrySpec::File {
+                name: k.clone(),
+                data: v.clone(),
+                unix_mode: None,
+            })
+            .collect();
+        entries.push(ZipEntrySpec::File {
+            name: "data/map.jsoX".to_owned(),
+            data: base_files["data/map.json"].clone(),
+            unix_mode: None,
+        });
+        let mut dup_zip = build_zip_from_entries(&entries);
+        let (lfh, cdh) = find_zip_entry_offsets(&dup_zip, "data/map.jsoX");
+        let name_len = "data/map.jsoX".len();
+        dup_zip[lfh + 30 + name_len - 1] = b'n';
+        dup_zip[cdh + 46 + name_len - 1] = b'n';
+
+        let dup_eocd_start = dup_zip.len() - 22;
+        assert_eq!(&dup_zip[dup_eocd_start..dup_eocd_start + 4], b"PK\x05\x06");
+
+        let fake_cdh = build_single_cdh(b"a.json");
+        let trailing_garbage = [0xAAu8; 4];
+        let fake_cd_offset = u32::try_from(dup_zip.len()).expect("offset fits u32");
+        let fake_cd_size = u32::try_from(fake_cdh.len() + trailing_garbage.len()).expect("size");
+        let comment_len =
+            u16::try_from(fake_cdh.len() + trailing_garbage.len() + 22).expect("comment_len");
+
+        dup_zip[dup_eocd_start + 20..dup_eocd_start + 22]
+            .copy_from_slice(&comment_len.to_le_bytes());
+        dup_zip.extend_from_slice(&fake_cdh);
+        dup_zip.extend_from_slice(&trailing_garbage);
+        dup_zip.extend_from_slice(&build_eocd(1, fake_cd_size, fake_cd_offset, 0));
+
+        let err = load_from_zip_bytes(&dup_zip).expect_err(
+            "decoy exact-tail EOCD with trailing unparsed CD bytes must not mask earlier duplicate",
+        );
+        assert!(
+            matches!(
+                err.code,
+                ErrorCode::EntryLimitExceeded | ErrorCode::DuplicateEntry | ErrorCode::ParseError
+            ),
+            "unexpected error code for trailing-CD-bytes decoy EOCD: {:?}",
+            err.code
+        );
+    }
+
+    // 3. Overlapping ZIP64 EOCD / ZIP64 Locator candidates must fail closed:
+    //    (a) ZIP64 EOCD with inflated `record_size = 64` extending across the Locator inside comment
+    //        of an > MAX_ARCHIVE_ENTRIES archive;
+    //    (b) Direct byte-overlapping ZIP64 EOCD starting only 40 bytes before its Locator.
+    {
+        let mut crafted = huge_zip.clone();
+        let fake_cdh = build_single_cdh(b"a.json");
+        let fake_cd_offset = u32::try_from(crafted.len()).expect("fake_cd_offset");
+        let fake_cd_size = u32::try_from(fake_cdh.len()).expect("fake_cd_size");
+        let z64_eocd_offset = crafted.len() + fake_cdh.len();
+        let comment_len = u16::try_from(fake_cdh.len() + 56 + 20 + 22).expect("comment_len");
+
+        crafted[huge_eocd_start + 20..huge_eocd_start + 22]
+            .copy_from_slice(&comment_len.to_le_bytes());
+        crafted.extend_from_slice(&fake_cdh);
+
+        // 56-byte ZIP64 EOCD whose record_size (64) overlaps the 20-byte ZIP64 Locator.
+        crafted.extend_from_slice(b"PK\x06\x06");
+        crafted.extend_from_slice(&64u64.to_le_bytes()); // overlaps locator (44 + 20)
+        crafted.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        crafted.extend_from_slice(&45u16.to_le_bytes()); // version needed
+        crafted.extend_from_slice(&0u32.to_le_bytes()); // this_disk
+        crafted.extend_from_slice(&0u32.to_le_bytes()); // cd_start_disk
+        crafted.extend_from_slice(&1u64.to_le_bytes()); // disk_entries
+        crafted.extend_from_slice(&1u64.to_le_bytes()); // total_entries
+        crafted.extend_from_slice(&u64::from(fake_cd_size).to_le_bytes());
+        crafted.extend_from_slice(&u64::from(fake_cd_offset).to_le_bytes());
+
+        // 20-byte ZIP64 EOCD Locator immediately before decoy EOCD.
+        crafted.extend_from_slice(b"PK\x06\x07");
+        crafted.extend_from_slice(&0u32.to_le_bytes()); // disk_with_zip64_eocd
+        crafted.extend_from_slice(&(z64_eocd_offset as u64).to_le_bytes());
+        crafted.extend_from_slice(&1u32.to_le_bytes()); // total_disks
+
+        // 22-byte exact-tail decoy EOCD with ZIP64 sentinels.
+        crafted.extend_from_slice(&build_eocd(0xFFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0));
+
+        let err = load_from_zip_bytes(&crafted)
+            .expect_err("overlapping ZIP64 EOCD/Locator must fail closed");
+        assert!(
+            matches!(
+                err.code,
+                ErrorCode::EntryLimitExceeded | ErrorCode::ParseError
+            ),
+            "unexpected error code for overlapping ZIP64 EOCD/Locator: {:?}",
+            err.code
+        );
+    }
+
+    {
+        // Direct 40-byte offset overlap between 56-byte ZIP64 EOCD and 20-byte ZIP64 Locator.
+        let mut overlap = Vec::new();
+        overlap.extend_from_slice(b"PK\x06\x06");
+        overlap.extend_from_slice(&44u64.to_le_bytes());
+        overlap.extend_from_slice(&20u16.to_le_bytes());
+        overlap.extend_from_slice(&45u16.to_le_bytes());
+        overlap.extend_from_slice(&0u32.to_le_bytes());
+        overlap.extend_from_slice(&0u32.to_le_bytes());
+        overlap.extend_from_slice(&1u64.to_le_bytes());
+        overlap.extend_from_slice(&1u64.to_le_bytes());
+        // Locator starts right here at byte 40 (overlapping bytes 40..56 of ZIP64 EOCD):
+        overlap.extend_from_slice(b"PK\x06\x07");
+        overlap.extend_from_slice(&0u32.to_le_bytes());
+        overlap.extend_from_slice(&0u64.to_le_bytes());
+        overlap.extend_from_slice(&1u32.to_le_bytes());
+        overlap.extend_from_slice(&build_eocd(0xFFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0));
+
+        let err = load_from_zip_bytes(&overlap)
+            .expect_err("direct byte-overlapping ZIP64 EOCD/Locator must fail closed");
+        assert_eq!(err.code, ErrorCode::ParseError);
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_verbatim_dot_valid_pack_and_root_junction() {
@@ -1983,6 +2339,127 @@ fn asset_manifest_canonical_stamps_and_unknown_key_warnings() {
     }
 }
 
+#[test]
+fn asset_sprite_edge_boundaries_corrupt_ihdr_missing_and_shared_png() {
+    // 1. Flush right/bottom edge (x = 224, y = 224, w = 32, h = 32 on 256x256) passes.
+    {
+        let mut fix = PackFixture::minimal(Format::Json).with_valid_assets();
+        fix.assets
+            .as_mut()
+            .expect("assets")
+            .terrain_overrides
+            .insert(
+                "plains".to_owned(),
+                SpriteRef {
+                    atlas: "main".to_owned(),
+                    x: 224,
+                    y: 224,
+                    w: 32,
+                    h: 32,
+                },
+            );
+        load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect("flush right/bottom 224+32 == 256 SpriteRef must pass");
+    }
+
+    // 2. 1-px-over (x = 225 and y = 225) and y = u32::MAX, h = 1 overflow fail with InvalidAsset.
+    for (label, sprite) in [
+        (
+            "1px over right edge (x=225, w=32)",
+            SpriteRef {
+                atlas: "main".to_owned(),
+                x: 225,
+                y: 224,
+                w: 32,
+                h: 32,
+            },
+        ),
+        (
+            "1px over bottom edge (y=225, h=32)",
+            SpriteRef {
+                atlas: "main".to_owned(),
+                x: 224,
+                y: 225,
+                w: 32,
+                h: 32,
+            },
+        ),
+        (
+            "u32::MAX y+h overflow",
+            SpriteRef {
+                atlas: "main".to_owned(),
+                x: 0,
+                y: u32::MAX,
+                w: 1,
+                h: 1,
+            },
+        ),
+    ] {
+        let mut fix = PackFixture::minimal(Format::Json).with_valid_assets();
+        fix.assets
+            .as_mut()
+            .expect("assets")
+            .terrain_overrides
+            .insert("plains".to_owned(), sprite);
+        assert_zip_err(&fix, ErrorCode::InvalidAsset, label);
+    }
+
+    // 3. Corrupted IHDR length (!= 13) and corrupted chunk tag (!= b"IHDR") fail with InvalidAsset.
+    {
+        let mut fix = PackFixture::minimal(Format::Json).with_valid_assets();
+        let mut bad_len_png = make_valid_png(256, 256);
+        bad_len_png[8..12].copy_from_slice(&12u32.to_be_bytes());
+        fix.png_files
+            .insert("assets/main.png".to_owned(), bad_len_png);
+        assert_zip_err(&fix, ErrorCode::InvalidAsset, "corrupt PNG IHDR length");
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json).with_valid_assets();
+        let mut bad_tag_png = make_valid_png(256, 256);
+        bad_tag_png[12..16].copy_from_slice(b"BADR");
+        fix.png_files
+            .insert("assets/main.png".to_owned(), bad_tag_png);
+        assert_zip_err(&fix, ErrorCode::InvalidAsset, "corrupt PNG IHDR tag");
+    }
+
+    // 4. Missing referenced .png fails with InvalidAsset.
+    {
+        let mut fix = PackFixture::minimal(Format::Json).with_valid_assets();
+        assert!(fix.png_files.remove("assets/main.png").is_some());
+        let err = assert_zip_err(&fix, ErrorCode::InvalidAsset, "missing referenced PNG");
+        assert_eq!(err.field_path.as_deref(), Some("atlases[0].path"));
+    }
+
+    // 5. Two atlas keys sharing one .png blob passes cleanly.
+    {
+        let mut fix = PackFixture::minimal(Format::Json).with_valid_assets();
+        let assets = fix.assets.as_mut().expect("assets");
+        assets.atlases.insert(
+            "main_alias".to_owned(),
+            AtlasDef {
+                path: "assets/main.png".to_owned(),
+                width: 256,
+                height: 256,
+            },
+        );
+        assets.terrain_overrides.insert(
+            "forest".to_owned(),
+            SpriteRef {
+                atlas: "main_alias".to_owned(),
+                x: 0,
+                y: 32,
+                w: 32,
+                h: 32,
+            },
+        );
+        let loaded = load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect("two atlas keys sharing one PNG blob must pass");
+        let validated = loaded.assets.expect("validated assets");
+        assert_eq!(validated.manifest.atlases.len(), 2);
+        assert!(validated.png_blobs.contains_key("assets/main.png"));
+    }
+}
+
 // ============================================================================
 // E. Static Graph & Domain Rules (REV-029, REV-032, REV-049, REV-051, REV-070,
 //    REV-073, REV-080, REV-092, REV-096)
@@ -2183,6 +2660,82 @@ fn map_sea_zone_factories_inland_ports_duplicates_and_adjacency_rejected() {
             ErrorCode::ValidationFailed,
             "self-referential sea_zone adjacency",
         );
+    }
+}
+
+#[test]
+fn map_dimensions_default_sea_zone_and_sea_hex_land_fields_rejected() {
+    // 1. width == 0 and height == 0 rejected.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.map.width = 0;
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "map width == 0");
+        assert_eq!(err.field_path.as_deref(), Some("width"));
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.map.height = 0;
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "map height == 0");
+        assert_eq!(err.field_path.as_deref(), Some("height"));
+    }
+
+    // 2. default_terrain.is_sea() <-> default_sea_zone_id.is_some() both directions.
+    for sea_terrain in [TerrainType::Ocean, TerrainType::Coastal] {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.map.default_terrain = sea_terrain;
+        fix.map.default_sea_zone_id = None;
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "sea default_terrain without default_sea_zone_id",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("default_sea_zone_id"));
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.map.default_terrain = TerrainType::Plains;
+        fix.map.default_sea_zone_id = Some(sea_zone_id("sz_west"));
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "land default_terrain with default_sea_zone_id",
+        );
+        assert_eq!(err.field_path.as_deref(), Some("default_sea_zone_id"));
+    }
+
+    // 3. Sea-hex forbidden land fields: initial_owner, victory_points, port_level,
+    //    civilian_factories, rail, and road.
+    type HexMutation = (&'static str, fn(&mut HexOverride));
+    let sea_mutations: &[HexMutation] = &[
+        ("sea hex with initial_owner", |ov| {
+            ov.initial_owner = Some(major_nation("uk"));
+        }),
+        ("sea hex with victory_points", |ov| {
+            ov.victory_points = 1;
+        }),
+        ("sea hex with port_level", |ov| {
+            ov.port_level = 1;
+        }),
+        ("sea hex with civilian_factories", |ov| {
+            ov.civilian_factories = 1;
+        }),
+        ("sea hex with rail", |ov| {
+            ov.rail = true;
+        }),
+        ("sea hex with road", |ov| {
+            ov.road = true;
+        }),
+    ];
+    for &(label, mutate) in sea_mutations {
+        let mut fix = PackFixture::minimal(Format::Json);
+        let sea_hex = fix
+            .map
+            .hex_overrides
+            .iter_mut()
+            .find(|ov| ov.coord == HexCoord::new(2, 0))
+            .expect("sea hex (2,0)");
+        mutate(sea_hex);
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, label);
     }
 }
 
@@ -2914,6 +3467,209 @@ fn oob_command_tree_hierarchy_nhc_cardinality_and_parent_bounds() {
 }
 
 #[test]
+fn oob_theater_parents_minor_default_command_nodes_and_spawn_unit_commands() {
+    // 1. TheaterBranchCommand with parent: None, self-parent, and cross-power parent rejected.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .command_nodes
+            .get_mut(&cmd_id("uk_theater_west"))
+            .expect("uk_theater_west")
+            .parent = None;
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "TheaterBranchCommand with parent: None",
+        );
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .command_nodes
+            .get_mut(&cmd_id("uk_theater_west"))
+            .expect("uk_theater_west")
+            .parent = Some(cmd_id("uk_theater_west"));
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "TheaterBranchCommand with self-parent",
+        );
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.oob
+            .command_nodes
+            .get_mut(&cmd_id("uk_theater_west"))
+            .expect("uk_theater_west")
+            .parent = Some(cmd_id("ger_nhc"));
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "TheaterBranchCommand with cross-power parent",
+        );
+    }
+
+    // 2. Aligned minor (canada) with default_command_node_id: None or NHC rejected;
+    //    unaligned minor (norway) with default_command_node_id: Some(_) rejected.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.factions
+            .minor_nations
+            .get_mut(&minor_id("canada"))
+            .expect("canada")
+            .default_command_node_id = None;
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "aligned minor with default_command_node_id: None",
+        );
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.factions
+            .minor_nations
+            .get_mut(&minor_id("canada"))
+            .expect("canada")
+            .default_command_node_id = Some(cmd_id("uk_nhc"));
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "aligned minor with NHC default_command_node_id",
+        );
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.factions
+            .minor_nations
+            .get_mut(&minor_id("norway"))
+            .expect("norway")
+            .default_command_node_id = Some(cmd_id("uk_theater_west"));
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "unaligned minor with default_command_node_id: Some(_)",
+        );
+    }
+
+    // 3. EventEffect::SpawnUnit command_node_id rules in BOTH top-level effects AND nested
+    //    DecisionOptionDef::effects.
+    let bad_spawn_effects = [
+        (
+            "MajorPower SpawnUnit with command_node_id: None",
+            EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: unit_type_id("infantry_div"),
+                    hex: HexCoord::new(0, 1),
+                },
+                owner_nation: major_nation("uk"),
+                command_node_id: None,
+            },
+        ),
+        (
+            "MajorPower SpawnUnit with NHC command_node_id",
+            EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: unit_type_id("infantry_div"),
+                    hex: HexCoord::new(0, 1),
+                },
+                owner_nation: major_nation("uk"),
+                command_node_id: Some(cmd_id("uk_nhc")),
+            },
+        ),
+        (
+            "MajorPower SpawnUnit with cross-power command_node_id",
+            EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: unit_type_id("infantry_div"),
+                    hex: HexCoord::new(0, 1),
+                },
+                owner_nation: major_nation("uk"),
+                command_node_id: Some(cmd_id("ger_theater_west")),
+            },
+        ),
+        (
+            "aligned MinorNation SpawnUnit with command_node_id: None",
+            EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: unit_type_id("infantry_div"),
+                    hex: HexCoord::new(0, 2),
+                },
+                owner_nation: minor_nation("canada"),
+                command_node_id: None,
+            },
+        ),
+        (
+            "aligned MinorNation SpawnUnit with NHC command_node_id",
+            EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: unit_type_id("infantry_div"),
+                    hex: HexCoord::new(0, 2),
+                },
+                owner_nation: minor_nation("canada"),
+                command_node_id: Some(cmd_id("uk_nhc")),
+            },
+        ),
+        (
+            "unaligned MinorNation SpawnUnit with command_node_id: Some(_)",
+            EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: unit_type_id("infantry_div"),
+                    hex: HexCoord::new(0, 3),
+                },
+                owner_nation: minor_nation("norway"),
+                command_node_id: Some(cmd_id("uk_theater_west")),
+            },
+        ),
+        (
+            "spawnable_midgame MinorNation SpawnUnit with command_node_id: Some(_)",
+            EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: unit_type_id("infantry_div"),
+                    hex: HexCoord::new(5, 2),
+                },
+                owner_nation: minor_nation("poland"),
+                command_node_id: Some(cmd_id("uk_theater_west")),
+            },
+        ),
+    ];
+
+    for (label, effect) in bad_spawn_effects {
+        let mut top = PackFixture::minimal(Format::Json);
+        top.events
+            .events
+            .get_mut(&event_id("ev_usa_entry"))
+            .expect("ev_usa_entry")
+            .effects
+            .push(effect.clone());
+        assert_zip_err(
+            &top,
+            ErrorCode::ValidationFailed,
+            &format!("top-level {label}"),
+        );
+
+        let mut nested = PackFixture::minimal(Format::Json);
+        nested
+            .events
+            .events
+            .get_mut(&event_id("ev_usa_entry"))
+            .expect("ev_usa_entry")
+            .decision_prompt
+            .as_mut()
+            .expect("prompt")
+            .options
+            .get_mut(&opt_id("opt_neutral"))
+            .expect("opt_neutral")
+            .effects
+            .push(effect);
+        assert_zip_err(
+            &nested,
+            ErrorCode::ValidationFailed,
+            &format!("nested {label}"),
+        );
+    }
+}
+
+#[test]
 fn oob_occupancy_ship_conservation_ports_airfields_task_forces_and_coastal_battery() {
     // 1. >1 ground unit on same hex rejected (CINV-6).
     {
@@ -3527,6 +4283,207 @@ fn economy_convoys_stockpiles_and_tech_validation() {
             &fix,
             ErrorCode::ValidationFailed,
             "affinity exceeding MAX_TECH_AFFINITY_BPS",
+        );
+    }
+}
+
+#[test]
+fn economy_factory_rules_deposits_and_stockpile_bounds_rejected() {
+    type FixtureMutation = (&'static str, fn(&mut PackFixture));
+
+    // 1. FactoryRules <= 0 IC costs, mobilization > 10_000, and negative input_recipe.
+    let factory_mutations: &[FixtureMutation] = &[
+        ("ic_per_military_factory == 0", |f| {
+            f.economy.factory_rules.ic_per_military_factory = 0;
+        }),
+        ("ic_per_military_factory < 0", |f| {
+            f.economy.factory_rules.ic_per_military_factory = -1;
+        }),
+        ("conversion_ic_cost == 0", |f| {
+            f.economy.factory_rules.conversion_ic_cost = 0;
+        }),
+        ("conversion_ic_cost < 0", |f| {
+            f.economy.factory_rules.conversion_ic_cost = -1;
+        }),
+        ("new_military_factory_ic_cost == 0", |f| {
+            f.economy.factory_rules.new_military_factory_ic_cost = 0;
+        }),
+        ("new_military_factory_ic_cost < 0", |f| {
+            f.economy.factory_rules.new_military_factory_ic_cost = -1;
+        }),
+        ("mine_build_ic_cost == 0", |f| {
+            f.economy.factory_rules.mine_build_ic_cost = 0;
+        }),
+        ("mine_build_ic_cost < 0", |f| {
+            f.economy.factory_rules.mine_build_ic_cost = -1;
+        }),
+        ("infra_repair_ic_cost == 0", |f| {
+            f.economy.factory_rules.infra_repair_ic_cost = 0;
+        }),
+        ("infra_repair_ic_cost < 0", |f| {
+            f.economy.factory_rules.infra_repair_ic_cost = -1;
+        }),
+        ("min_mobilization_bps_for_conversion > 10_000", |f| {
+            f.economy.factory_rules.min_mobilization_bps_for_conversion = 10_001;
+        }),
+        ("factory_rules negative input_recipe", |f| {
+            f.economy.factory_rules.input_recipe = materials(&[("raw_materials", -1)]);
+        }),
+    ];
+    for &(label, mutate) in factory_mutations {
+        let mut fix = PackFixture::minimal(Format::Json);
+        mutate(&mut fix);
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, label);
+    }
+
+    // Exact 10_000 boundary on min_mobilization_bps_for_conversion passes.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.economy
+            .factory_rules
+            .min_mobilization_bps_for_conversion = 10_000;
+        load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect("min_mobilization_bps_for_conversion == 10_000 must pass");
+    }
+
+    // 2. Deposits: duplicate coord, sea hex, OOB coord, negative fuel_yield / yield_per_turn.
+    let deposit_mutations: &[FixtureMutation] = &[
+        ("duplicate deposit coord", |f| {
+            let dup = f.economy.deposits[0].clone();
+            f.economy.deposits.push(dup);
+        }),
+        ("deposit on sea hex", |f| {
+            f.economy.deposits.push(DepositPlacement {
+                coord: HexCoord::new(2, 0),
+                yield_per_turn: materials(&[("steel", 5)]),
+                fuel_yield: 0,
+                starts_developed: true,
+            });
+        }),
+        ("deposit with OOB coord", |f| {
+            f.economy.deposits.push(DepositPlacement {
+                coord: HexCoord::new(99, 99),
+                yield_per_turn: materials(&[("steel", 5)]),
+                fuel_yield: 0,
+                starts_developed: true,
+            });
+        }),
+        ("deposit with negative fuel_yield", |f| {
+            f.economy.deposits[0].fuel_yield = -1;
+        }),
+        ("deposit with negative yield_per_turn", |f| {
+            f.economy.deposits[0].yield_per_turn = materials(&[("steel", -1)]);
+        }),
+    ];
+    for &(label, mutate) in deposit_mutations {
+        let mut fix = PackFixture::minimal(Format::Json);
+        mutate(&mut fix);
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, label);
+    }
+
+    // 3. initial_stockpiles negative fuel, manpower, and materials.
+    let stockpile_mutations: &[FixtureMutation] = &[
+        ("initial_stockpiles negative fuel", |f| {
+            f.economy
+                .initial_stockpiles
+                .get_mut(&major_id("uk"))
+                .expect("uk")
+                .fuel = -1;
+        }),
+        ("initial_stockpiles negative manpower", |f| {
+            f.economy
+                .initial_stockpiles
+                .get_mut(&major_id("uk"))
+                .expect("uk")
+                .manpower = -1;
+        }),
+        ("initial_stockpiles negative materials", |f| {
+            f.economy
+                .initial_stockpiles
+                .get_mut(&major_id("uk"))
+                .expect("uk")
+                .materials = materials(&[("raw_materials", -1)]);
+        }),
+    ];
+    for &(label, mutate) in stockpile_mutations {
+        let mut fix = PackFixture::minimal(Format::Json);
+        mutate(&mut fix);
+        assert_zip_err(&fix, ErrorCode::ValidationFailed, label);
+    }
+}
+
+#[test]
+fn tech_bounds_affinities_and_references_validated() {
+    // 1. max_tier == 0 rejected.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        let armor = fix.tech.tracks.get_mut(&tech_id("armor")).expect("armor");
+        armor.max_tier = 0;
+        armor.tier_costs_ic.clear();
+        armor.tier_modifiers.clear();
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "tech max_tier == 0");
+        assert_eq!(err.field_path.as_deref(), Some("tracks[0].max_tier"));
+    }
+
+    // 2. tier_costs_ic <= 0 (0 and -1) rejected.
+    for bad_cost in [0i64, -1i64] {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.tech
+            .tracks
+            .get_mut(&tech_id("armor"))
+            .expect("armor")
+            .tier_costs_ic[0] = bad_cost;
+        let err = assert_zip_err(&fix, ErrorCode::ValidationFailed, "tech tier_costs_ic <= 0");
+        assert_eq!(err.field_path.as_deref(), Some("tracks[0].tier_costs_ic"));
+    }
+
+    // 3. Unknown MajorPowerId / TechTrackId in national_affinities rejected.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.tech.national_affinities.insert(
+            major_id("unknown_power"),
+            BTreeMap::from([(tech_id("armor"), 10_000)]),
+        );
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "unknown MajorPowerId in national_affinities",
+        );
+    }
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.tech
+            .national_affinities
+            .get_mut(&major_id("germany"))
+            .expect("germany")
+            .insert(tech_id("unknown_track"), 10_000);
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "unknown TechTrackId in national_affinities",
+        );
+    }
+
+    // 4. Exact MAX_TECH_AFFINITY_BPS (20_000) passes vs 20_001 fails.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.tech
+            .national_affinities
+            .get_mut(&major_id("germany"))
+            .expect("germany")
+            .insert(tech_id("armor"), MAX_TECH_AFFINITY_BPS);
+        load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect("exact MAX_TECH_AFFINITY_BPS (20_000) must pass");
+
+        fix.tech
+            .national_affinities
+            .get_mut(&major_id("germany"))
+            .expect("germany")
+            .insert(tech_id("armor"), MAX_TECH_AFFINITY_BPS + 1);
+        assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "MAX_TECH_AFFINITY_BPS + 1 (20_001)",
         );
     }
 }

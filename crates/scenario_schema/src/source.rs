@@ -32,6 +32,8 @@ const ZIP_CDH_MIN_LEN: usize = 46;
 const ZIP_MAX_COMMENT_LEN: usize = 65_535;
 const ZIP64_LOCATOR_LEN: usize = 20;
 const ZIP64_EOCD_MIN_LEN: usize = 56;
+const ZIP64_EOCD_HEADER_LEN: usize = 12;
+const ZIP64_EOCD_MIN_RECORD_SIZE: u64 = 44;
 const ZIP_U16_SENTINEL: u16 = 0xFFFF;
 const ZIP_U32_SENTINEL: u32 = 0xFFFF_FFFF;
 
@@ -425,12 +427,7 @@ impl DirIngestionState {
                 return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
             }
 
-            let file_bytes = read_bounded(
-                &mut file,
-                max_file_bytes,
-                Some(&normalized_path),
-                ErrorCode::IoError,
-            )?;
+            let file_bytes = read_bounded(&mut file, max_file_bytes, &normalized_path)?;
             self.total_bytes = self.total_bytes.saturating_add(file_bytes.len() as u64);
             self.files.insert(normalized_path, file_bytes);
             Ok(())
@@ -644,12 +641,15 @@ struct EocdCandidate {
     standard_cd_offset: u32,
 }
 
-/// Resolved Central Directory entry count and span after inspecting any preceding ZIP64 record.
+/// Resolved Central Directory entry count, span, and ZIP64 strict-validity metadata after
+/// inspecting any preceding ZIP64 record.
 struct ResolvedEocd {
     total_entries: u64,
     central_dir_size: u64,
     central_dir_offset: u64,
     has_zip64: bool,
+    zip64_allows_early_return: bool,
+    zip64_eocd_start: Option<usize>,
 }
 
 /// Pre-checks ALL standard ZIP and ZIP64 EOCD candidates in the 64 KiB + 22 byte tail window
@@ -743,15 +743,40 @@ fn resolve_zip64_eocd(
         central_dir_size: u64::from(candidate.standard_cd_size),
         central_dir_offset: u64::from(candidate.standard_cd_offset),
         has_zip64: false,
+        zip64_allows_early_return: true,
+        zip64_eocd_start: None,
     };
 
+    let has_sentinel = candidate.disk_entries == ZIP_U16_SENTINEL
+        || candidate.total_entries == ZIP_U16_SENTINEL
+        || candidate.standard_cd_size == ZIP_U32_SENTINEL
+        || candidate.standard_cd_offset == ZIP_U32_SENTINEL;
+
     let Some(locator_offset) = candidate.offset.checked_sub(ZIP64_LOCATOR_LEN) else {
+        if candidate.is_exact_tail && has_sentinel {
+            return Err(ScenarioError::new(
+                ErrorCode::ParseError,
+                "corrupt ZIP64 end of central directory",
+            ));
+        }
         return Ok(resolved);
     };
     if archive_bytes.get(locator_offset..locator_offset + 4) != Some(&ZIP64_LOCATOR_SIG) {
+        if candidate.is_exact_tail && has_sentinel {
+            return Err(ScenarioError::new(
+                ErrorCode::ParseError,
+                "corrupt ZIP64 end of central directory",
+            ));
+        }
         return Ok(resolved);
     }
-    let Some(zip64_eocd_offset_u64) = read_u64_le(archive_bytes, locator_offset + 8) else {
+
+    let (Some(disk_with_zip64_eocd), Some(zip64_eocd_offset_u64), Some(total_disks)) = (
+        read_u32_le(archive_bytes, locator_offset + 4),
+        read_u64_le(archive_bytes, locator_offset + 8),
+        read_u32_le(archive_bytes, locator_offset + 16),
+    ) else {
+        resolved.zip64_allows_early_return = false;
         return Ok(resolved);
     };
 
@@ -762,11 +787,17 @@ fn resolve_zip64_eocd(
         && archive_bytes.get(zip64_eocd_offset..zip64_eocd_offset + 4) == Some(&ZIP64_EOCD_SIG)
     {
         let (
+            Some(record_size),
+            Some(this_disk),
+            Some(cd_start_disk),
             Some(zip64_disk_entries),
             Some(zip64_total_entries),
             Some(zip64_cd_size),
             Some(zip64_cd_offset),
         ) = (
+            read_u64_le(archive_bytes, zip64_eocd_offset + 4),
+            read_u32_le(archive_bytes, zip64_eocd_offset + 16),
+            read_u32_le(archive_bytes, zip64_eocd_offset + 20),
             read_u64_le(archive_bytes, zip64_eocd_offset + 24),
             read_u64_le(archive_bytes, zip64_eocd_offset + 32),
             read_u64_le(archive_bytes, zip64_eocd_offset + 40),
@@ -801,16 +832,39 @@ fn resolve_zip64_eocd(
             resolved.central_dir_offset = zip64_cd_offset;
         }
         resolved.has_zip64 = true;
-    } else if candidate.is_exact_tail
-        && (candidate.disk_entries == ZIP_U16_SENTINEL
-            || candidate.total_entries == ZIP_U16_SENTINEL
-            || candidate.standard_cd_size == ZIP_U32_SENTINEL
-            || candidate.standard_cd_offset == ZIP_U32_SENTINEL)
-    {
-        return Err(ScenarioError::new(
-            ErrorCode::ParseError,
-            "corrupt ZIP64 end of central directory",
-        ));
+
+        let locator_is_single_disk = disk_with_zip64_eocd == 0 && total_disks == 1;
+        let zip64_record_is_adjacent = record_size >= ZIP64_EOCD_MIN_RECORD_SIZE
+            && usize::try_from(record_size).ok().and_then(|sz| {
+                zip64_eocd_offset
+                    .checked_add(ZIP64_EOCD_HEADER_LEN)?
+                    .checked_add(sz)
+            }) == Some(locator_offset);
+        let zip64_eocd_is_single_disk =
+            this_disk == 0 && cd_start_disk == 0 && zip64_disk_entries == zip64_total_entries;
+        let std_zip64_consistent = (candidate.total_entries == ZIP_U16_SENTINEL
+            || u64::from(candidate.total_entries) == zip64_total_entries)
+            && (candidate.disk_entries == ZIP_U16_SENTINEL
+                || u64::from(candidate.disk_entries) == zip64_disk_entries)
+            && (candidate.standard_cd_size == ZIP_U32_SENTINEL
+                || u64::from(candidate.standard_cd_size) == zip64_cd_size)
+            && (candidate.standard_cd_offset == ZIP_U32_SENTINEL
+                || u64::from(candidate.standard_cd_offset) == zip64_cd_offset);
+
+        let zip64_strictly_valid = locator_is_single_disk
+            && zip64_record_is_adjacent
+            && zip64_eocd_is_single_disk
+            && std_zip64_consistent;
+        resolved.zip64_allows_early_return = zip64_strictly_valid;
+        resolved.zip64_eocd_start = zip64_strictly_valid.then_some(zip64_eocd_offset);
+    } else {
+        resolved.zip64_allows_early_return = false;
+        if candidate.is_exact_tail && has_sentinel {
+            return Err(ScenarioError::new(
+                ErrorCode::ParseError,
+                "corrupt ZIP64 end of central directory",
+            ));
+        }
     }
 
     Ok(resolved)
@@ -818,7 +872,8 @@ fn resolve_zip64_eocd(
 
 /// Validates a single EOCD candidate and scans its raw Central Directory if not previously seen.
 ///
-/// Returns `Ok(true)` ONLY once a genuine single-disk exact-tail EOCD with a cleanly parsed
+/// Returns `Ok(true)` ONLY once a genuine single-disk exact-tail EOCD (and strictly valid
+/// adjacent ZIP64 EOCD + Locator, if present) with an adjacent, zero-trailing-byte, cleanly parsed
 /// Central Directory has been validated (meaning `ZipArchive` will open it directly and earlier
 /// tail bytes need not be scanned).
 fn inspect_eocd_candidate(
@@ -829,14 +884,16 @@ fn inspect_eocd_candidate(
 ) -> Result<bool, ScenarioError> {
     let resolved = resolve_zip64_eocd(archive_bytes, candidate)?;
 
-    let cd_bounds_fit_before_eocd = usize::try_from(resolved.central_dir_offset)
+    let central_dir_end = usize::try_from(resolved.central_dir_offset)
         .ok()
         .and_then(|cd_offset| {
             usize::try_from(resolved.central_dir_size)
                 .ok()
                 .and_then(|cd_size| cd_offset.checked_add(cd_size))
-        })
-        .is_some_and(|central_dir_end| central_dir_end <= candidate.offset);
+        });
+    let expected_eocd_start = resolved.zip64_eocd_start.unwrap_or(candidate.offset);
+    let cd_bounds_fit_before_eocd =
+        central_dir_end.is_some_and(|cd_end| cd_end <= candidate.offset);
 
     // Enforce entry count cap on every plausible candidate (`cd_bounds_fit_before_eocd`,
     // ZIP64-backed, or exact-tail EOCD) before `ZipArchive` can ever allocate for it.
@@ -861,10 +918,15 @@ fn inspect_eocd_candidate(
         return Ok(false);
     }
 
+    let cd_is_adjacent_to_eocd = central_dir_end == Some(expected_eocd_start);
+
     if expected_entries == 0 {
         let is_empty_archive_tail = candidate.is_exact_tail
             && candidate.is_single_disk
-            && candidate.offset == 0
+            && resolved.zip64_allows_early_return
+            && cd_is_adjacent_to_eocd
+            && expected_eocd_start == 0
+            && resolved.central_dir_offset == 0
             && resolved.central_dir_size == 0;
         return Ok(is_empty_archive_tail);
     }
@@ -879,7 +941,7 @@ fn inspect_eocd_candidate(
         return Ok(false);
     }
 
-    let cd_valid = scan_raw_cd_for_duplicates(
+    let cd_strictly_valid = scan_raw_cd_for_duplicates(
         archive_bytes,
         resolved.central_dir_offset,
         resolved.central_dir_size,
@@ -887,16 +949,20 @@ fn inspect_eocd_candidate(
         total_cdhs_scanned,
     )?;
 
-    Ok(candidate.is_exact_tail && candidate.is_single_disk && cd_valid)
+    Ok(candidate.is_exact_tail
+        && candidate.is_single_disk
+        && resolved.zip64_allows_early_return
+        && cd_is_adjacent_to_eocd
+        && cd_strictly_valid)
 }
 
 /// Scans raw Central Directory headers to reject oversized entry names and exact duplicate
 /// filenames before `ZipArchive` can silently deduplicate them (`REV-003`, `CODE-002`).
 ///
 /// Advances `total_cdhs_scanned` on every header inspected and fails closed with
-/// `ErrorCode::ParseError` once `MAX_PRECHECK_CDHS_SCANNED` is exceeded. Returns `Ok(true)` if
-/// all `expected_entries` CDH records parsed cleanly within `cd_offset..cd_offset + cd_size`,
-/// or `Ok(false)` if this candidate's bytes did not form a valid Central Directory.
+/// `ErrorCode::ParseError` once `MAX_PRECHECK_CDHS_SCANNED` is exceeded. Returns `Ok(true)` only
+/// if all `expected_entries` CDH records parsed cleanly with zero trailing unparsed CD bytes and
+/// strictly valid single-disk/local-header bounds, or `Ok(false)` otherwise.
 fn scan_raw_cd_for_duplicates(
     archive_bytes: &[u8],
     cd_offset_u64: u64,
@@ -919,6 +985,7 @@ fn scan_raw_cd_for_duplicates(
 
     let mut seen_raw_names: BTreeSet<&[u8]> = BTreeSet::new();
     let mut cursor: usize = 0;
+    let mut all_cdhs_strictly_valid = true;
 
     for _ in 0..expected_entries {
         *total_cdhs_scanned = total_cdhs_scanned.saturating_add(1);
@@ -938,13 +1005,29 @@ fn scan_raw_cd_for_duplicates(
         if central_dir_bytes.get(cursor..cursor + 4) != Some(&ZIP_CDH_SIG) {
             return Ok(false);
         }
-        let (Some(name_length_u16), Some(extra_length_u16), Some(comment_length_u16)) = (
+        let (
+            Some(name_length_u16),
+            Some(extra_length_u16),
+            Some(comment_length_u16),
+            Some(disk_number_start),
+            Some(local_header_offset),
+        ) = (
             read_u16_le(central_dir_bytes, cursor + 28),
             read_u16_le(central_dir_bytes, cursor + 30),
             read_u16_le(central_dir_bytes, cursor + 32),
-        ) else {
+            read_u16_le(central_dir_bytes, cursor + 34),
+            read_u32_le(central_dir_bytes, cursor + 42),
+        )
+        else {
             return Ok(false);
         };
+
+        if disk_number_start != 0
+            || (local_header_offset != ZIP_U32_SENTINEL
+                && u64::from(local_header_offset) >= cd_offset_u64)
+        {
+            all_cdhs_strictly_valid = false;
+        }
 
         let name_length = usize::from(name_length_u16);
         let name_start = cursor + ZIP_CDH_MIN_LEN;
@@ -986,7 +1069,7 @@ fn scan_raw_cd_for_duplicates(
         cursor = next_cursor;
     }
 
-    Ok(true)
+    Ok(cursor == central_dir_bytes.len() && all_cdhs_strictly_valid)
 }
 
 fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
@@ -1073,13 +1156,12 @@ fn read_zip_file_bounded(
 }
 
 /// Reads at most `max_bytes` bytes from `reader` using `Read::take(max_bytes + 1)` without
-/// trusting any untrusted file or header size (`REV-003`).
+/// trusting any untrusted file size (`REV-003`, `CODE-006`).
 #[cfg(not(target_arch = "wasm32"))]
 fn read_bounded<R: Read>(
     reader: &mut R,
     max_bytes: u64,
-    validated_file: Option<&str>,
-    read_error_code: ErrorCode,
+    validated_file: &str,
 ) -> Result<Vec<u8>, ScenarioError> {
     let mut buffer = Vec::new();
     let read_limit = max_bytes.saturating_add(1);
@@ -1087,27 +1169,14 @@ fn read_bounded<R: Read>(
         .take(read_limit)
         .read_to_end(&mut buffer)
         .map_err(|_| {
-            let error = match read_error_code {
-                ErrorCode::IoError => {
-                    ScenarioError::new(ErrorCode::IoError, "failed to read scenario file")
-                }
-                _ => ScenarioError::new(
-                    ErrorCode::ParseError,
-                    "failed to decompress ZIP archive entry",
-                ),
-            };
-            match validated_file {
-                Some(file_path) => error.with_file(file_path),
-                None => error,
-            }
+            ScenarioError::new(ErrorCode::IoError, "failed to read scenario file")
+                .with_file(validated_file)
         })?;
 
     if (buffer.len() as u64) > max_bytes {
-        let error = ScenarioError::from_code(ErrorCode::SizeLimitExceeded);
-        return Err(match validated_file {
-            Some(file_path) => error.with_file(file_path),
-            None => error,
-        });
+        return Err(
+            ScenarioError::from_code(ErrorCode::SizeLimitExceeded).with_file(validated_file)
+        );
     }
 
     Ok(buffer)
@@ -1176,9 +1245,79 @@ fn is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{PathRegistry, ZIP_EOCD_SIG, precheck_zip_eocd_entry_count, validate_rel_path};
+    use super::{
+        PathRegistry, ZIP_CDH_SIG, ZIP_EOCD_SIG, ZIP_U16_SENTINEL, ZIP_U32_SENTINEL,
+        ZIP64_EOCD_SIG, ZIP64_LOCATOR_SIG, precheck_zip_eocd_entry_count, validate_rel_path,
+    };
     use crate::error::ErrorCode;
     use crate::{MAX_ARCHIVE_ENTRIES, MAX_REL_PATH_BYTES, MAX_REL_PATH_SEGMENTS};
+
+    fn make_cdh(name: &[u8], disk_number_start: u16, local_header_offset: u32) -> Vec<u8> {
+        let mut cdh = vec![0u8; 46 + name.len()];
+        cdh[0..4].copy_from_slice(&ZIP_CDH_SIG);
+        cdh[28..30].copy_from_slice(&(name.len() as u16).to_le_bytes());
+        cdh[34..36].copy_from_slice(&disk_number_start.to_le_bytes());
+        cdh[42..46].copy_from_slice(&local_header_offset.to_le_bytes());
+        cdh[46..].copy_from_slice(name);
+        cdh
+    }
+
+    fn make_standard_eocd(
+        disk_entries: u16,
+        total_entries: u16,
+        cd_size: u32,
+        cd_offset: u32,
+    ) -> [u8; 22] {
+        let mut eocd = [0u8; 22];
+        eocd[0..4].copy_from_slice(&ZIP_EOCD_SIG);
+        eocd[8..10].copy_from_slice(&disk_entries.to_le_bytes());
+        eocd[10..12].copy_from_slice(&total_entries.to_le_bytes());
+        eocd[12..16].copy_from_slice(&cd_size.to_le_bytes());
+        eocd[16..20].copy_from_slice(&cd_offset.to_le_bytes());
+        eocd
+    }
+
+    fn make_zip64_eocd(
+        record_size: u64,
+        this_disk: u32,
+        cd_start_disk: u32,
+        disk_entries: u64,
+        total_entries: u64,
+        cd_size: u64,
+        cd_offset: u64,
+    ) -> Vec<u8> {
+        let mut z64 = vec![0u8; 56];
+        z64[0..4].copy_from_slice(&ZIP64_EOCD_SIG);
+        z64[4..12].copy_from_slice(&record_size.to_le_bytes());
+        z64[16..20].copy_from_slice(&this_disk.to_le_bytes());
+        z64[20..24].copy_from_slice(&cd_start_disk.to_le_bytes());
+        z64[24..32].copy_from_slice(&disk_entries.to_le_bytes());
+        z64[32..40].copy_from_slice(&total_entries.to_le_bytes());
+        z64[40..48].copy_from_slice(&cd_size.to_le_bytes());
+        z64[48..56].copy_from_slice(&cd_offset.to_le_bytes());
+        z64
+    }
+
+    fn make_zip64_locator(
+        disk_with_zip64_eocd: u32,
+        zip64_eocd_offset: u64,
+        total_disks: u32,
+    ) -> [u8; 20] {
+        let mut loc = [0u8; 20];
+        loc[0..4].copy_from_slice(&ZIP64_LOCATOR_SIG);
+        loc[4..8].copy_from_slice(&disk_with_zip64_eocd.to_le_bytes());
+        loc[8..16].copy_from_slice(&zip64_eocd_offset.to_le_bytes());
+        loc[16..20].copy_from_slice(&total_disks.to_le_bytes());
+        loc
+    }
+
+    fn make_prefix_with_decoy_eocd() -> Vec<u8> {
+        let over_limit = (MAX_ARCHIVE_ENTRIES as u16) + 1;
+        let mut prefix = vec![0u8; 32];
+        let decoy = make_standard_eocd(over_limit, over_limit, 0, 0);
+        prefix[0..22].copy_from_slice(&decoy);
+        prefix
+    }
 
     #[test]
     fn validate_rel_path_rejects_disallowed_forms_without_reflection() {
@@ -1358,6 +1497,266 @@ mod tests {
         zip64_blob[86..88].copy_from_slice(&0xFFFFu16.to_le_bytes());
         assert_eq!(
             precheck_zip_eocd_entry_count(&zip64_blob).unwrap_err().code,
+            ErrorCode::EntryLimitExceeded
+        );
+    }
+
+    #[test]
+    fn strictly_valid_adjacent_standard_and_zip64_eocd_permit_early_return() {
+        // Strictly valid standard archive: prefix containing decoy EOCD + valid CD + adjacent EOCD.
+        let mut standard_blob = make_prefix_with_decoy_eocd();
+        let cd_offset = standard_blob.len() as u32;
+        let cd = make_cdh(b"scenario.json", 0, 0);
+        let cd_size = cd.len() as u32;
+        standard_blob.extend_from_slice(&cd);
+        standard_blob.extend_from_slice(&make_standard_eocd(1, 1, cd_size, cd_offset));
+        assert!(precheck_zip_eocd_entry_count(&standard_blob).is_ok());
+
+        // Strictly valid ZIP64 archive: prefix containing decoy EOCD + valid CD + adjacent ZIP64 EOCD + Locator + EOCD.
+        let mut zip64_blob = make_prefix_with_decoy_eocd();
+        let cd_offset = zip64_blob.len() as u64;
+        let cd = make_cdh(b"scenario.json", 0, 0);
+        let cd_size = cd.len() as u64;
+        zip64_blob.extend_from_slice(&cd);
+        let zip64_eocd_offset = zip64_blob.len() as u64;
+        zip64_blob.extend_from_slice(&make_zip64_eocd(44, 0, 0, 1, 1, cd_size, cd_offset));
+        zip64_blob.extend_from_slice(&make_zip64_locator(0, zip64_eocd_offset, 1));
+        zip64_blob.extend_from_slice(&make_standard_eocd(
+            ZIP_U16_SENTINEL,
+            ZIP_U16_SENTINEL,
+            ZIP_U32_SENTINEL,
+            ZIP_U32_SENTINEL,
+        ));
+        assert!(precheck_zip_eocd_entry_count(&zip64_blob).is_ok());
+    }
+
+    #[test]
+    fn non_adjacent_or_malformed_standard_tail_does_not_early_return_past_earlier_eocd() {
+        // 1. Gap between CD end and EOCD blocks early return.
+        let mut gap_blob = make_prefix_with_decoy_eocd();
+        let cd_offset = gap_blob.len() as u32;
+        let cd = make_cdh(b"scenario.json", 0, 0);
+        let cd_size = cd.len() as u32;
+        gap_blob.extend_from_slice(&cd);
+        gap_blob.extend_from_slice(&[0u8; 4]);
+        gap_blob.extend_from_slice(&make_standard_eocd(1, 1, cd_size, cd_offset));
+        assert_eq!(
+            precheck_zip_eocd_entry_count(&gap_blob).unwrap_err().code,
+            ErrorCode::EntryLimitExceeded
+        );
+
+        // 2. Trailing unparsed bytes inside Central Directory blocks early return.
+        let mut trailing_cd_blob = make_prefix_with_decoy_eocd();
+        let cd_offset = trailing_cd_blob.len() as u32;
+        let cd = make_cdh(b"scenario.json", 0, 0);
+        trailing_cd_blob.extend_from_slice(&cd);
+        trailing_cd_blob.extend_from_slice(&[0u8; 4]);
+        let cd_size = (cd.len() + 4) as u32;
+        trailing_cd_blob.extend_from_slice(&make_standard_eocd(1, 1, cd_size, cd_offset));
+        assert_eq!(
+            precheck_zip_eocd_entry_count(&trailing_cd_blob)
+                .unwrap_err()
+                .code,
+            ErrorCode::EntryLimitExceeded
+        );
+
+        // 3. CDH with disk_number_start != 0 blocks early return.
+        let mut multi_disk_cdh_blob = make_prefix_with_decoy_eocd();
+        let cd_offset = multi_disk_cdh_blob.len() as u32;
+        let cd = make_cdh(b"scenario.json", 1, 0);
+        let cd_size = cd.len() as u32;
+        multi_disk_cdh_blob.extend_from_slice(&cd);
+        multi_disk_cdh_blob.extend_from_slice(&make_standard_eocd(1, 1, cd_size, cd_offset));
+        assert_eq!(
+            precheck_zip_eocd_entry_count(&multi_disk_cdh_blob)
+                .unwrap_err()
+                .code,
+            ErrorCode::EntryLimitExceeded
+        );
+
+        // 4. CDH with local_header_offset >= cd_offset blocks early return.
+        let mut bad_lho_blob = make_prefix_with_decoy_eocd();
+        let cd_offset = bad_lho_blob.len() as u32;
+        let cd = make_cdh(b"scenario.json", 0, cd_offset);
+        let cd_size = cd.len() as u32;
+        bad_lho_blob.extend_from_slice(&cd);
+        bad_lho_blob.extend_from_slice(&make_standard_eocd(1, 1, cd_size, cd_offset));
+        assert_eq!(
+            precheck_zip_eocd_entry_count(&bad_lho_blob)
+                .unwrap_err()
+                .code,
+            ErrorCode::EntryLimitExceeded
+        );
+
+        // 5. CDH with disk_number_start != 0 still catches duplicates immediately.
+        let mut dup_blob = make_prefix_with_decoy_eocd();
+        let cd_offset = dup_blob.len() as u32;
+        let mut cd = make_cdh(b"scenario.json", 1, 0);
+        cd.extend_from_slice(&make_cdh(b"scenario.json", 0, 0));
+        let cd_size = cd.len() as u32;
+        dup_blob.extend_from_slice(&cd);
+        dup_blob.extend_from_slice(&make_standard_eocd(2, 2, cd_size, cd_offset));
+        assert_eq!(
+            precheck_zip_eocd_entry_count(&dup_blob).unwrap_err().code,
+            ErrorCode::DuplicateEntry
+        );
+    }
+
+    #[test]
+    fn invalid_or_non_adjacent_zip64_blocks_early_return_and_still_enforces_entry_limit() {
+        struct Zip64Spec {
+            record_size: u64,
+            gap_after_zip64: usize,
+            overlap_into_locator: bool,
+            z64_this_disk: u32,
+            z64_cd_disk: u32,
+            z64_disk_entries: u64,
+            z64_total_entries: u64,
+            loc_disk: u32,
+            loc_total_disks: u32,
+            std_disk_entries: u16,
+            std_total_entries: u16,
+            std_cd_size: Option<u32>,
+            std_cd_offset: Option<u32>,
+        }
+        impl Default for Zip64Spec {
+            fn default() -> Self {
+                Self {
+                    record_size: 44,
+                    gap_after_zip64: 0,
+                    overlap_into_locator: false,
+                    z64_this_disk: 0,
+                    z64_cd_disk: 0,
+                    z64_disk_entries: 1,
+                    z64_total_entries: 1,
+                    loc_disk: 0,
+                    loc_total_disks: 1,
+                    std_disk_entries: ZIP_U16_SENTINEL,
+                    std_total_entries: ZIP_U16_SENTINEL,
+                    std_cd_size: None,
+                    std_cd_offset: None,
+                }
+            }
+        }
+
+        let build_zip64_case = |spec: Zip64Spec| {
+            let mut blob = make_prefix_with_decoy_eocd();
+            let cd_offset = blob.len() as u64;
+            let cd = make_cdh(b"scenario.json", 0, 0);
+            let cd_size = cd.len() as u64;
+            blob.extend_from_slice(&cd);
+            let zip64_eocd_offset = blob.len() as u64;
+            let mut z64 = make_zip64_eocd(
+                spec.record_size,
+                spec.z64_this_disk,
+                spec.z64_cd_disk,
+                spec.z64_disk_entries,
+                spec.z64_total_entries,
+                cd_size,
+                cd_offset,
+            );
+            if spec.overlap_into_locator {
+                // Keep 56-byte record bytes, but claim record_size extends past locator start.
+                z64[4..12].copy_from_slice(&64u64.to_le_bytes());
+            }
+            blob.extend_from_slice(&z64);
+            if spec.gap_after_zip64 > 0 {
+                blob.resize(blob.len() + spec.gap_after_zip64, 0);
+            }
+            blob.extend_from_slice(&make_zip64_locator(
+                spec.loc_disk,
+                zip64_eocd_offset,
+                spec.loc_total_disks,
+            ));
+            blob.extend_from_slice(&make_standard_eocd(
+                spec.std_disk_entries,
+                spec.std_total_entries,
+                spec.std_cd_size.unwrap_or(cd_size as u32),
+                spec.std_cd_offset.unwrap_or(cd_offset as u32),
+            ));
+            blob
+        };
+
+        let cases = [
+            // Locator disk_with_zip64_eocd != 0
+            build_zip64_case(Zip64Spec {
+                loc_disk: 1,
+                ..Zip64Spec::default()
+            }),
+            // Locator total_disks != 1
+            build_zip64_case(Zip64Spec {
+                loc_total_disks: 2,
+                ..Zip64Spec::default()
+            }),
+            // record_size < 44
+            build_zip64_case(Zip64Spec {
+                record_size: 43,
+                ..Zip64Spec::default()
+            }),
+            // Gap between ZIP64 EOCD and Locator
+            build_zip64_case(Zip64Spec {
+                gap_after_zip64: 4,
+                ..Zip64Spec::default()
+            }),
+            // ZIP64 EOCD record_size overlaps Locator
+            build_zip64_case(Zip64Spec {
+                overlap_into_locator: true,
+                ..Zip64Spec::default()
+            }),
+            // ZIP64 this_disk != 0
+            build_zip64_case(Zip64Spec {
+                z64_this_disk: 1,
+                ..Zip64Spec::default()
+            }),
+            // ZIP64 cd_start_disk != 0
+            build_zip64_case(Zip64Spec {
+                z64_cd_disk: 1,
+                ..Zip64Spec::default()
+            }),
+            // ZIP64 disk_entries != total_entries
+            build_zip64_case(Zip64Spec {
+                z64_disk_entries: 0,
+                ..Zip64Spec::default()
+            }),
+            // Non-sentinel standard total_entries mismatch
+            build_zip64_case(Zip64Spec {
+                z64_disk_entries: 2,
+                z64_total_entries: 2,
+                std_disk_entries: 1,
+                std_total_entries: 1,
+                ..Zip64Spec::default()
+            }),
+            // Non-sentinel standard cd_size mismatch
+            build_zip64_case(Zip64Spec {
+                std_cd_size: Some(1),
+                ..Zip64Spec::default()
+            }),
+            // Non-sentinel standard cd_offset mismatch
+            build_zip64_case(Zip64Spec {
+                std_cd_offset: Some(0),
+                ..Zip64Spec::default()
+            }),
+        ];
+
+        for blob in cases {
+            assert_eq!(
+                precheck_zip_eocd_entry_count(&blob).unwrap_err().code,
+                ErrorCode::EntryLimitExceeded
+            );
+        }
+
+        // Malformed/non-adjacent ZIP64 candidate itself exceeding MAX_ARCHIVE_ENTRIES still rejects.
+        let over_limit = (MAX_ARCHIVE_ENTRIES as u64) + 1;
+        let mut malformed_over_limit = Vec::new();
+        malformed_over_limit
+            .extend_from_slice(&make_zip64_eocd(0, 1, 2, over_limit, over_limit, 0, 0));
+        malformed_over_limit.extend_from_slice(&[0u8; 8]);
+        malformed_over_limit.extend_from_slice(&make_zip64_locator(1, 0, 2));
+        malformed_over_limit.extend_from_slice(&make_standard_eocd(1, 1, 0, 0));
+        assert_eq!(
+            precheck_zip_eocd_entry_count(&malformed_over_limit)
+                .unwrap_err()
+                .code,
             ErrorCode::EntryLimitExceeded
         );
     }

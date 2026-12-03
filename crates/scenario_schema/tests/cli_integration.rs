@@ -1066,3 +1066,66 @@ fn all_error_codes_map_to_expected_cli_exit_code() {
         );
     }
 }
+
+#[test]
+fn cli_parse_error_json_envelope_reports_one_based_line_and_column() {
+    // 1. Multi-line JSON syntax error reports numeric 1-based line & column in --format json.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        let raw_json = "{\n  \"zones\": {\n    \"t\": { \"name\": \"Café—\", \"initial_weather\": ! }\n  }\n}\n";
+        fix.raw_overrides
+            .insert("data/weather.json".to_owned(), raw_json.as_bytes().to_vec());
+        let dir = fix.to_temp_dir("cli_parse_err_json");
+        let out = run_cli(&[
+            "validate",
+            dir.path().to_str().expect("utf8"),
+            "--format",
+            "json",
+        ]);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(stderr_str(&out).is_empty());
+        let parsed: serde_json::Value =
+            serde_json::from_str(&stdout_str(&out)).expect("parse JSON error envelope");
+        assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+        assert_eq!(parsed["error"]["code"], "PARSE_ERROR");
+        assert_eq!(parsed["error"]["file"], "data/weather.json");
+        assert!(
+            parsed["error"]["line"].as_u64().is_some_and(|n| n >= 1),
+            "expected numeric line >= 1 in JSON envelope: {parsed}"
+        );
+        assert!(
+            parsed["error"]["column"].as_u64().is_some_and(|n| n >= 1),
+            "expected numeric column >= 1 in JSON envelope: {parsed}"
+        );
+    }
+
+    // 2. Multi-line TOML syntax error reports numeric 1-based line & column in --format json.
+    {
+        let mut fix = PackFixture::minimal(Format::Toml);
+        let raw_toml = "[zones.temperate]\nname = \"Café—\" bad_token\n";
+        fix.raw_overrides
+            .insert("data/weather.toml".to_owned(), raw_toml.as_bytes().to_vec());
+        let dir = fix.to_temp_dir("cli_parse_err_toml");
+        let out = run_cli(&[
+            "validate",
+            dir.path().to_str().expect("utf8"),
+            "--format",
+            "json",
+        ]);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(stderr_str(&out).is_empty());
+        let parsed: serde_json::Value =
+            serde_json::from_str(&stdout_str(&out)).expect("parse TOML error envelope");
+        assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+        assert_eq!(parsed["error"]["code"], "PARSE_ERROR");
+        assert_eq!(parsed["error"]["file"], "data/weather.toml");
+        assert!(
+            parsed["error"]["line"].as_u64().is_some_and(|n| n >= 1),
+            "expected numeric line >= 1 in TOML error JSON envelope: {parsed}"
+        );
+        assert!(
+            parsed["error"]["column"].as_u64().is_some_and(|n| n >= 1),
+            "expected numeric column >= 1 in TOML error JSON envelope: {parsed}"
+        );
+    }
+}

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{CommandNodeId, HexCoord, MajorPowerId, MinorNationId, RoleId, SideId, StageId};
 
@@ -17,8 +17,8 @@ pub enum PlayableSide {
 }
 
 /// Definition of a faction side (`Playable` or isolated 1:1 `Neutral`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SideDef {
     /// One of the two required playable sides (`Allies` or `Axis`).
     Playable {
@@ -27,6 +27,39 @@ pub enum SideDef {
     },
     /// Isolated neutral side owned 1:1 by a single unaligned or `spawnable_midgame` minor nation.
     Neutral,
+}
+
+impl<'de> Deserialize<'de> for SideDef {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        SideDefWire::deserialize(deserializer).map(Self::from)
+    }
+}
+
+/// Strict empty-object marker enforcing `deny_unknown_fields` on unit-like tagged variants
+/// (`serde-rs/serde#2294`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyObject {}
+
+/// Private deserialization wire representation for [`SideDef`] enforcing `deny_unknown_fields`
+/// on `Neutral` (`serde-rs/serde#2294`).
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum SideDefWire {
+    Playable { side: PlayableSide },
+    Neutral(EmptyObject),
+}
+
+impl From<SideDefWire> for SideDef {
+    fn from(wire: SideDefWire) -> Self {
+        match wire {
+            SideDefWire::Playable { side } => Self::Playable { side },
+            SideDefWire::Neutral(EmptyObject {}) => Self::Neutral,
+        }
+    }
 }
 
 /// Playable major power definition.

@@ -306,7 +306,7 @@ pub enum EventEffect {
         /// Major power assuming control of the minor nation.
         controlling_major_power: MajorPowerId,
     },
-    /// Transfers control of one or more unique land hexes (canonically sorted by `(y, x)`).
+    /// Transfers control of zero or more unique land hexes (canonically sorted by `(y, x)`).
     TransferHexes {
         /// Unique land hex coordinates to transfer.
         hexes: Vec<HexCoord>,

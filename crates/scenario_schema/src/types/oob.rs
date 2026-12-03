@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
     AirWingId, AttachmentId, CommandNodeId, HexCoord, MajorPowerId, MaterialMap, MinorNationId,
@@ -156,8 +156,8 @@ pub struct UnitTypesSpec {
 }
 
 /// Command hierarchy node tier (`NationalHighCommand -> TheaterBranchCommand -> FieldHq`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CommandNodeKind {
     /// Root strategic command node (exactly one per `MajorPower`; `parent` must be `None`).
     NationalHighCommand,
@@ -168,6 +168,41 @@ pub enum CommandNodeKind {
         /// Valid owned land hex where this Field HQ is stationed.
         hex: HexCoord,
     },
+}
+
+impl<'de> Deserialize<'de> for CommandNodeKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        CommandNodeKindWire::deserialize(deserializer).map(Self::from)
+    }
+}
+
+/// Strict empty-object marker enforcing `deny_unknown_fields` on unit-like tagged variants
+/// (`serde-rs/serde#2294`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyObject {}
+
+/// Private deserialization wire representation for [`CommandNodeKind`] enforcing `deny_unknown_fields`
+/// on `NationalHighCommand` and `TheaterBranchCommand` (`serde-rs/serde#2294`).
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum CommandNodeKindWire {
+    NationalHighCommand(EmptyObject),
+    TheaterBranchCommand(EmptyObject),
+    FieldHq { hex: HexCoord },
+}
+
+impl From<CommandNodeKindWire> for CommandNodeKind {
+    fn from(wire: CommandNodeKindWire) -> Self {
+        match wire {
+            CommandNodeKindWire::NationalHighCommand(EmptyObject {}) => Self::NationalHighCommand,
+            CommandNodeKindWire::TheaterBranchCommand(EmptyObject {}) => Self::TheaterBranchCommand,
+            CommandNodeKindWire::FieldHq { hex } => Self::FieldHq { hex },
+        }
+    }
 }
 
 /// Command node definition owned strictly by a `MajorPower`.
