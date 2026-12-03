@@ -5,7 +5,9 @@ mod common;
 use std::io::Cursor;
 use std::process::{Command, Output};
 
-use common::{Format, PackFixture, TempDir, assert_no_canary_in_str};
+use common::{
+    Format, PackFixture, TempDir, ZipEntrySpec, assert_no_canary_in_str, build_zip_from_entries,
+};
 use scenario_schema::{
     ErrorCode, SpriteRef, load_from_dir, load_from_zip_bytes, pack_dir_to_openhex,
 };
@@ -470,6 +472,7 @@ fn pack_rejects_nested_out_inside_dir_fresh_and_existing_exit_3() {
     let parsed_fresh: serde_json::Value =
         serde_json::from_str(&stdout_str(&res_fresh)).expect("parse nested fresh JSON");
     assert_eq!(parsed_fresh["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed_fresh["error"]["code"], "USAGE_ERROR");
 
     // 2. Fresh nested path inside a subdirectory of <dir> -> Exit 3.
     let nested_sub = src_dir.path().join("data").join("out.openhex");
@@ -503,10 +506,137 @@ fn pack_rejects_nested_out_inside_dir_fresh_and_existing_exit_3() {
         Some(3),
         "existing nested --out inside <dir> must exit 3, not Exit 2 StrayFile"
     );
+    let parsed_existing: serde_json::Value =
+        serde_json::from_str(&stdout_str(&res_existing)).expect("parse nested existing JSON");
+    assert_eq!(parsed_existing["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed_existing["error"]["code"], "USAGE_ERROR");
     assert_eq!(
         std::fs::read(&nested_existing).expect("read existing nested"),
         sentinel
     );
+
+    // 4. Non-existent nested parent directory inside <dir> -> Exit 3 USAGE_ERROR
+    //    (exercises `is_missing_parent_inside_root` instead of falling through to IO_ERROR).
+    let nested_missing_parent = src_dir
+        .path()
+        .join("nonexistent_sub")
+        .join("deeper")
+        .join("out.openhex");
+    let res_nested_missing = run_cli(&[
+        "pack",
+        src_str,
+        "--out",
+        nested_missing_parent.to_str().expect("utf8"),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(res_nested_missing.status.code(), Some(3));
+    assert!(!nested_missing_parent.exists());
+    let parsed_nested_missing: serde_json::Value =
+        serde_json::from_str(&stdout_str(&res_nested_missing))
+            .expect("parse nested missing-parent JSON");
+    assert_eq!(parsed_nested_missing["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed_nested_missing["error"]["code"], "USAGE_ERROR");
+
+    // 5. Non-existent parent directory OUTSIDE <dir> -> Exit 3 IO_ERROR.
+    let outside_dir = TempDir::new("cli_pack_outside_missing");
+    let outside_missing_parent = outside_dir
+        .path()
+        .join("missing_parent")
+        .join("out.openhex");
+    let res_outside_missing = run_cli(&[
+        "pack",
+        src_str,
+        "--out",
+        outside_missing_parent.to_str().expect("utf8"),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(res_outside_missing.status.code(), Some(3));
+    assert!(!outside_missing_parent.exists());
+    let parsed_outside_missing: serde_json::Value =
+        serde_json::from_str(&stdout_str(&res_outside_missing))
+            .expect("parse outside missing-parent JSON");
+    assert_eq!(parsed_outside_missing["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed_outside_missing["error"]["code"], "IO_ERROR");
+}
+
+#[test]
+fn validate_windows_backslash_and_dot_prefix_archives_emit_actionable_non_reflecting_hints() {
+    let fixture = PackFixture::minimal(Format::Json);
+    let base_files = fixture.render_files();
+    let scratch = TempDir::new("cli_path_hints");
+
+    // 1. Archive with Windows backslash separator (e.g., PowerShell Compress-Archive / .NET ZipFile).
+    let backslash_entries: Vec<ZipEntrySpec> = base_files
+        .iter()
+        .map(|(path, bytes)| ZipEntrySpec::File {
+            name: path.replace('/', "\\"),
+            data: bytes.clone(),
+            unix_mode: None,
+        })
+        .collect();
+    let backslash_zip = scratch.path().join("backslash.openhex");
+    std::fs::write(&backslash_zip, build_zip_from_entries(&backslash_entries))
+        .expect("write backslash archive");
+
+    let res_bs = run_cli(&[
+        "validate",
+        backslash_zip.to_str().expect("utf8"),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(res_bs.status.code(), Some(2));
+    let parsed_bs: serde_json::Value =
+        serde_json::from_str(&stdout_str(&res_bs)).expect("parse backslash JSON");
+    assert_eq!(parsed_bs["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed_bs["error"]["code"], "PATH_INVALID");
+    let msg_bs = parsed_bs["error"]["message"].as_str().expect("message str");
+    assert!(
+        msg_bs.contains("backslash"),
+        "expected backslash hint: {msg_bs}"
+    );
+    assert!(
+        msg_bs.contains("open-hex-scenario pack"),
+        "expected pack hint: {msg_bs}"
+    );
+    assert!(parsed_bs["error"].get("file").is_none());
+
+    // 2. Archive with `./` prefix (e.g., `tar -a -cf x.zip .`).
+    let dot_entries: Vec<ZipEntrySpec> = base_files
+        .iter()
+        .map(|(path, bytes)| ZipEntrySpec::File {
+            name: format!("./{path}"),
+            data: bytes.clone(),
+            unix_mode: None,
+        })
+        .collect();
+    let dot_zip = scratch.path().join("dot_prefix.openhex");
+    std::fs::write(&dot_zip, build_zip_from_entries(&dot_entries)).expect("write dot archive");
+
+    let res_dot = run_cli(&[
+        "validate",
+        dot_zip.to_str().expect("utf8"),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(res_dot.status.code(), Some(2));
+    let parsed_dot: serde_json::Value =
+        serde_json::from_str(&stdout_str(&res_dot)).expect("parse dot JSON");
+    assert_eq!(parsed_dot["ok"], serde_json::Value::Bool(false));
+    assert_eq!(parsed_dot["error"]["code"], "PATH_INVALID");
+    let msg_dot = parsed_dot["error"]["message"]
+        .as_str()
+        .expect("message str");
+    assert!(
+        msg_dot.contains("'.'"),
+        "expected dot-segment hint: {msg_dot}"
+    );
+    assert!(
+        msg_dot.contains("open-hex-scenario pack"),
+        "expected pack hint: {msg_dot}"
+    );
+    assert!(parsed_dot["error"].get("file").is_none());
 }
 
 #[test]

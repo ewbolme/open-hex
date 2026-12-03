@@ -272,16 +272,17 @@ fn run_validate(path: &Path) -> Result<LoadedScenario, ScenarioError> {
 fn read_bounded_archive(path: &Path) -> Result<Vec<u8>, ScenarioError> {
     let archive_file =
         std::fs::File::open(path).map_err(|_| ScenarioError::from_code(ErrorCode::IoError))?;
-    if let Ok(opened_metadata) = archive_file.metadata() {
-        if !opened_metadata.is_file() {
-            return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
-        }
-        if opened_metadata.len() > MAX_ARCHIVE_COMPRESSED_BYTES as u64 {
-            return Err(ScenarioError::new(
-                ErrorCode::SizeLimitExceeded,
-                "scenario archive exceeds maximum compressed size limit",
-            ));
-        }
+    let opened_metadata = archive_file
+        .metadata()
+        .map_err(|_| ScenarioError::from_code(ErrorCode::IoError))?;
+    if !opened_metadata.is_file() || is_symlink_or_reparse(&opened_metadata) {
+        return Err(ScenarioError::from_code(ErrorCode::SymlinkRejected));
+    }
+    if opened_metadata.len() > MAX_ARCHIVE_COMPRESSED_BYTES as u64 {
+        return Err(ScenarioError::new(
+            ErrorCode::SizeLimitExceeded,
+            "scenario archive exceeds maximum compressed size limit",
+        ));
     }
 
     let read_limit = (MAX_ARCHIVE_COMPRESSED_BYTES as u64).saturating_add(1);

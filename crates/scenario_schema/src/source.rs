@@ -79,6 +79,13 @@ pub(crate) fn validate_rel_path(raw_path: &str) -> Result<String, ScenarioError>
         return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
     }
 
+    if raw_path.contains('\\') {
+        return Err(ScenarioError::new(
+            ErrorCode::PathInvalid,
+            "invalid relative path: backslash separators are not allowed (use forward slashes or build archives with 'open-hex-scenario pack')",
+        ));
+    }
+
     if raw_path.chars().any(is_disallowed_rel_path_char) {
         return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
     }
@@ -86,11 +93,13 @@ pub(crate) fn validate_rel_path(raw_path: &str) -> Result<String, ScenarioError>
     let mut segment_count: usize = 0;
     for segment in raw_path.split('/') {
         segment_count = segment_count.saturating_add(1);
-        if segment_count > MAX_REL_PATH_SEGMENTS
-            || segment.is_empty()
-            || segment == "."
-            || segment == ".."
-        {
+        if segment == "." || segment == ".." {
+            return Err(ScenarioError::new(
+                ErrorCode::PathInvalid,
+                "invalid relative path: '.' and '..' path segments are not allowed (avoid archiving '.' directly or build archives with 'open-hex-scenario pack')",
+            ));
+        }
+        if segment_count > MAX_REL_PATH_SEGMENTS || segment.is_empty() {
             return Err(ScenarioError::from_code(ErrorCode::PathInvalid));
         }
     }
