@@ -316,7 +316,7 @@ fn canary_non_reflection_type_mismatch_enum_slug_syntax_and_map_keys() {
                 val["national_affinities"]
                     .as_object_mut()
                     .expect("obj")
-                    .insert(bad_power_key, serde_json::json!({ "armor": 100 }));
+                    .insert(bad_power_key.clone(), serde_json::json!({ "armor": 100 }));
                 serde_json::to_vec(&val).expect("vec")
             }
             Format::Toml => {
@@ -336,6 +336,75 @@ fn canary_non_reflection_type_mismatch_enum_slug_syntax_and_map_keys() {
         f_tech_key.raw_overrides.insert(tech_path, raw_tech_key);
         let err = load_from_zip_bytes(&f_tech_key.to_zip_bytes())
             .expect_err("invalid MajorPowerId key in TechSpec::national_affinities");
+        assert_eq!(err.code, ErrorCode::ParseError);
+        assert_no_canary_in_error(&err, ALL_CANARIES);
+
+        // 6. Invalid outer MajorPowerId and inner TechTrackId keys in TechSpec::initial_tech_tiers.
+        let mut f_tier_power_key = PackFixture::minimal(format);
+        let tech_path = f_tier_power_key.manifest.files.tech.clone();
+        f_tier_power_key.tech.initial_tech_tiers.insert(
+            major_id("uk"),
+            BTreeMap::from([(tech_id("naval_doctrine"), 1)]),
+        );
+        let raw_tier_power_key = match format {
+            Format::Json => {
+                let mut val = serde_json::to_value(&f_tier_power_key.tech).expect("val");
+                val["initial_tech_tiers"]
+                    .as_object_mut()
+                    .expect("obj")
+                    .insert(bad_power_key, serde_json::json!({ "armor": 1 }));
+                serde_json::to_vec(&val).expect("vec")
+            }
+            Format::Toml => {
+                let base = common::to_toml_string(&f_tier_power_key.tech);
+                let mutated = base.replacen(
+                    "[initial_tech_tiers.uk]",
+                    &format!("[initial_tech_tiers.\"{bad_power_key}\"]"),
+                    1,
+                );
+                assert_ne!(
+                    mutated, base,
+                    "expected [initial_tech_tiers.uk] in tech.toml"
+                );
+                mutated.into_bytes()
+            }
+        };
+        f_tier_power_key
+            .raw_overrides
+            .insert(tech_path.clone(), raw_tier_power_key);
+        let err = load_from_zip_bytes(&f_tier_power_key.to_zip_bytes())
+            .expect_err("invalid MajorPowerId key in TechSpec::initial_tech_tiers");
+        assert_eq!(err.code, ErrorCode::ParseError);
+        assert_no_canary_in_error(&err, ALL_CANARIES);
+
+        let mut f_tier_track_key = PackFixture::minimal(format);
+        f_tier_track_key.tech.initial_tech_tiers.insert(
+            major_id("uk"),
+            BTreeMap::from([(tech_id("naval_doctrine"), 1)]),
+        );
+        let bad_track_key = format!("BAD-{CANARY_SLUG}");
+        let raw_tier_track_key = match format {
+            Format::Json => {
+                let mut val = serde_json::to_value(&f_tier_track_key.tech).expect("val");
+                val["initial_tech_tiers"]["uk"]
+                    .as_object_mut()
+                    .expect("obj")
+                    .insert(bad_track_key, serde_json::json!(1));
+                serde_json::to_vec(&val).expect("vec")
+            }
+            Format::Toml => {
+                let base = common::to_toml_string(&f_tier_track_key.tech);
+                let mutated =
+                    base.replacen("naval_doctrine = 1", &format!("\"{bad_track_key}\" = 1"), 1);
+                assert_ne!(mutated, base, "expected naval_doctrine = 1 in tech.toml");
+                mutated.into_bytes()
+            }
+        };
+        f_tier_track_key
+            .raw_overrides
+            .insert(tech_path, raw_tier_track_key);
+        let err = load_from_zip_bytes(&f_tier_track_key.to_zip_bytes())
+            .expect_err("invalid TechTrackId key in TechSpec::initial_tech_tiers");
         assert_eq!(err.code, ErrorCode::ParseError);
         assert_no_canary_in_error(&err, ALL_CANARIES);
     }
@@ -586,6 +655,24 @@ fn duplicate_json_keys_rejected_recursively() {
             .insert("data/tech.json".to_owned(), dup_tech.into_bytes());
         let err =
             load_from_zip_bytes(&fix.to_zip_bytes()).expect_err("dup nested national_affinities");
+        assert_eq!(err.code, ErrorCode::DuplicateKey);
+    }
+
+    // 2b. Duplicate nested inner map key in TechSpec::initial_tech_tiers.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.tech
+            .initial_tech_tiers
+            .insert(major_id("uk"), BTreeMap::from([(tech_id("armor"), 1)]));
+        let tech_json = serde_json::to_string(&fix.tech).expect("tech json");
+        let needle = "\"initial_tech_tiers\":{\"uk\":{\"armor\":1}}";
+        let dup_needle = "\"initial_tech_tiers\":{\"uk\":{\"armor\":1,\"armor\":2}}";
+        let dup_tech = tech_json.replacen(needle, dup_needle, 1);
+        assert_ne!(dup_tech, tech_json);
+        fix.raw_overrides
+            .insert("data/tech.json".to_owned(), dup_tech.into_bytes());
+        let err =
+            load_from_zip_bytes(&fix.to_zip_bytes()).expect_err("dup nested initial_tech_tiers");
         assert_eq!(err.code, ErrorCode::DuplicateKey);
     }
 
@@ -4485,6 +4572,60 @@ fn tech_bounds_affinities_and_references_validated() {
             ErrorCode::ValidationFailed,
             "MAX_TECH_AFFINITY_BPS + 1 (20_001)",
         );
+    }
+
+    // 5. initial_tech_tiers: tier == max_tier passes vs tier == max_tier + 1 fails.
+    {
+        let mut fix = PackFixture::minimal(Format::Json);
+        fix.tech
+            .initial_tech_tiers
+            .insert(major_id("uk"), BTreeMap::from([(tech_id("armor"), 2)]));
+        let loaded = load_from_zip_bytes(&fix.to_zip_bytes())
+            .expect("initial_tech_tiers tier == track.max_tier must pass");
+        assert_eq!(
+            loaded.bundle.tech.initial_tech_tiers[&major_id("uk")][&tech_id("armor")],
+            2
+        );
+
+        fix.tech
+            .initial_tech_tiers
+            .insert(major_id("uk"), BTreeMap::from([(tech_id("armor"), 3)]));
+        let err = assert_zip_err(
+            &fix,
+            ErrorCode::ValidationFailed,
+            "initial_tech_tiers tier == track.max_tier + 1",
+        );
+        assert_eq!(err.file.as_deref(), Some("data/tech.json"));
+        assert_eq!(err.field_path.as_deref(), Some("initial_tech_tiers[0][0]"));
+    }
+
+    // 6. Unknown MajorPowerId / TechTrackId in initial_tech_tiers rejected (even when tier == 0).
+    for tier in [1u8, 0u8] {
+        let mut bad_power = PackFixture::minimal(Format::Json);
+        bad_power.tech.initial_tech_tiers.insert(
+            major_id("unknown_power"),
+            BTreeMap::from([(tech_id("armor"), tier)]),
+        );
+        let err = assert_zip_err(
+            &bad_power,
+            ErrorCode::ValidationFailed,
+            "unknown MajorPowerId in initial_tech_tiers",
+        );
+        assert_eq!(err.file.as_deref(), Some("data/tech.json"));
+        assert_eq!(err.field_path.as_deref(), Some("initial_tech_tiers[0]"));
+
+        let mut bad_track = PackFixture::minimal(Format::Json);
+        bad_track.tech.initial_tech_tiers.insert(
+            major_id("uk"),
+            BTreeMap::from([(tech_id("unknown_track"), tier)]),
+        );
+        let err = assert_zip_err(
+            &bad_track,
+            ErrorCode::ValidationFailed,
+            "unknown TechTrackId in initial_tech_tiers",
+        );
+        assert_eq!(err.file.as_deref(), Some("data/tech.json"));
+        assert_eq!(err.field_path.as_deref(), Some("initial_tech_tiers[0][0]"));
     }
 }
 

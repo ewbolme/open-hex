@@ -323,7 +323,8 @@ pub struct ScenarioBundle {
   * *Types & Fields:*
     * `tracks: BTreeMap<TechTrackId, TechTrackDef>`: `max_tier: u8 (>= 1)`, `tier_costs_ic: Vec<i64>` (each `> 0`), `tier_modifiers: Vec<TechTierModifiers>` (`TechTierModifiers { attack_bonus_bps: i32, defense_bonus_bps: i32, movement_bonus: i8, range_bonus: i16, sensor_bonus: i8, ic_efficiency_bps: i32 }`).
     * `national_affinities: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, u16>>`: `0..=MAX_TECH_AFFINITY_BPS` (`20_000` bps; absent keys default to `0` so zero-affinity nations with zero IC investment align with Cut 8 `economy_and_production`; explicit `0` entries and resulting empty per-power maps stripped after validation).
-  * *Static Validation:* `tier_costs_ic.len() == usize::from(max_tier)` and `tier_modifiers.len() == usize::from(max_tier)`, valid `MajorPowerId` and `TechTrackId` references, and field bounds above enforced.
+    * `#[serde(default)] initial_tech_tiers: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, u8>>`: `0..=track.max_tier` (absent keys default to `0`; explicit `0` entries and resulting empty per-power maps stripped after validation).
+  * *Static Validation:* `tier_costs_ic.len() == usize::from(max_tier)` and `tier_modifiers.len() == usize::from(max_tier)`, valid `MajorPowerId` and `TechTrackId` references (for both `national_affinities` and `initial_tech_tiers`), `tier <= track.max_tier` for `initial_tech_tiers`, and field bounds above enforced.
 
   **8. Declarative Events (`EventsSpec`)**
   * *Types & Fields:*

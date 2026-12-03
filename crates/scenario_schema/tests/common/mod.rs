@@ -568,6 +568,7 @@ impl PackFixture {
         let tech = TechSpec {
             tracks,
             national_affinities,
+            initial_tech_tiers: BTreeMap::new(),
         };
 
         let mut ground = BTreeMap::new();
@@ -1474,6 +1475,12 @@ pub fn gameplay_mutation_variants() -> Vec<(&'static str, PackFixture)> {
         delta_bps: 600,
     }];
 
+    let mut initial_tech_tiers_variant = PackFixture::minimal(Format::Json);
+    initial_tech_tiers_variant
+        .tech
+        .initial_tech_tiers
+        .insert(major_id("uk"), BTreeMap::from([(tech_id("armor"), 1)]));
+
     vec![
         ("scenario_id", scenario_id_variant),
         ("calendar.days_per_round", calendar_variant),
@@ -1482,6 +1489,7 @@ pub fn gameplay_mutation_variants() -> Vec<(&'static str, PackFixture)> {
         ("unit_types.soft_attack", unit_stats_variant),
         ("economy.initial_stockpiles.fuel", stockpile_variant),
         ("events.effects.delta_bps", event_effect_variant),
+        ("tech.initial_tech_tiers", initial_tech_tiers_variant),
     ]
 }
 
@@ -1583,7 +1591,7 @@ pub fn manual_canonical_bundle_hash(bundle: &ScenarioBundle) -> ScenarioBundleHa
 /// Pinned canonical SHA-256 digest of [`expected_minimal_bundle`] (`design.md` §2.4),
 /// shared across native `x86_64` and `wasm32` parity tests (`INV-1`, `REV-056`).
 pub const EXPECTED_MINIMAL_BUNDLE_HASH: &str =
-    "c93adbf887f6b5f4b71eaf6688322d974da8873f401af2f0057eb2620dae31ee";
+    "51969f71421a98433ddc553633ce7e251bb6ea3486c0921e83d2b66304c7ad2d";
 
 /// Shared native + `wasm32` golden parity assertion (`INV-1`, `REV-056`).
 pub fn assert_minimal_loaded_parity(loaded: &scenario_schema::LoadedScenario) {

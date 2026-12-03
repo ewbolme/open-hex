@@ -386,6 +386,95 @@ fn canonicalization_zero_tech_affinities_and_empty_power_map_stripped() {
 }
 
 #[test]
+fn canonicalization_zero_and_omitted_initial_tech_tiers_round_trip() {
+    for format in [Format::Json, Format::Toml] {
+        let base = load_from_zip_bytes(&PackFixture::minimal(format).to_zip_bytes())
+            .expect("baseline load");
+
+        // 1. Explicit 0 entries (single key and multi-key per-power map) normalize to empty map.
+        let mut padded = PackFixture::minimal(format);
+        padded
+            .tech
+            .initial_tech_tiers
+            .insert(major_id("uk"), BTreeMap::from([(tech_id("armor"), 0)]));
+        padded.tech.initial_tech_tiers.insert(
+            major_id("usa"),
+            BTreeMap::from([(tech_id("armor"), 0), (tech_id("naval_doctrine"), 0)]),
+        );
+
+        let loaded_padded =
+            load_from_zip_bytes(&padded.to_zip_bytes()).expect("padded initial_tech_tiers load");
+        assert_eq!(loaded_padded.bundle, base.bundle);
+        assert_eq!(loaded_padded.bundle_hash, base.bundle_hash);
+        assert!(
+            loaded_padded.bundle.tech.initial_tech_tiers.is_empty(),
+            "explicit 0 initial_tech_tiers and resulting empty power maps must be stripped ({format:?})"
+        );
+
+        // 2. Completely omitted `initial_tech_tiers` field in raw JSON/TOML deserializes via
+        //    #[serde(default)] identically to baseline.
+        let mut omitted = PackFixture::minimal(format);
+        let tech_path = omitted.manifest.files.tech.clone();
+        let mut tech_val = serde_json::to_value(&omitted.tech).expect("tech to_value");
+        strip_empty_object_keys(&mut tech_val, &["initial_tech_tiers"]);
+        let raw_tech = common::serialize_for_format(&tech_val, format);
+        let raw_text = std::str::from_utf8(&raw_tech).expect("utf8 tech doc");
+        assert!(
+            !raw_text.contains("initial_tech_tiers"),
+            "{format:?} tech doc must literally omit initial_tech_tiers, got:\n{raw_text}"
+        );
+        omitted.raw_overrides.insert(tech_path, raw_tech);
+
+        let loaded_omitted =
+            load_from_zip_bytes(&omitted.to_zip_bytes()).expect("omitted initial_tech_tiers load");
+        assert_eq!(loaded_omitted.bundle, base.bundle);
+        assert_eq!(loaded_omitted.bundle_hash, base.bundle_hash);
+        assert!(loaded_omitted.bundle.tech.initial_tech_tiers.is_empty());
+    }
+}
+
+#[test]
+fn nonzero_initial_tech_tiers_round_trips_identically_json_toml_dir_and_zip() {
+    let base = load_from_zip_bytes(&PackFixture::minimal(Format::Json).to_zip_bytes())
+        .expect("baseline load");
+
+    let mut json_fix = PackFixture::minimal(Format::Json);
+    json_fix
+        .tech
+        .initial_tech_tiers
+        .insert(major_id("uk"), BTreeMap::from([(tech_id("armor"), 1)]));
+
+    let mut toml_fix = PackFixture::minimal(Format::Toml);
+    toml_fix
+        .tech
+        .initial_tech_tiers
+        .insert(major_id("uk"), BTreeMap::from([(tech_id("armor"), 1)]));
+
+    let json_dir = json_fix.to_temp_dir("initial_tech_json");
+    let toml_dir = toml_fix.to_temp_dir("initial_tech_toml");
+
+    let from_json_dir = load_from_dir(json_dir.path()).expect("load JSON dir");
+    let from_json_zip = load_from_zip_bytes(&json_fix.to_zip_bytes()).expect("load JSON zip");
+    let from_toml_dir = load_from_dir(toml_dir.path()).expect("load TOML dir");
+    let from_toml_zip = load_from_zip_bytes(&toml_fix.to_zip_bytes()).expect("load TOML zip");
+
+    for loaded in [
+        &from_json_dir,
+        &from_json_zip,
+        &from_toml_dir,
+        &from_toml_zip,
+    ] {
+        assert_eq!(loaded.bundle, from_json_dir.bundle);
+        assert_eq!(loaded.bundle_hash, from_json_dir.bundle_hash);
+        assert_ne!(loaded.bundle_hash, base.bundle_hash);
+        assert_eq!(
+            loaded.bundle.tech.initial_tech_tiers,
+            BTreeMap::from([(major_id("uk"), BTreeMap::from([(tech_id("armor"), 1)]))])
+        );
+    }
+}
+
+#[test]
 fn canonicalization_collection_ordering_and_empty_mobilization_stripped() {
     let mut base_fix = PackFixture::minimal(Format::Json);
     // Give poland 4 mobilization units in canonical row-major (y, x, unit_type_id) order:

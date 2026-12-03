@@ -1455,8 +1455,9 @@ fn validate_factions_against_map(
 // 6. Hardware R&D (`TechSpec`) Validation & Normalization
 // ---------------------------------------------------------------------------
 
-/// Validates R&D track tier counts, positive IC costs, national affinity bounds, and canonically
-/// strips zero affinities and empty per-power affinity maps (`REV-034`).
+/// Validates R&D track tier counts, positive IC costs, national affinity bounds, starting tech
+/// tiers (`0..=track.max_tier`), and canonically strips zero entries and empty per-power maps
+/// (`CINV-1`, `REV-034`).
 fn validate_and_normalize_tech(
     tech: &mut TechSpec,
     factions: &FactionsSpec,
@@ -1528,6 +1529,39 @@ fn validate_and_normalize_tech(
     // Strip resulting empty per-power maps (`REV-034`).
     tech.national_affinities
         .retain(|_, affinity_map| !affinity_map.is_empty());
+
+    for (power_index, (major_power_id, track_tiers)) in
+        tech.initial_tech_tiers.iter_mut().enumerate()
+    {
+        if !factions.major_powers.contains_key(major_power_id) {
+            return Err(validation_error(
+                file,
+                format!("initial_tech_tiers[{power_index}]"),
+                "initial_tech_tiers references unknown major power",
+            ));
+        }
+        for (track_index, (track_id, &tier)) in track_tiers.iter().enumerate() {
+            let Some(track) = tech.tracks.get(track_id) else {
+                return Err(validation_error(
+                    file,
+                    format!("initial_tech_tiers[{power_index}][{track_index}]"),
+                    "initial_tech_tiers references unknown tech track",
+                ));
+            };
+            if tier > track.max_tier {
+                return Err(validation_error(
+                    file,
+                    format!("initial_tech_tiers[{power_index}][{track_index}]"),
+                    "initial tech tier exceeds track max_tier",
+                ));
+            }
+        }
+        // Zero-strip explicit 0 starting tiers (`CINV-1`, `REV-034`).
+        track_tiers.retain(|_, &mut tier| tier > 0);
+    }
+    // Strip resulting empty per-power maps (`CINV-1`, `REV-034`).
+    tech.initial_tech_tiers
+        .retain(|_, track_tiers| !track_tiers.is_empty());
 
     Ok(())
 }

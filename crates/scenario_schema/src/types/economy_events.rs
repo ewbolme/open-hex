@@ -163,6 +163,12 @@ pub struct TechSpec {
     /// Per-power research affinities (`0..=MAX_TECH_AFFINITY_BPS`; zero entries and empty inner maps stripped).
     #[serde(default)]
     pub national_affinities: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, u16>>,
+    /// Optional per-power starting unlocked tech tier per track (`0..=track.max_tier`).
+    ///
+    /// Absent keys default to tier `0`. Explicit `0` entries and resulting empty per-power maps
+    /// are stripped during canonical normalization prior to hashing.
+    #[serde(default)]
+    pub initial_tech_tiers: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, u8>>,
 }
 
 /// Complete declarative diplomatic and campaign events specification.
