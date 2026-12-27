@@ -4,9 +4,9 @@
 - **Timestamp:** 2026-12-26T18:45:00-06:00
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Last Local Commit:** Pending Cut 1 metadata adaptation commit
+- **Last Local Commit:** `9612b6d` (pending `sim_core` Iter 1 remediation commit)
 - **Current Cut:** `sim_core` (Cut 2; starting rev `34e307a`)
-- **Current Phase:** `/sdd-egm-review sim_core` — Resuming Iteration 1 Batched Triage (`REV-005`, `REV-006`, `REV-008`, `REV-009`, `REV-011`, `REV-015`, `REV-016`)
+- **Current Phase:** `/sdd-egm-review sim_core` — Iteration 1 remediated & concordance-verified; aligning `architecture_brief.md` with settled `REV-004` before Iteration 2 Goldfish review
 - **Decision Ledger:** `docs/openspec/elephant-decisions.md`
 
 ---

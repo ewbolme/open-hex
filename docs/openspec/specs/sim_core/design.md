@@ -3,6 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-sim_core
 sdd_level: COMPONENT
 sdd_implements: sim_core
+sdd_impl_status: NOT_STARTED
 ---
 
 # Design Specification: `sim_core`
@@ -10,45 +11,32 @@ sdd_implements: sim_core
 ## 1. Overview, Problem Statement & Operational Flows
 
 ### 1.1 Overview
-`sim_core` (`crates/sim_core`) is the deterministic simulation kernel and canonical runtime state model that powers every playable campaign in `open-hex`—across Human vs. Human (local hotseat and portable play-by-email), Human vs. Standard AI, Human vs. Multi-Agent LLM command staffs, and headless batch runs. *(Traceability note: `CINV-*` Cross-Cut Invariants and `RSK-*` Risk/Decision IDs reference `docs/openspec/architecture_brief.md`; `REV-*` rulings reference `docs/openspec/specs/scenario_schema/implementation_notes.md`.)*
+`sim_core` (`crates/sim_core`) is the deterministic simulation kernel and canonical runtime state model that powers every playable campaign in `open-hex`—across Human vs. Human (local hotseat and portable play-by-email [PBEM]), Human vs. Standard AI, Human vs. Multi-Agent LLM command staffs, and headless batch runs. *(Traceability note: `CINV-*` Cross-Cut Invariants and `RSK-*` Risk/Decision IDs reference `docs/openspec/architecture_brief.md`; `REV-*` rulings reference `docs/openspec/specs/scenario_schema/implementation_notes.md`.)*
 
-In the finished product, `sim_core` directly enables five core capabilities:
-* **Verifiable PBEM turns, action-only replays, and cross-platform match parity:** Maintains the authoritative world map, units, stockpiles, diplomatic state, and seeded randomness using pure integer/fixed-point arithmetic, stateless SHA-256 counter PRNG streams, and canonical SHA-256 state hashing so identical matches execute bit-identically across Windows, Linux, and browser WebAssembly (`CINV-1`).
-* **3-tier WWII nations, pre-war neutrality, and unambiguous command chains:** Models playable Allied and Axis Major Powers (including neutral pre-war Major Powers running mobilization, industrial, and R&D turns with war and cross-power transit/basing/supply gated until war entry), isolated neutral Minor Nations, and mid-game breakaway nations alongside acyclic `National High Command -> Theater / Branch Command -> Field HQ -> Combat Units` hierarchies—guaranteeing one primary ground unit per hex, conserved naval ships (exclusively in port rosters or at-sea Task Forces), and single-owner unit custody across combat, capture, and capitulation (`CINV-2`, `CINV-6`).
-* **Multi-domain operational math and hardware progression:** Supplies the shared numeric and spatial foundations for ground Zones of Control, airfield operational radii, sea-zone and convoy-route connectivity, cumulative unit combat veterancy (including replacement dilution), Close Air Support and coastal shore-bombardment combat modifiers, hardware technology tier stat bonuses, and open-keyed raw material accounting (`RSK-024`, `RSK-048`, `RSK-051`).
-* **Forward-only fail-closed mutations and cross-language command contracts:** Enforces pre-validated, forward-only state transitions across industrial, R&D, production, diplomatic, and tactical operations where every mutator checks all preconditions upfront before writing so invalid calls fail closed with zero partial state (`INV-3`), while defining the canonical cross-language TypeScript/JSON Schema contracts for player/AI turn actions, domain events, live command-staff role topologies, and faction-scoped persistent memory envelopes (`RSK-012`, `RSK-049`, `RSK-077`).
-* **Responsive theater- and global-scale maps:** Expands scenario maps into contiguous hex arenas backed by `O(1)` per-hex occupancy tables and a `16x16` chunk spatial index so camera-viewport queries inspect only visible regions rather than scanning the entire world map (`CINV-8`).
+In the finished product, `sim_core` enables five core capabilities:
+* **Verifiable PBEM turns, action-only replays, and cross-platform match parity:** Maintains the authoritative world state using pure integer/fixed-point arithmetic, stateless SHA-256 counter Pseudorandom Number Generator (PRNG) streams, and canonical SHA-256 state hashing so identical matches execute bit-identically across Windows, Linux, and browser WebAssembly (WASM) (`CINV-1`).
+* **3-tier WWII nations, pre-war neutrality, and unambiguous command chains:** Models playable Allied and Axis Major Powers (including neutral pre-war Major Powers with war and cross-power transit/basing/supply gated until war entry), isolated neutral Minor Nations, and mid-game breakaway nations alongside acyclic `National High Command -> Theater / Branch Command -> Field HQ -> Combat Units` hierarchies (`CINV-2`, `CINV-6`).
+* **Multi-domain operational math and hardware progression:** Supplies shared integer/basis-point (bps) foundations for ground Zones of Control (ZOC), airfield operational radii, sea-zone and convoy-route connectivity, cumulative unit combat veterancy, Close Air Support (CAS) and coastal shore-bombardment modifiers, hardware technology tier stat bonuses, and extensible string-keyed (`MaterialId`) raw material accounting (`RSK-024`, `RSK-048`, `RSK-051`).
+* **Forward-only fail-closed mutations and cross-language command contracts:** Enforces pre-validated, forward-only state transitions across all domains (§2.2) while defining the canonical cross-language TypeScript/JSON Schema Data Transfer Object (DTO) contracts for turn actions, domain events, live command-staff role topologies, and faction-scoped persistent memory envelopes (`RSK-012`, `RSK-049`, `RSK-077`).
+* **Responsive theater- and global-scale maps:** Expands sparse scenarios into contiguous hex arenas backed by `O(1)` per-hex occupancy tables and a `16x16` chunk spatial index so viewport queries inspect only visible regions (`CINV-8`).
 
 ### 1.2 Problem Statement
-Without a unified deterministic core layer, four concrete classes of gameplay and engineering failures emerge across native desktop, browser WebAssembly, PBEM, and LLM play (detailed normatively in §2.5 `INV-1`–`INV-7`):
+Without a unified deterministic core layer, four classes of gameplay and engineering failures emerge across native desktop, browser WASM, PBEM, and LLM play (normatively specified in §2.5 `INV-1`–`INV-7`):
 
-1. **Matches Diverging Across Machines or Replays (`CINV-1`, `RSK-001`, `RSK-070`, `RSK-074`, `RSK-078`, `RSK-097`, `RSK-122`):** *In a match:* two PBEM players on Windows and Linux (or a browser replay) could see different combat outcomes or checksum mismatches from the same turn log, or an AI could indirectly observe hidden enemy turn activity. *Technical root cause:* floating-point rounding drift, platform-width `usize`/`isize` in hashed/serialized state, non-canonical map iteration, mutable coupled RNG streams, integer overflow traps, naive 64-bit bit-packing of variable-length string IDs, or leaking `WorldState::action_seq` into AI RNG streams (`CINV-2`).
-2. **Half-Applied Mutators, Unchecked State Writes & Pre-War Neutrality Bypasses (`CINV-2`, `RSK-011`, `RSK-075`, `RSK-121`):** *In a match:* if a facility capture, troop movement, or strategic order fails validation partway through updating world state, or a neutral power enters combat prematurely, the game would corrupt unit ownership, strand partial writes, or bypass neutrality gates. *Technical root cause:* forward-only mutations must validate every precondition upfront before writing any field (failing closed with zero partial state mutation without undo/rollback machinery or cloning immutable scenario data), while keeping permanent two-side (`Allies`/`Axis`) `MajorPower` `Side` immutability (`belligerent: bool`) and isolated neutral `MinorNation` `Side`s intact.
-3. **Broken Unit Custody, Phantom Ships & Command-Tree Loops (`CINV-6`, `RSK-040`, `RSK-041`, `REV-092`):** *In a match:* combat losses, port captures, capitulations, or newly entering minor allies (such as Romania or Vichy France) could accidentally stack two armies on one hex, duplicate or vanish ships moving between ports and sea fleets, or orphan units from their theater commander. *Technical root cause:* unchecked direct state mutations can violate single-owner acyclic command trees, one-primary-ground-unit-per-hex occupancy, exclusive port-roster XOR Task Force ship conservation, and 1:1 `TheaterBranchCommand <-> TheaterBranchCommander` `RoleTopology` bijections.
-4. **Sluggish Large Maps, Browser WASM Crashes & JS Wire Mismatches (`CINV-8`, `RSK-012`, `RSK-019`, `RSK-037`, `RSK-048`, `RSK-049`, `RSK-077`, `RSK-079`, `RSK-123`, `RSK-125`, `RSK-126`, `RSK-136`):** *In a match:* panning across a global WWII map stalls if every frame scans all hexes, a Rust panic kills the browser WebAssembly instance (`panic = "abort"`), and TypeScript clients crash parsing JSON actions if 64-bit integers are typed as `bigint`. *Technical root cause:* full-map scans scale with total map size (up to `MAX_HEX_COUNT = 1_048_576`) instead of visible viewport area; panics unwind unsafely in `wasm32`; and `ts-rs` 12.0.1 defaults Rust `i64`/`u64` to TypeScript `bigint` despite JSON `number` serialization.
+1. **Cross-Platform Match & Replay Divergence (`CINV-1`, `INV-1`):** Floating-point drift, platform-width `usize`/`isize` fields, non-canonical map order, mutable RNG streams, integer overflows, or leaking `WorldState::action_seq` into AI RNG streams cause divergent outcomes and checksum mismatches across OSes and WASM.
+2. **Half-Applied Mutations & Pre-War Neutrality Bypasses (`CINV-2`, `INV-2`, `INV-3`):** Unchecked partial writes corrupt state on failed orders, and missing pair-wise `belligerent` or `SideId` immutability checks allow pre-war neutral powers to enter combat or share allied transit prematurely.
+3. **Broken Unit Custody, Phantom Ships & Command-Tree Loops (`CINV-6`, `INV-4`):** Unvalidated entity updates can stack multiple primary ground units on one hex, duplicate or lose ships between ports and Task Forces, strand embarked transports, or desynchronize `RoleTopology`.
+4. **Full-Map Scan Stalls, WASM Panics & Wire Drift (`CINV-8`, `INV-5`–`INV-7`):** Unindexed map scans stall large theaters, Rust panics abort `wasm32`, and unguarded `bigint` or fail-open JSON Schemas break TypeScript wire clients.
 
 ### 1.3 Measurable Goals
 
 | Goal ID | Objective & Plain-English Outcome | Measurable Acceptance Criterion |
 | :--- | :--- | :--- |
-| **G-1** | **Identical Outcomes Everywhere (`CINV-1`, `RSK-070`, `RSK-078`, `RSK-097`, `RSK-122`)** — Same scenario, seed, and actions always produce the exact same board state, dice rolls, and checksum on Windows, Linux, and browser WASM. | 100% of conformance vectors yield bit-identical `WorldStateHash` SHA-256 digests, `WorldDynamicState` serialization round-trips, collision-free SHA-256 counter PRNG outputs (simulation + isolated AI streams), and checked/widened integer math results across Windows `x86_64`, Linux `x86_64`, and `wasm32-unknown-unknown` (§2.5 `INV-1`). |
-| **G-2** | **Fail-Closed Forward-Only Mutations & Pre-War Neutrality (`CINV-2`, `RSK-075`, `RSK-121`)** — Invalid orders or mutators fail cleanly before writing any partial state, and pre-war neutral powers stay blocked from war/allied transit until war entry. | 100% of invalid mutator calls fail closed with typed `SimError` and bit-identical pre-call `WorldStateHash` (zero partial writes under forward-only mutation with zero rollback/staging machinery); 100% of two-side/isolated-neutral faction boundaries and pair-wise `belligerent == true` access/attack predicates pass (§2.5 `INV-2`, `INV-3`). |
-| **G-3** | **Strict Unit Custody & Live Command Trees (`CINV-6`, `RSK-040`, `RSK-041`, `REV-092`)** — Armies never double-stack, ships are never duplicated or lost between ports and fleets, and mid-game minor allies join cleanly under a Major Power's command structure. | 100% of cyclic command-tree, duplicate ground-hex occupancy, dual-located/orphaned ship, immutable `MajorPower` `Side`, and `> MAX_THEATERS_PER_POWER` mid-game alignment/spawn violations fail closed with typed `SimError` and zero state mutation while valid alignments preserve 1:1 `RoleTopology` bijection (§2.5 `INV-4`). |
-| **G-4** | **Fast Viewport Queries & Shared Wargame Math (`CINV-8`, `RSK-019`, `RSK-048`, `RSK-051`)** — Map queries scale with what is on screen rather than total map size, and shared ZOC, air-range, sea-zone, veterancy, and tech formulas stay consistent everywhere. | Fixed-viewport `16x16` chunk queries touch constant chunk/hex counts as total map area scales from `32x32` to `256x256`+ (zero full-map scans); `O(1)` occupancy and 100% of pure `StaticScenario`/`FowView`-safe ZOC, airfield-range, sea-zone/port/convoy, `DiplomaticStatusView`, `MaterialMap` absent-key-zero, `VeterancyXp` dilution/tier, and tech-stat queries match expected golden outputs with identical `WorldState` delegation (§2.5 `INV-5`). |
-| **G-5** | **Crash-Free WASM & Synced Rust/TypeScript Contracts (`RSK-012`, `RSK-037`, `RSK-049`, `RSK-077`, `RSK-079`, `RSK-123`, `RSK-124`, `RSK-125`, `RSK-126`, `RSK-136`)** — Browser builds stay small and panic-free while TypeScript clients consume auto-generated, JSON-safe schemas with zero manual drift. | 0 `schemars`/`ts-rs`/C `*-sys` crates in `wasm32` normal dependency graph, 0 non-test panic Clippy violations, 100% `wasm32` test parity, 0 `xtask -- check` drift, 0 `bigint` emissions on JSON-wire TypeScript DTOs, 100% non-destructive preservation of Cut 1 `scenario_schema` `AssetManifest` schemas/hashes/tests, and clean TypeScript 6.0.3 ESM compilation in `@open-hex/protocol-types` (§2.5 `INV-6`, `INV-7`). |
-
-### 1.4 Critical User Journey (CUJ) Operational Matrix
-
-`sim_core` is a pure-Rust library crate (`crates/sim_core`) with workspace codegen integration through `crates/xtask`; gameplay engine operations are verified via native/`wasm32` test commands and Step 2 `xtask` CLI runs.
-
-| CUJ ID / Flow | CLI Invocation | Disk State Transition | Exit / Error Behavior |
-| :--- | :--- | :--- | :--- |
-| **CUJ-1: Start a Campaign & Verify Cross-Platform Board Checksum** *(Expand validated scenario + seed into live world state on desktop and WASM)* | `cargo test -p sim_core --test state_and_determinism` and `cargo test --target wasm32-unknown-unknown -p sim_core --test wasm_parity` (§4.3.1) | Read-only in-memory `WorldState::from_scenario(&bundle, match_seed)` expansion from sparse `MapBundle` into dense `Vec<HexDynamicState>`, `O(1)` occupancy, `16x16` chunks, and `RoleTopology`. Zero files written. | Exits `0` asserting bit-identical `WorldStateHash` across native and `wasm32`, or returns typed `Err(SimError)` with zero panics on invalid/overflowing inputs (§2.2). |
-| **CUJ-2: Validate & Commit Forward-Only Strategic & Tactical Mutations** *(Apply valid orders forward-only and reject invalid operations with zero partial writes)* | `cargo test -p sim_core --test transactions_and_cinv6` (§4.3.1) | Pure in-memory forward-only mutator execution across owned `WorldState` fields (`turn_meta`, `hexes`, `entities`, `spatial_index`, `economy`, `diplomacy_weather`, `transient_reveals`) after upfront precondition checks. Zero files written. | Exits `0` asserting valid forward-only commits update `WorldStateHash` deterministically and invalid/precondition-failing calls return `Err(SimError)` with bit-identical pre-call `WorldStateHash` and zero partial state mutation. |
-| **CUJ-3: Move Armies, Compose Fleets & Align Mid-Game Minor Nations** *(Enforce unit custody, ship conservation, and live command trees)* | `cargo test -p sim_core --test transactions_and_cinv6` (§4.3.1) | Pure in-memory command-tree, ground-unit move/spawn/destroy, port↔Task Force ship transfer, air-wing rebase, capitulation, and `MinorNation` alignment/spawn mutations updating live `RoleTopology`. Zero files written. | Exits `0` asserting `WorldState::verify_cinv6()` holds after every legal transition and illegal transitions fail closed with typed `SimError` and unchanged `WorldStateHash`. |
-| **CUJ-4: Query Visible Map Area, Combat Rules & Seeded Dice Rolls** *(Viewport-bounded chunk lookups, ZOC/air/sea checks, tech bonuses, and PRNG)* | `cargo test -p sim_core --test spatial_and_prng` and `cargo test --target wasm32-unknown-unknown -p sim_core --test wasm_parity` (§4.3.1) | Pure in-memory read-only viewport chunk queries, `O(1)` hex occupancy lookups, `StaticScenario`/`FowView`-safe ZOC/airfield-range/sea-zone/tech-stat and `DiplomaticStatusView` belligerent predicates (plus delegating `WorldState` wrappers), and SHA-256 counter PRNG draws. Zero files written. | Exits `0` asserting constant chunk inspection under fixed viewport (`CINV-8`), `WorldState`-independent `StaticScenario`/`DiplomaticStatusView` parity, collision-free simulation/AI PRNG parity across native & `wasm32`, and safe `Err`/`None` on out-of-bounds or invalid queries. |
-| **CUJ-5: Save/Reload World Snapshot & Verify Faction Memory Integrity** *(Round-trip dynamic state checkpoints and check faction-memory digests)* | `cargo test -p sim_core --test state_and_determinism` (§4.3.1) | Pure in-memory serialization/deserialization of `WorldDynamicState` (re-attaching `Arc<StaticScenario>` and rebuilding derived indices) and exact-match `MEMORY_SCHEMA_VERSION` + raw-byte SHA-256 `MemoryEnvelope` verification. Zero files written. | Exits `0` asserting identical `WorldStateHash` post-reload and deterministic `Err(SimError)` on unknown fields, version mismatch, or corrupted `MemoryEnvelope` digest. |
-| **CUJ-6: Sync Rust Engine Contracts to TypeScript Packages** *(Regenerate, drift-check, and compile `@open-hex/protocol-types`)* | `cargo run -p xtask -- codegen`, `cargo run -p xtask -- check`, `pnpm --filter @open-hex/protocol-types build` (§4.3.1) | `codegen` updates `packages/protocol-types/generated/{schemas,ts}` (adding `sim_core` DTOs alongside preserved `AssetManifest` outputs); `check` compares read-only; `build` compiles ESM `dist/`. | `codegen` exits `0`; `check` exits `0` on zero drift or `1` listing drifted paths; `tsc` and Node 22 ESM smoke test exit `0` with zero `bigint` wire types. |
+| **G-1** | **Identical Outcomes Everywhere (`CINV-1`)** — Same scenario, seed, and actions always produce identical board state, dice rolls, and checksums. | 100% of conformance vectors yield bit-identical `WorldStateHash`, `WorldDynamicState` round-trips, PRNG draws, and checked integer math across Windows `x86_64`, Linux `x86_64`, and `wasm32` (§2.5 `INV-1`). |
+| **G-2** | **Fail-Closed Forward-Only Mutations & Pre-War Neutrality (`CINV-2`)** — Invalid calls fail before writing partial state, and neutral powers stay gated until war entry. | 100% of invalid mutator calls fail closed with `SimError` and unchanged `WorldStateHash`; 100% of `SideId` immutability, `belligerent` gating, and `FowView` caller restrictions hold (§2.5 `INV-2`, `INV-3`). |
+| **G-3** | **Strict Unit Custody & Live Command Trees (`CINV-6`)** — Armies never double-stack, ships conserve across ports and fleets, and minor allies join cleanly. | 100% of `verify_cinv6()` invariants, `RoleTopology` bijections, and `MAX_THEATERS_PER_POWER` limits hold across all legal and illegal transitions (§2.5 `INV-4`). |
+| **G-4** | **Fast Viewport Queries & Shared Wargame Math (`CINV-8`)** — Map queries scale with visible viewport area, and shared spatial/tech rules stay single-sourced. | Fixed-viewport `16x16` chunk queries touch constant chunks as map area scales (`32x32`..`256x256`+); `O(1)` occupancy and 100% of `StaticScenario`/`DiplomaticStatusView` predicates match golden outputs (§2.5 `INV-5`). |
+| **G-5** | **Crash-Free WASM & Synced Rust/TypeScript Contracts (`RSK-079`, `RSK-126`, `RSK-136`)** — Browser builds stay panic-free while TS clients consume zero-drift ESM DTOs. | 0 disallowed crates in `wasm32` normal deps, 0 non-test panic Clippy violations, 100% `wasm32` parity, 0 `xtask -- check` drift, 0 `bigint` wire types, clean TS 6.0.3 ECMAScript Modules (ESM) build, and 100% Cut 1 preservation (§2.5 `INV-6`, `INV-7`). |
 
 ---
 
@@ -56,16 +44,14 @@ Without a unified deterministic core layer, four concrete classes of gameplay an
 
 ### 2.1 High-Level Architecture & Module Topology
 
-**Plain-English Summary:** When a campaign starts, `sim_core` splits the validated scenario into two halves: a read-only **blueprint** (`Arc<StaticScenario>` containing flat `Copy` `StaticHex` cells with interned zone slots, sparse `city_names`, unit templates, tech tables, and event rules that never change) and a **live board** (`WorldState`) organized into plain owned domain structs (`turn_meta`, `hexes`, `entities`, `spatial_index`, `economy`, `diplomacy_weather`, `transient_reveals`). Every mutation is strictly forward-only and passes through guardrailed mutators that validate all preconditions upfront before writing (failing closed with typed `SimError` and zero partial state mutation, with zero rollback or staging-transaction machinery), keeping unit ownership, ship conservation, `O(1)` hex occupancy (with recycled `UnitSlot`s), and `16x16` map chunks synchronized in `spatial_index`.
-
 ```mermaid
 flowchart TD
-    Bundle["Validated ScenarioBundle<br/>(from scenario_schema)"] --> Init["WorldState::from_scenario(bundle, seed)"]
-    Init --> Static["Arc&lt;StaticScenario&gt;<br/>(Copy StaticHex w/ Interned Zone Slots,<br/>Sparse city_names, UnitTypes, Tech/Econ/Event Defs,<br/>Static Chunks w/ Unioned Convoy Routes)"]
+    Bundle["Validated ScenarioBundle<br/>(from scenario_schema)"] --> Init["WorldState::from_scenario(bundle, seed)<br/>/ StaticScenario::from_bundle(bundle)"]
+    Init --> Static["Arc&lt;StaticScenario&gt;<br/>(Copy StaticHex w/ Interned Zone Slots,<br/>Sparse city_names, Faction Defs, UnitTypes,<br/>Tech/Econ/Event Defs, Static Chunks)"]
     Init --> Dyn["WorldState (Forward-Only Owned Domain Structs)"]
 
     subgraph Dyn["WorldState — Domain-Partitioned Owned Structs"]
-        Meta["TurnMetaState<br/>(seed, turn, action_seq, next_entity_seq,<br/>active_power, victor, CombatSupportInput)"]
+        Meta["TurnMetaState<br/>(seed, turn, action_seq, next_entity_seq,<br/>active_side, active_power, victor, CombatSupportInput)"]
         Hexes["Vec&lt;HexDynamicState&gt;<br/>(Dense Copy Flat Arena: owner slot,<br/>supply, damage, interdiction, factories, mine)"]
         Entities["EntityState<br/>(Canonical Command Trees, Live RoleTopology,<br/>Units, Port Ships, Task Forces, Air Wings)"]
         Spatial["DynamicSpatialIndex<br/>(Derived O(1) Occupancy, Recycled UnitSlots,<br/>16x16 Dynamic Chunks &amp; FieldHq CommandLinks)"]
@@ -85,25 +71,30 @@ flowchart TD
 * Root `Cargo.toml` adds `"crates/sim_core"` to both `members` and `default-members`, keeping `crates/xtask` excluded from `default-members` so `codegen` dependencies never unify into normal or `wasm32` builds.
 * `crates/sim_core/Cargo.toml` defines `default = []` (pure Rust, `wasm32`-clean: depends strictly on `scenario_schema`, `serde`, `serde_json`, `sha2`, `thiserror`; zero C `*-sys` crates, zero `schemars`/`ts-rs`) and opt-in `codegen = ["scenario_schema/codegen", "dep:schemars", "dep:ts-rs"]` enabled solely by `crates/xtask`.
 * `crates/sim_core/src/lib.rs` enforces `#![cfg_attr(not(test), deny(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::unreachable, clippy::todo, clippy::unimplemented))]` (`RSK-123`, `REV-003`), with `[target.'cfg(target_arch = "wasm32")'.dev-dependencies]` for `wasm-bindgen` and `wasm-bindgen-test` (`REV-056`).
-* **Additive Brownfield Extension in `crates/scenario_schema`:** Shared types re-exported by `sim_core` (`MaterialId`, all 18 validated domain `*Id` newtypes, `HexCoord`, `HexId`, `HexDir`, `NationId`, `PlayableSide`, `TerrainType`, `Season`, `WeatherState`, `NavalShipClass`, `RoleArchetype`, `StaffStagePhase`, `CommandNodeKind`) gain opt-in `#[cfg_attr(feature = "codegen", ...)]` (`schemars::JsonSchema` + `ts_rs::TS`) implementations without `#[ts(export)]` (`REV-036`). The 19 private-field `*Id` newtypes emit JSON Schema `type: "string"` carrying their exact slug regex `pattern` (`^[a-z][a-z0-9_]{0,31}$` or `^[a-z][a-z0-9_-]{0,63}$`) and TypeScript `export type <Name> = string;`. Zero changes occur to default/`wasm32`/`cli` builds, `ScenarioBundle` hashing, or Cut 1 `AssetManifest` outputs (§2.5 `INV-7`).
+* **Additive Brownfield Extension in `crates/scenario_schema`:** Opt-in `#[cfg_attr(feature = "codegen", ...)]` (`schemars::JsonSchema` + `ts_rs::TS`, without `#[ts(export)]`) is added **strictly** to types referenced by the 5 Cut 2 root DTOs (`AssetManifest`, `TurnAction`, `DomainEvent`, `MemoryEnvelope`, `RoleTopology`):
+  * `types/mod.rs`: `HexCoord`, `NationId`, and the 15 referenced `*Id` newtypes (`SideId`, `MajorPowerId`, `MinorNationId`, `UnitTypeId`, `CommandNodeId`, `UnitId`, `ShipId`, `TaskForceId`, `AirWingId`, `ConvoyRouteId`, `TechTrackId`, `EventId`, `DecisionOptionId`, `StageId`, `RoleId`) using `#[cfg_attr(feature = "codegen", ts(as = "String"))]` / manual `impl ts_rs::TS` (`export type <Name> = string;`) and JSON Schema `type: "string"` with regex `pattern: "^[a-z][a-z0-9_-]{0,63}$"`.
+  * `types/factions.rs`: `PlayableSide`, `RoleArchetype`, `StaffStagePhase`, `StaffStageDef`, `RoleBindingDef`.
+  * `types/oob.rs`: `CommandNodeKind` with `#[cfg_attr(feature = "codegen", schemars(deny_unknown_fields))]` (or custom `JsonSchema` matching `CommandNodeKindWire`) so JSON Schema emits `"additionalProperties": false`.
+  * Unreferenced types (`types/map.rs`, `NavalShipClass`, `HexId`, `MaterialId`, `WeatherZoneId`, `SeaZoneId`, `AttachmentId`) defer `codegen` derives to Cut 3 (`fog_of_war`), preserving 100% of default/`wasm32`/`cli` builds, `ScenarioBundleHash`, and Cut 1 `AssetManifest` outputs (§2.5 `INV-7`).
 
 ### 2.2 Public Library API, Constants, Re-Exports & Error Taxonomy
 
-#### Constants & Re-Exports (Zero Duplicate `MaterialId`, `RSK-051`)
+#### Constants & Re-Exports (Single Normative Source; `RSK-051`)
 * **Owned Constants (`crates/sim_core`):**
   * `pub const MEMORY_SCHEMA_VERSION: &str = "1.0";` (exact-match v1 per `RSK-077`)
   * `pub const CHUNK_SIZE: u16 = 16;` (`CINV-8`, `RSK-019`)
-  * `pub const BPS_SCALE: u16 = 10_000;` (`10_000` bps = 100%)
+  * `pub const BPS_SCALE: u16 = 10_000;` (`10_000` basis points = 100%)
   * `pub const MAX_VETERANCY_XP: u32 = 10_000;` (`RSK-024`)
   * `pub const MAX_JS_SAFE_INT: i64 = (1_i64 << 53) - 1;` (`9_007_199_254_740_991`; JSON-safe TS `number` ceiling)
   * `pub const MAX_MEMORY_PAYLOAD_BYTES: u32 = 4 * 1024 * 1024;` (4 MiB envelope cap)
 * **Re-Exported from `scenario_schema`:**
   * Constants: `SCHEMA_VERSION`, `RULESET_VERSION`, `CANONICAL_HASH_VERSION`, `DEFAULT_MATERIAL_ID`, `MAX_HEX_COUNT`, `MAX_STAFF_STAGES`, `MAX_THEATERS_PER_POWER`, `MAX_MAJOR_POWERS`.
-  * All 19 validated IDs & map alias: `MaterialId`, `MaterialMap`, `WeatherZoneId`, `SeaZoneId`, `SideId`, `MajorPowerId`, `MinorNationId`, `UnitTypeId`, `CommandNodeId`, `UnitId`, `ShipId`, `TaskForceId`, `AirWingId`, `AttachmentId`, `ConvoyRouteId`, `TechTrackId`, `EventId`, `DecisionOptionId`, `StageId`, `RoleId`.
-  * Core geometry & domain vocabularies: `HexCoord`, `HexId`, `HexDir`, `NationId`, `PlayableSide`, `TerrainType`, `Season`, `WeatherState`, `NavalShipClass`, `RoleArchetype`, `StaffStagePhase`, `CommandNodeKind`, `CalendarSpec`, `TechTierModifiers`, `ScenarioBundle`, `ScenarioBundleHash`, `odd_q_neighbors`.
+  * All 19 validated `*Id` newtypes: `MaterialId`, `WeatherZoneId`, `SeaZoneId`, `SideId`, `MajorPowerId`, `MinorNationId`, `UnitTypeId`, `CommandNodeId`, `UnitId`, `ShipId`, `TaskForceId`, `AirWingId`, `AttachmentId`, `ConvoyRouteId`, `TechTrackId`, `EventId`, `DecisionOptionId`, `StageId`, `RoleId`.
+  * Map type alias: `MaterialMap`.
+  * Core geometry, factions, topology, and domain vocabularies: `HexCoord`, `HexId`, `HexDir`, `NationId`, `PlayableSide`, `SideDef`, `MajorPowerDef`, `MinorNationDef`, `InitialAlignment`, `TerrainType`, `Season`, `WeatherState`, `NavalShipClass`, `RoleArchetype`, `StaffStagePhase`, `StaffStageDef`, `RoleBindingDef`, `CommandNodeKind`, `CalendarSpec`, `TechTierModifiers`, `ScenarioMeta`, `ScenarioBundle`, `ScenarioBundleHash`, `odd_q_neighbors`.
 
 #### Closed Error Taxonomy (`SimError` / `SimErrorCode`)
-All constructors, mutators, checked math helpers, checkpoint loaders, and envelope verifiers return `Result<T, SimError>` with zero panics (`RSK-123`) and fixed static error templates (zero reflection of unvalidated strings):
+All constructors, mutators, checked math helpers, checkpoint loaders, deserializers, and envelope verifiers return `Result<T, SimError>` with zero panics (`RSK-123`) and fixed static error templates (zero reflection of unvalidated strings):
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -140,15 +131,32 @@ pub struct SimError {
 #### Core Public Function & Method Signatures
 
 ```rust
-// Construction, checkpointing, hashing & structural auditing
+// Construction, checkpointing, hashing, structural auditing & read accessors
 impl WorldState {
     pub fn from_scenario(bundle: ScenarioBundle, match_seed: u64) -> Result<Self, SimError>;
+    pub fn from_static_scenario(static_scenario: Arc<StaticScenario>, match_seed: u64) -> Result<Self, SimError>;
     pub fn from_checkpoint(static_scenario: Arc<StaticScenario>, dynamic_state: WorldDynamicState) -> Result<Self, SimError>;
     pub fn static_scenario(&self) -> &Arc<StaticScenario>;
     pub fn to_dynamic_state(&self) -> WorldDynamicState;
+    /// Delegates directly to `compute_world_state_hash(self)`.
     pub fn compute_hash(&self) -> WorldStateHash;
     pub fn verify_cinv6(&self) -> Result<(), SimError>;
     pub fn role_topology(&self) -> &RoleTopology;
+
+    // Read-only domain & lookup accessors
+    pub fn turn_meta(&self) -> &TurnMetaState;
+    pub fn hexes(&self) -> &[HexDynamicState];
+    pub fn hex_dynamic(&self, hex: HexId) -> Result<&HexDynamicState, SimError>;
+    pub fn entities(&self) -> &EntityState;
+    pub fn economy(&self) -> &EconomyState;
+    pub fn diplomacy_weather(&self) -> &DiplomacyWeatherState;
+    pub fn transient_reveals(&self) -> &BTreeMap<SideId, BTreeSet<HexId>>;
+    pub fn nation_for_slot(&self, slot: NationSlot) -> Result<&NationId, SimError>;
+    pub fn controlling_major_power(&self, nation: &NationId) -> Result<Option<MajorPowerId>, SimError>;
+    pub fn hex_id(&self, coord: HexCoord) -> Result<HexId, SimError>;
+    pub fn hex_coord(&self, hex: HexId) -> Result<HexCoord, SimError>;
+    pub fn active_power(&self) -> &MajorPowerId;
+    pub fn active_side(&self) -> PlayableSide;
 
     // Sequence & deterministic ID allocators (forward-only; fail closed with zero state mutation on overflow)
     pub fn advance_action_seq(&mut self) -> Result<u64, SimError>;
@@ -156,6 +164,70 @@ impl WorldState {
     pub fn allocate_ship_id(&mut self) -> Result<ShipId, SimError>;
     pub fn allocate_task_force_id(&mut self) -> Result<TaskForceId, SimError>;
     pub fn allocate_air_wing_id(&mut self) -> Result<AirWingId, SimError>;
+
+    // Forward-only CINV-6 and Shared-Field mutators (preconditions checked upfront before any write)
+    pub fn spawn_ground_unit(&mut self, unit_id: UnitId, state: GroundUnitState) -> Result<(), SimError>;
+    pub fn move_ground_unit(&mut self, unit_id: &UnitId, dest_hex: HexId, remaining_mp: u8, mark_acted: bool) -> Result<(), SimError>;
+    pub fn embark_ground_unit(&mut self, unit_id: &UnitId, task_force_id: &TaskForceId) -> Result<(), SimError>;
+    pub fn disembark_ground_unit(&mut self, unit_id: &UnitId, dest_hex: HexId) -> Result<(), SimError>;
+    pub fn entrench_ground_unit(&mut self, unit_id: &UnitId, entrenchment: u8, mark_acted: bool) -> Result<(), SimError>;
+    pub fn set_ground_unit_strength_and_xp(&mut self, unit_id: &UnitId, strength_bps: u16, veterancy: VeterancyXp, refit_tier: Option<u8>, mark_acted: Option<bool>) -> Result<(), SimError>;
+    pub fn destroy_ground_unit(&mut self, unit_id: &UnitId) -> Result<(), SimError>;
+
+    pub fn add_field_hq(&mut self, node_id: CommandNodeId, major_power_id: MajorPowerId, parent_theater_id: CommandNodeId, hex: HexId) -> Result<(), SimError>;
+    pub fn move_field_hq(&mut self, node_id: &CommandNodeId, dest_hex: HexId) -> Result<(), SimError>;
+    pub fn remove_field_hq(&mut self, node_id: &CommandNodeId) -> Result<(), SimError>;
+
+    pub fn add_port_ship(&mut self, ship_id: ShipId, ship: PortShipState) -> Result<(), SimError>;
+    pub fn set_port_ship_hp_and_xp(&mut self, ship_id: &ShipId, hp_bps: u16, veterancy: VeterancyXp, refit_tier: Option<u8>) -> Result<(), SimError>;
+    pub fn remove_port_ship(&mut self, ship_id: &ShipId) -> Result<PortShipState, SimError>;
+
+    pub fn assemble_task_force(&mut self, task_force_id: TaskForceId, owner_nation: NationId, command_node_id: CommandNodeId, sea_hex: HexId, ship_ids: &[ShipId]) -> Result<(), SimError>;
+    pub fn move_task_force(&mut self, task_force_id: &TaskForceId, dest_sea_hex: HexId, remaining_mp: u8, mark_acted: bool) -> Result<(), SimError>;
+    pub fn disband_task_force(&mut self, task_force_id: &TaskForceId, port_hex: HexId) -> Result<(), SimError>;
+    pub fn sink_ships_in_task_force(&mut self, task_force_id: &TaskForceId, sunk_ship_ids: &BTreeSet<ShipId>) -> Result<Vec<UnitId>, SimError>;
+    pub fn destroy_task_force(&mut self, task_force_id: &TaskForceId) -> Result<Vec<UnitId>, SimError>;
+    pub fn set_task_force_convoy_mission(&mut self, task_force_id: &TaskForceId, mission: Option<ConvoyMissionAssignment>) -> Result<(), SimError>;
+
+    pub fn add_air_wing(&mut self, air_wing_id: AirWingId, state: AirWingState) -> Result<(), SimError>;
+    pub fn rebase_air_wing(&mut self, air_wing_id: &AirWingId, dest_airfield_hex: HexId, mark_acted: bool) -> Result<(), SimError>;
+    pub fn set_air_wing_directive(&mut self, air_wing_id: &AirWingId, directive: Option<ActiveAirDirective>, mark_acted: bool) -> Result<(), SimError>;
+    pub fn set_air_wing_strength_and_xp(&mut self, air_wing_id: &AirWingId, strength_bps: u16, veterancy: VeterancyXp, refit_tier: Option<u8>, mark_acted: Option<bool>) -> Result<(), SimError>;
+    pub fn destroy_air_wing(&mut self, air_wing_id: &AirWingId) -> Result<(), SimError>;
+
+    pub fn add_fixed_attachment(&mut self, attachment: FixedAttachmentState) -> Result<(), SimError>;
+    pub fn remove_fixed_attachment(&mut self, attachment_id: &AttachmentId) -> Result<FixedAttachmentState, SimError>;
+    pub fn reassign_command(&mut self, target: CommandableEntityRef, new_command_node_id: CommandNodeId) -> Result<(), SimError>;
+
+    pub fn set_hex_owner(&mut self, hex: HexId, owner: Option<NationId>) -> Result<(), SimError>;
+    pub fn set_hex_factories(&mut self, hex: HexId, civilian_factories: u16, military_factories: u16) -> Result<(), SimError>;
+    pub fn set_hex_mine_developed(&mut self, hex: HexId, developed: bool) -> Result<(), SimError>;
+    pub fn set_hex_fort_level(&mut self, hex: HexId, fort_level: u8) -> Result<(), SimError>;
+    pub fn set_hex_infra_damage(&mut self, hex: HexId, infra_damage: u16) -> Result<(), SimError>;
+    pub fn set_hex_supply_level(&mut self, hex: HexId, supply_level: u16) -> Result<(), SimError>;
+    pub fn set_hex_air_interdiction(&mut self, hex: HexId, air_interdiction: u16) -> Result<(), SimError>;
+
+    pub fn set_power_economy(&mut self, power: &MajorPowerId, state: PowerEconomyState) -> Result<(), SimError>;
+    pub fn advance_unlocked_tech_tier(&mut self, power: &MajorPowerId, track: &TechTrackId, new_tier: u8) -> Result<(), SimError>;
+    pub fn set_tech_progress_ic(&mut self, power: &MajorPowerId, track: &TechTrackId, progress_ic: i64) -> Result<(), SimError>;
+    pub fn set_production_queue(&mut self, power: &MajorPowerId, queue: Vec<ProductionQueueItem>) -> Result<(), SimError>;
+    pub fn set_convoy_interdiction_bps(&mut self, route_id: &ConvoyRouteId, interdiction_bps: u16) -> Result<(), SimError>;
+
+    pub fn set_weather_zone_state(&mut self, zone_id: &WeatherZoneId, weather: WeatherState) -> Result<(), SimError>;
+    pub fn set_nation_belligerent_true(&mut self, nation: &NationId) -> Result<(), SimError>;
+    pub fn capitulate_nation(&mut self, nation: &NationId) -> Result<(), SimError>;
+    pub fn align_or_spawn_minor_nation(&mut self, minor_id: &MinorNationId, controlling_major_power: &MajorPowerId, target_command_node: Option<CommandNodeId>) -> Result<CommandNodeId, SimError>;
+    pub fn set_decision_flag(&mut self, flag: &str, value: bool) -> Result<(), SimError>;
+    pub fn mark_one_shot_event_fired(&mut self, event_id: &EventId) -> Result<(), SimError>;
+    pub fn set_pending_decision(&mut self, event_id: EventId, power: MajorPowerId) -> Result<(), SimError>;
+    pub fn clear_pending_decision(&mut self, event_id: &EventId) -> Result<(), SimError>;
+
+    pub fn set_combat_support(&mut self, support: CombatSupportInput) -> Result<(), SimError>;
+    pub fn clear_combat_support(&mut self);
+    pub fn apply_transient_reveals(&mut self, side: &SideId, hexes: &[HexId]) -> Result<(), SimError>;
+    pub fn clear_transient_reveals(&mut self, side: &SideId) -> Result<(), SimError>;
+    pub fn advance_turn(&mut self, next_turn: u32, next_active_side: PlayableSide, next_active_power: MajorPowerId) -> Result<(), SimError>;
+    pub fn set_victor(&mut self, victor: PlayableSide) -> Result<(), SimError>;
 
     // Ground-truth occupancy, viewport chunks & thin delegating convenience wrappers (CINV-2, CINV-8, RSK-048, RSK-121)
     // Error semantics: ID/hex queries return Result<_, SimError> (UnknownEntity / OutOfBounds / InvalidStateTransition) on invalid IDs;
@@ -179,21 +251,22 @@ impl WorldState {
     pub fn effective_ic_efficiency_bps(&self, power: &MajorPowerId) -> Result<i32, SimError>;
 }
 
-// Single-source-of-truth FowView-safe spatial & tech kernels on StaticScenario (zero WorldState dependency)
+// Immutable static scenario constructor, slot/coord accessors & FowView-safe kernels (zero WorldState dependency)
 impl StaticScenario {
+    pub fn from_bundle(bundle: ScenarioBundle) -> Result<Arc<StaticScenario>, SimError>;
+    pub fn nation_for_slot(&self, slot: NationSlot) -> Result<&NationId, SimError>;
+    pub fn weather_zone_for_slot(&self, slot: WeatherZoneSlot) -> Result<&WeatherZoneId, SimError>;
+    pub fn sea_zone_for_slot(&self, slot: SeaZoneSlot) -> Result<&SeaZoneId, SimError>;
+    pub fn hex_id(&self, coord: HexCoord) -> Result<HexId, SimError>;
+    pub fn hex_coord(&self, hex: HexId) -> Result<HexCoord, SimError>;
+    pub fn major_power_defs(&self) -> &BTreeMap<MajorPowerId, MajorPowerDef>;
+    pub fn minor_nation_defs(&self) -> &BTreeMap<MinorNationId, MinorNationDef>;
+
     pub fn are_sea_zones_adjacent(&self, a: &SeaZoneId, b: &SeaZoneId) -> bool;
     pub fn port_adjacent_sea_zones(&self, port_hex: HexId) -> Result<BTreeSet<SeaZoneId>, SimError>;
     pub fn convoy_route_sea_zones(&self, route_id: &ConvoyRouteId) -> Result<&[SeaZoneId], SimError>;
-    pub fn is_hex_in_airfield_range(
-        &self,
-        airfield_hex: HexId,
-        target_hex: HexId,
-        air_wing_type_id: &UnitTypeId,
-        unlocked_tiers: &BTreeMap<TechTrackId, u8>,
-    ) -> Result<bool, SimError>;
-    pub fn is_in_enemy_zoc<F>(&self, hex: HexId, is_hostile_ground_at: F) -> Result<bool, SimError>
-    where
-        F: FnMut(HexId) -> bool;
+    pub fn is_hex_in_airfield_range(&self, airfield_hex: HexId, target_hex: HexId, air_wing_type_id: &UnitTypeId, unlocked_tiers: &BTreeMap<TechTrackId, u8>) -> Result<bool, SimError>;
+    pub fn is_in_enemy_zoc<F>(&self, hex: HexId, is_hostile_ground_at: F) -> Result<bool, SimError> where F: FnMut(HexId) -> bool;
     pub fn effective_tech_modifiers(&self, track: &TechTrackId, tier: u8) -> Result<TechTierModifiers, SimError>;
     pub fn effective_ground_stats(&self, unit_type_id: &UnitTypeId, unlocked_tiers: &BTreeMap<TechTrackId, u8>) -> Result<EffectiveGroundStats, SimError>;
     pub fn effective_naval_stats(&self, unit_type_id: &UnitTypeId, unlocked_tiers: &BTreeMap<TechTrackId, u8>) -> Result<EffectiveNavalStats, SimError>;
@@ -201,7 +274,7 @@ impl StaticScenario {
     pub fn effective_ic_efficiency_bps(&self, unlocked_tiers: &BTreeMap<TechTrackId, u8>) -> Result<i32, SimError>;
 }
 
-// Minimal read-only diplomatic lookup trait & view for FowView-safe belligerent predicates (implemented by WorldState, DiplomacyWeatherState, and FowView)
+// Read-only diplomatic lookup trait & predicates for FowView-safe belligerent checks
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NationDiplomaticStatus {
     pub side_id: SideId,
@@ -218,6 +291,90 @@ pub trait DiplomaticStatusView {
 pub fn can_attack_or_raid(diplomacy: &impl DiplomaticStatusView, actor: &MajorPowerId, target: &NationId) -> Result<bool, SimError>;
 pub fn can_share_friendly_access(diplomacy: &impl DiplomaticStatusView, actor: &MajorPowerId, territory_owner: &NationId) -> Result<bool, SimError>;
 
+// Domain-separated stateless SHA-256 counter PRNG (CINV-1, RSK-097, RSK-122)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub struct SimPhaseId(pub u16); // Reserved numeric ranges: 0..100 sim_core/fog_of_war, 100..200 ground_and_supply, 200..300 economy_and_production, 300..400 campaign_and_events, 400..500 naval_and_air_ops, 500..600 turn_engine
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum SimDomainId {
+    Ground = 0,
+    Economy = 1,
+    Campaign = 2,
+    NavalAir = 3,
+    TurnEngine = 4,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EntityRngKey {
+    Unit(UnitId),
+    GroundCombat { attacker: UnitId, defender: UnitId },
+    TechResearch { major_power: MajorPowerId, tech_track: TechTrackId },
+    WeatherZone(WeatherZoneId),
+    SeaZone(SeaZoneId),
+    TaskForce(TaskForceId),
+    AirWing(AirWingId),
+    Ship(ShipId),
+    NavalEngagement { attacker: TaskForceId, defender: TaskForceId },
+    AirEngagement { attacker: AirWingId, defender: AirWingId },
+    ConvoyRoute(ConvoyRouteId),
+    AirSector { hex: HexId, side: SideId },
+    Event(EventId),
+}
+
+impl SimRngKey {
+    pub fn draw_bytes(&self, draw_idx: u32) -> [u8; 32];
+    pub fn draw_u64(&self, draw_idx: u32) -> u64;
+    pub fn draw_bounded_u64(&self, bound: u64, draw_idx: &mut u32) -> Result<u64, SimError>;
+    pub fn draw_bps(&self, draw_idx: &mut u32) -> Result<u16, SimError>;
+}
+
+impl AiRngKey {
+    pub fn draw_bytes(&self, draw_idx: u32) -> [u8; 32];
+    pub fn draw_u64(&self, draw_idx: u32) -> u64;
+    pub fn draw_bounded_u64(&self, bound: u64, draw_idx: &mut u32) -> Result<u64, SimError>;
+    pub fn draw_bps(&self, draw_idx: &mut u32) -> Result<u16, SimError>;
+}
+
+// Checked integer math, MaterialMap, VeterancyXp & SafeI64 helpers
+impl SafeI64 {
+    pub fn new(value: i64) -> Result<Self, SimError>;
+    pub const fn get(self) -> i64;
+}
+
+impl VeterancyXp {
+    pub const ZERO: Self;
+    pub fn new(xp: u32) -> Result<Self, SimError>;
+    pub const fn get(self) -> u32;
+    pub const fn tier(self) -> VeterancyTier;
+    pub const fn gain(self, delta: u32) -> Self;
+    pub fn dilute_with_replacements(self, current_strength_bps: u16, added_strength_bps: u16, replacement_xp: Self) -> Result<Self, SimError>;
+}
+
+pub fn material_amount(map: &MaterialMap, id: &MaterialId) -> i64;
+pub fn normalize_material_map(map: &mut MaterialMap) -> Result<(), SimError>;
+pub fn checked_add_materials(dst: &mut MaterialMap, delta: &MaterialMap) -> Result<(), SimError>;
+pub fn checked_sub_materials(dst: &mut MaterialMap, delta: &MaterialMap) -> Result<(), SimError>;
+pub fn scale_bps_i64(value: i64, bps: i32) -> Result<i64, SimError>;
+pub fn scale_bps_u32(value: u32, bps: u32) -> Result<u32, SimError>;
+pub fn apply_modifier_bps_u16(base: u16, modifier_bps: i32) -> Result<u16, SimError>;
+
+// MemoryEnvelope verification & non-reflecting wire DTO deserializers
+impl MemoryEnvelope {
+    pub fn compute_payload_digest(payload_utf8: &str) -> DigestHex;
+    pub fn seal(side_id: SideId, major_power_id: MajorPowerId, turn_updated: u32, bank_kind: MemoryBankKind, payload_utf8: String) -> Result<Self, SimError>;
+    pub fn verify(&self) -> Result<(), SimError>;
+    pub fn from_verified_json(raw_json: &str) -> Result<Self, SimError>;
+    pub fn verify_for_world(&self, state: &WorldState) -> Result<(), SimError>;
+}
+
+// Non-reflecting JSON deserialization (maps serde_json::Error to SimErrorCode::SerializationError)
+impl TurnAction { pub fn from_json_str(raw: &str) -> Result<Self, SimError>; }
+impl DomainEvent { pub fn from_json_str(raw: &str) -> Result<Self, SimError>; }
+impl RoleTopology { pub fn from_json_str(raw: &str) -> Result<Self, SimError>; }
+impl WorldDynamicState { pub fn from_json_str(raw: &str) -> Result<Self, SimError>; }
+
 // Pure standalone helpers
 pub fn compute_world_state_hash(state: &WorldState) -> WorldStateHash;
 pub fn hex_distance(a: HexCoord, b: HexCoord) -> u32;
@@ -228,25 +385,57 @@ pub fn hex_distance(a: HexCoord, b: HexCoord) -> u32;
 **Fail-Closed Schema Rule:** Every deserialized wire or checkpoint struct enforces `#[serde(deny_unknown_fields)]`, zero raw floats (`f32`/`f64`), zero platform-width integers (`usize`/`isize`), and canonical `BTreeMap`/`BTreeSet` maps. Any unknown field, out-of-range numeric/bps value, invalid slug, non-safe 64-bit wire integer (`|v| > MAX_JS_SAFE_INT`), or version mismatch fails closed with `SimError` and zero state mutation.
 
 #### 1. `StaticScenario`, `WorldState` & `WorldDynamicState` (`CINV-1`)
-* **`StaticScenario`** (immutable `Arc`-shared substrate constructed once in `WorldState::from_scenario`):
-  * Stores `bundle_hash: ScenarioBundleHash`, `meta: ScenarioMeta`, `map_width: u16`, `map_height: u16`, `chunk_cols: u16`, `chunk_rows: u16`, canonical sorted `nation_table: Vec<NationId>` (interning every declared `MajorPower` and `MinorNation` into compact `Copy` `NationSlot(u16)` indices for zero-heap per-hex ownership), canonical sorted `weather_zone_table: Vec<WeatherZoneId>` (`WeatherZoneSlot(u16)` interning), canonical sorted `sea_zone_table: Vec<SeaZoneId>` (`SeaZoneSlot(u16)` interning), sparse `city_names: BTreeMap<HexId, String>`, flat `Copy` dense `static_hexes: Vec<StaticHex>` (~16 bytes/hex, zero per-hex heap allocations: `terrain`, `weather_zone: WeatherZoneSlot`, `sea_zone: Option<SeaZoneSlot>`, `victory_points`, `port_level`, `airfield_level`, `depot_level`, `base_fort_level`, `rail`, `road`, `river_mask: u8`, `strait_mask: u8` — 6-bit `HexDir` masks), `sea_zones`, `weather`, `unit_types`, `economy_rules`, `deposit_hexes`, `convoy_routes`, `tech`, `events`, `minor_mobilization_forces`, and `static_chunk_index: Vec<StaticChunkData>` (precomputed per-`16x16`-chunk `weather_zones`, `sea_zones`, and `convoy_routes`, where `convoy_routes` is the union of chunks containing `origin_port`, `dest_port`, and every hex whose `sea_zone_id` belongs to `route.sea_zone_path`).
-* **`WorldState` Owned Dynamic Fields** (plain owned crate-private fields with zero `Arc` CoW wrappers and zero rollback/staging machinery, so all mutations route strictly forward-only through §2.4 `CINV-6` precondition-checked mutators):
-  * `turn_meta: TurnMetaState`: `match_seed: u64`, `turn: u32` (1-based), `active_side: PlayableSide`, `active_power_index: u16`, `action_seq: u64` (excluded from `FowView` per `CINV-2`/`RSK-122`), `next_entity_seq: u64`, `victor: Option<PlayableSide>`, `combat_support: Option<CombatSupportInput>`.
-  * `hexes: Vec<HexDynamicState>`: flat contiguous dense arena of `width * height` `Copy` entries (~16 bytes/hex, zero heap allocations): `owner: Option<NationSlot>`, `supply_level: u16`, `infra_damage: u16`, `air_interdiction: u16`, `fort_level: u8`, `civilian_factories: u16`, `military_factories: u16`, `mine_developed: bool`.
-  * `entities: EntityState` (canonical entity maps only; zero dense spatial caches): `command_nodes: BTreeMap<CommandNodeId, CommandNodeState>`, `role_topology: RoleTopology`, `ground_units: BTreeMap<UnitId, GroundUnitState>` (with `location: GroundUnitLocation` = `LandHex { hex: HexId } | Embarked { task_force_id: TaskForceId }`, preventing embarked units from ghost-occupying departure land hexes), `port_ships: BTreeMap<ShipId, PortShipState>`, `task_forces: BTreeMap<TaskForceId, TaskForceState>` (owning `ships: BTreeMap<ShipId, ShipRecord>`, `embarked_ground_units: BTreeSet<UnitId>`, `convoy_mission: Option<ConvoyMissionAssignment>`), `air_wings: BTreeMap<AirWingId, AirWingState>` (owning `directive: Option<ActiveAirDirective>`), `fixed_attachments: BTreeMap<AttachmentId, FixedAttachmentState>`.
-  * `spatial_index: DynamicSpatialIndex` (decoupled derived in-memory acceleration struct maintained atomically by §2.4 mutators; excluded from `WorldDynamicState` serde and canonical SHA-256 hash; rebuilt deterministically in `from_checkpoint`): `hex_ground_occupancy: Vec<Option<UnitSlot>>` (4 bytes/hex `Copy` slot index into `unit_slots: Vec<Option<UnitId>>` for `O(1)` lookup), `free_unit_slots: Vec<UnitSlot>` (deterministic slot-recycling stack), and `dynamic_chunk_index: Vec<DynamicChunkEntities>` (per-`16x16`-chunk sets of `ground_units`, `task_forces`, `air_wings`, `port_ships`, `field_hqs`, `fixed_attachments`, and rasterized spanning `command_links: BTreeSet<CommandLinkRef>` where `CommandLinkRef { pub hq_id: CommandNodeId, pub subordinate: CommandableEntityRef }` indexes strictly on-map `FieldHq { hex }` nodes to directly attached on-map non-embarked subordinates—explicitly rejecting off-map capital anchoring).
-  * `economy: EconomyState`: `stockpiles: BTreeMap<MajorPowerId, PowerEconomyState>` (`materials: MaterialMap` normalized with `0` entries stripped, `fuel: i64`, `manpower: i64`, `available_ic: i64`, `last_ic_headroom_bps: u16`), `unlocked_tech_tier: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, u8>>` (initialized from `ScenarioBundle::tech.initial_tech_tiers`, zero entries and empty inner maps stripped, monotonic), `tech_progress_ic: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, i64>>` (zero entries and empty inner maps stripped), `production_queue: BTreeMap<MajorPowerId, Vec<ProductionQueueItem>>` (canonical exact key-set = all declared `MajorPowerId`s), `convoy_interdiction_bps: BTreeMap<ConvoyRouteId, u16>` (canonical exact key-set = all declared `ConvoyRouteId`s, initialized from `route.current_interdiction_bps`).
-  * `diplomacy_weather: DiplomacyWeatherState`: `sides: BTreeMap<SideId, SideDef>`, `major_powers: BTreeMap<MajorPowerId, MajorPowerState>` (`side_id` immutable, `belligerent: bool`, `capitulated: bool`, `morale_bps: u16`, `mobilization_bps: u16`, `capital_hex: HexId`), `minor_nations: BTreeMap<MinorNationId, MinorNationState>` (`side_id`, `controlling_major_power: Option<MajorPowerId>`, `default_command_node_id: Option<CommandNodeId>`, `belligerent: bool`, `capitulated: bool`, `spawned: bool`, `alignment: Option<InitialAlignment>`, `morale_bps: u16`, `mobilization_bps: u16`, `capital_hex: HexId`), `weather_zones: BTreeMap<WeatherZoneId, WeatherState>` (`zone.weather`), `decision_flags: BTreeMap<String, bool>` (canonical normalization: `false` entries stripped; absent = `false`), `fired_one_shot_events: BTreeSet<EventId>`, `pending_decisions: BTreeMap<EventId, MajorPowerId>`.
-  * `transient_reveals: BTreeMap<SideId, BTreeSet<HexId>>`: per-side turn-cleared transient recon/contact reveal set (`RSK-057`, `RSK-069`, `RSK-073`, `RSK-121`; empty `BTreeSet` keys stripped on normalization).
-* **`WorldDynamicState` (Serializable Checkpoint Payload for `match_protocol`):** Mirrors the canonical dynamic fields above (converting `Option<NationSlot>` hex owners to canonical `Option<NationId>` or validated `scenario_bundle_hash`-bound `NationSlot` table, omitting derived `spatial_index`), derives `Serialize`/`Deserialize` with `#[serde(deny_unknown_fields)]`, and passes full `verify_cinv6()` + `bundle_hash` verification inside `WorldState::from_checkpoint`.
+* **`StaticScenario`** (immutable `Arc`-shared substrate constructed once in `StaticScenario::from_bundle` / `WorldState::from_scenario`):
+  * **Identity & Map Dimensions:** `bundle_hash: ScenarioBundleHash`, `meta: ScenarioMeta`, `map_width: u16`, `map_height: u16`, `chunk_cols: u16`, `chunk_rows: u16`.
+  * **Interning Tables & Sparse Text:** Canonical sorted `nation_table: Vec<NationId>` (`NationSlot(u16)`), `weather_zone_table: Vec<WeatherZoneId>` (`WeatherZoneSlot(u16)`), `sea_zone_table: Vec<SeaZoneId>` (`SeaZoneSlot(u16)`), and sparse `city_names: BTreeMap<HexId, String>`.
+  * **Flat `Copy` Hex Arena (`static_hexes: Vec<StaticHex>`):** ~16 bytes/hex with zero per-hex heap allocations: `terrain: TerrainType`, `weather_zone: WeatherZoneSlot`, `sea_zone: Option<SeaZoneSlot>`, `victory_points: u16`, `port_level: u8`, `airfield_level: u8`, `depot_level: u8`, `base_fort_level: u8`, `rail: bool`, `road: bool`, `river_mask: u8`, `strait_mask: u8` (6-bit `HexDir` masks).
+  * **Static Definitions & Chunk Index:** `major_power_defs: BTreeMap<MajorPowerId, MajorPowerDef>` (retaining `capitulation_threshold_bps` and initial defaults), `minor_nation_defs: BTreeMap<MinorNationId, MinorNationDef>` (retaining `capitulation_threshold_bps` and `spawnable_midgame`), `sea_zones`, `weather`, `unit_types`, `economy_rules`, `deposit_hexes`, `convoy_routes`, `tech`, `events`, `minor_mobilization_forces`, and `static_chunk_index: Vec<StaticChunkData>` (per-`16x16`-chunk `weather_zones`, `sea_zones`, and `convoy_routes`).
+* **`WorldState` Owned Dynamic Fields** (plain owned crate-private fields—zero rollback or copy-on-write [CoW] bucket wrappers; all writes route forward-only through §2.4 `CINV-6` mutators):
+  * `turn_meta: TurnMetaState`: `match_seed: u64`, `turn: u32` (1-based), `active_side: PlayableSide`, `active_power: MajorPowerId` (validated to exist and belong to `active_side`), `action_seq: u64` (excluded from Fog-of-War view `FowView` per `CINV-2`/`RSK-122`), `next_entity_seq: u64`, `victor: Option<PlayableSide>`, `combat_support: Option<CombatSupportInput>`.
+  * `hexes: Vec<HexDynamicState>`: contiguous dense arena of `width * height` `Copy` entries: `owner: Option<NationSlot>`, `supply_level: u16`, `infra_damage: u16`, `air_interdiction: u16`, `fort_level: u8`, `civilian_factories: u16`, `military_factories: u16`, `mine_developed: bool`.
+  * `entities: EntityState`: `command_nodes: BTreeMap<CommandNodeId, CommandNodeState>`, `role_topology: RoleTopology`, `ground_units: BTreeMap<UnitId, GroundUnitState>`, `port_ships: BTreeMap<ShipId, PortShipState>`, `task_forces: BTreeMap<TaskForceId, TaskForceState>`, `air_wings: BTreeMap<AirWingId, AirWingState>`, `fixed_attachments: BTreeMap<AttachmentId, FixedAttachmentState>`.
+  * `spatial_index: DynamicSpatialIndex` (derived in-memory cache maintained atomically by §2.4 mutators; excluded from `WorldDynamicState` serde and `WorldStateHash`; rebuilt deterministically in `from_checkpoint`):
+    * `hex_ground_occupancy: Vec<Option<UnitSlot>>` (`Copy` 4-byte slot index into `unit_slots: Vec<Option<UnitId>>` for `O(1)` lookup) + `free_unit_slots: Vec<UnitSlot>` recycling stack.
+    * `dynamic_chunk_index: Vec<DynamicChunkEntities>`: per-`16x16`-chunk sets of `ground_units`, `task_forces`, `air_wings`, `port_ships`, `field_hqs`, `fixed_attachments`, and rasterized spanning `command_links: BTreeSet<CommandLinkRef>` (`{ pub hq_id: CommandNodeId, pub subordinate: CommandableEntityRef }`) linking strictly on-map `FieldHq` nodes to directly attached on-map non-embarked subordinates.
+  * `economy: EconomyState`: `stockpiles: BTreeMap<MajorPowerId, PowerEconomyState>` (`materials: MaterialMap`, `fuel: i64`, `manpower: i64`, `available_ic: i64`, `last_ic_headroom_bps: u16`), `unlocked_tech_tier: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, u8>>` (monotonic, zero/empty stripped), `tech_progress_ic: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, i64>>` (zero/empty stripped), `production_queue: BTreeMap<MajorPowerId, Vec<ProductionQueueItem>>` (exact key-set = all `MajorPowerId`s), `convoy_interdiction_bps: BTreeMap<ConvoyRouteId, u16>` (exact key-set = all `ConvoyRouteId`s).
+  * `diplomacy_weather: DiplomacyWeatherState`: `sides: BTreeMap<SideId, SideDef>`, `major_powers: BTreeMap<MajorPowerId, MajorPowerState>` (`side_id`, `belligerent`, `capitulated`, `morale_bps`, `mobilization_bps`, `capital_hex: HexId`), `minor_nations: BTreeMap<MinorNationId, MinorNationState>` (`side_id`, `controlling_major_power`, `default_command_node_id`, `belligerent`, `capitulated`, `spawned`, `alignment`, `morale_bps`, `mobilization_bps`, `capital_hex: HexId`), `weather_zones: BTreeMap<WeatherZoneId, WeatherState>`, `decision_flags: BTreeMap<String, bool>` (`false` stripped), `fired_one_shot_events: BTreeSet<EventId>`, `pending_decisions: BTreeMap<EventId, MajorPowerId>`.
+  * `transient_reveals: BTreeMap<SideId, BTreeSet<HexId>>`: per-side turn-cleared transient recon/contact reveal set (`RSK-057`, `RSK-069`, `RSK-121`; empty sets stripped).
+* **`WorldDynamicState` (Serializable Checkpoint Payload for `match_protocol`):**
+  * Contains `pub bundle_hash: ScenarioBundleHash`, `pub nation_table: Vec<NationId>`, `pub turn_meta: TurnMetaState`, `pub hexes: Vec<HexDynamicState>` (using compact `Option<NationSlot>` resolved against `nation_table`), `pub entities: EntityState`, `pub economy: EconomyState`, `pub diplomacy_weather: DiplomacyWeatherState`, `pub transient_reveals: BTreeMap<SideId, BTreeSet<HexId>>` (omitting derived `spatial_index`). Derives `Serialize`/`Deserialize` with `#[serde(deny_unknown_fields)]` and undergoes exhaustive fail-closed validation in `WorldState::from_checkpoint`.
+* **Turn-1 `from_scenario` Initial Defaults:**
+  * `turn = 1`, `active_side = PlayableSide::Allies`, `active_power` = lexicographically smallest `MajorPowerId` on `PlayableSide::Allies`, `action_seq = 0`, `next_entity_seq = 1`, `victor = None`, `combat_support = None`.
+  * Per hex: `hex.supply_level = 0`, `hex.infra_damage = 0`, `hex.air_interdiction = 0`, `hex.mine_developed = deposit.starts_developed` (`false` if no deposit on hex).
+  * Economy: `available_ic = 0`, `last_ic_headroom_bps = 0`, `convoy_interdiction_bps` populated with `0` for every declared `ConvoyRouteId`.
+  * Units: `GroundUnitState.veterancy` from `placement.experience_bps`; naval and air `veterancy = VeterancyXp::ZERO`; `refit_tier = 0`; `entrenchment = 0`; `has_acted = false`; `GroundUnitState.movement_points_remaining` initialized to `effective_ground_stats(...).movement_points` and `TaskForceState.movement_points_remaining` initialized to the minimum `effective_naval_stats(...).speed_knots` across `ships` from `StaticScenario`.
 
-#### 2. `VeterancyXp`, `CombatSupportInput`, `SafeI64` & `WorldStateHash`
-* **`VeterancyXp(u32)` (`RSK-024`, `RSK-097`):** Validated `0..=10_000` (`#[serde(transparent)]`). Read-only `tier(&self) -> VeterancyTier`: `Green` (`0..2_000`), `Regular` (`2_000..4_000`), `Seasoned` (`4_000..6_000`), `Veteran` (`6_000..8_000`), `Elite` (`8_000..=10_000`). Supports saturating `gain(delta: u32)` and `u128`-widened `dilute_with_replacements(current_strength_bps: u16, added_strength_bps: u16, replacement_xp: VeterancyXp) -> VeterancyXp`.
+#### 2. Spatial, Tech & Entity Contract Structs
+* **`HexRect` & `ViewportChunkQuery` (`CINV-8`):**
+  * `HexRect { pub min_x: u16, pub min_y: u16, pub max_x: u16, pub max_y: u16 }` (inclusive bounds `min_x..=max_x`, `min_y..=max_y`).
+  * `ViewportChunkQuery { pub chunk_ids: Vec<ChunkId>, pub ground_units: BTreeSet<UnitId>, pub task_forces: BTreeSet<TaskForceId>, pub air_wings: BTreeSet<AirWingId>, pub port_ships: BTreeSet<ShipId>, pub field_hqs: BTreeSet<CommandNodeId>, pub fixed_attachments: BTreeSet<AttachmentId>, pub command_links: BTreeSet<CommandLinkRef>, pub weather_zones: BTreeSet<WeatherZoneId>, pub sea_zones: BTreeSet<SeaZoneId>, pub convoy_routes: BTreeSet<ConvoyRouteId> }`.
+* **Effective Tech-Adjusted Stat Structs:**
+  * `EffectiveGroundStats { pub max_strength: u16, pub soft_attack: u16, pub hard_attack: u16, pub hardness_bps: u16, pub defense: u16, pub movement_points: u8, pub sensor_range: u8, pub supply_use: u16, pub fuel_use: u16 }`.
+  * `EffectiveNavalStats { pub max_hp: u16, pub surface_attack: u16, pub anti_air: u16, pub asw: u16, pub armor: u16, pub speed_knots: u8, pub range_hexes: u16, pub sensor_range: u8, pub fuel_use: u16, pub ship_class: NavalShipClass, pub amphibious_capacity: u8 }`.
+  * `EffectiveAirStats { pub max_strength: u16, pub air_attack: u16, pub ground_attack: u16, pub naval_attack: u16, pub strategic_bombing: u16, pub defense: u16, pub range_hexes: u16, pub sensor_range: u8, pub fuel_use: u16 }`.
+* **Canonical Entity & Queue Records:**
+  * `GroundUnitLocation`: `LandHex { hex: HexId } | Embarked { task_force_id: TaskForceId }`.
+  * `GroundUnitState { pub unit_type_id: UnitTypeId, pub owner_nation: NationId, pub command_node_id: CommandNodeId, pub location: GroundUnitLocation, pub strength_bps: u16, pub veterancy: VeterancyXp, pub entrenchment: u8, pub movement_points_remaining: u8, pub has_acted: bool, pub refit_tier: u8 }`.
+  * `PortShipState { pub unit_type_id: UnitTypeId, pub owner_nation: NationId, pub command_node_id: CommandNodeId, pub port_hex: HexId, pub hp_bps: u16, pub veterancy: VeterancyXp, pub refit_tier: u8 }`.
+  * `ShipRecord { pub unit_type_id: UnitTypeId, pub owner_nation: NationId, pub hp_bps: u16, pub veterancy: VeterancyXp, pub refit_tier: u8 }`.
+  * `ConvoyMissionAssignment { pub route_id: ConvoyRouteId, pub mission: ConvoyMissionKind }`.
+  * `TaskForceState { pub owner_nation: NationId, pub command_node_id: CommandNodeId, pub sea_hex: HexId, pub ships: BTreeMap<ShipId, ShipRecord>, pub embarked_ground_units: BTreeSet<UnitId>, pub convoy_mission: Option<ConvoyMissionAssignment>, pub movement_points_remaining: u8, pub has_acted: bool }`.
+  * `ActiveAirDirective { pub directive: AirDirectiveKind, pub target_hex: HexId, pub radius_hexes: u8 }`.
+  * `AirWingState { pub unit_type_id: UnitTypeId, pub owner_nation: NationId, pub command_node_id: CommandNodeId, pub airfield_hex: HexId, pub strength_bps: u16, pub veterancy: VeterancyXp, pub refit_tier: u8, pub directive: Option<ActiveAirDirective>, pub has_acted: bool }`.
+  * `FixedAttachmentState { pub id: AttachmentId, pub owner_power: MajorPowerId, pub hex: HexId, pub fort_bonus: u8, pub aa_rating: u16, pub coastal_battery: u16 }`.
+  * `CommandNodeState { pub major_power_id: MajorPowerId, pub parent: Option<CommandNodeId>, pub kind: CommandNodeKind }`.
+  * `ProductionQueueItem { pub unit_type_id: UnitTypeId, pub target_hex: HexId, pub command_node_id: CommandNodeId, pub owner_nation: NationId, pub remaining_ic: i64, pub total_ic: i64 }`.
+
+#### 3. `VeterancyXp`, `CombatSupportInput`, `SafeI64` & `WorldStateHash`
+* **`VeterancyXp(u32)` (`RSK-024`, `RSK-097`):** Validated `0..=10_000` (`#[serde(transparent)]`). Read-only `tier() -> VeterancyTier`: `Green` (`0..2_000`), `Regular` (`2_000..4_000`), `Seasoned` (`4_000..6_000`), `Veteran` (`6_000..8_000`), `Elite` (`8_000..=10_000`). Supports saturating `gain(delta)` and `u128`-widened `dilute_with_replacements`.
 * **`CombatSupportInput` (`RSK-048`, `RSK-069`, `RSK-120`):** `target_hex: HexId`, `attacker_side: PlayableSide`, `cas_attack_bonus_bps: i32`, `cas_defense_penalty_bps: i32`, `shore_bombardment_attack_bonus_bps: i32`, `shore_bombardment_defense_penalty_bps: i32`, `supporting_air_wings: BTreeSet<AirWingId>`, `supporting_task_forces: BTreeSet<TaskForceId>`.
-* **`SafeI64(i64)` (JSON-Safe Cross-Language Wire Integer):** Private inner `i64` validated to `-MAX_JS_SAFE_INT..=MAX_JS_SAFE_INT` (`-(2^53 - 1)..=(2^53 - 1)`), serializing as a JSON integer. Under `feature = "codegen"`, emits JSON Schema `type: "integer"` with explicit `minimum`/`maximum` bounds and TypeScript `export type SafeI64 = number;` (zero `bigint` emission).
-* **`WorldStateHash(pub [u8; 32])` / `DigestHex(pub [u8; 32])`:** Lowercase 64-character hex SHA-256 wrappers (`to_hex()`, `from_hex()`, manual string `Serialize`/`Deserialize`; `DigestHex` emits JSON Schema `pattern: "^[0-9a-f]{64}$"` and TS `type DigestHex = string` under `codegen`).
+* **`SafeI64(i64)` (JSON-Safe Cross-Language Wire Integer):** Private inner `i64` validated to `-MAX_JS_SAFE_INT..=MAX_JS_SAFE_INT`, serializing as a JSON integer. Under `feature = "codegen"`, emits JSON Schema `type: "integer"` with explicit `minimum`/`maximum` bounds and TypeScript `export type SafeI64 = number;` (zero `bigint` emission).
+* **`WorldStateHash(pub [u8; 32])` / `DigestHex(pub [u8; 32])`:** Lowercase 64-character hex SHA-256 wrappers (`to_hex()`, `from_hex()`, manual string `Serialize`/`Deserialize`; `DigestHex` emits JSON Schema `pattern: "^[0-9a-f]{64}$"` and TS `export type DigestHex = string;` via `#[ts(as = "String")]` / manual `TS` impl under `codegen`).
 
-#### 3. Cross-Language Wire DTOs (`codegen`-Gated, Exported by `crates/xtask` into `packages/protocol-types`)
+#### 4. Cross-Language Wire DTOs (`codegen`-Gated, Exported by `crates/xtask` into `packages/protocol-types`)
 
 All data-carrying wire enums use internally-tagged structs (`#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]` or `tag = "domain"` for `TurnAction`) with zero tuple variants and zero `bigint` fields (`RSK-012`, `RSK-037`, `RSK-049`, `RSK-077`, `RSK-125`):
 
@@ -263,10 +452,10 @@ All data-carrying wire enums use internally-tagged structs (`#[serde(tag = "kind
   }
   ```
   * **`GroundAction`:** `MoveUnit { unit_id: UnitId, path: Vec<HexCoord> }`, `AttackHex { attacker_id: UnitId, target_hex: HexCoord }`, `EntrenchUnit { unit_id: UnitId }`, `MoveFieldHq { command_node_id: CommandNodeId, target_hex: HexCoord }`, `ReassignCommand { target: CommandableEntityRef, new_command_node_id: CommandNodeId }`.
-  * **`EconomyAction`:** `ConvertCivilianFactory { hex: HexCoord, count: u16 }`, `BuildMilitaryFactory { hex: HexCoord, count: u16 }`, `DevelopMine { hex: HexCoord }`, `RepairInfra { hex: HexCoord, ic_spend: SafeI64 }`, `InvestResearch { tech_track_id: TechTrackId, ic_spend: SafeI64 }`, `QueueProduction { unit_type_id: UnitTypeId, target_hex: HexCoord, command_node_id: CommandNodeId, owner_nation: NationId }`, `ReinforceGroundUnit { unit_id: UnitId }`, `RepairPortShip { ship_id: ShipId }`, `RefitEntity { target: RefitEntityRef }`.
+  * **`EconomyAction`:** `ConvertCivilianFactory { hex: HexCoord, count: u16 }`, `BuildMilitaryFactory { hex: HexCoord, count: u16 }`, `DevelopMine { hex: HexCoord }`, `RepairInfra { hex: HexCoord, ic_spend: SafeI64 }`, `InvestResearch { tech_track_id: TechTrackId, ic_spend: SafeI64 }`, `QueueProduction { unit_type_id: UnitTypeId, target_hex: HexCoord, command_node_id: CommandNodeId, owner_nation: NationId }`, `ReinforceGroundUnit { unit_id: UnitId }`, `RepairPortShip { ship_id: ShipId }`, `ReinforceAirWing { air_wing_id: AirWingId }`, `RefitEntity { target: RefitEntityRef }`.
   * **`CampaignAction`:** `DeclareWar { target: NationId }`, `InfluenceMinor { minor_nation_id: MinorNationId, ic_spend: SafeI64 }`, `RespondDecision { event_id: EventId, option_id: DecisionOptionId }`.
-  * **`NavalAirAction`:** `AssembleTaskForce { port_hex: HexCoord, ship_ids: Vec<ShipId>, sea_hex: HexCoord, command_node_id: CommandNodeId, owner_nation: NationId }`, `DisbandTaskForce { task_force_id: TaskForceId, port_hex: HexCoord }`, `MoveTaskForce { task_force_id: TaskForceId, path: Vec<HexCoord> }`, `NavalAttack { attacker_task_force_id: TaskForceId, target_hex: HexCoord }`, `EmbarkGroundUnit { unit_id: UnitId, task_force_id: TaskForceId }`, `AmphibiousAssault { task_force_id: TaskForceId, unit_id: UnitId, target_hex: HexCoord }`, `SetConvoyMission { task_force_id: TaskForceId, route_id: ConvoyRouteId, mission: ConvoyMissionKind }`, `RebaseAirWing { air_wing_id: AirWingId, target_airfield_hex: HexCoord }`, `SetAirDirective { air_wing_id: AirWingId, directive: AirDirectiveKind, target_hex: HexCoord, radius_hexes: u8 }`.
-  * Supporting closed enums: `CommandableEntityRef` (`GroundUnit { id: UnitId } | PortShip { id: ShipId } | TaskForce { id: TaskForceId } | AirWing { id: AirWingId }`), `RefitEntityRef` (`GroundUnit { id: UnitId } | PortShip { id: ShipId } | AirWing { id: AirWingId }`), `ConvoyMissionKind` (`Raid | Escort | Clear`), `AirDirectiveKind` (`AirSuperiority | CloseAirSupport | Interdiction | StrategicBombing | ReconNavalPatrol | StandDown`).
+  * **`NavalAirAction`:** `AssembleTaskForce { port_hex: HexCoord, ship_ids: Vec<ShipId>, sea_hex: HexCoord, command_node_id: CommandNodeId, owner_nation: NationId }`, `DisbandTaskForce { task_force_id: TaskForceId, port_hex: HexCoord }`, `MoveTaskForce { task_force_id: TaskForceId, path: Vec<HexCoord> }`, `NavalAttack { attacker_task_force_id: TaskForceId, target_hex: HexCoord }`, `EmbarkGroundUnit { unit_id: UnitId, task_force_id: TaskForceId }`, `DisembarkGroundUnit { task_force_id: TaskForceId, unit_id: UnitId, target_hex: HexCoord }`, `AmphibiousAssault { task_force_id: TaskForceId, unit_id: UnitId, target_hex: HexCoord }`, `SetConvoyMission { task_force_id: TaskForceId, route_id: ConvoyRouteId, mission: ConvoyMissionKind }`, `RebaseAirWing { air_wing_id: AirWingId, target_airfield_hex: HexCoord }`, `SetAirDirective { air_wing_id: AirWingId, directive: AirDirectiveKind, target_hex: HexCoord, radius_hexes: u8 }`.
+  * Supporting closed enums: `CommandableEntityRef` (`GroundUnit { id: UnitId } | PortShip { id: ShipId } | TaskForce { id: TaskForceId } | AirWing { id: AirWingId }` — explicitly excludes `FieldHq` in v1, with `FieldHq` theater reassignment deferred post-v1), `RefitEntityRef` (`GroundUnit { id: UnitId } | PortShip { id: ShipId } | AirWing { id: AirWingId }`), `ConvoyMissionKind` (`Raid | Escort | Clear`), `AirDirectiveKind` (`AirSuperiority | CloseAirSupport | Interdiction | StrategicBombing | ReconNavalPatrol | StandDown`).
 * **`DomainEvent` (Zero `MajorPowerSideSwitched` in v1 per `RSK-040`):**
   * `HexCaptured { hex: HexCoord, old_owner: Option<NationId>, new_owner: NationId, has_port: bool, has_airfield: bool }`
   * `NationCapitulated { nation: NationId, victor_side: PlayableSide }`
@@ -278,12 +467,13 @@ All data-carrying wire enums use internally-tagged structs (`#[serde(tag = "kind
   * `MinorSpawned { minor_nation_id: MinorNationId, controlling_major_power: MajorPowerId, command_node_id: CommandNodeId }`
   * `FacilityReconciled { hex: HexCoord, relocated_ships: Vec<ShipId>, destroyed_ships: Vec<ShipId>, relocated_air_wings: Vec<AirWingId>, destroyed_air_wings: Vec<AirWingId> }`
   * `VictoryTriggered { winner: PlayableSide }`
-* **`RoleTopology` (`RSK-033`, `RSK-041`, `RSK-071`, `REV-092`):**
-  * `staff_cycle: Vec<StaffStageNode>` (`stage_id: StageId`, `phase: StaffStagePhase`, `roles: BTreeSet<RoleArchetype>`)
-  * `major_powers: BTreeMap<MajorPowerId, PowerRoleTopology>` (`side_id: SideId`, `national_high_command: CommandNodeId`, `command_tree: BTreeMap<CommandNodeId, CommandNodeSummary>`, `roles: BTreeMap<RoleId, RoleBindingSummary>`).
+* **`RoleTopology` (`RSK-033`, `RSK-041`, `RSK-071`, `REV-092`, reusing `scenario_schema::StaffStageDef` & `RoleBindingDef`):**
+  * `RoleTopology { pub staff_cycle: Vec<StaffStageDef>, pub major_powers: BTreeMap<MajorPowerId, PowerRoleTopology> }`
+  * `PowerRoleTopology { pub side_id: SideId, pub national_high_command: CommandNodeId, pub command_tree: BTreeMap<CommandNodeId, CommandNodeSummary>, pub roles: BTreeMap<RoleId, RoleBindingDef> }`
+  * `CommandNodeSummary { pub kind: CommandNodeKind, pub parent: Option<CommandNodeId>, pub children: BTreeSet<CommandNodeId> }`
 * **`MemoryEnvelope` (`RSK-049`, `RSK-077`, `CINV-2`, `CINV-7`):**
   ```rust
-  #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+  #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
   #[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
   #[serde(deny_unknown_fields)]
   pub struct MemoryEnvelope {
@@ -292,64 +482,74 @@ All data-carrying wire enums use internally-tagged structs (`#[serde(tag = "kind
       pub major_power_id: MajorPowerId,
       pub turn_updated: u32,
       pub bank_kind: MemoryBankKind,     // Intel | Strategic
-      pub payload_utf8: String,          // opaque UTF-8 JSON <= MAX_MEMORY_PAYLOAD_BYTES
-      pub payload_digest: DigestHex,     // SHA-256 over raw bytes prior to TS hydration
+      pub payload_utf8: String,          // opaque UTF-8 bytes <= MAX_MEMORY_PAYLOAD_BYTES
+      pub payload_digest: DigestHex,     // unprefixed lowercase 64-char hex SHA-256(payload_utf8.as_bytes())
   }
   ```
+  * Custom validating `Deserialize` (enforcing `#[serde(deny_unknown_fields)]` and calling `verify()`), `from_verified_json` (mapping parse errors to non-reflecting `SimErrorCode::SerializationError`), and `verify_for_world` (enforcing immutable `(side_id, major_power_id)` binding against `WorldState`) ensure malformed or tampered envelopes fail closed before TS hydration.
 
-#### 4. `CINV-2` Ground-Truth Caller Authorization & Trust Boundary
+#### 5. `CINV-2` Ground-Truth Caller Authorization & Trust Boundary
 * **Ground-Truth Classification:** `WorldState`, `WorldDynamicState`, and specifically `TurnMetaState::action_seq` plus unredacted enemy `hexes`, `entities`, `economy`, and `transient_reveals` are **authoritative ground truth**.
-* **Authorized `WorldState` Callers:** Direct `&WorldState` / `&mut WorldState` access is restricted strictly to authoritative simulation, Fog-of-War projection, and checkpoint/replay cuts: `sim_core` (Cut 2), `fog_of_war` projector and `SimulationEngine` host (Cut 3), authoritative domain rules and turn orchestration (Cuts 4, 8, 9, 10, 11), `match_protocol` checkpoint/replay persistence (Cut 12), and the `wasm_bridge` host boundary (Cut 14, which exposes only `FowView`-filtered projections to non-authoritative UI clients).
-* **Prohibited Direct `WorldState` Callers (`RSK-003`, `RSK-071`, `RSK-122`):** `FowView`-only action validation (`fog_of_war::validate_action` plugins across Cuts 4, 8, 9, 10), `tactical_executor` (Cut 5), `standard_ai` (Cut 6), LLM command staff orchestrators (Cut 7), and UI/renderer callers (`map_renderer`, Cut 13) are **strictly prohibited** from taking `&WorldState` or calling `WorldState::*` methods. They must operate exclusively on `&FowView` / `&Stage2ValidationView` / `&StaticScenario` and invoke `StaticScenario::*` and `DiplomaticStatusView`-based pure predicates (`are_sea_zones_adjacent`, `port_adjacent_sea_zones`, `convoy_route_sea_zones`, `is_hex_in_airfield_range`, `is_in_enemy_zoc`, `effective_tech_modifiers`, `effective_{ground,naval,air}_stats`, `effective_ic_efficiency_bps`, `can_attack_or_raid`, `can_share_friendly_access`), preventing Fog-of-War rejection oracles and `action_seq` side-channel leaks.
-* **Single-Source-of-Truth Delegation:** `WorldState` implements `DiplomaticStatusView` (matching `DiplomacyWeatherState`), and every `WorldState::*` spatial, diplomatic, and tech method is a thin delegating convenience wrapper over `self.static_scenario`, `DiplomaticStatusView`, and `self.economy.unlocked_tech_tier`—never an independent formula copy.
+* **Authorized `WorldState` Callers:** Direct `&WorldState` / `&mut WorldState` access is restricted strictly to authoritative simulation, Fog-of-War projection, and checkpoint/replay cuts: `sim_core` (Cut 2), `fog_of_war` projector and `SimulationEngine` host (Cut 3), authoritative domain rules and turn orchestration (Cuts 4, 8, 9, 10, 11), `match_protocol` checkpoint/replay persistence (Cut 12), and the `wasm_bridge` host boundary (Cut 14, exposing only `FowView`-filtered projections to non-authoritative UI clients).
+* **Prohibited Direct `WorldState` Callers (`RSK-003`, `RSK-071`, `RSK-122`):** `FowView`-only action validation (`fog_of_war::validate_action` plugins across Cuts 4, 8, 9, 10), `tactical_executor` (Cut 5), `standard_ai` (Cut 6), LLM command staff orchestrators (Cut 7), and UI/renderer callers (`map_renderer`, Cut 13) are **strictly prohibited** from taking `&WorldState` or calling `WorldState::*` methods. They operate exclusively on `&FowView` / `&Stage2ValidationView` / `&StaticScenario` and invoke `StaticScenario::*` and `DiplomaticStatusView`-based pure predicates, preventing Fog-of-War rejection oracles and `action_seq` side-channel leaks.
+* **Single-Source-of-Truth Delegation:** `WorldState` implements `DiplomaticStatusView` (matching `DiplomacyWeatherState`), and every `WorldState::*` spatial, diplomatic, and tech method is a thin delegating convenience wrapper over `self.static_scenario`, `DiplomaticStatusView`, and `self.economy.unlocked_tech_tier`.
 
-### 2.4 Core Algorithms: Canonical Hashing, Counter PRNG, Spatial Indexing & `CINV-6` Mutators
+### 2.4 Core Algorithms: Validation Boundaries, Hashing, PRNG, Spatial & `CINV-6` Mutators
 
-**Plain-English Summary:** Rather than formatting megabytes of JSON every turn to check board identity, `sim_core` streams compact big-endian binary fields directly into SHA-256. Randomness is completely stateless—recomputing any dice roll from its exact turn/entity key via SHA-256 so order of unrelated actions never shifts outcomes. And every change to units, fleets, or command trees goes through checked mutators that reject illegal states before modifying anything.
-
-1. **Canonical Binary SHA-256 `WorldStateHash` (`CINV-1`, `RSK-074`):**
+1. **Fail-Closed `from_scenario` & `from_checkpoint` Trust Boundaries (`CINV-2`, `CINV-6`, `RSK-040`, `RSK-075`):**
+   * **`StaticScenario::from_bundle` / `WorldState::from_scenario`:** Validates unsealed `ScenarioBundle` fields independently and recomputes `bundle_hash` via `scenario_schema::compute_bundle_hash(&bundle)`:
+     * Enforces version exact-matches, valid dimensions (`width > 0 && height > 0 && width * height <= MAX_HEX_COUNT`), `u16` intern-table ceilings (`nation_table.len()`, `weather_zone_table.len()`, `sea_zone_table.len() <= u16::MAX`), exact two playable sides (`Allies`, `Axis`) plus 1:1 isolated `SideDef::Neutral` per unaligned/`spawnable_midgame` minor, valid `RoleTopology` acyclicity / monotonic `staff_cycle` / 1:1 `TheaterBranchCommand <-> TheaterBranchCommander` bijection / `<= MAX_THEATERS_PER_POWER`, `OobSpec` `CINV-6` conservation and terrain/facility bounds, `TechTrackDef` `max_tier > 0 && tier_modifiers.len() == max_tier && tier_costs_ic.len() == max_tier`, `initial_tech_tiers <= max_tier`, non-negative stockpiles, and `0..=BPS_SCALE` bounds.
+   * **`WorldState::from_checkpoint`:** Re-validates the entire `WorldDynamicState` payload before rebuilding `DynamicSpatialIndex`:
+     * Checks `bundle_hash == static_scenario.bundle_hash`, `nation_table == static_scenario.nation_table`, and `hexes.len() == width * height`.
+     * Enforces immutable `MajorPower::side_id` concordance against `static_scenario.major_power_defs`, land-only hex owners/factories/forts/mines (`mine_developed` subset of `deposit_hexes`), terrain/facility domain match (`TaskForce` on sea, `PortShip` on `port_level > 0`, `AirWing` on `airfield_level > 0`, `FieldHq` on owned land, `GroundUnit` `LandHex` on land), bidirectional `GroundUnitLocation::Embarked <-> TaskForceState::embarked_ground_units` with `embarked.len() <= sum(ship amphibious_capacity)`, `command_nodes <-> role_topology` consistency, and full `verify_cinv6()`.
+     * Validates `turn >= 1`, `active_power` exists and belongs to `active_side`, `unlocked_tech_tier <= track.max_tier`, `bps <= BPS_SCALE`, `VeterancyXp <= MAX_VETERANCY_XP`, non-negative economy stockpiles/`available_ic`/`tech_progress_ic`/`remaining_ic`/`total_ic`, `decision_flags` control/Bidi/zero-width hygiene, valid IDs across `transient_reveals`/`combat_support`/queues/`pending_decisions`/`fired_one_shot_events`, and canonical map normalization.
+2. **Canonical Binary SHA-256 `WorldStateHash` (`CINV-1`, `RSK-074`):**
    * Initializes `Sha256::new()` with domain separator `b"open-hex:world-state:v1\0"`.
-   * Streams big-endian fixed-width integers (`to_be_bytes()`), `u8` option/enum tags, and checked `u32_be(count)` length prefixes before **every** `Vec`, `BTreeMap`, `BTreeSet`, and `String` across: `StaticScenario::bundle_hash`, `turn_meta` (including `action_seq`, `next_entity_seq`, and `combat_support`), dense `hexes` (resolving `Option<NationSlot>` to canonical `NationId` variant/slug strings so hash output is independent of internal slot numbering), `entities` canonical `BTreeMap`s (explicitly excluding derived `spatial_index` `DynamicSpatialIndex`), `economy`, `diplomacy_weather`, and `transient_reveals` (`BTreeMap<SideId, BTreeSet<HexId>>`). Zero `Arc` addresses, zero floats, zero `usize`/`isize`.
+   * Streams big-endian fixed-width integers (`to_be_bytes()`), `u8` option/enum tags, and checked `u32_be(count)` length prefixes before **every** `Vec`, `BTreeMap`, `BTreeSet`, and `String` across: `StaticScenario::bundle_hash`, `turn_meta` (including `action_seq`, `next_entity_seq`, `active_side`, `active_power`, and `combat_support`), dense `hexes` (resolving `Option<NationSlot>` to canonical `NationId` strings so output is independent of internal slot numbering), `entities` canonical `BTreeMap`s (explicitly excluding derived `DynamicSpatialIndex`), `economy`, `diplomacy_weather`, and `transient_reveals`. Zero `Arc` addresses, zero floats, zero `usize`/`isize`.
    * All mutators and `from_checkpoint` enforce canonical map normalization before hashing: empty `BTreeSet` keys stripped from `transient_reveals`; explicit `0` entries and empty inner maps stripped from `MaterialMap`, `unlocked_tech_tier`, and `tech_progress_ic`; `false` entries stripped from `decision_flags`; and exact declared key-sets maintained for `production_queue` (all declared `MajorPowerId`s) and `convoy_interdiction_bps` (all declared `ConvoyRouteId`s).
-2. **Domain-Separated SHA-256 Counter PRNG (`CINV-1`, `RSK-097`, `RSK-122`):**
+3. **Domain-Separated SHA-256 Counter PRNG (`CINV-1`, `RSK-097`, `RSK-122`):**
    * Two disjoint key structs with distinct domain separators (`b"open-hex:sim-rng:v1\0"` and `b"open-hex:ai-rng:v1\0"`):
-     * `SimRngKey { match_seed: u64, turn: u32, phase_id: SimPhaseId, domain_id: SimDomainId, entity_key: EntityRngKey, action_seq: u64 }` where `EntityRngKey` is a closed typed enum (`Unit(UnitId)`, `GroundCombat { attacker: UnitId, defender: UnitId }`, `TechResearch { major_power: MajorPowerId, tech_track: TechTrackId }`, `WeatherZone(WeatherZoneId)`, `SeaZone(SeaZoneId)`, `NavalEngagement { attacker: TaskForceId, defender: TaskForceId }`, `ConvoyRoute(ConvoyRouteId)`, `AirSector { hex: HexId, side: SideId }`, `Event(EventId)`).
+     * `SimRngKey { match_seed: u64, turn: u32, phase_id: SimPhaseId, domain_id: SimDomainId, entity_key: EntityRngKey, action_seq: u64 }` (§2.2).
      * `AiRngKey { match_seed: u64, turn: u32, major_power_id: MajorPowerId, role_id: RoleId, ai_step_seq: u64 }` (statically unable to read `WorldState::action_seq`).
-   * All fields serialize injectively (variant `u8` tag + fixed-width big-endian integers + `u32_be(len) || utf8_bytes` framing + `draw_idx: u32`) into `Sha256` to produce `[u8; 32]` (`draw_bytes`) and `u64` (`draw_u64` from first 8 big-endian bytes).
-   * `draw_bounded_u64(bound: u64, draw_idx: &mut u32) -> Result<u64, SimError>` rejects `bound == 0` with `Err(SimErrorCode::InvalidStateTransition)`, advances `*draw_idx` via `checked_add(1)` on **every** attempt (accepted or rejected, failing closed with `SimErrorCode::IntegerOverflow` on `u32::MAX` exhaustion), and accepts strictly on `sample < threshold` (where `threshold = u64::MAX - (u64::MAX % bound)`, or equivalently `sample >= bound.wrapping_neg() % bound`), returning `sample % bound` with zero modulo bias. `draw_bps(draw_idx: &mut u32) -> Result<u16, SimError>` delegates to `draw_bounded_u64(BPS_SCALE as u64, draw_idx)` in `0..10_000`.
-3. **Checked Integer Math, `MaterialMap` & `ScenarioBundle::tech` Helpers (`RSK-051`, `RSK-097`):**
+   * All fields serialize injectively (variant `u8` tag + fixed-width big-endian integers + `u32_be(len) || utf8_bytes` framing + `draw_idx: u32`) into SHA-256 Pseudorandom Function (PRF) to produce `[u8; 32]` (`draw_bytes`) and `u64` (`draw_u64` from first 8 big-endian bytes).
+   * `draw_bounded_u64(bound: u64, draw_idx: &mut u32) -> Result<u64, SimError>` rejects `bound == 0` with `Err(SimErrorCode::InvalidStateTransition)`, advances `*draw_idx` via `checked_add(1)` on **every** attempt (accepted or rejected, failing closed with `SimErrorCode::IntegerOverflow` on `u32::MAX` exhaustion), and accepts strictly on `sample < threshold` (`threshold = u64::MAX - (u64::MAX % bound)`), returning `sample % bound` with zero modulo bias. `draw_bps` delegates to `draw_bounded_u64(BPS_SCALE as u64, draw_idx)` in `0..10_000`.
+4. **Checked Integer Math, `MaterialMap` & `ScenarioBundle::tech` Helpers (`RSK-051`, `RSK-097`):**
    * `MaterialMap` helpers treat absent `MaterialId` keys as `0`, strip explicit `0` entries on normalization, and fail closed with `SimErrorCode::IntegerOverflow` or `InvalidStateTransition` before allowing negative stockpiles or `i64` overflow.
    * Basis-point scaling (`scale_bps_i64`, `scale_bps_u32`, `apply_modifier_bps_u16`) widens intermediate products to `i128`/`u128` before truncating toward zero and checked-narrowing back to target width.
-   * `StaticScenario` owns the pure `FowView`-safe `ScenarioBundle::tech` stat-resolution kernels (`effective_tech_modifiers`, `effective_ground_stats`, `effective_naval_stats`, `effective_air_stats`, `effective_ic_efficiency_bps`) reading explicit `tier: u8` or `&BTreeMap<TechTrackId, u8>` (`0..=max_tier`, absent = `0`) and failing closed with `SimErrorCode::UnknownEntity` / `OutOfBounds` on unknown `TechTrackId` / `UnitTypeId` or out-of-range tiers (`tier > track.max_tier`) or non-matching unit domain (`InvalidStateTransition`).
-   * `effective_tech_modifiers(track, tier)` returns zero `TechTierModifiers` at tier `0` or `TechTrackDef::tier_modifiers[tier - 1]`. `effective_{ground,naval,air}_stats` aggregates unlocked modifiers matching the unit's domain/class using `i128`-widened saturating arithmetic with explicit per-field bounds: combat/attack/defense/asw/anti-air/speed/bombardment stats clamped to `0..=u16::MAX` (per field width), `movement_points` clamped to `1..=u8::MAX`, `range_hexes` clamped to `1..=u16::MAX`, and `sensor_range` clamped to `0..=u8::MAX`. `effective_ic_efficiency_bps` returns a `0`-baseline additive delta summed across all tracks with saturating `i32` arithmetic (`Result<i32, SimError>`). `WorldState::effective_*` methods delegate directly to `StaticScenario` using `economy.unlocked_tech_tier` (returning `Err(UnknownEntity)` on unknown `MajorPowerId`/`TechTrackId`).
-4. **`16x16` Chunk Spatial Index & Pure Spatial/Diplomatic Predicates (`CINV-8`, `RSK-019`, `RSK-048`, `RSK-121`):**
-   * Map dimensions `(width, height)` partition into `chunk_cols = width.div_ceil(16)` by `chunk_rows = height.div_ceil(16)` chunks (`ChunkId = (cy as u32) * (chunk_cols as u32) + (cx as u32)` with explicit `u32` widening).
-   * `query_viewport_chunks(rect: HexRect)` short-circuits to an empty `ViewportChunkQuery` whenever `rect.min_x > rect.max_x || rect.min_y > rect.max_y || rect.min_x >= map_width || rect.min_y >= map_height`; otherwise clamps `rect` to map bounds and loops strictly over `[min_x/16 ..= max_x/16] × [min_y/16 ..= max_y/16]`, aggregating chunk-local `StaticChunkData` + `DynamicChunkEntities` without iterating off-screen chunks or hexes.
-   * `DynamicChunkEntities::command_links` (`BTreeSet<CommandLinkRef>`) indexes strictly on-map `FieldHq { hex }` nodes to directly attached on-map non-embarked subordinates (`GroundUnit`, `PortShip`, `TaskForce`, `AirWing`), explicitly rejecting off-map capital anchoring; links register into every chunk crossed by pure-integer supercover line traversal over `(x, y)` hex coordinates (zero raw floats) and update atomically inside `CINV-6` mutators. `StaticChunkData::convoy_routes` stores the union of chunks containing `origin_port`, `dest_port`, and every hex whose `sea_zone_id` belongs to `route.sea_zone_path`.
-   * `hex_distance(a, b)` converts flat-top `odd-q` coordinates `(x, y)` to axial/cube coordinates (`q = x`, `r = y - (x - (x & 1)) / 2`, `s = -q - r`) in `i32` arithmetic and returns `max(|dq|, |dr|, |ds|)`.
-   * Pure spatial kernels reside on `StaticScenario` with zero `WorldState` dependency and pinned edge-case rules:
-     * `is_in_enemy_zoc`: returns `Err(OutOfBounds)` on invalid `HexId`, applies to land hexes only (`Ok(false)` on sea hexes), inspects adjacent land hexes (`odd_q_neighbors`) for non-embarked ground combat units passing `is_hostile_ground_at` / `can_attack_or_raid` (excluding `FieldHq`s, fixed attachments, and unspawned/capitulated/non-belligerent units), ignores river edges (cross-river ZOC applies) while not projecting across impassable/strait-blocked sea gaps, and evaluates `Ok(true)` if enemy ZOC applies regardless of friendly occupancy.
-     * `is_hex_in_airfield_range`: checks bounds (`Err(OutOfBounds)`), requires valid air `UnitTypeId` (`Err(UnknownEntity)` / `Err(InvalidStateTransition)` on unknown/non-air unit type), returns `Ok(false)` when `airfield_level == 0`, and evaluates strictly geometric `hex_distance <= effective_air_stats(...).range_hexes` (excluding access/damage checks owned by Cut 10).
-     * `port_adjacent_sea_zones`: checks bounds (`Err(OutOfBounds)`), returns `Ok(empty)` when `port_level == 0`, and collects `sea_zone_id`s of `odd_q_neighbors` sea hexes when `port_level > 0`. `are_sea_zones_adjacent(a, b) -> bool` is the sole simple set/graph membership query documented with `false`-return semantics on unknown/non-adjacent zones.
-   * Pure diplomatic predicates (`can_attack_or_raid`, `can_share_friendly_access`) operate over `&impl DiplomaticStatusView`: return `Err(SimErrorCode::UnknownEntity)` on unknown `actor` or `target`/`territory_owner`, `Ok(true)` for same-power friendly access (`actor == territory_owner` or aligned/spawned minor controlled by `actor`), `Ok(false)` whenever either nation is unspawned or capitulated, and enforce pair-wise `belligerent == true` (opposite `SideId` for attack/raid; same `SideId` for cross-power friendly transit/basing/supply sharing; `RSK-121`, `REV-070`). `WorldState::*` spatial and diplomatic methods are thin delegating convenience wrappers for authorized ground-truth callers (§2.3.4).
-5. **`CINV-6` Mutator Rules & Runtime `MinorNation` Alignment/Spawn (`CINV-6`, `RSK-040`, `RSK-041`, `RSK-075`, `REV-092`):**
-   * **Command Trees & Live `RoleTopology`:** Enforces single-owner acyclic `NationalHighCommand -> TheaterBranchCommand -> FieldHq` hierarchy strictly under `MajorPower`s (`MinorNation` command trees forbidden). `align_or_spawn_minor_nation(minor_id, controlling_major_power, target_command_node: Option<CommandNodeId>)` binds the unaligned/`spawnable_midgame` minor to `controlling_major_power` and its immutable playable `SideId`; when `target_command_node` is `None`, enforces `theaters(controlling_major_power).len() < MAX_THEATERS_PER_POWER` (`32`, failing closed with `SimErrorCode::TheaterLimitExceeded`), allocates deterministic collision-free `CommandNodeId` (`minor_theater_<minor_id>` with `_2`/`_3` suffix disambiguation, `<= 64` bytes) and `RoleId` (`minor_role_<minor_id>`), creates the `TheaterBranchCommand` under `NationalHighCommand`, and registers its 1:1 `TheaterBranchCommander` role in `RoleTopology`. When `Some(cmd)` is supplied, validates `cmd` is an existing `TheaterBranchCommand` owned by `controlling_major_power` without altering `RoleTopology`.
-   * **Forward-Only Precondition Atomicity & Decoupled `spatial_index`:** Mutations are strictly forward-only with zero rollback or staging-transaction machinery: every mutator validates all preconditions, entity lookups, bounds, conservation rules, and checked arithmetic upfront before mutating any field so invalid calls fail closed with typed `SimError` and zero partial state mutation. Ground and spatial mutators maintain owned `spatial_index: DynamicSpatialIndex` (`hex_ground_occupancy`, recycled `unit_slots`/`free_unit_slots`, and `dynamic_chunk_index` with integer supercover `CommandLinkRef` edges) in lockstep with `entities`, rejecting dual land-hex occupancy (`HexOccupied`) and clearing land occupancy while embarked on a `TaskForce`. Naval mutators maintain strict global `ShipId` partition (`port_ships` XOR exactly one `TaskForce`, rejecting duplicates, missing ships, or disbanding/emptying a `TaskForce` carrying embarked ground units). `set_nation_belligerent_true` is strictly one-way (`false -> true`) and no mutator may alter a `MajorPower`'s `SideId`.
-   * **Deterministic Runtime Entity IDs:** `allocate_*_id` advances `next_entity_seq` via `checked_add(1)` and emits collision-free validated slugs (`dyn_u_<seq>`, `dyn_s_<seq>`, `dyn_tf_<seq>`, `dyn_aw_<seq>`), skipping any colliding scenario-authored slug deterministically.
-6. **Build Pipeline Step 2 (`crates/xtask` -> `packages/protocol-types`):**
-   * `crates/xtask` adds `sim_core = { path = "../sim_core", features = ["codegen"] }` and extends `generate_in_memory()` to export JSON Schema Draft 2020-12 and ESM TypeScript DTOs (with programmatic `ts_rs::Config::default().with_import_extension(Some("js"))` and LF normalization) for `TurnAction`, `DomainEvent`, `MemoryEnvelope`, and `RoleTopology` plus their referenced sub-types alongside the preserved `AssetManifest` outputs, updating `ts/index.ts` (type-only `export type` + value `export { PROTOCOL_ABI_VERSION }`) and recomputing deterministic `PROTOCOL_ABI_VERSION` over all canonical schema and DTO inputs without mutating `crates/scenario_schema` or `crates/sim_core` at codegen time.
+   * `StaticScenario` owns the pure `FowView`-safe `ScenarioBundle::tech` stat-resolution kernels reading explicit `tier: u8` or `&BTreeMap<TechTrackId, u8>` (`0..=max_tier`, absent = `0`) and failing closed with `UnknownEntity` / `OutOfBounds` / `InvalidStateTransition`:
+     * `effective_tech_modifiers` returns zero `TechTierModifiers` at tier `0` or `TechTrackDef::tier_modifiers[tier - 1]`.
+     * `effective_{ground,naval,air}_stats` aggregates unlocked modifiers matching the unit's domain/class using `i128`-widened saturating arithmetic clamped to `0..=u16::MAX` (combat/attack/defense/asw/anti-air/speed/bombardment), `1..=u8::MAX` (`movement_points`), `1..=u16::MAX` (`range_hexes`), and `0..=u8::MAX` (`sensor_range`).
+     * `effective_ic_efficiency_bps` returns a `0`-baseline additive delta summed across all tracks with saturating `i32` arithmetic (`Result<i32, SimError>`).
+5. **`16x16` Chunk Spatial Index & Pure Spatial/Diplomatic Predicates (`CINV-8`, `RSK-019`, `RSK-048`, `RSK-121`):**
+   * Map dimensions `(width, height)` partition into `chunk_cols = width.div_ceil(16)` by `chunk_rows = height.div_ceil(16)` chunks (`ChunkId = (cy as u32) * (chunk_cols as u32) + (cx as u32)`).
+   * `query_viewport_chunks(rect: HexRect)` short-circuits to an empty `ViewportChunkQuery` whenever `rect.min_x > rect.max_x || rect.min_y > rect.max_y || rect.min_x >= map_width || rect.min_y >= map_height`; otherwise clamps `rect` to map bounds and loops strictly over `[min_x/16 ..= max_x/16] × [min_y/16 ..= max_y/16]`.
+   * `DynamicChunkEntities::command_links` indexes strictly on-map `FieldHq { hex }` nodes to directly attached on-map non-embarked subordinates across chunks crossed by pure-integer supercover line traversal; `StaticChunkData::convoy_routes` stores the union of chunks containing `origin_port`, `dest_port`, and every hex whose `sea_zone_id` belongs to `route.sea_zone_path`.
+   * `hex_distance(a, b)` converts `odd-q` coordinates to axial/cube coordinates in `i32` arithmetic and returns `max(|dq|, |dr|, |ds|)`.
+   * Pure spatial kernels on `StaticScenario`:
+     * `is_in_enemy_zoc`: `Err(OutOfBounds)` on invalid `HexId`, `Ok(false)` on sea hexes, inspects adjacent land hexes (`odd_q_neighbors`) for non-embarked ground combat units passing `is_hostile_ground_at` (excluding `FieldHq`s, fixed attachments, and unspawned/capitulated/non-belligerent units), projects across river edges but not sea/strait gaps, and ignores friendly occupancy.
+     * `is_hex_in_airfield_range`: `Err(OutOfBounds)` / `Err(UnknownEntity)` / `Err(InvalidStateTransition)` on bad bounds or unknown/non-air `UnitTypeId`, `Ok(false)` if `airfield_level == 0`, else `hex_distance <= effective_air_stats(...).range_hexes`.
+     * `port_adjacent_sea_zones`: `Err(OutOfBounds)` on invalid `HexId`, `Ok(empty)` if `port_level == 0`, else `sea_zone_id`s of adjacent sea hexes. `are_sea_zones_adjacent` returns `bool`.
+   * Pure diplomatic predicates (`can_attack_or_raid`, `can_share_friendly_access`) over `&impl DiplomaticStatusView`: `Err(UnknownEntity)` on unknown nation, `Ok(true)` for same-power friendly access (`actor == territory_owner` or aligned/spawned minor controlled by `actor`), `Ok(false)` whenever either nation is unspawned or capitulated, and pair-wise `belligerent == true` (opposite `SideId` for attack/raid; same `SideId` for cross-power friendly transit/basing/supply sharing).
+6. **`CINV-6` Mutator Rules & Runtime `MinorNation` Alignment/Spawn (`CINV-6`, `RSK-040`, `RSK-041`, `RSK-075`, `REV-092`):**
+   * **Forward-Only Precondition Atomicity & Decoupled `spatial_index`:** Every mutator validates all preconditions, entity lookups, bounds, conservation rules, and checked arithmetic upfront before mutating any field so invalid calls fail closed with `SimError` and zero partial state mutation. Ground and spatial mutators maintain `spatial_index: DynamicSpatialIndex` (`hex_ground_occupancy`, recycled `free_unit_slots`, `dynamic_chunk_index`) in lockstep with `entities`.
+   * **Minor Alignment/Spawn & Slug Truncation:** `align_or_spawn_minor_nation(minor_id, controlling_major_power, target_command_node)` rejects already-aligned/spawned minors or capitulated controllers; binds the minor to `controlling_major_power` and its immutable playable `SideId`; sets `minor.belligerent = controlling_power.belligerent`; clears `minor.alignment = None`; prunes the vacated neutral `SideId` from `transient_reveals` (keeping `sides` immutable); and leaves spawning `minor_mobilization_forces` to Cut 9 (`campaign_and_events`). When `target_command_node` is `None`, enforces `< MAX_THEATERS_PER_POWER` (`32`, else `TheaterLimitExceeded`), builds deterministic `CommandNodeId` (`minor_theater_<minor_id>`) and `RoleId` (`minor_role_<minor_id>`) using deterministic ASCII-prefix truncation (`64 - prefix.len() - suffix.len()`) before `_2`/`_3` suffixing so slugs stay `<= 64` bytes, creates the `TheaterBranchCommand`, and registers its 1:1 `TheaterBranchCommander` role in `RoleTopology`.
+   * **Coupled Belligerency & One-Way Capitulation:** `set_nation_belligerent_true` is strictly one-way (`false -> true`), rejecting unaligned/unspawned minors and minors of non-belligerent powers (`BelligerentRequired`), and atomically propagating `belligerent = true` to all aligned non-capitulated minors upon `MajorPower` war entry. `capitulate_nation` is strictly one-way (`false -> true`), rejecting already-capitulated or unspawned nations (controlled-minor disposition on `MajorPower` capitulation is coordinated by Cut 9/Cut 11 while preserving `CINV-6`).
+   * **Task Force Custody, Lift Capacity & Sunk Transports:** `assemble_task_force` preserves per-ship `ShipRecord::owner_nation` and enforces same controlling `MajorPower` custody so `disband_task_force` (which rejects non-empty `embarked_ground_units`) returns each ship to its original `owner_nation`. `embark_ground_unit` enforces `embarked_ground_units.len() < sum(ship amphibious_capacity)`. `sink_ships_in_task_force` atomically removes sunk ships and deterministically destroys excess embarked ground units in descending `UnitId` order when remaining lift capacity falls below embarked count (or removes the `TaskForce` cleanly if zero ships remain); `destroy_task_force` atomically removes TF, ships, and embarked units; `destroy_ground_unit` removes its ID from `embarked_ground_units` when `Embarked`.
+   * **Command-Tree Removal, Reassignment & Global ID Allocation:** `remove_field_hq` rejects removal while any subordinate remains attached (`CommandTreeViolation`). `reassign_command` restricts `new_command_node_id` to same-power `TheaterBranchCommand | FieldHq` (rejecting `NationalHighCommand` and foreign powers). `allocate_ship_id` checks uniqueness across both `port_ships` and every `TaskForce::ships` and advances `next_entity_seq` only upon success (emitting `dyn_u_<seq>`, `dyn_s_<seq>`, `dyn_tf_<seq>`, `dyn_aw_<seq>`).
+7. **Build Pipeline Step 2 (`crates/xtask` -> `packages/protocol-types`):**
+   * `crates/xtask` adds `sim_core = { path = "../sim_core", features = ["codegen"] }` and extends `generate_in_memory()` to export JSON Schema Draft 2020-12 and ESM TypeScript DTOs (`ts_rs::Config::default().with_import_extension(Some("js"))`, LF normalized) strictly for the transitive closure of the 5 root DTOs (`AssetManifest`, `TurnAction`, `DomainEvent`, `MemoryEnvelope`, `RoleTopology`), enforces fail-closed `bigint`-token rejection directly inside `generate_in_memory()`, updates `ts/index.ts`, and recomputes `PROTOCOL_ABI_VERSION` without mutating Rust source crates.
 
 ### 2.5 System Invariants
 
 | Invariant ID | Traceability | Specification |
 | :--- | :--- | :--- |
-| **INV-1** | `CINV-1`, `RSK-001`, `RSK-070`, `RSK-074`, `RSK-078`, `RSK-097`, `RSK-122` | `sim_core` uses strictly pure integer/fixed-point arithmetic (zero raw floats, zero `usize`/`isize` in hashed/serialized state) with checked/saturating/`i128` widening math, domain-separated `u32_be(count)` length-framed canonical binary SHA-256 `WorldStateHash` over canonically normalized maps (covering `action_seq` and `transient_reveals`, excluding `Arc` addresses and derived `DynamicSpatialIndex`), exact `WorldDynamicState` checkpoint round-trips, and collision-free SHA-256 counter PRNG streams (rejecting `bound == 0`, advancing `draw_idx` via `checked_add(1)` on every attempt, and using strict-inequality unbiased rejection sampling) producing bit-identical outputs across Windows `x86_64`, Linux `x86_64`, and `wasm32-unknown-unknown`. |
-| **INV-2** | `CINV-2`, `RSK-040`, `RSK-075`, `RSK-121`, `RSK-122` | `WorldState` (and `action_seq`) is ground truth restricted strictly to authoritative simulation, FoW, and checkpoint cuts (§2.3.4), prohibiting `FowView`-only validation, AI, and UI callers from querying `WorldState` directly; `WorldState` enforces strictly two playable sides (`Allies`, `Axis`) with immutable permanent `MajorPower` `SideId`s gated by one-way `belligerent: bool` (enforcing pair-wise `belligerent == true` for hostile attacks/raids and cross-power friendly access while permitting intra-power access to own aligned minors), isolated 1:1 neutral `SideId`s for unaligned/`spawnable_midgame` `MinorNation`s, `SideId`-keyed `transient_reveals`, and static separation of `AiRngKey` from `WorldState::action_seq`. |
-| **INV-3** | `REV-004` (supersedes `CINV-4` Stage 2 rollback), `RSK-011` | `WorldState` mutations are strictly forward-only with zero rollback, CoW bucket wrappers, or staging-transaction machinery (`Arc<StaticScenario>` remains shared read-only); action legality is pre-validated read-only before mutating, and every `sim_core` mutator validates all preconditions upfront before writing so illegal operations or malformed deserializations fail closed via `SimError` with zero partial state mutation. |
-| **INV-4** | `CINV-6`, `RSK-040`, `RSK-041`, `REV-092` | Every active ground unit, Field HQ, port ship, Task Force, and air wing remains attached to an acyclic single-owner 3-tier `MajorPower` command tree; at most one non-embarked primary ground unit occupies any land hex (matching `O(1)` occupancy); every `ShipId` is conserved exclusively in `port_ships` XOR exactly one `TaskForce`; and live `RoleTopology` maintains valid monotonic `staff_cycle` waves and 1:1 `TheaterBranchCommand <-> TheaterBranchCommander` bijection (`<= MAX_THEATERS_PER_POWER`) across Turn 0 and mid-game `MinorNation` alignments/spawns. |
-| **INV-5** | `CINV-8`, `RSK-019`, `RSK-048`, `RSK-051` | `StaticHex` is flat `Copy` with zero per-hex heap allocations (interned zone slots + sparse `city_names`), `DynamicSpatialIndex` is decoupled from `EntityState` with deterministic `free_unit_slots` recycling, `ground_unit_at` executes in `O(1)` direct array lookup, and `query_viewport_chunks` short-circuits inverted/off-map `HexRect`s to empty and inspects strictly `16x16` chunks (`u32` `ChunkId`) intersecting clamped bounds (indexing on-map `FieldHq` `CommandLinkRef`s via float-free integer supercover rasterization and unioning `convoy_routes` port + `sea_zone_path` hex chunks); pure ZOC, airfield-range, sea-zone/port/convoy, `DiplomaticStatusView`, `MaterialMap`, `VeterancyXp`, and `StaticScenario` tech-stat kernels enforce explicit edge-case rules, widened/clamped bounds, and consistent unknown-ID `SimError` fallibility on `StaticScenario` or `FowView`-safe inputs with zero `WorldState` dependency, and `WorldState::*` convenience wrappers delegate directly to them without mutating state. |
-| **INV-6** | `RSK-012`, `RSK-037`, `RSK-049`, `RSK-077`, `RSK-079`, `RSK-123`, `RSK-124`, `RSK-125`, `RSK-126`, `RSK-136` | `crates/sim_core` builds cleanly on `wasm32-unknown-unknown` with zero `schemars`/`ts-rs`/C `*-sys` crates in normal deps and zero non-test panic Clippy violations; `MemoryEnvelope` enforces exact `MEMORY_SCHEMA_VERSION = "1.0"`, `#[serde(deny_unknown_fields)]`, and raw-byte SHA-256 digest checks; `crates/xtask` exports `TurnAction`, `DomainEvent`, `MemoryEnvelope`, and `RoleTopology` into `packages/protocol-types` with zero `bigint` wire types, zero drift (`xtask -- check`), and clean TypeScript 6.0.3 ESM compilation. |
-| **INV-7** | Brownfield `MODIFY` Preservation | Additive opt-in `codegen` impls in `crates/scenario_schema`, workspace edits in `Cargo.toml`, and `crates/xtask` extensions preserve 100% of existing `scenario_schema` default/`wasm32`/`cli` behavior, `ScenarioBundle` serialization/`ScenarioBundleHash`, `AssetManifest.schema.json`/`AssetManifest.ts` outputs, `xtask` symlink/junction/CRLF guards, and `crates/xtask` exclusion from workspace `default-members`. |
+| **INV-1** | `CINV-1`, `RSK-001`, `RSK-070`, `RSK-074`, `RSK-078`, `RSK-097`, `RSK-122` | `sim_core` uses strictly pure integer/fixed-point arithmetic (zero raw floats, zero `usize`/`isize` in hashed/serialized state) with checked/saturating/`i128` widening math, domain-separated `u32_be(count)` length-framed canonical binary SHA-256 `WorldStateHash` over canonically normalized maps (covering `action_seq` and `transient_reveals`, excluding `Arc` addresses and derived `DynamicSpatialIndex`), exact `WorldDynamicState` checkpoint round-trips, and collision-free SHA-256 counter PRNG streams (`SimPhaseId(u16)`, `SimDomainId`, expanded `EntityRngKey`, zero-bound guard, monotonic `draw_idx`, strict-inequality rejection) producing bit-identical outputs across Windows `x86_64`, Linux `x86_64`, and `wasm32-unknown-unknown`. |
+| **INV-2** | `CINV-2`, `RSK-040`, `RSK-075`, `RSK-121`, `RSK-122` | `WorldState` (and `action_seq`) is ground truth restricted strictly to authoritative simulation, FoW, and checkpoint cuts (§2.3.5), prohibiting `FowView`-only validation, AI, and UI callers from querying `WorldState` directly; `WorldState` enforces strictly two playable sides (`Allies`, `Axis`) with immutable permanent `MajorPower` `SideId`s gated by coupled one-way `belligerent: bool` (pair-wise `belligerent == true` for hostile attacks/raids and cross-power friendly access), isolated 1:1 neutral `SideId`s for unaligned/`spawnable_midgame` `MinorNation`s, `SideId`-keyed `transient_reveals`, and static separation of `AiRngKey` from `WorldState::action_seq`. |
+| **INV-3** | `REV-004` (supersedes `CINV-4` Stage 2 rollback), `RSK-011` | `WorldState` mutations are strictly forward-only with zero rollback, CoW bucket wrappers, or staging-transaction machinery (`Arc<StaticScenario>` remains shared read-only); every `sim_core` constructor, checkpoint loader, `MemoryEnvelope` deserializer, and mutator validates all preconditions upfront before writing so illegal operations or malformed inputs fail closed via `SimError` with zero partial state mutation. |
+| **INV-4** | `CINV-6`, `RSK-040`, `RSK-041`, `REV-092` | Every active ground unit, Field HQ, port ship, Task Force, and air wing remains attached to an acyclic single-owner 3-tier `MajorPower` command tree (`FieldHq` removal blocked with subordinates; `ReassignCommand` restricted to same-power `TheaterBranchCommand | FieldHq`); at most one non-embarked primary ground unit occupies any land hex (matching `O(1)` occupancy); every `ShipId` is conserved exclusively in `port_ships` XOR exactly one `TaskForce` (preserving per-ship `owner_nation`, `amphibious_capacity` bounds, and atomic sunk-transport cleanup); and live `RoleTopology` maintains valid monotonic `staff_cycle` waves and 1:1 `TheaterBranchCommand <-> TheaterBranchCommander` bijection (`<= MAX_THEATERS_PER_POWER`, `<= 64`-byte truncated slugs). |
+| **INV-5** | `CINV-8`, `RSK-019`, `RSK-048`, `RSK-051` | `StaticHex` is flat `Copy` with zero per-hex heap allocations (interned zone slots + sparse `city_names`), `DynamicSpatialIndex` is decoupled from `EntityState` with `free_unit_slots` recycling, `ground_unit_at` is `O(1)`, and `query_viewport_chunks` short-circuits inverted/off-map inclusive `HexRect`s and inspects strictly `16x16` chunks (`u32` `ChunkId`, integer supercover `CommandLinkRef`s, unioned `convoy_routes`); pure ZOC, airfield-range, sea-zone/port/convoy, `DiplomaticStatusView`, `MaterialMap`, `VeterancyXp`, and `StaticScenario` tech-stat kernels run without `WorldState` dependency and `WorldState::*` convenience wrappers delegate directly to them. |
+| **INV-6** | `RSK-012`, `RSK-037`, `RSK-049`, `RSK-077`, `RSK-079`, `RSK-123`, `RSK-124`, `RSK-125`, `RSK-126`, `RSK-136` | `crates/sim_core` builds cleanly on `wasm32-unknown-unknown` with zero `schemars`/`ts-rs`/C `*-sys` crates in normal deps and zero non-test panic Clippy violations; `MemoryEnvelope` enforces exact `MEMORY_SCHEMA_VERSION = "1.0"`, `#[serde(deny_unknown_fields)]`, raw-byte SHA-256 digest checks, and `verify_for_world` faction binding; `crates/xtask` exports strictly the 5-DTO transitive closure into `packages/protocol-types` with native `bigint` rejection, recursive `additionalProperties: false` schema checks, zero `xtask -- check` drift, and clean TypeScript 6.0.3 ESM compilation. |
+| **INV-7** | Brownfield `MODIFY` Preservation | Additive opt-in `codegen` impls in `crates/scenario_schema` (scoped strictly to Cut 2 DTO-referenced types), workspace edits in `Cargo.toml`, and `crates/xtask` extensions preserve 100% of existing `scenario_schema` default/`wasm32`/`cli` behavior, `ScenarioBundle` serialization/`ScenarioBundleHash`, `AssetManifest.schema.json`/`AssetManifest.ts` outputs, `xtask` symlink/junction/CRLF guards, and `crates/xtask` exclusion from workspace `default-members`. |
 
 ### 2.6 External Versions
 
@@ -375,7 +575,7 @@ All data-carrying wire enums use internally-tagged structs (`#[serde(tag = "kind
 ## 3. Scope Boundaries, Non-Goals & Deferred Options
 
 ### 3.1 In-Scope vs. Out-of-Scope Boundaries
-* **In Scope:** `crates/sim_core` library crate (`WorldState`, `StaticScenario`, `WorldDynamicState`, forward-only precondition-checked mutators with zero rollback/staging machinery, binary SHA-256 `compute_world_state_hash`, SHA-256 counter PRNG, checked math & `MaterialMap` helpers, `VeterancyXp`, `CombatSupportInput`, `StaticScenario` `ScenarioBundle::tech` kernels, `O(1)` occupancy & `16x16` chunk spatial index, `StaticScenario`/`FowView`-safe ZOC/airfield-range/sea-zone/convoy kernels & `DiplomaticStatusView` belligerent predicates with delegating `WorldState` wrappers and `CINV-2` caller authorization, `CINV-6` mutators & live `RoleTopology`, canonical `TurnAction`/`DomainEvent`/`MemoryEnvelope`/`RoleTopology` DTOs), opt-in `codegen` impls on shared `scenario_schema` types, and `crates/xtask` + `packages/protocol-types` codegen updates.
+* **In Scope:** `crates/sim_core` deterministic simulation kernel and cross-language wire DTOs (§2.1–§2.4), opt-in `codegen` impls on Cut 2 DTO-referenced `crates/scenario_schema` types (§2.1), and `crates/xtask` + `packages/protocol-types` Step 2 codegen/drift-gate updates (§2.4 Item 7, §4.1).
 * **Out of Scope (Handled by Later Cuts or Post-v1):**
   * Persistent Fog-of-War visibility calculation/caching, `FowView`, `Stage2ValidationView`, `TheaterFowSlice`, `RenderSlice`, `Side`-filtered `TurnEventLog`/`CombatReport`, read-only `validate_action` harness, `SimulationEngine` trait, and `testkit` (Cut 3 `fog_of_war`, `RSK-071`).
   * Domain gameplay rules: seasonal weather ticks, ground movement/combat/ambushes, Dijkstra supply propagation (Cut 4 `ground_and_supply`); factory IC scaling, R&D rolls, production/reinforcement/refit, convoy throughput (Cut 8 `economy_and_production`); diplomatic state machine and declarative event evaluation (Cut 9 `campaign_and_events`); naval/air combat, `reconcile_captured_facility`, convoy raiding, Air Directive resolution (Cut 10 `naval_and_air_ops`); and sequential Major Power turn orchestration (Cut 11 `turn_engine`).
@@ -399,51 +599,39 @@ All data-carrying wire enums use internally-tagged structs (`#[serde(tag = "kind
 
 ## 4. Implementation Plan & Verification Strategy
 
-### 4.1 Target Files Delta Table
+### 4.1 Deliverable Status
 
-**Plain-English Summary:** Most changes create the new pure-Rust `crates/sim_core` crate and its native + WebAssembly test suites; the only edits to existing code are wiring `sim_core` into root `Cargo.toml`, adding opt-in codegen derives to shared `scenario_schema` ID/coord types (zero effect on default/WASM/CLI builds), and extending `crates/xtask` to export `sim_core`'s TypeScript/JSON Schema contracts into `packages/protocol-types`.
-
-| Target File | Action | Scope / Architectural Delta |
-| :--- | :---: | :--- |
-| `Cargo.toml` | `MODIFY` | Add `"crates/sim_core"` to `[workspace] members` and `default-members` (keeping `"crates/xtask"` excluded from `default-members`). |
-| `Cargo.lock` | `MODIFY` | Lock workspace crate graph for `crates/sim_core` with zero new external crates. |
-| `crates/scenario_schema/src/types/mod.rs` | `MODIFY` | Add opt-in `#[cfg_attr(feature = "codegen", ...)]` (`JsonSchema` + `TS`) impls on the 19 validated `*Id` newtypes (JSON Schema string + regex `pattern`, TS `string` alias), `HexCoord`, `HexId`, and `NationId` (preserving default/`wasm32`/`cli` builds and `AssetManifest` outputs per `INV-7`). |
-| `crates/scenario_schema/src/types/map.rs` | `MODIFY` | Add opt-in `#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]` on `HexDir`, `TerrainType`, `Season`, and `WeatherState`. |
-| `crates/scenario_schema/src/types/factions.rs` | `MODIFY` | Add opt-in `#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]` on `PlayableSide`, `RoleArchetype`, and `StaffStagePhase`. |
-| `crates/scenario_schema/src/types/oob.rs` | `MODIFY` | Add opt-in `#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]` on `NavalShipClass` and `CommandNodeKind`. |
-| `crates/sim_core/Cargo.toml` | `NEW` | Crate manifest (`default = []`, `codegen = ["scenario_schema/codegen", "dep:schemars", "dep:ts-rs"]`, pure-Rust normal deps, `wasm32`-gated `wasm-bindgen`/`wasm-bindgen-test` dev-deps). |
-| `crates/sim_core/src/lib.rs` | `NEW` | Public API surface, §2.2 constants, `scenario_schema` re-exports (`MaterialId` + 18 `*Id`s, geometry/enums), and non-test panic-free Clippy `deny` attributes. |
-| `crates/sim_core/src/error.rs` | `NEW` | Closed `SimErrorCode` and non-reflecting `SimError` definitions (§2.2). |
-| `crates/sim_core/src/math.rs` | `NEW` | `SafeI64`, `VeterancyXp` (`VeterancyTier`, `gain`, `u128` `dilute_with_replacements`), `MaterialMap` absent-key-zero / normalization / checked math, and `i128`-widened bps helpers (§2.3–§2.4). |
-| `crates/sim_core/src/prng.rs` | `NEW` | Domain-separated SHA-256 counter PRNG (`SimRngKey`, `SimPhaseId`, `SimDomainId`, `EntityRngKey`, `AiRngKey`) with zero-bound-guarded, monotonic-`draw_idx`, strict-inequality unbiased `draw_bounded_u64` and `draw_bps` (§2.4). |
-| `crates/sim_core/src/hash.rs` | `NEW` | `WorldStateHash`, `DigestHex`, and `u32_be(count)` length-framed canonical binary SHA-256 `compute_world_state_hash` over normalized maps excluding `DynamicSpatialIndex` (§2.4). |
-| `crates/sim_core/src/dto.rs` | `NEW` | `codegen`-gated wire DTOs: 4-sub-enum `TurnAction` (`GroundAction`, `EconomyAction`, `CampaignAction`, `NavalAirAction`), `DomainEvent`, `RoleTopology`, and `MemoryEnvelope` with raw-byte SHA-256 digest verification (§2.3). |
-| `crates/sim_core/src/state/mod.rs` | `NEW` | `StaticScenario` (flat `Copy` `StaticHex` with `WeatherZoneSlot`/`SeaZoneSlot` intern tables and sparse `city_names`), `NationSlot`, `WorldState` (plain owned dynamic fields `turn_meta`, `hexes`, `entities`, decoupled `spatial_index: DynamicSpatialIndex` with `free_unit_slots`, `economy`, `diplomacy_weather`, `transient_reveals`; zero rollback/CoW wrappers), `TurnMetaState`, `HexDynamicState`, `EntityState`, `EconomyState`, `DiplomacyWeatherState`, `CombatSupportInput`, `WorldDynamicState` checkpoint serde, `from_scenario`, and `from_checkpoint` (§2.2–§2.3). |
-| `crates/sim_core/src/state/mutators.rs` | `NEW` | All forward-only `CINV-6`-enforcing mutators (upfront precondition validation before any write for zero partial mutation on `Err`, lockstep `DynamicSpatialIndex` & `free_unit_slots` maintenance, integer supercover `CommandLinkRef` updates, canonical map normalization, ground/naval/air/attachment/command-tree/faction/shared-field/transient-reveal writes), deterministic `allocate_*_id` allocators, runtime `MinorNation` alignment/spawn with 1:1 `RoleTopology` auto-registration, and `verify_cinv6()` (§2.4). |
-| `crates/sim_core/src/spatial.rs` | `NEW` | `ChunkCoord`, `ChunkId` (`u32`), `HexRect`, `StaticChunkData` (unioned `convoy_routes`), `DynamicChunkEntities`, `CommandLinkRef`, `ViewportChunkQuery` (empty short-circuit on inverted/off-map `HexRect`), `O(1)` `UnitSlot` occupancy, `16x16` chunk integer supercover rasterization & viewport queries, `odd-q` `hex_distance`, `StaticScenario` pure ZOC (`is_hostile_ground_at`), airfield-range, and sea-zone/port/convoy kernels with pinned edge cases, `DiplomaticStatusView`/`NationDiplomaticStatus` + `can_attack_or_raid`/`can_share_friendly_access`, and thin delegating `WorldState` wrappers (§2.2, §2.3.4, §2.4). |
-| `crates/sim_core/src/tech.rs` | `NEW` | `StaticScenario` pure `ScenarioBundle::tech` (`TechTrackDef::tier_modifiers` + `initial_tech_tiers`) stat-resolution kernels (`EffectiveGroundStats`, `EffectiveNavalStats`, `EffectiveAirStats`, `effective_tech_modifiers`, `effective_ic_efficiency_bps`) with explicit field mappings, widened/clamped bounds, `0`-baseline saturating IC efficiency, `Result<_, SimError>` unknown-ID fallibility, and thin delegating `WorldState` wrappers (§2.2, §2.4). |
-| `crates/xtask/Cargo.toml` | `MODIFY` | Add `sim_core = { path = "../sim_core", features = ["codegen"] }` dependency. |
-| `crates/xtask/src/lib.rs` | `MODIFY` | Extend `generate_in_memory()` to export `sim_core` JSON Schemas (`TurnAction`, `DomainEvent`, `MemoryEnvelope`, `RoleTopology`) and ESM TypeScript DTOs alongside preserved `AssetManifest` outputs, updating `ts/index.ts` and `PROTOCOL_ABI_VERSION` (§2.4). |
-| `crates/xtask/tests/codegen_and_drift.rs` | `MODIFY` | Extend drift, `PROTOCOL_ABI_VERSION`, Draft 2020-12 schema, zero-`bigint`, and zero-mutation checks (covering both `crates/scenario_schema` and `crates/sim_core`). |
-| `packages/protocol-types/generated/schemas/*` | `MODIFY` / `NEW` | Preserve `AssetManifest.schema.json`; emit `TurnAction.schema.json`, `DomainEvent.schema.json`, `MemoryEnvelope.schema.json`, and `RoleTopology.schema.json`. |
-| `packages/protocol-types/generated/ts/*` | `MODIFY` / `NEW` | Preserve `AssetManifest` TS files; emit `sim_core` and shared `scenario_schema` ESM `.ts` DTOs (zero `bigint`) plus updated `protocol_abi.ts` and `index.ts`. |
-| `crates/sim_core/tests/common/mod.rs` | `NEW` | Synthetic multi-theater `ScenarioBundle` builders (2 playable sides, pre-war neutral MajorPower, unaligned + `spawnable_midgame` minors, convoys/ports/airfields/tech, and scalable grid dimensions). |
-| `crates/sim_core/tests/state_and_determinism.rs` | `NEW` | Native (`not(wasm32)`) tests for `WorldState` init, `u32_be` length-framed `WorldStateHash` parity/sensitivity and canonical map normalization, `WorldDynamicState` checkpoint round-trips, `MemoryEnvelope` exact-version/unknown-field/digest checks, `SafeI64`, `VeterancyXp`, `MaterialMap`, and checked math. |
-| `crates/sim_core/tests/transactions_and_cinv6.rs` | `NEW` | Native (`not(wasm32)`) tests for forward-only fail-closed upfront precondition validation (verifying unchanged `WorldStateHash` and zero partial writes across all mutators on `Err(SimError)`), `UnitSlot` recycling via `free_unit_slots`, all `CINV-6` conservation mutators, immutable `MajorPower` `Side`, one-way `belligerent`, mid-game `MinorNation` alignment/spawn 1:1 `RoleTopology` + `MAX_THEATERS_PER_POWER` rejection, and pair-wise `belligerent == true` predicates. |
-| `crates/sim_core/tests/spatial_and_prng.rs` | `NEW` | Native (`not(wasm32)`) tests for `CINV-8` fixed-viewport `16x16` chunk scaling (`32x32`..`256x256`), inverted/off-map `HexRect` empty returns, `O(1)` occupancy, supercover `CommandLinkRef` and unioned convoy-route chunk lookups, `hex_distance`, `WorldState`-independent `StaticScenario` ZOC/airfield-range/sea-zone/tech-stat edge cases & clamps + mock `DiplomaticStatusView` predicates (plus `WorldState` delegating parity and `SimError` unknown-ID checks), and SHA-256 counter PRNG collision-freedom/isolation/zero-bound/monotonic-`draw_idx`/unbiased rejection sampling. |
-| `crates/sim_core/tests/wasm_parity.rs` | `NEW` | `wasm32` (`#![cfg(target_arch = "wasm32")]`) `wasm-bindgen-test` parity suite asserting bit-identical `WorldStateHash`, PRNG vectors, forward-only fail-closed precondition validation, `MemoryEnvelope` verification, and panic-free `SimError` rejections. |
+| Done | Deliverable | Test Tier |
+| :---: | :--- | :--- |
+| [ ] | `Cargo.toml` | `probe` |
+| [ ] | `Cargo.lock` | `probe` |
+| [ ] | `crates/sim_core/Cargo.toml` | `linter, probe` |
+| [ ] | `crates/sim_core/src/lib.rs` | `unit, linter` |
+| [ ] | `crates/scenario_schema/src/types/mod.rs` | `unit, linter` |
+| [ ] | `crates/scenario_schema/src/types/factions.rs` | `unit, linter` |
+| [ ] | `crates/scenario_schema/src/types/oob.rs` | `unit, linter` |
+| [ ] | `crates/xtask/Cargo.toml` | `linter, probe` |
+| [ ] | `crates/xtask/src/lib.rs` | `unit, linter` |
+| [ ] | `packages/protocol-types/tsconfig.json` | `probe` |
+| [ ] | `packages/protocol-types/generated/schemas/*` | `unit, probe` |
+| [ ] | `packages/protocol-types/generated/ts/*` | `unit, probe` |
 
 ### 4.2 Invariant & Requirement Coverage Table
 
-| Requirement / Invariant | Primary Verification Tier | Target Verification File | Grading / Verification Policy |
-| :--- | :--- | :--- | :--- |
-| **INV-1 / G-1** (`CINV-1`, §1.3, §2.5) | `unit` | `crates/sim_core/tests/state_and_determinism.rs`, `crates/sim_core/tests/spatial_and_prng.rs`, `crates/sim_core/tests/wasm_parity.rs` | `Deterministic Assertion` |
-| **INV-2 / G-2** (`CINV-2`, §1.3, §2.5) | `unit` | `crates/sim_core/tests/transactions_and_cinv6.rs`, `crates/sim_core/tests/spatial_and_prng.rs` | `Deterministic Assertion` |
-| **INV-3 / G-2** (`REV-004` Forward-Only / Fail-Closed, §1.3, §2.5) | `unit` | `crates/sim_core/tests/transactions_and_cinv6.rs`, `crates/sim_core/tests/wasm_parity.rs` | `Deterministic Assertion` |
-| **INV-4 / G-3** (`CINV-6`, §1.3, §2.5) | `unit` | `crates/sim_core/tests/transactions_and_cinv6.rs` | `Deterministic Assertion` |
-| **INV-5 / G-4** (`CINV-8`, §1.3, §2.5) | `unit` | `crates/sim_core/tests/spatial_and_prng.rs` | `Deterministic Assertion` |
-| **INV-6 / G-5** (`RSK-079`, `RSK-123`, `RSK-126`, §1.3, §2.5) | `linter`, `probe`, `unit` | `crates/sim_core/Cargo.toml`, `crates/sim_core/src/lib.rs`, `crates/sim_core/tests/state_and_determinism.rs`, `crates/sim_core/tests/wasm_parity.rs`, `crates/xtask/tests/codegen_and_drift.rs` | `Deterministic Assertion` |
-| **INV-7 / G-5** (Brownfield Preservation, §1.3, §2.5) | `unit`, `probe` | `crates/scenario_schema/tests/*`, `crates/xtask/tests/codegen_and_drift.rs`, `Cargo.toml` | `Deterministic Assertion` |
+All verification checks in this cut use **Deterministic Assertion** policy (§4.3.2).
+
+| Requirement / Invariant | Primary Verification Tier | Grading / Verification Policy |
+| :--- | :--- | :--- |
+| **INV-1 / G-1** (`CINV-1`, §1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-2 / G-2** (`CINV-2`, §1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-3 / G-2** (`REV-004` Forward-Only / Fail-Closed, §1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-4 / G-3** (`CINV-6`, §1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-5 / G-4** (`CINV-8`, §1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-6 / G-5 (Linter)** (`RSK-123`, §1.3, §2.5) | `linter` | `Deterministic Assertion` |
+| **INV-6 / G-5 (WASM / Dep / ESM Probe)** (`RSK-079`, `RSK-136`, §1.3, §2.5) | `probe` | `Deterministic Assertion` |
+| **INV-6 / G-5 (Codegen / DTOs / `MemoryEnvelope`)** (`RSK-049`, `RSK-077`, `RSK-126`, §1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-7 / G-5 (Brownfield Preservation)** (§1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-7 / G-5 (Workspace / Isolation Probe)** (§1.3, §2.5) | `probe` | `Deterministic Assertion` |
 
 ### 4.3 Verification Plan & Evaluation Harness Architecture
 
@@ -468,11 +656,11 @@ All verification runs execute offline against pinned `Cargo.lock`, `pnpm-lock.ya
    * `cargo clippy --offline --locked -p scenario_schema --features codegen --all-targets -- -D warnings`
    * `cargo clippy --offline --locked -p xtask --all-targets -- -D warnings`
 5. **Codegen Drift Gate, Zero-`bigint` Check, TypeScript 6.0.3 Compilation & Node 22 ESM Smoke Test (`RSK-126`, `RSK-136`):**
-   * `cargo test --offline --locked -p xtask`
-   * `cargo run --offline --locked -p xtask -- check` (asserting zero drift and zero `bigint` in generated `.ts` DTOs)
+   * `cargo test --offline --locked -p xtask` (asserts Draft 2020-12 schemas, recursive `additionalProperties: false` across all `schemas/*.schema.json`, `PROTOCOL_ABI_VERSION` stability, zero `bigint`, and zero source-crate mutations)
+   * `cargo run --offline --locked -p xtask -- check` (enforces zero drift and native `bigint`-token rejection inside `generate_in_memory()`; on drift, remediate via `cargo run -p xtask -- codegen`)
    * `pnpm install --offline --frozen-lockfile`
    * `pnpm --filter @open-hex/protocol-types exec tsc -p tsconfig.json`
    * `pnpm --filter @open-hex/protocol-types exec node --input-type=module -e "import { PROTOCOL_ABI_VERSION } from '@open-hex/protocol-types'; import fs from 'node:fs'; for (const s of ['AssetManifest','TurnAction','DomainEvent','MemoryEnvelope','RoleTopology']) { const p = JSON.parse(fs.readFileSync('./generated/schemas/' + s + '.schema.json', 'utf8')); if (p.$schema !== 'https://json-schema.org/draft/2020-12/schema') process.exit(1); } if (!/^[0-9a-f]{64}$/.test(PROTOCOL_ABI_VERSION)) process.exit(1);"`
 
 #### 4.3.2 Behavioral Evaluation Harness Architecture
-`Eval Scope: None (Purely Deterministic Cut — Verified 100% via Hermetic Unit Tests and Static Linters)`
+`Eval Scope: None (Purely Deterministic Cut — No Runtime LLM/Agent Behavior)`
