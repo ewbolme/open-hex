@@ -1,129 +1,395 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-//! Determinism, canonical binary SHA-256 `WorldStateHash`, `WorldDynamicState` checkpoint
-//! round-trips and fail-closed validation, domain-separated SHA-256 counter PRNG (`SimRngKey` and
-//! `AiRngKey`), and checked fixed-point math (`SafeI64`, `VeterancyXp`, `MaterialMap`, basis-point
-//! scaling) tests (`INV-1`, `INV-3`, `G-1`).
+//! Determinism, canonical binary SHA-256 `WorldStateHash` oracle parity, `WorldDynamicState`
+//! checkpoint round-trips and fail-closed validation, domain-separated SHA-256 counter PRNG
+//! (`SimRngKey` and `AiRngKey`), and checked fixed-point math (`SafeI64`, `VeterancyXp`,
+//! `MaterialMap`, basis-point scaling) tests (`INV-1`, `INV-3`, `G-1`).
 
 mod common;
+#[path = "common/reference.rs"]
+mod reference;
 
 use std::collections::BTreeSet;
 
 use common::{
-    air_wing_id, assert_state_hash_stable_and_non_zero, command_node_id, convoy_route_id, event_id,
-    fresh_world_state, hex_id_6x4, major_nation, major_power_id, material_id, material_map,
-    minimal_canonical_bundle, minor_nation, minor_nation_id, role_id, sea_zone_id, ship_id,
-    side_id, task_force_id, tech_track_id, unit_id, unit_type_id, weather_zone_id,
+    fresh_world_state, hex_id_6x4, major_nation, material_map, minimal_canonical_bundle,
+    minor_nation, slug,
+};
+use reference::{
+    first_u64_be, reference_ai_rng_bytes, reference_sim_rng_bytes, reference_world_state_hash,
 };
 use sim_core::{
-    AiRngKey, BPS_SCALE, CombatSupportInput, EntityRngKey, GroundUnitLocation, GroundUnitState,
-    InitialAlignment, MAX_JS_SAFE_INT, MAX_VETERANCY_XP, NationSlot, PlayableSide, SafeI64,
+    ActiveAirDirective, ActiveAirDirectiveKind, ActiveConvoyMissionKind, AiRngKey, BPS_SCALE,
+    CombatSupportInput, ConvoyMissionAssignment, DigestHex, EntityRngKey, FixedAttachmentState,
+    GroundUnitLocation, GroundUnitState, HexRect, InitialAlignment, MAX_JS_SAFE_INT,
+    MAX_VETERANCY_XP, NationSlot, PlayableSide, PowerEconomyState, ProductionQueueItem, SafeI64,
     SimDomainId, SimErrorCode, SimPhaseId, SimRngKey, StaticScenario, VeterancyTier, VeterancyXp,
     WeatherState, WorldDynamicState, WorldState, WorldStateHash, apply_modifier_bps_u16,
-    checked_add_materials, checked_sub_materials, material_amount, normalize_material_map,
-    scale_bps_i64, scale_bps_u32,
+    checked_add_materials, checked_sub_materials, compute_world_state_hash, material_amount,
+    normalize_material_map, scale_bps_i64, scale_bps_u32,
 };
 
-/// Verifies `WorldStateHash` is deterministic across identical builds and changes on every dynamic
-/// state domain mutation including `action_seq` and `transient_reveals` (`INV-1`, `G-1`).
+/// Builds a richly mutated `WorldState` exercising embarked subordinates, runtime minor theater,
+/// active directives, convoy mission, production queue, combat support, events, and reveals.
+fn build_rich_mutated_world_state(match_seed: u64) -> WorldState {
+    let mut state = fresh_world_state(match_seed);
+    state.advance_action_seq().expect("advance action_seq");
+    state
+        .assemble_task_force(
+            slug("uk_task_force_1"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("uk_transport_1"), slug("uk_destroyer_1")],
+        )
+        .expect("assemble UK task force");
+    state
+        .embark_ground_unit(&slug("uk_infantry_1"), &slug("uk_task_force_1"))
+        .expect("embark uk_infantry_1");
+    state
+        .set_task_force_convoy_mission(
+            &slug("uk_task_force_1"),
+            Some(ConvoyMissionAssignment {
+                route_id: slug("atlantic_lend_lease"),
+                mission: ActiveConvoyMissionKind::Escort,
+            }),
+        )
+        .expect("assign convoy escort");
+    state
+        .set_air_wing_directive(
+            &slug("uk_air_wing_1"),
+            Some(ActiveAirDirective {
+                directive: ActiveAirDirectiveKind::AirSuperiority,
+                target_hex: hex_id_6x4(4, 1),
+                radius_hexes: 2,
+            }),
+            true,
+        )
+        .expect("assign air directive");
+    state
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("uk"), None)
+        .expect("align norway with new theater");
+    state
+        .set_production_queue(
+            &slug("uk"),
+            vec![ProductionQueueItem {
+                unit_type_id: slug("infantry_div"),
+                target_hex: hex_id_6x4(0, 1),
+                command_node_id: slug("uk_theater_west"),
+                owner_nation: major_nation("uk"),
+                remaining_ic: 6,
+                total_ic: 10,
+            }],
+        )
+        .expect("set UK production queue");
+    state
+        .set_combat_support(CombatSupportInput {
+            target_hex: hex_id_6x4(4, 1),
+            attacker_side: PlayableSide::Allies,
+            cas_attack_bonus_bps: 300,
+            cas_defense_penalty_bps: 150,
+            shore_bombardment_attack_bonus_bps: 200,
+            shore_bombardment_defense_penalty_bps: 100,
+            supporting_air_wings: BTreeSet::from([slug("uk_air_wing_1")]),
+            supporting_task_forces: BTreeSet::from([slug("uk_task_force_1")]),
+        })
+        .expect("set combat support");
+    state
+        .set_decision_flag("rich_flag", true)
+        .expect("set flag");
+    state
+        .mark_one_shot_event_fired(&slug("event_usa_entry"))
+        .expect("mark one-shot event");
+    state
+        .set_pending_decision(slug("event_usa_entry"), slug("usa"))
+        .expect("set pending decision");
+    state
+        .apply_transient_reveals(&slug("allies"), &[hex_id_6x4(4, 1), hex_id_6x4(5, 0)])
+        .expect("apply transient reveals");
+    state
+}
+
+/// Verifies `WorldStateHash` matches the independent canonical binary SHA-256 oracle across
+/// baseline and richly mutated states, stays invariant across separate `Arc<StaticScenario>`
+/// instances and recycled `UnitSlot`s, and validates `from_hex` error paths (`INV-1`, `G-1`).
 #[test]
-fn world_state_hash_is_deterministic_and_sensitive_to_all_dynamic_domains() {
+fn world_state_hash_matches_binary_oracle_and_stays_cache_invariant() {
     let baseline_a = fresh_world_state(42);
     let baseline_b = fresh_world_state(42);
-    let baseline_hash = assert_state_hash_stable_and_non_zero(&baseline_a);
-    assert_eq!(baseline_hash, baseline_b.compute_hash());
+    let expected_baseline = reference_world_state_hash(&baseline_a);
+    assert_eq!(baseline_a.compute_hash(), expected_baseline);
+    assert_eq!(compute_world_state_hash(&baseline_a), expected_baseline);
+    assert_eq!(baseline_b.compute_hash(), expected_baseline);
 
-    let different_seed = fresh_world_state(43);
-    assert_ne!(baseline_hash, different_seed.compute_hash());
+    let rich_state = build_rich_mutated_world_state(42);
+    let expected_rich = reference_world_state_hash(&rich_state);
+    assert_eq!(rich_state.compute_hash(), expected_rich);
+    assert_ne!(expected_rich, expected_baseline);
 
-    type Mutation = fn(&mut WorldState);
-    let mutations: &[(&str, Mutation)] = &[
-        ("action_seq advance", |state| {
+    // Recycled UnitSlot allocations must not alter canonical WorldStateHash.
+    let mut direct_spawn = fresh_world_state(42);
+    let mut recycled_spawn = fresh_world_state(42);
+    let temporary_unit = GroundUnitState {
+        unit_type_id: slug("infantry_div"),
+        owner_nation: major_nation("uk"),
+        command_node_id: slug("uk_theater_west"),
+        location: GroundUnitLocation::LandHex {
+            hex: hex_id_6x4(0, 1),
+        },
+        strength_bps: BPS_SCALE,
+        veterancy: VeterancyXp::ZERO,
+        entrenchment: 0,
+        movement_points_remaining: 3,
+        has_acted: false,
+        refit_tier: 0,
+    };
+    recycled_spawn
+        .spawn_ground_unit(slug("temporary_slot_unit"), temporary_unit.clone())
+        .expect("spawn temporary unit");
+    recycled_spawn
+        .destroy_ground_unit(&slug("temporary_slot_unit"))
+        .expect("destroy temporary unit to recycle UnitSlot");
+    recycled_spawn
+        .spawn_ground_unit(slug("uk_infantry_2"), temporary_unit.clone())
+        .expect("spawn into recycled slot");
+    direct_spawn
+        .spawn_ground_unit(slug("uk_infantry_2"), temporary_unit)
+        .expect("spawn directly");
+    assert_eq!(recycled_spawn.compute_hash(), direct_spawn.compute_hash());
+
+    // Valid and malformed hex parsing on WorldStateHash and DigestHex.
+    let valid_hex = expected_baseline.to_hex();
+    assert_eq!(
+        WorldStateHash::from_hex(&valid_hex).expect("valid WorldStateHash hex"),
+        expected_baseline
+    );
+    assert_eq!(
+        DigestHex::from_hex(&valid_hex).expect("valid DigestHex hex"),
+        DigestHex(expected_baseline.0)
+    );
+    for malformed in [
+        valid_hex.to_uppercase(),
+        "a".repeat(63),
+        "a".repeat(65),
+        format!("{}g", "0".repeat(63)),
+    ] {
+        assert_eq!(
+            WorldStateHash::from_hex(&malformed)
+                .expect_err("malformed WorldStateHash hex rejected")
+                .code,
+            SimErrorCode::SerializationError
+        );
+        assert_eq!(
+            DigestHex::from_hex(&malformed)
+                .expect_err("malformed DigestHex hex rejected")
+                .code,
+            SimErrorCode::SerializationError
+        );
+    }
+}
+
+/// Verifies `WorldStateHash` changes on mutations to every dynamic domain plus `bundle_hash` (`INV-1`).
+#[test]
+fn world_state_hash_is_sensitive_to_every_dynamic_domain_and_bundle_hash() {
+    let baseline = fresh_world_state(42);
+    let baseline_hash = baseline.compute_hash();
+
+    let mut variant_bundle = minimal_canonical_bundle();
+    variant_bundle.meta.calendar.max_rounds = 60;
+    let variant_bundle_state =
+        WorldState::from_scenario(variant_bundle, 42).expect("init variant bundle");
+    assert_ne!(variant_bundle_state.compute_hash(), baseline_hash);
+
+    type WorldMutator = fn(&mut WorldState);
+    let domain_mutations: &[(&str, WorldMutator)] = &[
+        ("turn advance", |state| {
+            state
+                .advance_turn(2, PlayableSide::Allies, slug("uk"))
+                .expect("advance turn");
+        }),
+        ("active_side and active_power", |state| {
+            state
+                .advance_turn(1, PlayableSide::Axis, slug("germany"))
+                .expect("switch active side");
+        }),
+        ("action_seq", |state| {
             state.advance_action_seq().expect("advance action_seq");
         }),
-        ("entity sequence allocation", |state| {
+        ("next_entity_seq", |state| {
             state.allocate_unit_id().expect("allocate unit id");
         }),
-        ("transient reveal insertion", |state| {
-            state
-                .apply_transient_reveals(&side_id("allies"), &[hex_id_6x4(4, 1)])
-                .expect("apply reveal");
+        ("victor", |state| {
+            state.set_victor(PlayableSide::Allies).expect("set victor");
         }),
-        ("combat support attachment", |state| {
+        ("combat_support", |state| {
             state
                 .set_combat_support(CombatSupportInput {
                     target_hex: hex_id_6x4(4, 1),
                     attacker_side: PlayableSide::Allies,
-                    cas_attack_bonus_bps: 500,
-                    cas_defense_penalty_bps: 200,
+                    cas_attack_bonus_bps: 400,
+                    cas_defense_penalty_bps: 100,
                     shore_bombardment_attack_bonus_bps: 0,
                     shore_bombardment_defense_penalty_bps: 0,
-                    supporting_air_wings: BTreeSet::from([air_wing_id("uk_air_1")]),
+                    supporting_air_wings: BTreeSet::from([slug("uk_air_wing_1")]),
                     supporting_task_forces: BTreeSet::new(),
                 })
                 .expect("set combat support");
         }),
-        ("hex infra damage update", |state| {
+        ("hexes", |state| {
             state
-                .set_hex_infra_damage(hex_id_6x4(1, 1), 25)
+                .set_hex_infra_damage(hex_id_6x4(1, 1), 15)
                 .expect("set infra damage");
         }),
-        ("weather zone update", |state| {
+        ("ground_units", |state| {
             state
-                .set_weather_zone_state(&weather_zone_id("temperate"), WeatherState::MudRain)
+                .entrench_ground_unit(&slug("uk_infantry_1"), 2, true)
+                .expect("entrench ground unit");
+        }),
+        ("port_ships", |state| {
+            state
+                .set_port_ship_hp_and_xp(&slug("uk_destroyer_1"), 8_000, VeterancyXp::ZERO, None)
+                .expect("update port ship hp");
+        }),
+        ("task_forces", |state| {
+            state
+                .move_task_force(&slug("germany_task_force_1"), hex_id_6x4(3, 1), 4, true)
+                .expect("move task force");
+        }),
+        ("air_wings", |state| {
+            state
+                .rebase_air_wing(&slug("uk_air_wing_1"), hex_id_6x4(1, 1), true)
+                .expect("rebase air wing");
+        }),
+        ("command_nodes", |state| {
+            state
+                .move_field_hq(&slug("uk_hq_london"), hex_id_6x4(0, 1))
+                .expect("move field hq");
+        }),
+        ("power_roles and minor_nations", |state| {
+            state
+                .align_or_spawn_minor_nation(&slug("norway"), &slug("uk"), None)
+                .expect("align minor");
+        }),
+        ("fixed_attachments", |state| {
+            state
+                .remove_fixed_attachment(&slug("coastal_battery_germany"))
+                .expect("remove attachment");
+        }),
+        ("stockpiles", |state| {
+            state
+                .set_power_economy(
+                    &slug("uk"),
+                    PowerEconomyState {
+                        materials: material_map(&[("steel", 10)]),
+                        fuel: 100,
+                        manpower: 4_000,
+                        available_ic: 20,
+                        last_ic_headroom_bps: 1_000,
+                    },
+                )
+                .expect("set power economy");
+        }),
+        ("unlocked_tech_tier", |state| {
+            state
+                .advance_unlocked_tech_tier(&slug("germany"), &slug("armor"), 2)
+                .expect("advance tech tier");
+        }),
+        ("tech_progress_ic", |state| {
+            state
+                .set_tech_progress_ic(&slug("uk"), &slug("armor"), 40)
+                .expect("set tech progress");
+        }),
+        ("production_queue", |state| {
+            state
+                .set_production_queue(
+                    &slug("uk"),
+                    vec![ProductionQueueItem {
+                        unit_type_id: slug("infantry_div"),
+                        target_hex: hex_id_6x4(0, 1),
+                        command_node_id: slug("uk_theater_west"),
+                        owner_nation: major_nation("uk"),
+                        remaining_ic: 10,
+                        total_ic: 10,
+                    }],
+                )
+                .expect("set production queue");
+        }),
+        ("convoy_interdiction_bps", |state| {
+            state
+                .set_convoy_interdiction_bps(&slug("atlantic_lend_lease"), 500)
+                .expect("set convoy interdiction");
+        }),
+        ("major_powers", |state| {
+            state
+                .set_nation_morale_bps(&major_nation("uk"), 7_000)
+                .expect("set morale");
+        }),
+        ("weather_zones", |state| {
+            state
+                .set_weather_zone_state(&slug("temperate"), WeatherState::MudRain)
                 .expect("set weather");
         }),
-        ("decision flag update", |state| {
+        ("decision_flags", |state| {
             state
-                .set_decision_flag("winter_offensive", true)
-                .expect("set decision flag");
+                .set_decision_flag("winter_plan", true)
+                .expect("set flag");
         }),
-        ("convoy interdiction update", |state| {
+        ("fired_one_shot_events", |state| {
             state
-                .set_convoy_interdiction_bps(&convoy_route_id("atlantic_lend_lease"), 1_500)
-                .expect("set interdiction");
+                .mark_one_shot_event_fired(&slug("event_usa_entry"))
+                .expect("mark one-shot event");
+        }),
+        ("pending_decisions", |state| {
+            state
+                .set_pending_decision(slug("event_usa_entry"), slug("usa"))
+                .expect("set pending decision");
+        }),
+        ("transient_reveals", |state| {
+            state
+                .apply_transient_reveals(&slug("allies"), &[hex_id_6x4(4, 1)])
+                .expect("apply reveal");
         }),
     ];
 
-    let mut observed_hashes = BTreeSet::from([baseline_hash]);
-    for (case_label, apply_mutation) in mutations {
+    let mut observed_hashes = BTreeSet::from([baseline_hash, variant_bundle_state.compute_hash()]);
+    for (case_label, apply_mutation) in domain_mutations {
         let mut mutated = fresh_world_state(42);
         apply_mutation(&mut mutated);
         let mutated_hash = mutated.compute_hash();
+        assert_eq!(mutated_hash, reference_world_state_hash(&mutated));
         assert_ne!(
             mutated_hash, baseline_hash,
             "mutation `{case_label}` must alter WorldStateHash"
         );
         assert!(
             observed_hashes.insert(mutated_hash),
-            "mutation `{case_label}` collided with another state hash"
+            "mutation `{case_label}` collided with another hash"
         );
     }
 }
 
-/// Verifies `WorldStateHash` stays invariant under canonical map normalization (explicit zero/false
-/// or empty reveal clearing restores the exact baseline hash) (`INV-1`, `G-1`).
+/// Verifies `WorldStateHash` stays invariant under canonical map normalization (explicit zero,
+/// `false`, or empty reveal clearing restores the exact baseline hash) (`INV-1`).
 #[test]
 fn world_state_hash_preserves_canonical_map_normalization_equivalence() {
     let mut state = fresh_world_state(77);
     let baseline_hash = state.compute_hash();
 
     state
-        .apply_transient_reveals(&side_id("allies"), &[hex_id_6x4(4, 0)])
+        .apply_transient_reveals(&slug("allies"), &[hex_id_6x4(4, 0)])
         .expect("apply reveal");
-    assert_ne!(state.compute_hash(), baseline_hash);
     state
-        .clear_transient_reveals(&side_id("allies"))
+        .clear_transient_reveals(&slug("allies"))
         .expect("clear reveal");
     assert!(state.transient_reveals().is_empty());
     assert_eq!(state.compute_hash(), baseline_hash);
 
     state
         .set_decision_flag("temporary_flag", true)
-        .expect("set flag true");
+        .expect("set flag");
     state
         .set_decision_flag("temporary_flag", false)
-        .expect("clear flag to false");
+        .expect("clear flag");
     assert!(
         !state
             .diplomacy_weather()
@@ -133,30 +399,27 @@ fn world_state_hash_preserves_canonical_map_normalization_equivalence() {
     assert_eq!(state.compute_hash(), baseline_hash);
 
     state
-        .set_tech_progress_ic(&major_power_id("uk"), &tech_track_id("armor"), 50)
-        .expect("set positive tech progress");
+        .set_tech_progress_ic(&slug("uk"), &slug("armor"), 50)
+        .expect("set tech progress");
     state
-        .set_tech_progress_ic(&major_power_id("uk"), &tech_track_id("armor"), 0)
-        .expect("clear tech progress to zero");
-    assert!(
-        !state
-            .economy()
-            .tech_progress_ic
-            .contains_key(&major_power_id("uk"))
-    );
+        .set_tech_progress_ic(&slug("uk"), &slug("armor"), 0)
+        .expect("clear tech progress");
+    assert!(!state.economy().tech_progress_ic.contains_key("uk"));
     assert_eq!(state.compute_hash(), baseline_hash);
 }
 
-/// Verifies `WorldDynamicState` JSON round-trip and `WorldState::from_checkpoint` reconstruct
-/// identical state, derived caches, and `WorldStateHash` (`INV-1`, `G-1`).
+/// Verifies `WorldDynamicState` checkpoint round-trip preserves rich runtime state, derived
+/// spatial/role caches, and `FieldHq` subordinate gating on the restored `WorldState` (`INV-1`, `INV-4`).
 #[test]
-fn world_dynamic_state_checkpoint_round_trips_identically() {
-    let mut original = fresh_world_state(9001);
-    original.advance_action_seq().expect("advance action_seq");
-    original
-        .apply_transient_reveals(&side_id("allies"), &[hex_id_6x4(5, 0)])
-        .expect("apply reveal");
+fn world_dynamic_state_checkpoint_round_trips_rich_state_identically() {
+    let original = build_rich_mutated_world_state(9_001);
     let expected_hash = original.compute_hash();
+    let full_rect = HexRect {
+        min_x: 0,
+        min_y: 0,
+        max_x: 5,
+        max_y: 3,
+    };
 
     let exported = original.to_dynamic_state();
     let encoded_json = serde_json::to_string(&exported).expect("serialize WorldDynamicState");
@@ -164,21 +427,29 @@ fn world_dynamic_state_checkpoint_round_trips_identically() {
         WorldDynamicState::from_json_str(&encoded_json).expect("deserialize WorldDynamicState");
     assert_eq!(decoded, exported);
 
-    let restored = WorldState::from_checkpoint(original.static_scenario().clone(), decoded)
-        .expect("restore valid checkpoint");
+    let mut restored = WorldState::from_checkpoint(original.static_scenario().clone(), decoded)
+        .expect("restore rich checkpoint");
     assert_eq!(restored.compute_hash(), expected_hash);
     assert_eq!(restored.role_topology(), original.role_topology());
     assert_eq!(
-        restored.ground_unit_at(hex_id_6x4(1, 1)),
-        Some(&unit_id("uk_inf_1"))
+        restored.query_viewport_chunks(full_rect),
+        original.query_viewport_chunks(full_rect)
     );
     restored
         .verify_cinv6()
         .expect("restored checkpoint passes CINV-6");
+
+    // Rebuilt field_hq_subordinates must still block removing uk_hq_london while embarked uk_infantry_1 exists.
+    assert_eq!(
+        restored
+            .remove_field_hq(&slug("uk_hq_london"))
+            .expect_err("restored FieldHq with embarked subordinate must remain protected")
+            .code,
+        SimErrorCode::CommandTreeViolation
+    );
 }
 
-/// Verifies `WorldDynamicState::from_json_str` rejects unknown fields without reflecting canary
-/// secrets (`INV-1`, `INV-3`, `INV-6`).
+/// Verifies `WorldDynamicState::from_json_str` rejects unknown fields without reflecting secrets (`INV-3`).
 #[test]
 fn world_dynamic_state_from_json_rejects_unknown_field_without_reflection() {
     let baseline = fresh_world_state(11);
@@ -197,16 +468,20 @@ fn world_dynamic_state_from_json_rejects_unknown_field_without_reflection() {
     assert!(!error.to_string().contains(canary_secret));
 }
 
-/// Verifies `WorldState::from_checkpoint` fails closed across corrupted checkpoint invariants (`INV-1`, `INV-3`).
+/// Verifies `WorldState::from_checkpoint` fails closed on corrupted metadata, diplomacy, key-set,
+/// and hex invariants (`INV-1`, `INV-3`).
 #[test]
-fn from_checkpoint_rejects_corrupted_dynamic_state_invariants() {
+fn from_checkpoint_rejects_corrupted_meta_diplomacy_and_hex_invariants() {
     let baseline = fresh_world_state(21);
     let static_scenario = baseline.static_scenario().clone();
 
     type CheckpointMutator = fn(&mut WorldDynamicState);
-    let invalid_checkpoints: &[(&str, CheckpointMutator)] = &[
+    let invalid_cases: &[(&str, CheckpointMutator)] = &[
         ("mismatched bundle_hash", |checkpoint| {
             checkpoint.bundle_hash.0[0] ^= 0xff;
+        }),
+        ("mismatched nation_table", |checkpoint| {
+            checkpoint.nation_table.reverse();
         }),
         ("truncated hexes vector", |checkpoint| {
             checkpoint.hexes.pop();
@@ -216,42 +491,108 @@ fn from_checkpoint_rejects_corrupted_dynamic_state_invariants() {
         }),
         ("active_power mismatched with active_side", |checkpoint| {
             checkpoint.turn_meta.active_side = PlayableSide::Allies;
-            checkpoint.turn_meta.active_power = major_power_id("germany");
+            checkpoint.turn_meta.active_power = slug("germany");
+        }),
+        ("missing major_powers key", |checkpoint| {
+            checkpoint.diplomacy_weather.major_powers.remove("usa");
+        }),
+        ("missing minor_nations key", |checkpoint| {
+            checkpoint.diplomacy_weather.minor_nations.remove("poland");
+        }),
+        ("missing weather_zones key", |checkpoint| {
+            checkpoint
+                .diplomacy_weather
+                .weather_zones
+                .remove("temperate");
+        }),
+        ("missing economy stockpiles key", |checkpoint| {
+            checkpoint.economy.stockpiles.remove("usa");
+        }),
+        ("missing economy production_queue key", |checkpoint| {
+            checkpoint.economy.production_queue.remove("usa");
+        }),
+        (
+            "missing economy convoy_interdiction_bps key",
+            |checkpoint| {
+                checkpoint
+                    .economy
+                    .convoy_interdiction_bps
+                    .remove("atlantic_lend_lease");
+            },
+        ),
+        ("mutated immutable MajorPower capital_hex", |checkpoint| {
+            checkpoint
+                .diplomacy_weather
+                .major_powers
+                .get_mut("uk")
+                .expect("uk exists")
+                .capital_hex = hex_id_6x4(1, 1);
         }),
         ("mutated immutable MajorPower side_id", |checkpoint| {
             checkpoint
                 .diplomacy_weather
                 .major_powers
-                .get_mut(&major_power_id("uk"))
+                .get_mut("uk")
                 .expect("uk exists")
-                .side_id = side_id("axis");
+                .side_id = slug("axis");
         }),
         ("downgraded initial_belligerent major power", |checkpoint| {
             checkpoint
                 .diplomacy_weather
                 .major_powers
-                .get_mut(&major_power_id("uk"))
+                .get_mut("uk")
                 .expect("uk exists")
                 .belligerent = false;
+        }),
+        (
+            "aligned minor belligerent mismatch with controller",
+            |checkpoint| {
+                checkpoint
+                    .diplomacy_weather
+                    .minor_nations
+                    .get_mut("canada")
+                    .expect("canada exists")
+                    .belligerent = false;
+            },
+        ),
+        ("pre-aligned minor controller changed", |checkpoint| {
+            checkpoint
+                .diplomacy_weather
+                .minor_nations
+                .get_mut("canada")
+                .expect("canada exists")
+                .controlling_major_power = Some(slug("usa"));
         }),
         ("unspawned minor marked belligerent", |checkpoint| {
             checkpoint
                 .diplomacy_weather
                 .minor_nations
-                .get_mut(&minor_nation_id("poland"))
+                .get_mut("poland")
                 .expect("poland exists")
                 .belligerent = true;
+        }),
+        ("unspawned minor owning a hex", |checkpoint| {
+            let poland_slot = checkpoint
+                .nation_table
+                .iter()
+                .position(|nation| *nation == minor_nation("poland"))
+                .expect("poland in nation_table");
+            checkpoint.hexes[hex_id_6x4(4, 3).0 as usize].owner =
+                Some(NationSlot(u16::try_from(poland_slot).expect("fits u16")));
         }),
         ("zero-bps minor alignment", |checkpoint| {
             checkpoint
                 .diplomacy_weather
                 .minor_nations
-                .get_mut(&minor_nation_id("norway"))
+                .get_mut("norway")
                 .expect("norway exists")
                 .alignment = Some(InitialAlignment {
                 side: PlayableSide::Allies,
                 bps: 0,
             });
+        }),
+        ("out-of-bounds NationSlot on land hex", |checkpoint| {
+            checkpoint.hexes[hex_id_6x4(4, 3).0 as usize].owner = Some(NationSlot(999));
         }),
         ("sea hex assigned owner slot", |checkpoint| {
             checkpoint.hexes[hex_id_6x4(2, 0).0 as usize].owner = Some(NationSlot(0));
@@ -262,43 +603,6 @@ fn from_checkpoint_rejects_corrupted_dynamic_state_invariants() {
         ("mine_developed on non-deposit hex", |checkpoint| {
             checkpoint.hexes[hex_id_6x4(1, 1).0 as usize].mine_developed = true;
         }),
-        (
-            "ground unit attached directly to NationalHighCommand",
-            |checkpoint| {
-                checkpoint
-                    .entities
-                    .ground_units
-                    .get_mut(&unit_id("uk_inf_1"))
-                    .expect("uk_inf_1 exists")
-                    .command_node_id = command_node_id("uk_nhc");
-            },
-        ),
-        ("ground unit zero strength", |checkpoint| {
-            checkpoint
-                .entities
-                .ground_units
-                .get_mut(&unit_id("uk_inf_1"))
-                .expect("uk_inf_1 exists")
-                .strength_bps = 0;
-        }),
-        ("broken embarked bijection", |checkpoint| {
-            checkpoint
-                .entities
-                .ground_units
-                .get_mut(&unit_id("uk_inf_1"))
-                .expect("uk_inf_1 exists")
-                .location = GroundUnitLocation::Embarked {
-                task_force_id: task_force_id("ger_tf_1"),
-            };
-        }),
-        ("negative fuel stockpile", |checkpoint| {
-            checkpoint
-                .economy
-                .stockpiles
-                .get_mut(&major_power_id("uk"))
-                .expect("uk stockpile exists")
-                .fuel = -1;
-        }),
         ("non-canonical explicit false decision flag", |checkpoint| {
             checkpoint
                 .diplomacy_weather
@@ -308,97 +612,311 @@ fn from_checkpoint_rejects_corrupted_dynamic_state_invariants() {
         ("empty transient_reveals set", |checkpoint| {
             checkpoint
                 .transient_reveals
-                .insert(side_id("allies"), BTreeSet::new());
+                .insert(slug("allies"), BTreeSet::new());
         }),
         (
             "unspawned neutral side in transient_reveals",
             |checkpoint| {
-                checkpoint.transient_reveals.insert(
-                    side_id("neutral_poland"),
-                    BTreeSet::from([hex_id_6x4(5, 2)]),
-                );
+                checkpoint
+                    .transient_reveals
+                    .insert(slug("neutral_poland"), BTreeSet::from([hex_id_6x4(5, 2)]));
+            },
+        ),
+    ];
+
+    for (case_label, mutate_checkpoint) in invalid_cases {
+        let mut corrupted = baseline.to_dynamic_state();
+        mutate_checkpoint(&mut corrupted);
+        assert!(
+            WorldState::from_checkpoint(static_scenario.clone(), corrupted).is_err(),
+            "corrupted checkpoint case `{case_label}` must fail closed"
+        );
+    }
+}
+
+/// Verifies `WorldState::from_checkpoint` fails closed on isolated embarked-transport, ship
+/// conservation, entity, economy, combat support, and `power_roles` defects (`INV-1`, `INV-4`).
+#[test]
+fn from_checkpoint_rejects_corrupted_entity_embark_economy_and_role_invariants() {
+    let mut with_transport = fresh_world_state(22);
+    with_transport
+        .assemble_task_force(
+            slug("uk_transport_tf"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("uk_transport_1")],
+        )
+        .expect("assemble UK capacity-2 transport task force");
+    let static_scenario = with_transport.static_scenario().clone();
+
+    type CheckpointMutator = fn(&mut WorldDynamicState);
+    let invalid_cases: &[(&str, CheckpointMutator)] = &[
+        ("isolated forward broken embarked bijection", |checkpoint| {
+            checkpoint
+                .entities
+                .ground_units
+                .get_mut("uk_infantry_1")
+                .expect("uk_infantry_1 exists")
+                .location = GroundUnitLocation::Embarked {
+                task_force_id: slug("uk_transport_tf"),
+            };
+        }),
+        ("isolated reverse broken embarked bijection", |checkpoint| {
+            checkpoint
+                .entities
+                .task_forces
+                .get_mut("uk_transport_tf")
+                .expect("uk_transport_tf exists")
+                .embarked_ground_units
+                .insert(slug("uk_infantry_1"));
+        }),
+        (
+            "isolated amphibious capacity overflow (3 units on capacity-2 TF)",
+            |checkpoint| {
+                let transport_tf = checkpoint
+                    .entities
+                    .task_forces
+                    .get_mut("uk_transport_tf")
+                    .expect("uk_transport_tf exists");
+                for extra_slug in ["uk_extra_1", "uk_extra_2", "uk_extra_3"] {
+                    transport_tf.embarked_ground_units.insert(slug(extra_slug));
+                    checkpoint.entities.ground_units.insert(
+                        slug(extra_slug),
+                        GroundUnitState {
+                            unit_type_id: slug("infantry_div"),
+                            owner_nation: major_nation("uk"),
+                            command_node_id: slug("uk_theater_west"),
+                            location: GroundUnitLocation::Embarked {
+                                task_force_id: slug("uk_transport_tf"),
+                            },
+                            strength_bps: BPS_SCALE,
+                            veterancy: VeterancyXp::ZERO,
+                            entrenchment: 0,
+                            movement_points_remaining: 0,
+                            has_acted: true,
+                            refit_tier: 0,
+                        },
+                    );
+                }
+            },
+        ),
+        (
+            "isolated diplomatic incompatibility for embarked unit",
+            |checkpoint| {
+                checkpoint
+                    .entities
+                    .ground_units
+                    .get_mut("usa_infantry_1")
+                    .expect("usa_infantry_1 exists")
+                    .location = GroundUnitLocation::Embarked {
+                    task_force_id: slug("uk_transport_tf"),
+                };
+                checkpoint
+                    .entities
+                    .task_forces
+                    .get_mut("uk_transport_tf")
+                    .expect("uk_transport_tf exists")
+                    .embarked_ground_units
+                    .insert(slug("usa_infantry_1"));
+            },
+        ),
+        (
+            "global ShipId duplication across port_ships and task_forces",
+            |checkpoint| {
+                let duplicate_port_ship = checkpoint.entities.port_ships["uk_destroyer_1"].clone();
+                checkpoint
+                    .entities
+                    .port_ships
+                    .insert(slug("uk_transport_1"), duplicate_port_ship);
             },
         ),
         ("empty task force ships map", |checkpoint| {
             checkpoint
                 .entities
                 .task_forces
-                .get_mut(&task_force_id("ger_tf_1"))
-                .expect("ger_tf_1 exists")
+                .get_mut("germany_task_force_1")
+                .expect("germany_task_force_1 exists")
                 .ships
                 .clear();
         }),
         (
-            "invalid duplicate primary ground unit on same hex",
+            "ground unit attached to NationalHighCommand",
             |checkpoint| {
-                checkpoint.entities.ground_units.insert(
-                    unit_id("uk_inf_dup"),
-                    GroundUnitState {
-                        unit_type_id: unit_type_id("infantry_div"),
-                        owner_nation: major_nation("uk"),
-                        command_node_id: command_node_id("uk_theater_west"),
-                        location: GroundUnitLocation::LandHex {
-                            hex: hex_id_6x4(1, 1),
-                        },
-                        strength_bps: 10_000,
-                        veterancy: VeterancyXp::ZERO,
-                        entrenchment: 0,
-                        movement_points_remaining: 3,
-                        has_acted: false,
-                        refit_tier: 0,
+                checkpoint
+                    .entities
+                    .ground_units
+                    .get_mut("uk_infantry_1")
+                    .expect("uk_infantry_1 exists")
+                    .command_node_id = slug("uk_high_command");
+            },
+        ),
+        ("ground unit zero active strength", |checkpoint| {
+            checkpoint
+                .entities
+                .ground_units
+                .get_mut("uk_infantry_1")
+                .expect("uk_infantry_1 exists")
+                .strength_bps = 0;
+        }),
+        (
+            "ground unit invalid refit_tier without tech track",
+            |checkpoint| {
+                checkpoint
+                    .entities
+                    .ground_units
+                    .get_mut("uk_infantry_1")
+                    .expect("uk_infantry_1 exists")
+                    .refit_tier = 1;
+            },
+        ),
+        ("duplicate primary ground unit on same hex", |checkpoint| {
+            let duplicate_unit = checkpoint.entities.ground_units["uk_infantry_1"].clone();
+            checkpoint
+                .entities
+                .ground_units
+                .insert(slug("uk_infantry_duplicate"), duplicate_unit);
+        }),
+        ("FixedAttachmentState map key mismatch", |checkpoint| {
+            let attachment =
+                checkpoint.entities.fixed_attachments["coastal_battery_germany"].clone();
+            checkpoint
+                .entities
+                .fixed_attachments
+                .insert(slug("mismatched_key"), attachment);
+        }),
+        (
+            "FixedAttachmentState inland coastal battery",
+            |checkpoint| {
+                checkpoint.entities.fixed_attachments.insert(
+                    slug("inland_battery"),
+                    FixedAttachmentState {
+                        id: slug("inland_battery"),
+                        owner_power: slug("uk"),
+                        hex: hex_id_6x4(0, 1),
+                        fort_bonus: 0,
+                        aa_rating: 0,
+                        coastal_battery: 3,
                     },
                 );
             },
         ),
+        (
+            "ProductionQueueItem remaining_ic exceeds total_ic",
+            |checkpoint| {
+                checkpoint
+                    .economy
+                    .production_queue
+                    .get_mut("uk")
+                    .expect("uk queue exists")
+                    .push(ProductionQueueItem {
+                        unit_type_id: slug("infantry_div"),
+                        target_hex: hex_id_6x4(0, 1),
+                        command_node_id: slug("uk_theater_west"),
+                        owner_nation: major_nation("uk"),
+                        remaining_ic: 15,
+                        total_ic: 10,
+                    });
+            },
+        ),
+        ("combat_support targeting sea hex", |checkpoint| {
+            checkpoint.turn_meta.combat_support = Some(CombatSupportInput {
+                target_hex: hex_id_6x4(2, 0),
+                attacker_side: PlayableSide::Allies,
+                cas_attack_bonus_bps: 100,
+                cas_defense_penalty_bps: 0,
+                shore_bombardment_attack_bonus_bps: 0,
+                shore_bombardment_defense_penalty_bps: 0,
+                supporting_air_wings: BTreeSet::new(),
+                supporting_task_forces: BTreeSet::new(),
+            });
+        }),
+        (
+            "power_roles missing theater commander bijection",
+            |checkpoint| {
+                checkpoint
+                    .entities
+                    .power_roles
+                    .get_mut("uk")
+                    .expect("uk roles exist")
+                    .remove("uk_theater_role");
+            },
+        ),
+        ("unlocked_tech_tier above track max_tier", |checkpoint| {
+            checkpoint
+                .economy
+                .unlocked_tech_tier
+                .entry(slug("uk"))
+                .or_default()
+                .insert(slug("armor"), 9);
+        }),
+        (
+            "non-canonical explicit zero tech_progress_ic entry",
+            |checkpoint| {
+                checkpoint
+                    .economy
+                    .tech_progress_ic
+                    .entry(slug("uk"))
+                    .or_default()
+                    .insert(slug("armor"), 0);
+            },
+        ),
+        ("negative fuel stockpile", |checkpoint| {
+            checkpoint
+                .economy
+                .stockpiles
+                .get_mut("uk")
+                .expect("uk stockpile exists")
+                .fuel = -1;
+        }),
     ];
 
-    for (case_label, mutate_checkpoint) in invalid_checkpoints {
-        let mut corrupted = baseline.to_dynamic_state();
+    for (case_label, mutate_checkpoint) in invalid_cases {
+        let mut corrupted = with_transport.to_dynamic_state();
         mutate_checkpoint(&mut corrupted);
-        let outcome = WorldState::from_checkpoint(static_scenario.clone(), corrupted);
         assert!(
-            outcome.is_err(),
+            WorldState::from_checkpoint(static_scenario.clone(), corrupted).is_err(),
             "corrupted checkpoint case `{case_label}` must fail closed"
         );
     }
 }
 
-/// Verifies `SimRngKey` and `AiRngKey` produce deterministic, domain-separated, collision-free
-/// draws across all 13 `EntityRngKey` variants and enforce zero-bound and `u32::MAX` guards (`INV-1`).
+/// Verifies `SimRngKey` and `AiRngKey` match the independent SHA-256 reference oracles across all
+/// 13 `EntityRngKey` variants, vary on every field, and resist composite slug concatenation collisions (`INV-1`).
 #[test]
-fn stateless_sha256_prng_is_deterministic_collision_free_and_guarded() {
+fn sim_rng_and_ai_rng_match_reference_oracles_and_vary_on_every_field() {
     let entity_keys = [
-        EntityRngKey::Unit(unit_id("uk_inf_1")),
+        EntityRngKey::Unit(slug("uk_infantry_1")),
         EntityRngKey::GroundCombat {
-            attacker: unit_id("uk_inf_1"),
-            defender: unit_id("ger_arm_1"),
+            attacker: slug("uk_infantry_1"),
+            defender: slug("germany_armor_1"),
         },
         EntityRngKey::TechResearch {
-            major_power: major_power_id("uk"),
-            tech_track: tech_track_id("armor"),
+            major_power: slug("uk"),
+            tech_track: slug("armor"),
         },
-        EntityRngKey::WeatherZone(weather_zone_id("temperate")),
-        EntityRngKey::SeaZone(sea_zone_id("sz_west")),
-        EntityRngKey::TaskForce(task_force_id("ger_tf_1")),
-        EntityRngKey::AirWing(air_wing_id("uk_air_1")),
-        EntityRngKey::Ship(ship_id("uk_dd_1")),
+        EntityRngKey::WeatherZone(slug("temperate")),
+        EntityRngKey::SeaZone(slug("sz_west")),
+        EntityRngKey::TaskForce(slug("germany_task_force_1")),
+        EntityRngKey::AirWing(slug("uk_air_wing_1")),
+        EntityRngKey::Ship(slug("uk_destroyer_1")),
         EntityRngKey::NavalEngagement {
-            attacker: task_force_id("ger_tf_1"),
-            defender: task_force_id("uk_tf_1"),
+            attacker: slug("germany_task_force_1"),
+            defender: slug("uk_task_force_1"),
         },
         EntityRngKey::AirEngagement {
-            attacker: air_wing_id("uk_air_1"),
-            defender: air_wing_id("ger_air_1"),
+            attacker: slug("uk_air_wing_1"),
+            defender: slug("germany_air_wing_1"),
         },
-        EntityRngKey::ConvoyRoute(convoy_route_id("atlantic_lend_lease")),
+        EntityRngKey::ConvoyRoute(slug("atlantic_lend_lease")),
         EntityRngKey::AirSector {
             hex: hex_id_6x4(4, 0),
-            side: side_id("allies"),
+            side: slug("allies"),
         },
-        EntityRngKey::Event(event_id("ev_usa_entry")),
+        EntityRngKey::Event(slug("event_usa_entry")),
     ];
 
-    let mut distinct_outputs = BTreeSet::new();
+    let mut distinct_digests = BTreeSet::new();
     for entity_key in entity_keys {
         let sim_key = SimRngKey {
             match_seed: 123_456,
@@ -408,87 +926,211 @@ fn stateless_sha256_prng_is_deterministic_collision_free_and_guarded() {
             entity_key,
             action_seq: 0,
         };
-        let bytes_first = sim_key.draw_bytes(0);
-        let bytes_second = sim_key.draw_bytes(0);
-        assert_eq!(bytes_first, bytes_second);
-        assert_ne!(bytes_first, [0u8; 32]);
-        let expected_u64 = u64::from_be_bytes([
-            bytes_first[0],
-            bytes_first[1],
-            bytes_first[2],
-            bytes_first[3],
-            bytes_first[4],
-            bytes_first[5],
-            bytes_first[6],
-            bytes_first[7],
-        ]);
-        assert_eq!(sim_key.draw_u64(0), expected_u64);
-        assert!(distinct_outputs.insert(bytes_first));
+        let expected_bytes = reference_sim_rng_bytes(&sim_key, 0);
+        assert_eq!(sim_key.draw_bytes(0), expected_bytes);
+        assert_eq!(sim_key.draw_u64(0), first_u64_be(&expected_bytes));
+        assert!(distinct_digests.insert(expected_bytes));
     }
 
-    // Verify length-framed composite keys cannot collide on string boundary shifts ("ab"+"c" vs "a"+"bc").
-    let key_ab_c = SimRngKey {
+    // Varying every individual SimRngKey field and draw_idx yields distinct digests.
+    let base_sim = SimRngKey {
         match_seed: 7,
         turn: 1,
         phase_id: SimPhaseId(100),
         domain_id: SimDomainId::Ground,
         entity_key: EntityRngKey::GroundCombat {
-            attacker: unit_id("ab"),
-            defender: unit_id("c"),
+            attacker: slug("ab"),
+            defender: slug("c"),
         },
         action_seq: 0,
     };
-    let key_a_bc = SimRngKey {
-        entity_key: EntityRngKey::GroundCombat {
-            attacker: unit_id("a"),
-            defender: unit_id("bc"),
-        },
-        ..key_ab_c.clone()
-    };
-    assert_ne!(key_ab_c.draw_bytes(0), key_a_bc.draw_bytes(0));
+    let sim_field_variants = [
+        (base_sim.clone(), 0),
+        (
+            SimRngKey {
+                match_seed: 8,
+                ..base_sim.clone()
+            },
+            0,
+        ),
+        (
+            SimRngKey {
+                turn: 2,
+                ..base_sim.clone()
+            },
+            0,
+        ),
+        (
+            SimRngKey {
+                phase_id: SimPhaseId(101),
+                ..base_sim.clone()
+            },
+            0,
+        ),
+        (
+            SimRngKey {
+                domain_id: SimDomainId::Economy,
+                ..base_sim.clone()
+            },
+            0,
+        ),
+        (
+            SimRngKey {
+                entity_key: EntityRngKey::GroundCombat {
+                    attacker: slug("a"),
+                    defender: slug("bc"),
+                },
+                ..base_sim.clone()
+            },
+            0,
+        ),
+        (
+            SimRngKey {
+                action_seq: 1,
+                ..base_sim.clone()
+            },
+            0,
+        ),
+        (base_sim, 1),
+    ];
+    let mut sim_variant_set = BTreeSet::new();
+    for (variant_key, draw_idx) in sim_field_variants {
+        let bytes = variant_key.draw_bytes(draw_idx);
+        assert_eq!(bytes, reference_sim_rng_bytes(&variant_key, draw_idx));
+        assert!(sim_variant_set.insert(bytes));
+    }
 
-    // Verify AiRngKey is domain-separated and bounded draws advance draw_idx monotonically.
-    let ai_key = AiRngKey {
-        match_seed: 123_456,
+    // Varying every individual AiRngKey field, draw_idx, and composite slug boundary ("ab"+"c" vs "a"+"bc").
+    let base_ai = AiRngKey {
+        match_seed: 7,
         turn: 1,
-        major_power_id: major_power_id("uk"),
-        role_id: role_id("uk_high_cmd"),
+        major_power_id: slug("ab"),
+        role_id: slug("c"),
         ai_step_seq: 0,
     };
-    assert_ne!(ai_key.draw_bytes(0), [0u8; 32]);
-    assert!(distinct_outputs.insert(ai_key.draw_bytes(0)));
+    let ai_field_variants = [
+        (base_ai.clone(), 0),
+        (
+            AiRngKey {
+                match_seed: 8,
+                ..base_ai.clone()
+            },
+            0,
+        ),
+        (
+            AiRngKey {
+                turn: 2,
+                ..base_ai.clone()
+            },
+            0,
+        ),
+        (
+            AiRngKey {
+                major_power_id: slug("a"),
+                role_id: slug("bc"),
+                ..base_ai.clone()
+            },
+            0,
+        ),
+        (
+            AiRngKey {
+                ai_step_seq: 1,
+                ..base_ai.clone()
+            },
+            0,
+        ),
+        (base_ai, 1),
+    ];
+    let mut ai_variant_set = BTreeSet::new();
+    for (variant_key, draw_idx) in ai_field_variants {
+        let bytes = variant_key.draw_bytes(draw_idx);
+        assert_eq!(bytes, reference_ai_rng_bytes(&variant_key, draw_idx));
+        assert_eq!(variant_key.draw_u64(draw_idx), first_u64_be(&bytes));
+        assert!(ai_variant_set.insert(bytes));
+        assert!(!sim_variant_set.contains(&bytes));
+    }
+}
 
+/// Verifies `draw_bounded_u64` and `draw_bps` enforce zero-bound guards, strict-inequality
+/// rejection sampling advancing `draw_idx` by `> 1`, and `u32::MAX` overflow checks (`INV-1`).
+#[test]
+fn prng_bounded_and_bps_draws_enforce_rejection_sampling_and_guards() {
+    let sim_key = SimRngKey {
+        match_seed: 99,
+        turn: 3,
+        phase_id: SimPhaseId(200),
+        domain_id: SimDomainId::Economy,
+        entity_key: EntityRngKey::Unit(slug("uk_infantry_1")),
+        action_seq: 5,
+    };
+    let ai_key = AiRngKey {
+        match_seed: 99,
+        turn: 3,
+        major_power_id: slug("uk"),
+        role_id: slug("uk_high_command"),
+        ai_step_seq: 5,
+    };
+
+    // bound == 0 fails closed without advancing draw_idx.
     let mut draw_cursor = 0_u32;
-    let zero_bound_error = key_ab_c
-        .draw_bounded_u64(0, &mut draw_cursor)
-        .expect_err("bound == 0 must fail");
-    assert_eq!(zero_bound_error.code, SimErrorCode::InvalidStateTransition);
+    assert_eq!(
+        sim_key
+            .draw_bounded_u64(0, &mut draw_cursor)
+            .expect_err("zero bound must fail")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
     assert_eq!(draw_cursor, 0);
 
-    let sample_bounded = key_ab_c
-        .draw_bounded_u64(17, &mut draw_cursor)
-        .expect("bounded draw succeeds");
-    assert!(sample_bounded < 17);
-    assert!(draw_cursor >= 1);
+    // Crafted high-rejection bound (u64::MAX / 2 + 2) guarantees ~50% rejection rate.
+    let rejection_bound = u64::MAX / 2 + 2;
+    let threshold = u64::MAX - (u64::MAX % rejection_bound);
+    let start_idx = (0_u32..512)
+        .find(|&candidate| {
+            let first = first_u64_be(&reference_sim_rng_bytes(&sim_key, candidate));
+            let second = first_u64_be(&reference_sim_rng_bytes(&sim_key, candidate + 1));
+            first >= threshold && second < threshold
+        })
+        .expect("oracle finds rejected draw followed by accepted draw");
+    let expected_accepted =
+        first_u64_be(&reference_sim_rng_bytes(&sim_key, start_idx + 1)) % rejection_bound;
+    let mut rejection_cursor = start_idx;
+    let sampled = sim_key
+        .draw_bounded_u64(rejection_bound, &mut rejection_cursor)
+        .expect("rejection sampling succeeds on second attempt");
+    assert_eq!(sampled, expected_accepted);
+    assert_eq!(rejection_cursor, start_idx + 2);
 
-    let bps_sample = ai_key
-        .draw_bps(&mut draw_cursor)
-        .expect("bps draw succeeds");
-    assert!(bps_sample < BPS_SCALE);
+    // draw_bps works on both SimRngKey and AiRngKey.
+    let mut sim_bps_cursor = 0_u32;
+    let mut ai_bps_cursor = 0_u32;
+    assert!(sim_key.draw_bps(&mut sim_bps_cursor).expect("sim draw_bps") < BPS_SCALE);
+    assert!(ai_key.draw_bps(&mut ai_bps_cursor).expect("ai draw_bps") < BPS_SCALE);
+    assert!(sim_bps_cursor >= 1 && ai_bps_cursor >= 1);
 
+    // u32::MAX exhaustion fails closed with IntegerOverflow on both key types.
     let mut overflow_cursor = u32::MAX;
-    let overflow_error = ai_key
-        .draw_bounded_u64(10, &mut overflow_cursor)
-        .expect_err("u32::MAX draw_idx must fail closed");
-    assert_eq!(overflow_error.code, SimErrorCode::IntegerOverflow);
+    assert_eq!(
+        sim_key
+            .draw_bounded_u64(10, &mut overflow_cursor)
+            .expect_err("sim u32::MAX draw_idx fails")
+            .code,
+        SimErrorCode::IntegerOverflow
+    );
+    assert_eq!(
+        ai_key
+            .draw_bounded_u64(10, &mut overflow_cursor)
+            .expect_err("ai u32::MAX draw_idx fails")
+            .code,
+        SimErrorCode::IntegerOverflow
+    );
     assert_eq!(overflow_cursor, u32::MAX);
 }
 
 /// Verifies `SafeI64` enforces `±MAX_JS_SAFE_INT` bounds on construction and serde round-trips (`INV-1`, `INV-6`).
 #[test]
 fn safe_i64_enforces_javascript_safe_integer_bounds() {
-    let valid_cases = [0_i64, 1, -1, MAX_JS_SAFE_INT, -MAX_JS_SAFE_INT];
-    for candidate in valid_cases {
+    for candidate in [0_i64, 1, -1, MAX_JS_SAFE_INT, -MAX_JS_SAFE_INT] {
         let safe_value = SafeI64::new(candidate).expect("safe integer within JS ceiling");
         assert_eq!(safe_value.get(), candidate);
         let serialized = serde_json::to_string(&safe_value).expect("serialize SafeI64");
@@ -496,27 +1138,26 @@ fn safe_i64_enforces_javascript_safe_integer_bounds() {
         assert_eq!(parsed, safe_value);
     }
 
-    let invalid_cases = [
+    for candidate in [
         MAX_JS_SAFE_INT + 1,
         -MAX_JS_SAFE_INT - 1,
         i64::MAX,
         i64::MIN,
-    ];
-    for candidate in invalid_cases {
-        let error = SafeI64::new(candidate).expect_err("out-of-range integer must fail");
-        assert_eq!(error.code, SimErrorCode::InvalidSafeInteger);
-        let raw_json = candidate.to_string();
-        assert!(
-            serde_json::from_str::<SafeI64>(&raw_json).is_err(),
-            "serde Deserialize must reject unsafe integer {candidate}"
+    ] {
+        assert_eq!(
+            SafeI64::new(candidate)
+                .expect_err("out-of-range integer must fail")
+                .code,
+            SimErrorCode::InvalidSafeInteger
         );
+        assert!(serde_json::from_str::<SafeI64>(&candidate.to_string()).is_err());
     }
 }
 
-/// Verifies `VeterancyXp` bounds, all five `VeterancyTier` thresholds, saturating `gain`, and
-/// `u128`-widened `dilute_with_replacements` (`INV-1`, `INV-5`).
+/// Verifies `VeterancyXp` bounds, all five tiers, non-saturating & saturating `gain`, serde bounds,
+/// and `dilute_with_replacements` edge cases (`INV-1`, `INV-5`).
 #[test]
-fn veterancy_xp_validates_bounds_tiers_gain_and_dilution() {
+fn veterancy_xp_validates_bounds_tiers_gain_serde_and_dilution() {
     let tier_cases = [
         (0_u32, VeterancyTier::Green),
         (1_999, VeterancyTier::Green),
@@ -535,99 +1176,191 @@ fn veterancy_xp_validates_bounds_tiers_gain_and_dilution() {
         assert_eq!(veterancy.tier(), expected_tier);
     }
 
-    let out_of_bounds_error =
-        VeterancyXp::new(MAX_VETERANCY_XP + 1).expect_err("xp above MAX_VETERANCY_XP must fail");
-    assert_eq!(out_of_bounds_error.code, SimErrorCode::OutOfBounds);
+    assert_eq!(
+        VeterancyXp::new(MAX_VETERANCY_XP + 1)
+            .expect_err("xp above max fails")
+            .code,
+        SimErrorCode::OutOfBounds
+    );
+    assert_eq!(
+        serde_json::from_str::<VeterancyXp>("10000")
+            .expect("serde max xp")
+            .get(),
+        MAX_VETERANCY_XP
+    );
+    assert!(serde_json::from_str::<VeterancyXp>("10001").is_err());
 
+    // Non-saturating and saturating gain.
+    assert_eq!(VeterancyXp::ZERO.gain(0).get(), 0);
+    let base_xp = VeterancyXp::new(1_000).expect("valid xp");
+    assert_eq!(base_xp.gain(500).get(), 1_500);
+    assert_eq!(base_xp.gain(9_500).get(), MAX_VETERANCY_XP);
+    assert_eq!(base_xp.gain(u32::MAX).get(), MAX_VETERANCY_XP);
+
+    // Dilution: normal blend, truncation, asymmetric zero sides, zero total error, OutOfBounds strength.
     let seasoned = VeterancyXp::new(5_000).expect("valid xp");
-    assert_eq!(seasoned.gain(9_000).get(), MAX_VETERANCY_XP);
-    assert_eq!(seasoned.gain(u32::MAX).get(), MAX_VETERANCY_XP);
-
     let rookie = VeterancyXp::new(1_000).expect("valid replacement xp");
-    let diluted = seasoned
-        .dilute_with_replacements(6_000, 4_000, rookie)
-        .expect("dilution succeeds");
-    // (5000 * 6000 + 1000 * 4000) / 10000 = 3400
-    assert_eq!(diluted.get(), 3_400);
-
-    let zero_total_error = seasoned
-        .dilute_with_replacements(0, 0, rookie)
-        .expect_err("zero combined strength must fail");
-    assert_eq!(zero_total_error.code, SimErrorCode::InvalidStateTransition);
+    assert_eq!(
+        seasoned
+            .dilute_with_replacements(6_000, 4_000, rookie)
+            .expect("normal dilution")
+            .get(),
+        3_400
+    );
+    assert_eq!(
+        seasoned
+            .dilute_with_replacements(1, 2, rookie)
+            .expect("truncating dilution")
+            .get(),
+        2_333
+    );
+    assert_eq!(
+        seasoned
+            .dilute_with_replacements(0, 5_000, rookie)
+            .expect("zero current strength")
+            .get(),
+        1_000
+    );
+    assert_eq!(
+        seasoned
+            .dilute_with_replacements(5_000, 0, rookie)
+            .expect("zero added strength")
+            .get(),
+        5_000
+    );
+    assert_eq!(
+        seasoned
+            .dilute_with_replacements(0, 0, rookie)
+            .expect_err("zero total strength fails")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    assert_eq!(
+        seasoned
+            .dilute_with_replacements(BPS_SCALE + 1, 0, rookie)
+            .expect_err("strength > BPS_SCALE fails")
+            .code,
+        SimErrorCode::OutOfBounds
+    );
 }
 
-/// Verifies `MaterialMap` helpers and basis-point scaling enforce checked atomicity and truncation
-/// toward zero (`INV-1`, `INV-3`, `INV-5`).
+/// Verifies `MaterialMap` helpers enforce zero-stripping, negative-input rejection, and multi-key
+/// atomic rollback on overflow or underflow (`INV-1`, `INV-3`, `INV-5`).
 #[test]
-fn material_map_and_bps_scaling_helpers_fail_closed_atomically() {
-    let mut stockpile = material_map(&[("steel", 50), ("raw_materials", 0)]);
-    assert_eq!(material_amount(&stockpile, &material_id("steel")), 50);
-    assert_eq!(material_amount(&stockpile, &material_id("oil")), 0);
+fn material_map_helpers_fail_closed_atomically_across_multi_key_operations() {
+    let mut stockpile = material_map(&[("steel", 50), ("oil", 20), ("raw_materials", 0)]);
+    assert_eq!(material_amount(&stockpile, &slug("steel")), 50);
+    assert_eq!(material_amount(&stockpile, &slug("aluminum")), 0);
 
-    normalize_material_map(&mut stockpile).expect("normalize strips zero");
-    assert!(!stockpile.contains_key(&material_id("raw_materials")));
+    normalize_material_map(&mut stockpile).expect("normalize strips explicit zero");
+    assert!(!stockpile.contains_key("raw_materials"));
 
-    // Atomic fail-closed check on overflow leaves destination untouched.
-    let before_overflow = stockpile.clone();
+    // Multi-key atomic rollback on checked_add_materials overflow leaves oil untouched.
+    let snapshot = stockpile.clone();
     let overflow_delta = material_map(&[("oil", 10), ("steel", i64::MAX)]);
-    let add_error = checked_add_materials(&mut stockpile, &overflow_delta)
-        .expect_err("i64 overflow must fail closed");
-    assert_eq!(add_error.code, SimErrorCode::IntegerOverflow);
-    assert_eq!(stockpile, before_overflow);
-
-    // Atomic fail-closed check on insufficient material subtraction leaves destination untouched.
-    let sub_delta = material_map(&[("steel", 60)]);
-    let sub_error =
-        checked_sub_materials(&mut stockpile, &sub_delta).expect_err("underflow must fail closed");
-    assert_eq!(sub_error.code, SimErrorCode::InvalidStateTransition);
-    assert_eq!(stockpile, before_overflow);
-
-    checked_add_materials(&mut stockpile, &material_map(&[("oil", 25)])).expect("add oil");
-    checked_sub_materials(&mut stockpile, &material_map(&[("steel", 50)])).expect("consume steel");
-    assert!(!stockpile.contains_key(&material_id("steel")));
-    assert_eq!(material_amount(&stockpile, &material_id("oil")), 25);
-
-    // Basis-point truncation toward zero and overflow checks.
-    assert_eq!(scale_bps_i64(101, 5_000).expect("scale positive"), 50);
-    assert_eq!(scale_bps_i64(-101, 5_000).expect("scale negative"), -50);
     assert_eq!(
-        scale_bps_i64(i64::MAX, 20_000)
-            .expect_err("overflow i64")
+        checked_add_materials(&mut stockpile, &overflow_delta)
+            .expect_err("i64 overflow rolls back")
             .code,
         SimErrorCode::IntegerOverflow
     );
+    assert_eq!(stockpile, snapshot);
 
-    assert_eq!(scale_bps_u32(101, 5_000).expect("scale u32"), 50);
+    // Multi-key atomic rollback on checked_sub_materials: first key succeeds, second underflows.
+    let underflow_delta = material_map(&[("oil", 10), ("steel", 60)]);
     assert_eq!(
-        scale_bps_u32(u32::MAX, 20_000)
-            .expect_err("overflow u32")
+        checked_sub_materials(&mut stockpile, &underflow_delta)
+            .expect_err("multi-key underflow rolls back")
             .code,
-        SimErrorCode::IntegerOverflow
+        SimErrorCode::InvalidStateTransition
     );
+    assert_eq!(stockpile, snapshot);
 
+    // Negative quantities fail closed across normalize, add, and sub.
+    let mut negative_map = material_map(&[("steel", -1)]);
     assert_eq!(
-        apply_modifier_bps_u16(100, 1_500).expect("apply +15% modifier"),
-        115
-    );
-    assert_eq!(
-        apply_modifier_bps_u16(100, -10_000).expect("apply -100% modifier"),
-        0
-    );
-    assert_eq!(
-        apply_modifier_bps_u16(100, -10_001)
-            .expect_err("negative result must overflow")
+        normalize_material_map(&mut negative_map)
+            .expect_err("negative normalize fails")
             .code,
-        SimErrorCode::IntegerOverflow
+        SimErrorCode::InvalidStateTransition
     );
     assert_eq!(
-        apply_modifier_bps_u16(u16::MAX, 10_000)
-            .expect_err("u16 overflow must fail")
+        checked_add_materials(&mut stockpile, &negative_map)
+            .expect_err("negative add delta fails")
             .code,
-        SimErrorCode::IntegerOverflow
+        SimErrorCode::InvalidStateTransition
     );
+    assert_eq!(
+        checked_sub_materials(&mut stockpile, &negative_map)
+            .expect_err("negative sub delta fails")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    assert_eq!(stockpile, snapshot);
 
-    // Confirm StaticScenario::from_bundle accepts a valid bundle with no unexpected errors.
-    let _static_scenario =
-        StaticScenario::from_bundle(minimal_canonical_bundle()).expect("valid bundle loads");
-    let _ = (WorldStateHash([1u8; 32]), minor_nation("canada"));
+    checked_add_materials(&mut stockpile, &material_map(&[("aluminum", 15)])).expect("add ok");
+    checked_sub_materials(&mut stockpile, &material_map(&[("steel", 50)])).expect("sub ok");
+    assert!(!stockpile.contains_key("steel"));
+    assert_eq!(material_amount(&stockpile, &slug("aluminum")), 15);
+}
+
+/// Verifies `scale_bps_i64`, `scale_bps_u32`, and `apply_modifier_bps_u16` enforce `i128`/`u128`
+/// widening, truncation toward zero, and exact overflow bounds (`INV-1`, `INV-5`).
+#[test]
+fn basis_point_scaling_helpers_enforce_widening_and_overflow_bounds() {
+    let i64_cases = [
+        (101_i64, 5_000_i32, Ok(50_i64)),
+        (-101, 5_000, Ok(-50)),
+        (101, -5_000, Ok(-50)),
+        (i64::MAX, 10_000, Ok(i64::MAX)),
+        (i64::MIN, 10_000, Ok(i64::MIN)),
+        (i64::MAX, 20_000, Err(SimErrorCode::IntegerOverflow)),
+        (i64::MIN, -10_000, Err(SimErrorCode::IntegerOverflow)),
+    ];
+    for (value, bps, expected) in i64_cases {
+        assert_eq!(
+            scale_bps_i64(value, bps).map_err(|error| error.code),
+            expected,
+            "scale_bps_i64({value}, {bps}) mismatch"
+        );
+    }
+
+    let u32_cases = [
+        (101_u32, 5_000_u32, Ok(50_u32)),
+        (1_000_000, 5_000, Ok(500_000)),
+        (u32::MAX, 10_000, Ok(u32::MAX)),
+        (u32::MAX, 20_000, Err(SimErrorCode::IntegerOverflow)),
+    ];
+    for (value, bps, expected) in u32_cases {
+        assert_eq!(
+            scale_bps_u32(value, bps).map_err(|error| error.code),
+            expected,
+            "scale_bps_u32({value}, {bps}) mismatch"
+        );
+    }
+
+    let u16_cases = [
+        (100_u16, 1_500_i32, Ok(115_u16)),
+        (101, 5_000, Ok(151)),
+        (100, -10_000, Ok(0)),
+        (u16::MAX, 0, Ok(u16::MAX)),
+        (100, -10_001, Err(SimErrorCode::IntegerOverflow)),
+        (10, i32::MIN, Err(SimErrorCode::IntegerOverflow)),
+        (u16::MAX, 10_000, Err(SimErrorCode::IntegerOverflow)),
+    ];
+    for (base, modifier_bps, expected) in u16_cases {
+        assert_eq!(
+            apply_modifier_bps_u16(base, modifier_bps).map_err(|error| error.code),
+            expected,
+            "apply_modifier_bps_u16({base}, {modifier_bps}) mismatch"
+        );
+    }
+
+    // Confirm StaticScenario::from_bundle succeeds cleanly on canonical bundle.
+    assert_eq!(
+        StaticScenario::from_bundle(minimal_canonical_bundle())
+            .expect("valid bundle loads")
+            .map_width(),
+        6
+    );
 }

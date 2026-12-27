@@ -1,14 +1,16 @@
 #![cfg(target_arch = "wasm32")]
 
-//! `wasm32-unknown-unknown` parity tests verifying deterministic `WorldStateHash` and checkpoint
-//! round-trips, stateless SHA-256 PRNG draws, and panic-free `SimError` handling under Node 22 LTS
-//! (`INV-1`, `INV-6`, `G-1`, `G-5`).
+//! `wasm32-unknown-unknown` parity tests verifying exact canonical binary `WorldStateHash` and
+//! PRNG oracle parity, checkpoint round-trips, and panic-free `SimError` handling under Node 22
+//! LTS (`INV-1`, `INV-6`, `G-1`, `G-5`).
 
 mod common;
+#[path = "common/reference.rs"]
+mod reference;
 
-use common::{
-    assert_state_hash_stable_and_non_zero, fresh_world_state, hex_id_6x4, major_power_id, role_id,
-    side_id, unit_id,
+use common::{fresh_world_state, hex_id_6x4, slug};
+use reference::{
+    first_u64_be, reference_ai_rng_bytes, reference_sim_rng_bytes, reference_world_state_hash,
 };
 use sim_core::{
     AiRngKey, BPS_SCALE, EntityRngKey, MAX_JS_SAFE_INT, MemoryBankKind, MemoryEnvelope, SafeI64,
@@ -16,16 +18,19 @@ use sim_core::{
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 
-/// Verifies `WorldState::from_scenario`, `WorldStateHash`, and `WorldDynamicState` checkpoint
-/// round-trips execute deterministically on `wasm32` (`INV-1`, `G-1`).
+/// Verifies `WorldState::from_scenario`, mutated `WorldStateHash`, and `WorldDynamicState`
+/// checkpoint round-trips match the canonical binary SHA-256 reference oracle on `wasm32` (`INV-1`).
 #[wasm_bindgen_test]
-fn wasm_world_state_hash_and_checkpoint_round_trip_are_deterministic() {
+fn wasm_world_state_hash_and_checkpoint_match_canonical_binary_oracle() {
     let mut state = fresh_world_state(42);
+    assert_eq!(state.compute_hash(), reference_world_state_hash(&state));
+
     state.advance_action_seq().expect("advance action_seq");
     state
-        .apply_transient_reveals(&side_id("allies"), &[hex_id_6x4(4, 1)])
+        .apply_transient_reveals(&slug("allies"), &[hex_id_6x4(4, 1)])
         .expect("apply transient reveal");
-    let expected_hash = assert_state_hash_stable_and_non_zero(&state);
+    let expected_hash = reference_world_state_hash(&state);
+    assert_eq!(state.compute_hash(), expected_hash);
 
     let encoded_checkpoint =
         serde_json::to_string(&state.to_dynamic_state()).expect("serialize checkpoint");
@@ -37,31 +42,47 @@ fn wasm_world_state_hash_and_checkpoint_round_trip_are_deterministic() {
     restored.verify_cinv6().expect("CINV-6 holds on wasm32");
 }
 
-/// Verifies `SimRngKey` and `AiRngKey` produce deterministic, non-zero, bounded outputs on
-/// `wasm32` (`INV-1`, `G-1`).
+/// Verifies `SimRngKey` and `AiRngKey` match the canonical binary SHA-256 PRNG reference oracles
+/// across entity variants and bounded draws on `wasm32` (`INV-1`).
 #[wasm_bindgen_test]
-fn wasm_stateless_sha256_prng_streams_are_deterministic() {
-    let sim_key = SimRngKey {
-        match_seed: 123_456,
-        turn: 1,
-        phase_id: SimPhaseId(100),
-        domain_id: SimDomainId::Ground,
-        entity_key: EntityRngKey::Unit(unit_id("uk_inf_1")),
-        action_seq: 0,
-    };
-    let sim_bytes_first = sim_key.draw_bytes(0);
-    let sim_bytes_second = sim_key.draw_bytes(0);
-    assert_eq!(sim_bytes_first, sim_bytes_second);
-    assert_ne!(sim_bytes_first, [0u8; 32]);
+fn wasm_stateless_sha256_prng_matches_canonical_binary_oracle() {
+    let entity_keys = [
+        EntityRngKey::Unit(slug("uk_infantry_1")),
+        EntityRngKey::GroundCombat {
+            attacker: slug("uk_infantry_1"),
+            defender: slug("germany_armor_1"),
+        },
+        EntityRngKey::AirSector {
+            hex: hex_id_6x4(4, 0),
+            side: slug("allies"),
+        },
+        EntityRngKey::Event(slug("event_usa_entry")),
+    ];
+
+    for entity_key in entity_keys {
+        let sim_key = SimRngKey {
+            match_seed: 123_456,
+            turn: 1,
+            phase_id: SimPhaseId(100),
+            domain_id: SimDomainId::Ground,
+            entity_key,
+            action_seq: 0,
+        };
+        let expected_sim = reference_sim_rng_bytes(&sim_key, 0);
+        assert_eq!(sim_key.draw_bytes(0), expected_sim);
+        assert_eq!(sim_key.draw_u64(0), first_u64_be(&expected_sim));
+    }
 
     let ai_key = AiRngKey {
         match_seed: 123_456,
         turn: 1,
-        major_power_id: major_power_id("uk"),
-        role_id: role_id("uk_high_cmd"),
+        major_power_id: slug("uk"),
+        role_id: slug("uk_high_command"),
         ai_step_seq: 0,
     };
-    assert_ne!(ai_key.draw_bytes(0), sim_bytes_first);
+    let expected_ai = reference_ai_rng_bytes(&ai_key, 0);
+    assert_eq!(ai_key.draw_bytes(0), expected_ai);
+    assert_eq!(ai_key.draw_u64(0), first_u64_be(&expected_ai));
 
     let mut draw_cursor = 0_u32;
     let bps_draw = ai_key
@@ -89,8 +110,8 @@ fn wasm_invalid_inputs_fail_closed_without_panicking() {
     );
 
     let mut envelope = MemoryEnvelope::seal(
-        side_id("allies"),
-        major_power_id("uk"),
+        slug("allies"),
+        slug("uk"),
         1,
         MemoryBankKind::Intel,
         "wasm payload".to_owned(),

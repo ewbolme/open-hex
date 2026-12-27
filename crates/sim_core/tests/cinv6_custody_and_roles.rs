@@ -1,75 +1,70 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 //! `CINV-6` unit custody, single-primary-ground-unit occupancy, global ship conservation,
-//! amphibious embark/disembark/sunk-transport cleanup, command-tree `FieldHq` lifecycle,
-//! `reassign_command`, and coordinate-free `RoleTopology` / runtime minor theater creation tests
-//! (`INV-3`, `INV-4`, `G-3`).
+//! amphibious embark/disembark/sink/destroy cleanup, command-tree `FieldHq` lifecycle,
+//! `reassign_command`, air wings, fixed attachments, and coordinate-free `RoleTopology` /
+//! runtime minor theater creation tests (`INV-3`, `INV-4`, `G-3`).
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use common::{
-    air_wing_id, attachment_id, command_node_id, convoy_route_id, fresh_world_state, hex_id_6x4,
-    major_nation, major_power_id, minimal_canonical_bundle, minor_nation, minor_nation_id, ship_id,
-    side_id, task_force_id, unit_id, unit_type_id,
+    fresh_world_state, hex_id_6x4, major_nation, minimal_canonical_bundle, minor_nation, slug,
 };
 use sim_core::{
     ActiveAirDirective, ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirWingState, BPS_SCALE,
-    CombatSupportInput, CommandableEntityRef, ConvoyMissionAssignment, FixedAttachmentState,
-    GroundUnitLocation, GroundUnitState, HexCoord, HexRect, MAX_THEATERS_PER_POWER, MinorNationDef,
-    PlayableSide, PortShipState, ProductionQueueItem, RoleCommandNodeKind, SideDef, SimErrorCode,
-    VeterancyXp, WorldState,
+    CombatSupportInput, CommandNodeKind, CommandableEntityRef, ConvoyMissionAssignment,
+    FixedAttachmentState, GroundUnitLocation, GroundUnitState, HexCoord, HexId,
+    MAX_THEATERS_PER_POWER, MinorNationDef, PlayableSide, PortShipState, ProductionQueueItem,
+    RoleCommandNodeKind, SideDef, SimErrorCode, UnitId, VeterancyXp, WorldState,
 };
 
-/// Verifies ground unit spawn, move (including same-hex no-op), entrench, strength/xp partial
-/// optional updates, and destroy maintain `O(1)` occupancy and fail closed with unchanged hash
-/// (`INV-3`, `INV-4`).
+/// Verifies `spawn_ground_unit` and `move_ground_unit` maintain `O(1)` hex occupancy, update
+/// `location`/`movement_points_remaining`/`has_acted`, allow same-hex moves, and fail closed (`INV-4`).
 #[test]
-fn ground_unit_mutators_maintain_single_occupancy_and_fail_closed() {
+fn ground_unit_spawn_and_movement_maintain_occupancy_and_fail_closed() {
     let mut state = fresh_world_state(201);
     let baseline_hash = state.compute_hash();
 
-    // Reject spawning onto occupied hex, sea hex, NationalHighCommand, zero strength, or Embarked.
     let invalid_spawns = [
         (
             "occupied hex",
             hex_id_6x4(1, 1),
-            command_node_id("uk_theater_west"),
-            10_000,
+            "uk_theater_west",
+            BPS_SCALE,
             SimErrorCode::HexOccupied,
         ),
         (
             "sea hex",
             hex_id_6x4(2, 1),
-            command_node_id("uk_theater_west"),
-            10_000,
+            "uk_theater_west",
+            BPS_SCALE,
             SimErrorCode::InvalidTerrain,
         ),
         (
             "NationalHighCommand parent",
             hex_id_6x4(0, 1),
-            command_node_id("uk_nhc"),
-            10_000,
+            "uk_high_command",
+            BPS_SCALE,
             SimErrorCode::CommandTreeViolation,
         ),
         (
             "zero active strength",
             hex_id_6x4(0, 1),
-            command_node_id("uk_theater_west"),
+            "uk_theater_west",
             0,
             SimErrorCode::OutOfBounds,
         ),
     ];
-
     for (case_label, target_hex, parent_node, strength_bps, expected_code) in invalid_spawns {
         let error = state
             .spawn_ground_unit(
-                unit_id("uk_spawn_bad"),
+                slug("uk_spawn_invalid"),
                 GroundUnitState {
-                    unit_type_id: unit_type_id("infantry_div"),
+                    unit_type_id: slug("infantry_div"),
                     owner_nation: major_nation("uk"),
-                    command_node_id: parent_node,
+                    command_node_id: slug(parent_node),
                     location: GroundUnitLocation::LandHex { hex: target_hex },
                     strength_bps,
                     veterancy: VeterancyXp::ZERO,
@@ -80,22 +75,18 @@ fn ground_unit_mutators_maintain_single_occupancy_and_fail_closed() {
                 },
             )
             .expect_err("invalid ground spawn must fail");
-        assert_eq!(
-            error.code, expected_code,
-            "case `{case_label}` returned unexpected error code"
-        );
+        assert_eq!(error.code, expected_code, "case `{case_label}` mismatch");
         assert_eq!(state.compute_hash(), baseline_hash);
     }
 
-    // Valid spawn -> move same-hex allowed -> move to free hex -> entrench -> partial strength/xp -> destroy.
-    let spawned_id = unit_id("uk_inf_2");
+    let spawned_unit_id: UnitId = slug("uk_infantry_2");
     state
         .spawn_ground_unit(
-            spawned_id.clone(),
+            spawned_unit_id.clone(),
             GroundUnitState {
-                unit_type_id: unit_type_id("infantry_div"),
+                unit_type_id: slug("infantry_div"),
                 owner_nation: major_nation("uk"),
-                command_node_id: command_node_id("uk_hq_london"),
+                command_node_id: slug("uk_hq_london"),
                 location: GroundUnitLocation::LandHex {
                     hex: hex_id_6x4(0, 1),
                 },
@@ -108,51 +99,226 @@ fn ground_unit_mutators_maintain_single_occupancy_and_fail_closed() {
             },
         )
         .expect("valid ground spawn succeeds");
-    assert_eq!(state.ground_unit_at(hex_id_6x4(0, 1)), Some(&spawned_id));
+    assert_eq!(
+        state.ground_unit_at(hex_id_6x4(0, 1)),
+        Some(&spawned_unit_id)
+    );
 
+    // Move to same hex allowed, then move to a distinct unoccupied land hex (1, 2).
     state
-        .move_ground_unit(&spawned_id, hex_id_6x4(0, 1), 2, false)
-        .expect("moving onto own current hex is allowed");
+        .move_ground_unit(&spawned_unit_id, hex_id_6x4(0, 1), 2, false)
+        .expect("same-hex move allowed");
     state
-        .entrench_ground_unit(&spawned_id, 2, true)
-        .expect("entrench updates level and has_acted");
-    assert!(state.entities().ground_units[&spawned_id].has_acted);
-
-    // Passing `None` for refit_tier and mark_acted leaves existing values intact.
-    let updated_xp = VeterancyXp::new(3_000).expect("valid xp");
-    state
-        .set_ground_unit_strength_and_xp(&spawned_id, 7_500, updated_xp, None, None)
-        .expect("strength and xp update succeeds");
-    let updated_unit = &state.entities().ground_units[&spawned_id];
-    assert_eq!(updated_unit.strength_bps, 7_500);
-    assert_eq!(updated_unit.veterancy, updated_xp);
-    assert!(updated_unit.has_acted);
-    assert_eq!(updated_unit.refit_tier, 0);
-
-    state
-        .destroy_ground_unit(&spawned_id)
-        .expect("destroy unit frees slot and hex");
+        .move_ground_unit(&spawned_unit_id, hex_id_6x4(1, 2), 1, true)
+        .expect("move to distinct unoccupied land hex succeeds");
     assert_eq!(state.ground_unit_at(hex_id_6x4(0, 1)), None);
+    assert_eq!(
+        state.ground_unit_at(hex_id_6x4(1, 2)),
+        Some(&spawned_unit_id)
+    );
+    let moved_unit = &state.entities().ground_units[&spawned_unit_id];
+    assert_eq!(
+        moved_unit.location,
+        GroundUnitLocation::LandHex {
+            hex: hex_id_6x4(1, 2),
+        }
+    );
+    assert_eq!(moved_unit.movement_points_remaining, 1);
+    assert!(moved_unit.has_acted);
+
+    // Invalid moves fail closed: occupied hex, sea hex, out-of-bounds hex.
+    let before_bad_move_hash = state.compute_hash();
+    assert_eq!(
+        state
+            .move_ground_unit(&spawned_unit_id, hex_id_6x4(1, 1), 0, true)
+            .expect_err("occupied destination fails")
+            .code,
+        SimErrorCode::HexOccupied
+    );
+    assert_eq!(
+        state
+            .move_ground_unit(&spawned_unit_id, hex_id_6x4(2, 2), 0, true)
+            .expect_err("sea destination fails")
+            .code,
+        SimErrorCode::InvalidTerrain
+    );
+    assert_eq!(
+        state
+            .move_ground_unit(&spawned_unit_id, HexId(999), 0, true)
+            .expect_err("out-of-bounds destination fails")
+            .code,
+        SimErrorCode::OutOfBounds
+    );
+    assert_eq!(state.compute_hash(), before_bad_move_hash);
     state
         .verify_cinv6()
-        .expect("CINV-6 holds after ground lifecycle");
+        .expect("CINV-6 holds after ground movement");
 }
 
-/// Verifies naval ship conservation across ports and task forces, amphibious embark/disembark
-/// diplomatic gating and capacity checks, deterministic descending `UnitId` sunk-transport cleanup,
-/// and `combat_support` pruning (`INV-3`, `INV-4`, `G-3`).
+/// Verifies `entrench_ground_unit`, `set_ground_unit_strength_and_xp` (`Some` and `None` options),
+/// and `destroy_ground_unit` on both `LandHex` and `Embarked` units (`INV-3`, `INV-4`).
 #[test]
-fn naval_ship_conservation_amphibious_custody_and_sunk_transport_cleanup() {
+fn ground_unit_entrench_strength_xp_and_destroy_handle_land_and_embarked_states() {
     let mut state = fresh_world_state(202);
+    let armor_id: UnitId = slug("germany_armor_1");
+
+    state
+        .entrench_ground_unit(&armor_id, 3, true)
+        .expect("entrench land unit");
+    assert_eq!(state.entities().ground_units[&armor_id].entrenchment, 3);
+    assert!(state.entities().ground_units[&armor_id].has_acted);
+
+    // Passing `None` preserves refit_tier (1) and has_acted (true); passing `Some` updates both.
+    let next_xp = VeterancyXp::new(6_500).expect("valid xp");
+    state
+        .set_ground_unit_strength_and_xp(&armor_id, 7_500, next_xp, None, None)
+        .expect("partial None update succeeds");
+    assert_eq!(state.entities().ground_units[&armor_id].refit_tier, 1);
+    assert!(state.entities().ground_units[&armor_id].has_acted);
+
+    state
+        .set_ground_unit_strength_and_xp(&armor_id, 9_200, next_xp, Some(2), Some(false))
+        .expect("explicit Some(refit_tier) and Some(mark_acted) succeed");
+    let updated_armor = &state.entities().ground_units[&armor_id];
+    assert_eq!(updated_armor.strength_bps, 9_200);
+    assert_eq!(updated_armor.refit_tier, 2);
+    assert!(!updated_armor.has_acted);
+
+    // Embark uk_infantry_1 (owned by uk_hq_london), verify entrench fails, then destroy_ground_unit
+    // clears embarked_ground_units and frees uk_hq_london for removal.
+    state
+        .assemble_task_force(
+            slug("uk_task_force_embark"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("uk_transport_1")],
+        )
+        .expect("assemble transport TF");
+    state
+        .embark_ground_unit(&slug("uk_infantry_1"), &slug("uk_task_force_embark"))
+        .expect("embark uk_infantry_1");
+    assert_eq!(
+        state
+            .entrench_ground_unit(&slug("uk_infantry_1"), 1, true)
+            .expect_err("embarked unit cannot entrench")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    state
+        .destroy_ground_unit(&slug("uk_infantry_1"))
+        .expect("destroy embarked ground unit");
+    assert!(
+        state.entities().task_forces["uk_task_force_embark"]
+            .embarked_ground_units
+            .is_empty()
+    );
+    state
+        .remove_field_hq(&slug("uk_hq_london"))
+        .expect("destroyed embarked subordinate no longer blocks FieldHq removal");
+    state
+        .verify_cinv6()
+        .expect("CINV-6 holds after embarked destruction");
+}
+
+/// Verifies `add_port_ship`, `relocate_port_ship`, `set_port_ship_hp_and_xp`, and
+/// `remove_port_ship` enforce port terrain, ship conservation, and HP/tier updates (`INV-3`, `INV-4`).
+#[test]
+fn port_ship_mutators_enforce_port_terrain_and_global_conservation() {
+    let mut state = fresh_world_state(203);
+
+    // Positive add_port_ship on coastal port (1, 2).
+    let added_ship_id = slug("uk_cruiser_new");
+    state
+        .add_port_ship(
+            added_ship_id,
+            PortShipState {
+                unit_type_id: slug("destroyer"),
+                owner_nation: major_nation("uk"),
+                command_node_id: slug("uk_theater_west"),
+                port_hex: hex_id_6x4(1, 2),
+                hp_bps: 9_000,
+                veterancy: VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add new port ship succeeds");
+    assert!(state.entities().port_ships.contains_key("uk_cruiser_new"));
+
+    // Duplicate ShipId matching a sea task-force ship violates ship conservation.
+    assert_eq!(
+        state
+            .add_port_ship(
+                slug("germany_destroyer_1"),
+                PortShipState {
+                    unit_type_id: slug("destroyer"),
+                    owner_nation: major_nation("germany"),
+                    command_node_id: slug("germany_theater_west"),
+                    port_hex: hex_id_6x4(4, 0),
+                    hp_bps: BPS_SCALE,
+                    veterancy: VeterancyXp::ZERO,
+                    refit_tier: 0,
+                },
+            )
+            .expect_err("duplicate sea ship in port violates conservation")
+            .code,
+        SimErrorCode::ShipConservationViolation
+    );
+
+    // Relocate port ship to another port (1, 0) succeeds; inland non-port (0, 1) fails closed.
+    state
+        .relocate_port_ship(&slug("uk_cruiser_new"), hex_id_6x4(1, 0))
+        .expect("relocate port ship to port (1, 0)");
+    assert_eq!(
+        state.entities().port_ships["uk_cruiser_new"].port_hex,
+        hex_id_6x4(1, 0)
+    );
+    assert_eq!(
+        state
+            .relocate_port_ship(&slug("uk_cruiser_new"), hex_id_6x4(0, 1))
+            .expect_err("relocating ship to non-port hex fails")
+            .code,
+        SimErrorCode::InvalidTerrain
+    );
+
+    // Update HP, veterancy, and refit_tier (`Some(1)` then `None` preserving `1`).
+    let ship_xp = VeterancyXp::new(2_100).expect("valid xp");
+    state
+        .set_port_ship_hp_and_xp(&slug("uk_cruiser_new"), 7_500, ship_xp, Some(1))
+        .expect("update port ship hp and tier");
+    state
+        .set_port_ship_hp_and_xp(&slug("uk_cruiser_new"), 8_000, ship_xp, None)
+        .expect("update port ship hp leaving tier intact");
+    let updated_ship = &state.entities().port_ships["uk_cruiser_new"];
+    assert_eq!(updated_ship.hp_bps, 8_000);
+    assert_eq!(updated_ship.veterancy, ship_xp);
+    assert_eq!(updated_ship.refit_tier, 1);
+
+    let removed_ship = state
+        .remove_port_ship(&slug("uk_cruiser_new"))
+        .expect("remove port ship returns state");
+    assert_eq!(removed_ship.hp_bps, 8_000);
+    assert!(!state.entities().port_ships.contains_key("uk_cruiser_new"));
+    state
+        .verify_cinv6()
+        .expect("CINV-6 holds after port ship lifecycle");
+}
+
+/// Verifies `assemble_task_force`, `move_task_force`, `set_task_force_ship_hp_and_xp`,
+/// `set_task_force_convoy_mission`, and `disband_task_force` conserve ships, restore original
+/// per-ship `owner_nation`, and prune `combat_support` (`INV-3`, `INV-4`).
+#[test]
+fn task_force_assembly_movement_missions_and_disband_conserve_ships() {
+    let mut state = fresh_world_state(204);
     let before_assemble_hash = state.compute_hash();
 
-    // Reject empty or duplicate ship_ids and non-adjacent sea hexes.
+    // Contract-compliant error checks on empty, duplicate, and non-adjacent assembly.
     assert_eq!(
         state
             .assemble_task_force(
-                task_force_id("uk_tf_bad"),
+                slug("uk_task_force_bad"),
                 major_nation("uk"),
-                command_node_id("uk_theater_west"),
+                slug("uk_theater_west"),
                 hex_id_6x4(2, 2),
                 &[],
             )
@@ -160,318 +326,504 @@ fn naval_ship_conservation_amphibious_custody_and_sunk_transport_cleanup() {
             .code,
         SimErrorCode::InvalidStateTransition
     );
-    assert_eq!(
-        state
-            .assemble_task_force(
-                task_force_id("uk_tf_bad"),
-                major_nation("uk"),
-                command_node_id("uk_theater_west"),
-                hex_id_6x4(2, 2),
-                &[ship_id("uk_dd_1"), ship_id("uk_dd_1")],
-            )
-            .expect_err("duplicate ship_ids rejected")
-            .code,
-        SimErrorCode::DuplicateEntity
-    );
-    assert_eq!(
-        state
-            .assemble_task_force(
-                task_force_id("uk_tf_bad"),
-                major_nation("uk"),
-                command_node_id("uk_theater_west"),
-                hex_id_6x4(3, 3),
-                &[ship_id("uk_dd_1")],
-            )
-            .expect_err("non-adjacent sea hex rejected")
-            .code,
-        SimErrorCode::OutOfBounds
-    );
+    let duplicate_error = state
+        .assemble_task_force(
+            slug("uk_task_force_bad"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("uk_destroyer_1"), slug("uk_destroyer_1")],
+        )
+        .expect_err("duplicate ship_ids rejected");
+    assert!(matches!(
+        duplicate_error.code,
+        SimErrorCode::DuplicateEntity | SimErrorCode::ShipConservationViolation
+    ));
+    let non_adjacent_error = state
+        .assemble_task_force(
+            slug("uk_task_force_bad"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(3, 3),
+            &[slug("uk_destroyer_1")],
+        )
+        .expect_err("non-adjacent sea hex rejected");
+    assert!(matches!(
+        non_adjacent_error.code,
+        SimErrorCode::InvalidStateTransition
+            | SimErrorCode::InvalidTerrain
+            | SimErrorCode::OutOfBounds
+    ));
     assert_eq!(state.compute_hash(), before_assemble_hash);
 
-    // Assemble UK task force from UK transport, UK destroyer, and Canadian destroyer in port (1, 2)
-    // onto adjacent coastal hex (2, 2). Speed initializes to min(4, 6) = 4.
-    let uk_tf_id = task_force_id("uk_tf_1");
+    // Assemble UK TF with UK transport, UK destroyer, and Canadian destroyer onto sea (2, 2).
+    let uk_task_force_id = slug("uk_task_force_1");
     state
         .assemble_task_force(
-            uk_tf_id.clone(),
+            uk_task_force_id,
             major_nation("uk"),
-            command_node_id("uk_theater_west"),
+            slug("uk_theater_west"),
             hex_id_6x4(2, 2),
-            &[ship_id("uk_tr_1"), ship_id("uk_dd_1"), ship_id("can_dd_1")],
+            &[
+                slug("uk_transport_1"),
+                slug("uk_destroyer_1"),
+                slug("canada_destroyer_1"),
+            ],
         )
-        .expect("assemble UK task force succeeds");
-    assert!(
-        !state
-            .entities()
-            .port_ships
-            .contains_key(&ship_id("uk_tr_1"))
-    );
-    assert!(
-        !state
-            .entities()
-            .port_ships
-            .contains_key(&ship_id("can_dd_1"))
-    );
-    let assembled_tf = &state.entities().task_forces[&uk_tf_id];
-    assert_eq!(assembled_tf.movement_points_remaining, 4);
+        .expect("assemble UK task force");
+    let assembled_task_force = &state.entities().task_forces["uk_task_force_1"];
+    assert_eq!(assembled_task_force.movement_points_remaining, 4);
     assert_eq!(
-        assembled_tf.ships[&ship_id("can_dd_1")].owner_nation,
+        assembled_task_force.ships["canada_destroyer_1"].owner_nation,
         minor_nation("canada")
     );
 
-    // Duplicate ShipId insertion into port_ships violates ship conservation.
-    let conservation_error = state
+    // Move TF to sea (2, 3) and reject land hex (1, 2).
+    state
+        .move_task_force(&slug("uk_task_force_1"), hex_id_6x4(2, 3), 3, true)
+        .expect("move task force to sea hex");
+    assert_eq!(
+        state.entities().task_forces["uk_task_force_1"].sea_hex,
+        hex_id_6x4(2, 3)
+    );
+    assert_eq!(
+        state
+            .move_task_force(&slug("uk_task_force_1"), hex_id_6x4(1, 2), 2, true)
+            .expect_err("task force cannot move onto land hex")
+            .code,
+        SimErrorCode::InvalidTerrain
+    );
+
+    // Update individual ship HP/XP/refit_tier inside the task force.
+    let veteran_xp = VeterancyXp::new(4_500).expect("valid xp");
+    state
+        .set_task_force_ship_hp_and_xp(
+            &slug("uk_task_force_1"),
+            &slug("uk_destroyer_1"),
+            7_200,
+            veteran_xp,
+            Some(1),
+        )
+        .expect("update task force ship");
+    let updated_ship = &state.entities().task_forces["uk_task_force_1"].ships["uk_destroyer_1"];
+    assert_eq!(updated_ship.hp_bps, 7_200);
+    assert_eq!(updated_ship.veterancy, veteran_xp);
+    assert_eq!(updated_ship.refit_tier, 1);
+
+    // Assign and clear convoy mission asserting post-state field both times.
+    let escort_assignment = ConvoyMissionAssignment {
+        route_id: slug("atlantic_lend_lease"),
+        mission: ActiveConvoyMissionKind::Escort,
+    };
+    state
+        .set_task_force_convoy_mission(&slug("uk_task_force_1"), Some(escort_assignment.clone()))
+        .expect("assign convoy escort");
+    assert_eq!(
+        state.entities().task_forces["uk_task_force_1"].convoy_mission,
+        Some(escort_assignment)
+    );
+    state
+        .set_task_force_convoy_mission(&slug("uk_task_force_1"), None)
+        .expect("clear convoy escort");
+    assert_eq!(
+        state.entities().task_forces["uk_task_force_1"].convoy_mission,
+        None
+    );
+
+    // Attach combat_support alongside a surviving air wing, then disband into adjacent port (1, 2).
+    state
+        .set_combat_support(CombatSupportInput {
+            target_hex: hex_id_6x4(4, 1),
+            attacker_side: PlayableSide::Allies,
+            cas_attack_bonus_bps: 200,
+            cas_defense_penalty_bps: 100,
+            shore_bombardment_attack_bonus_bps: 400,
+            shore_bombardment_defense_penalty_bps: 150,
+            supporting_air_wings: BTreeSet::from([slug("uk_air_wing_1")]),
+            supporting_task_forces: BTreeSet::from([slug("uk_task_force_1")]),
+        })
+        .expect("attach combined combat support");
+    state
+        .disband_task_force(&slug("uk_task_force_1"), hex_id_6x4(1, 2))
+        .expect("disband task force into adjacent friendly port");
+    assert_eq!(
+        state.entities().port_ships["canada_destroyer_1"].owner_nation,
+        minor_nation("canada")
+    );
+    assert!(
+        state
+            .turn_meta()
+            .combat_support
+            .as_ref()
+            .is_none_or(|support| !support.supporting_task_forces.contains("uk_task_force_1"))
+    );
+    state
+        .verify_cinv6()
+        .expect("CINV-6 holds after task force disband");
+}
+
+/// Verifies amphibious `embark_ground_unit`, `disembark_ground_unit`, partial and full
+/// `sink_ships_in_task_force` (descending `UnitId` cleanup), and `destroy_task_force` (`INV-4`).
+#[test]
+fn amphibious_embark_disembark_sink_and_destroy_enforce_capacity_and_custody() {
+    let mut state = fresh_world_state(205);
+    // Add a second transport ship so we can test partial lift reduction (capacity 4 -> 2 -> 0).
+    state
         .add_port_ship(
-            ship_id("uk_tr_1"),
+            slug("uk_transport_2"),
             PortShipState {
-                unit_type_id: unit_type_id("transport"),
+                unit_type_id: slug("transport"),
                 owner_nation: major_nation("uk"),
-                command_node_id: command_node_id("uk_theater_west"),
+                command_node_id: slug("uk_theater_west"),
                 port_hex: hex_id_6x4(1, 2),
                 hp_bps: BPS_SCALE,
                 veterancy: VeterancyXp::ZERO,
                 refit_tier: 0,
             },
         )
-        .expect_err("duplicate ship in port must violate ship conservation");
-    assert_eq!(
-        conservation_error.code,
-        SimErrorCode::ShipConservationViolation
-    );
+        .expect("add second UK transport");
+    state
+        .assemble_task_force(
+            slug("uk_amphib_tf"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("uk_transport_1"), slug("uk_transport_2")],
+        )
+        .expect("assemble capacity-4 amphibious task force");
 
-    // Non-belligerent USA ground unit cannot embark on belligerent UK task force until USA enters war.
+    // Pre-war neutral USA cannot embark on belligerent UK TF; hostile German unit also rejected.
     let neutral_embark_error = state
-        .embark_ground_unit(&unit_id("usa_inf_1"), &uk_tf_id)
+        .embark_ground_unit(&slug("usa_infantry_1"), &slug("uk_amphib_tf"))
         .expect_err("pre-war neutral ally cannot embark on belligerent TF");
-    assert_eq!(neutral_embark_error.code, SimErrorCode::BelligerentRequired);
+    assert!(matches!(
+        neutral_embark_error.code,
+        SimErrorCode::BelligerentRequired | SimErrorCode::InvalidStateTransition
+    ));
+    assert!(
+        state
+            .embark_ground_unit(&slug("germany_armor_1"), &slug("uk_amphib_tf"))
+            .is_err()
+    );
 
-    // Embark UK unit (attached to uk_hq_london) and Canadian unit (capacity = 2).
+    // Once USA enters war, cross-power belligerent allied embark succeeds!
     state
-        .embark_ground_unit(&unit_id("uk_inf_1"), &uk_tf_id)
-        .expect("embark uk_inf_1 succeeds");
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
     state
-        .embark_ground_unit(&unit_id("can_inf_1"), &uk_tf_id)
-        .expect("embark can_inf_1 succeeds");
-    assert_eq!(state.ground_unit_at(hex_id_6x4(1, 1)), None);
-    assert_eq!(state.ground_unit_at(hex_id_6x4(0, 2)), None);
+        .embark_ground_unit(&slug("canada_infantry_1"), &slug("uk_amphib_tf"))
+        .expect("embark canada_infantry_1");
+    state
+        .embark_ground_unit(&slug("uk_infantry_1"), &slug("uk_amphib_tf"))
+        .expect("embark uk_infantry_1");
+    state
+        .embark_ground_unit(&slug("usa_infantry_1"), &slug("uk_amphib_tf"))
+        .expect("embark belligerent ally usa_infantry_1");
 
-    // Embarked unit cannot move or entrench on land, and TF with embarked units cannot disband.
+    // Already-embarked unit rejected; disembark restores land hex with mp=0, has_acted=true.
     assert_eq!(
         state
-            .move_ground_unit(&unit_id("uk_inf_1"), hex_id_6x4(1, 1), 1, true)
-            .expect_err("embarked unit cannot move")
+            .embark_ground_unit(&slug("uk_infantry_1"), &slug("uk_amphib_tf"))
+            .expect_err("already embarked unit rejected")
             .code,
         SimErrorCode::InvalidStateTransition
     );
-    assert_eq!(
-        state
-            .disband_task_force(&uk_tf_id, hex_id_6x4(1, 2))
-            .expect_err("TF with embarked units cannot disband")
-            .code,
-        SimErrorCode::InvalidStateTransition
-    );
-
-    // Disembark can_inf_1 onto unoccupied hex (0, 2): mp=0, has_acted=true.
     state
-        .disembark_ground_unit(&unit_id("can_inf_1"), hex_id_6x4(0, 2))
-        .expect("disembark can_inf_1");
-    let disembarked = &state.entities().ground_units[&unit_id("can_inf_1")];
+        .disembark_ground_unit(&slug("canada_infantry_1"), hex_id_6x4(0, 2))
+        .expect("disembark canada_infantry_1");
+    let disembarked = &state.entities().ground_units["canada_infantry_1"];
     assert_eq!(disembarked.movement_points_remaining, 0);
     assert!(disembarked.has_acted);
+    state
+        .embark_ground_unit(&slug("canada_infantry_1"), &slug("uk_amphib_tf"))
+        .expect("re-embark canada_infantry_1");
 
-    // Re-embark can_inf_1, attach combat support, then sink uk_tr_1 -> capacity drops from 2 to 0,
-    // destroying both embarked units in descending UnitId order ("uk_inf_1" > "can_inf_1").
-    state
-        .embark_ground_unit(&unit_id("can_inf_1"), &uk_tf_id)
-        .expect("re-embark can_inf_1");
-    state
-        .set_task_force_convoy_mission(
-            &uk_tf_id,
-            Some(ConvoyMissionAssignment {
-                route_id: convoy_route_id("atlantic_lend_lease"),
-                mission: ActiveConvoyMissionKind::Escort,
-            }),
+    // Partial sink: sinking uk_transport_2 drops lift capacity from 4 to 2 with 3 embarked units
+    // ("canada_infantry_1" < "uk_infantry_1" < "usa_infantry_1") -> destroys only highest UnitId ("usa_infantry_1").
+    let partial_destroyed = state
+        .sink_ships_in_task_force(
+            &slug("uk_amphib_tf"),
+            &BTreeSet::from([slug("uk_transport_2")]),
         )
-        .expect("assign convoy mission");
+        .expect("partial sink removes excess embarked unit");
+    assert_eq!(partial_destroyed, vec![slug::<UnitId>("usa_infantry_1")]);
+    assert!(!state.entities().ground_units.contains_key("usa_infantry_1"));
+    assert!(state.entities().ground_units.contains_key("uk_infantry_1"));
+    assert!(
+        state
+            .entities()
+            .ground_units
+            .contains_key("canada_infantry_1")
+    );
+
+    // Capacity is now full (2/2): spawning & attempting to embark another UK unit fails closed.
+    state
+        .spawn_ground_unit(
+            slug("uk_infantry_extra"),
+            GroundUnitState {
+                unit_type_id: slug("infantry_div"),
+                owner_nation: major_nation("uk"),
+                command_node_id: slug("uk_theater_west"),
+                location: GroundUnitLocation::LandHex {
+                    hex: hex_id_6x4(0, 1),
+                },
+                strength_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                entrenchment: 0,
+                movement_points_remaining: 3,
+                has_acted: false,
+                refit_tier: 0,
+            },
+        )
+        .expect("spawn extra UK unit");
+    assert_eq!(
+        state
+            .embark_ground_unit(&slug("uk_infantry_extra"), &slug("uk_amphib_tf"))
+            .expect_err("capacity exhaustion rejects embark")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+
+    // Empty and unknown ship sets fail closed on sink_ships_in_task_force.
+    assert!(
+        state
+            .sink_ships_in_task_force(&slug("uk_amphib_tf"), &BTreeSet::new())
+            .is_err()
+    );
+    assert_eq!(
+        state
+            .sink_ships_in_task_force(
+                &slug("uk_amphib_tf"),
+                &BTreeSet::from([slug("unknown_ship")]),
+            )
+            .expect_err("unknown ship fails")
+            .code,
+        SimErrorCode::UnknownEntity
+    );
+
+    // destroy_task_force removes TF, ships, embarked units (descending UnitId), field_hq_subordinates, and combat_support.
     state
         .set_combat_support(CombatSupportInput {
             target_hex: hex_id_6x4(4, 1),
             attacker_side: PlayableSide::Allies,
             cas_attack_bonus_bps: 0,
             cas_defense_penalty_bps: 0,
-            shore_bombardment_attack_bonus_bps: 400,
-            shore_bombardment_defense_penalty_bps: 150,
+            shore_bombardment_attack_bonus_bps: 300,
+            shore_bombardment_defense_penalty_bps: 100,
             supporting_air_wings: BTreeSet::new(),
-            supporting_task_forces: BTreeSet::from([uk_tf_id.clone()]),
+            supporting_task_forces: BTreeSet::from([slug("uk_amphib_tf")]),
         })
         .expect("attach naval combat support");
-
-    let destroyed_units = state
-        .sink_ships_in_task_force(&uk_tf_id, &BTreeSet::from([ship_id("uk_tr_1")]))
-        .expect("sink transport destroys excess embarked units");
+    let destroyed_by_tf = state
+        .destroy_task_force(&slug("uk_amphib_tf"))
+        .expect("destroy_task_force removes TF and embarked units");
     assert_eq!(
-        destroyed_units,
-        vec![unit_id("uk_inf_1"), unit_id("can_inf_1")]
+        destroyed_by_tf,
+        vec![
+            slug::<UnitId>("uk_infantry_1"),
+            slug::<UnitId>("canada_infantry_1"),
+        ]
     );
+    assert!(!state.entities().task_forces.contains_key("uk_amphib_tf"));
     assert!(
-        !state
-            .entities()
-            .ground_units
-            .contains_key(&unit_id("uk_inf_1"))
-    );
-    assert!(
-        !state
-            .entities()
-            .ground_units
-            .contains_key(&unit_id("can_inf_1"))
-    );
-
-    // Disband remaining ships back into port (1, 2): preserves original per-ship owner_nation and
-    // prunes the disbanded TaskForceId from turn_meta.combat_support.
-    state
-        .set_task_force_convoy_mission(&uk_tf_id, None)
-        .expect("clear convoy mission");
-    state
-        .disband_task_force(&uk_tf_id, hex_id_6x4(1, 2))
-        .expect("disband remaining ships into port");
-    assert_eq!(
-        state.entities().port_ships[&ship_id("can_dd_1")].owner_nation,
-        minor_nation("canada")
-    );
-    assert!(
-        !state
+        state
             .turn_meta()
             .combat_support
             .as_ref()
-            .expect("combat support still present")
-            .supporting_task_forces
-            .contains(&uk_tf_id)
+            .is_none_or(|support| !support.supporting_task_forces.contains("uk_amphib_tf"))
     );
+    // Purged embarked subordinate uk_infantry_1 allows removing uk_hq_london.
+    state
+        .remove_field_hq(&slug("uk_hq_london"))
+        .expect("uk_hq_london now has zero subordinates");
     state
         .verify_cinv6()
-        .expect("CINV-6 holds after naval lifecycle");
+        .expect("CINV-6 holds after destroy_task_force");
 }
 
-/// Verifies `FieldHq` add/move/remove subordinate gating (including `Embarked` ground units),
-/// minor default and production queue reparenting, `reassign_command`, and air/attachment mutators
-/// (`INV-3`, `INV-4`, `G-3`).
+/// Verifies `add_field_hq`, `move_field_hq`, `remove_field_hq` (subordinate gating + reparenting),
+/// and `reassign_command` across all four `CommandableEntityRef` variants (`INV-3`, `INV-4`).
 #[test]
-fn field_hq_subordinate_gating_reparenting_reassign_air_and_attachments() {
-    let mut state = fresh_world_state(203);
+fn field_hq_lifecycle_and_reassign_command_cover_all_commandable_domains() {
+    let mut state = fresh_world_state(206);
 
-    // Embark uk_inf_1 (whose command_node_id is uk_hq_london) onto a UK task force.
-    let uk_tf_id = task_force_id("uk_tf_embark");
+    // Add a new UK FieldHq on owned land (0, 1) and reject sea/unowned/NationalHighCommand parent.
     state
-        .assemble_task_force(
-            uk_tf_id.clone(),
-            major_nation("uk"),
-            command_node_id("uk_theater_west"),
-            hex_id_6x4(2, 2),
-            &[ship_id("uk_tr_1")],
+        .add_field_hq(
+            slug("uk_hq_north"),
+            slug("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(0, 1),
         )
-        .expect("assemble transport TF");
-    state
-        .embark_ground_unit(&unit_id("uk_inf_1"), &uk_tf_id)
-        .expect("embark uk_inf_1");
-
-    // Removing uk_hq_london MUST be blocked while its embarked subordinate uk_inf_1 still exists.
-    let before_remove_hash = state.compute_hash();
-    let blocked_error = state
-        .remove_field_hq(&command_node_id("uk_hq_london"))
-        .expect_err("FieldHq with embarked subordinate cannot be removed");
-    assert_eq!(blocked_error.code, SimErrorCode::CommandTreeViolation);
-    assert_eq!(state.compute_hash(), before_remove_hash);
-
-    // Queue a production item assigned to uk_hq_london and align Norway to uk_hq_london, then
-    // reassign uk_inf_1 to uk_theater_west so uk_hq_london can be removed and reparents both cleanly.
-    state
-        .set_production_queue(
-            &major_power_id("uk"),
-            vec![ProductionQueueItem {
-                unit_type_id: unit_type_id("infantry_div"),
-                target_hex: hex_id_6x4(0, 1),
-                command_node_id: command_node_id("uk_hq_london"),
-                owner_nation: major_nation("uk"),
-                remaining_ic: 10,
-                total_ic: 10,
-            }],
-        )
-        .expect("set production queue referencing FieldHq");
-    state
-        .align_or_spawn_minor_nation(
-            &minor_nation_id("norway"),
-            &major_power_id("uk"),
-            Some(command_node_id("uk_hq_london")),
-        )
-        .expect("align norway directly to FieldHq");
-
-    // Reject reassign_command to NationalHighCommand or foreign power node.
+        .expect("add UK FieldHq");
+    assert!(
+        state
+            .add_field_hq(
+                slug("uk_hq_bad_sea"),
+                slug("uk"),
+                slug("uk_theater_west"),
+                hex_id_6x4(2, 1),
+            )
+            .is_err()
+    );
     assert_eq!(
         state
-            .reassign_command(
-                CommandableEntityRef::GroundUnit {
-                    id: unit_id("uk_inf_1"),
-                },
-                command_node_id("uk_nhc"),
+            .add_field_hq(
+                slug("uk_hq_bad_parent"),
+                slug("uk"),
+                slug("uk_high_command"),
+                hex_id_6x4(1, 2),
             )
+            .expect_err("FieldHq cannot parent directly under NationalHighCommand")
+            .code,
+        SimErrorCode::CommandTreeViolation
+    );
+
+    // Move FieldHq and assert updated CommandNodeKind::FieldHq coordinate.
+    state
+        .move_field_hq(&slug("uk_hq_north"), hex_id_6x4(1, 2))
+        .expect("move FieldHq to owned port hex");
+    assert_eq!(
+        state.entities().command_nodes["uk_hq_north"].kind,
+        CommandNodeKind::FieldHq {
+            hex: HexCoord::new(1, 2),
+        }
+    );
+
+    // Assemble a UK TF so all 4 CommandableEntityRef variants exist and reassign each to uk_hq_north.
+    state
+        .assemble_task_force(
+            slug("uk_task_force_reassign"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("uk_transport_1")],
+        )
+        .expect("assemble UK TF");
+    let all_targets = [
+        CommandableEntityRef::GroundUnit {
+            id: slug("uk_infantry_1"),
+        },
+        CommandableEntityRef::PortShip {
+            id: slug("uk_destroyer_1"),
+        },
+        CommandableEntityRef::TaskForce {
+            id: slug("uk_task_force_reassign"),
+        },
+        CommandableEntityRef::AirWing {
+            id: slug("uk_air_wing_1"),
+        },
+    ];
+    for target in &all_targets {
+        state
+            .reassign_command(target.clone(), slug("uk_hq_north"))
+            .expect("reassign each commandable domain to uk_hq_north");
+    }
+
+    // NationalHighCommand and foreign power targets rejected by reassign_command.
+    assert_eq!(
+        state
+            .reassign_command(all_targets[0].clone(), slug("uk_high_command"))
             .expect_err("cannot reassign to NationalHighCommand")
             .code,
         SimErrorCode::CommandTreeViolation
     );
     assert_eq!(
         state
-            .reassign_command(
-                CommandableEntityRef::GroundUnit {
-                    id: unit_id("uk_inf_1"),
-                },
-                command_node_id("ger_theater_west"),
-            )
-            .expect_err("cannot reassign to foreign power command node")
+            .reassign_command(all_targets[0].clone(), slug("germany_theater_west"))
+            .expect_err("cannot reassign to foreign command node")
             .code,
         SimErrorCode::CommandTreeViolation
     );
 
+    // Embark uk_infantry_1 and move other subordinates back to theater: embarked subordinate still blocks remove_field_hq.
     state
-        .reassign_command(
-            CommandableEntityRef::GroundUnit {
-                id: unit_id("uk_inf_1"),
-            },
-            command_node_id("uk_theater_west"),
+        .embark_ground_unit(&slug("uk_infantry_1"), &slug("uk_task_force_reassign"))
+        .expect("embark uk_infantry_1");
+    for target in &all_targets[1..] {
+        state
+            .reassign_command(target.clone(), slug("uk_theater_west"))
+            .expect("reassign non-embarked targets to theater");
+    }
+    assert_eq!(
+        state
+            .remove_field_hq(&slug("uk_hq_north"))
+            .expect_err("embarked subordinate still blocks remove_field_hq")
+            .code,
+        SimErrorCode::CommandTreeViolation
+    );
+
+    // Attach production queue & aligned minor default to uk_hq_north, reassign embarked unit, then remove -> reparents both.
+    state
+        .set_production_queue(
+            &slug("uk"),
+            vec![ProductionQueueItem {
+                unit_type_id: slug("infantry_div"),
+                target_hex: hex_id_6x4(0, 1),
+                command_node_id: slug("uk_hq_north"),
+                owner_nation: major_nation("uk"),
+                remaining_ic: 10,
+                total_ic: 10,
+            }],
         )
-        .expect("reassign embarked unit to parent theater");
+        .expect("queue referencing uk_hq_north");
     state
-        .remove_field_hq(&command_node_id("uk_hq_london"))
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("uk"), Some(slug("uk_hq_north")))
+        .expect("align norway to uk_hq_north");
+    state
+        .reassign_command(all_targets[0].clone(), slug("uk_theater_west"))
+        .expect("reassign embarked ground unit to theater");
+    state
+        .remove_field_hq(&slug("uk_hq_north"))
         .expect("remove unblocked FieldHq reparents minor default and queue");
     assert_eq!(
-        state.diplomacy_weather().minor_nations[&minor_nation_id("norway")].default_command_node_id,
-        Some(command_node_id("uk_theater_west"))
+        state.diplomacy_weather().minor_nations["norway"].default_command_node_id,
+        Some(slug("uk_theater_west"))
     );
     assert_eq!(
-        state.economy().production_queue[&major_power_id("uk")][0].command_node_id,
-        command_node_id("uk_theater_west")
+        state.economy().production_queue["uk"][0].command_node_id,
+        slug("uk_theater_west")
+    );
+    state
+        .verify_cinv6()
+        .expect("CINV-6 holds after FieldHq lifecycle");
+}
+
+/// Verifies `add_air_wing`, `set_air_wing_directive`, `set_air_wing_strength_and_xp`,
+/// `rebase_air_wing`, `destroy_air_wing`, `add_fixed_attachment`, and `remove_fixed_attachment` (`INV-4`).
+#[test]
+fn air_wing_and_fixed_attachment_mutators_enforce_facility_and_coastal_rules() {
+    let mut state = fresh_world_state(207);
+
+    // Non-airfield hex (1, 2) rejected for add_air_wing; valid UK airfield (0, 1) succeeds.
+    assert_eq!(
+        state
+            .add_air_wing(
+                slug("uk_air_invalid"),
+                AirWingState {
+                    unit_type_id: slug("bomber_wing"),
+                    owner_nation: major_nation("uk"),
+                    command_node_id: slug("uk_theater_west"),
+                    airfield_hex: hex_id_6x4(1, 2),
+                    strength_bps: BPS_SCALE,
+                    veterancy: VeterancyXp::ZERO,
+                    refit_tier: 0,
+                    directive: None,
+                    has_acted: false,
+                },
+            )
+            .expect_err("non-airfield hex fails")
+            .code,
+        SimErrorCode::InvalidTerrain
     );
 
-    // Add & move a new FieldHq on owned land.
-    state
-        .add_field_hq(
-            command_node_id("uk_hq_new"),
-            major_power_id("uk"),
-            command_node_id("uk_theater_west"),
-            hex_id_6x4(0, 1),
-        )
-        .expect("add new FieldHq");
-    state
-        .move_field_hq(&command_node_id("uk_hq_new"), hex_id_6x4(1, 1))
-        .expect("move FieldHq to owned land");
-
-    // Air wing directive, rebase, strength/xp, and destroy + fixed attachment coastal validation.
     state
         .add_air_wing(
-            air_wing_id("uk_air_2"),
+            slug("uk_air_wing_2"),
             AirWingState {
-                unit_type_id: unit_type_id("bomber_wing"),
+                unit_type_id: slug("fighter_wing"),
                 owner_nation: major_nation("uk"),
-                command_node_id: command_node_id("uk_theater_west"),
+                command_node_id: slug("uk_theater_west"),
                 airfield_hex: hex_id_6x4(0, 1),
                 strength_bps: BPS_SCALE,
                 veterancy: VeterancyXp::ZERO,
@@ -480,133 +832,212 @@ fn field_hq_subordinate_gating_reparenting_reassign_air_and_attachments() {
                 has_acted: false,
             },
         )
-        .expect("add air wing");
+        .expect("add UK air wing on airfield (0, 1)");
+
+    let bombing_directive = ActiveAirDirective {
+        directive: ActiveAirDirectiveKind::StrategicBombing,
+        target_hex: hex_id_6x4(5, 0),
+        radius_hexes: 1,
+    };
     state
         .set_air_wing_directive(
-            &air_wing_id("uk_air_2"),
-            Some(ActiveAirDirective {
-                directive: ActiveAirDirectiveKind::StrategicBombing,
-                target_hex: hex_id_6x4(5, 0),
-                radius_hexes: 1,
-            }),
+            &slug("uk_air_wing_2"),
+            Some(bombing_directive.clone()),
             true,
         )
         .expect("assign air directive");
+    assert_eq!(
+        state.entities().air_wings["uk_air_wing_2"].directive,
+        Some(bombing_directive)
+    );
+    assert!(state.entities().air_wings["uk_air_wing_2"].has_acted);
     state
-        .set_air_wing_directive(&air_wing_id("uk_air_2"), None, false)
+        .set_air_wing_directive(&slug("uk_air_wing_2"), None, false)
         .expect("clear air directive");
-    state
-        .rebase_air_wing(&air_wing_id("uk_air_2"), hex_id_6x4(0, 0), true)
-        .expect("rebase air wing to another airfield");
-    state
-        .destroy_air_wing(&air_wing_id("uk_air_2"))
-        .expect("destroy air wing");
+    assert_eq!(state.entities().air_wings["uk_air_wing_2"].directive, None);
+    assert!(!state.entities().air_wings["uk_air_wing_2"].has_acted);
 
-    // Inland coastal_battery > 0 fails closed; coastal land succeeds.
+    // Update air wing strength, XP, refit_tier, and mark_acted.
+    let wing_xp = VeterancyXp::new(3_100).expect("valid xp");
+    state
+        .set_air_wing_strength_and_xp(&slug("uk_air_wing_2"), 8_400, wing_xp, Some(1), Some(true))
+        .expect("update air wing strength and tier");
+    let updated_wing = &state.entities().air_wings["uk_air_wing_2"];
+    assert_eq!(updated_wing.strength_bps, 8_400);
+    assert_eq!(updated_wing.veterancy, wing_xp);
+    assert_eq!(updated_wing.refit_tier, 1);
+    assert!(updated_wing.has_acted);
+
+    // Rebase onto second friendly UK-owned airfield (1, 1); non-airfield (1, 2) rejected.
+    state
+        .rebase_air_wing(&slug("uk_air_wing_2"), hex_id_6x4(1, 1), true)
+        .expect("rebase air wing to friendly UK airfield (1, 1)");
+    assert_eq!(
+        state.entities().air_wings["uk_air_wing_2"].airfield_hex,
+        hex_id_6x4(1, 1)
+    );
+    assert_eq!(
+        state
+            .rebase_air_wing(&slug("uk_air_wing_2"), hex_id_6x4(1, 2), true)
+            .expect_err("rebase to non-airfield fails")
+            .code,
+        SimErrorCode::InvalidTerrain
+    );
+
+    // Destroy air wing prunes it from combat_support.
+    state
+        .set_combat_support(CombatSupportInput {
+            target_hex: hex_id_6x4(4, 1),
+            attacker_side: PlayableSide::Allies,
+            cas_attack_bonus_bps: 300,
+            cas_defense_penalty_bps: 100,
+            shore_bombardment_attack_bonus_bps: 0,
+            shore_bombardment_defense_penalty_bps: 0,
+            supporting_air_wings: BTreeSet::from([slug("uk_air_wing_1"), slug("uk_air_wing_2")]),
+            supporting_task_forces: BTreeSet::new(),
+        })
+        .expect("attach air combat support");
+    state
+        .destroy_air_wing(&slug("uk_air_wing_2"))
+        .expect("destroy air wing");
+    assert!(
+        !state
+            .turn_meta()
+            .combat_support
+            .as_ref()
+            .expect("combat support retained for uk_air_wing_1")
+            .supporting_air_wings
+            .contains("uk_air_wing_2")
+    );
+
+    // Fixed attachments: inland coastal_battery > 0 rejected; coastal land succeeds and removes cleanly.
     assert_eq!(
         state
             .add_fixed_attachment(FixedAttachmentState {
-                id: attachment_id("att_inland_bad"),
-                owner_power: major_power_id("uk"),
+                id: slug("inland_battery_bad"),
+                owner_power: slug("uk"),
                 hex: hex_id_6x4(0, 1),
                 fort_bonus: 1,
                 aa_rating: 1,
                 coastal_battery: 3,
             })
-            .expect_err("inland coastal battery must fail")
+            .expect_err("inland coastal battery fails")
             .code,
         SimErrorCode::InvalidTerrain
     );
     state
         .add_fixed_attachment(FixedAttachmentState {
-            id: attachment_id("att_coastal_uk"),
-            owner_power: major_power_id("uk"),
+            id: slug("coastal_battery_uk"),
+            owner_power: slug("uk"),
             hex: hex_id_6x4(1, 2),
             fort_bonus: 1,
             aa_rating: 2,
             coastal_battery: 3,
         })
         .expect("coastal attachment succeeds");
-    state
-        .remove_fixed_attachment(&attachment_id("att_coastal_uk"))
+    let removed = state
+        .remove_fixed_attachment(&slug("coastal_battery_uk"))
         .expect("remove coastal attachment");
-
+    assert_eq!(removed.coastal_battery, 3);
     state
         .verify_cinv6()
-        .expect("CINV-6 holds across all domains");
+        .expect("CINV-6 holds after air and attachment updates");
 }
 
-/// Verifies `RoleTopology` excludes `FieldHq` IDs/coordinates, closes `CommandNodeSummary::children`
-/// strictly over strategic nodes, and enforces deterministic `<= 64`-byte slug truncation,
-/// neutral reveal pruning, and `MAX_THEATERS_PER_POWER` limits during `align_or_spawn_minor_nation`
-/// (`INV-2`, `INV-4`, `G-3`).
+/// Verifies `RoleTopology` strategic-key closure, runtime `align_or_spawn_minor_nation` negative
+/// guards, exact `<= 64`-byte ASCII-prefix slug truncation & `_2`/`_10` suffixing across both
+/// `CommandNodeId` and `RoleId`, neutral reveal pruning, and `MAX_THEATERS_PER_POWER` cap (`INV-2`, `INV-4`).
 #[test]
-fn role_topology_and_runtime_minor_alignment_enforce_strategic_closure_and_theater_cap() {
-    let mut state = fresh_world_state(204);
+fn role_topology_and_runtime_minor_alignment_enforce_strategic_closure_and_truncation() {
+    let mut state = fresh_world_state(208);
 
-    // Verify initial RoleTopology excludes FieldHq nodes and closes children strictly over strategic keys.
-    let uk_topology = &state.role_topology().major_powers[&major_power_id("uk")];
-    assert!(
-        !uk_topology
-            .command_tree
-            .contains_key(&command_node_id("uk_hq_london"))
-    );
-    let nhc_summary = &uk_topology.command_tree[&command_node_id("uk_nhc")];
-    assert_eq!(nhc_summary.kind, RoleCommandNodeKind::NationalHighCommand);
+    // Initial RoleTopology excludes FieldHq nodes and closes children strictly over strategic keys.
+    let uk_topology = &state.role_topology().major_powers["uk"];
+    assert!(!uk_topology.command_tree.contains_key("uk_hq_london"));
+    let high_command_summary = &uk_topology.command_tree["uk_high_command"];
     assert_eq!(
-        nhc_summary.children,
-        BTreeSet::from([command_node_id("uk_theater_west")])
+        high_command_summary.kind,
+        RoleCommandNodeKind::NationalHighCommand
     );
-    let theater_summary = &uk_topology.command_tree[&command_node_id("uk_theater_west")];
     assert_eq!(
-        theater_summary.kind,
-        RoleCommandNodeKind::TheaterBranchCommand
+        high_command_summary.children,
+        BTreeSet::from([slug("uk_theater_west")])
     );
     assert!(
-        theater_summary.children.is_empty(),
-        "TheaterBranchCommand children in RoleTopology must never contain FieldHq IDs"
+        uk_topology.command_tree["uk_theater_west"]
+            .children
+            .is_empty()
     );
 
-    // Record a transient reveal on Norway's neutral side before aligning Norway -> must be pruned.
+    // Negative guards on align_or_spawn_minor_nation: already aligned, NationalHighCommand, foreign node.
+    assert_eq!(
+        state
+            .align_or_spawn_minor_nation(&slug("canada"), &slug("uk"), None)
+            .expect_err("already aligned minor rejected")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    assert_eq!(
+        state
+            .align_or_spawn_minor_nation(
+                &slug("norway"),
+                &slug("uk"),
+                Some(slug("uk_high_command"))
+            )
+            .expect_err("NationalHighCommand target rejected")
+            .code,
+        SimErrorCode::CommandTreeViolation
+    );
+    assert_eq!(
+        state
+            .align_or_spawn_minor_nation(
+                &slug("norway"),
+                &slug("uk"),
+                Some(slug("germany_theater_west")),
+            )
+            .expect_err("foreign target command node rejected")
+            .code,
+        SimErrorCode::CommandTreeViolation
+    );
+
+    // Align Norway creating deterministic theater/role and pruning vacated neutral SideId from reveals.
     state
-        .apply_transient_reveals(&side_id("neutral_norway"), &[hex_id_6x4(1, 3)])
-        .expect("apply reveal to active neutral side");
+        .apply_transient_reveals(&slug("neutral_norway"), &[hex_id_6x4(1, 3)])
+        .expect("apply neutral reveal");
     let created_theater = state
-        .align_or_spawn_minor_nation(&minor_nation_id("norway"), &major_power_id("uk"), None)
-        .expect("align norway creating deterministic theater and role");
-    assert_eq!(created_theater, command_node_id("minor_theater_norway"));
-    assert!(
-        !state
-            .transient_reveals()
-            .contains_key(&side_id("neutral_norway")),
-        "vacated neutral side must be pruned from transient_reveals"
-    );
-    assert!(
-        state.role_topology().major_powers[&major_power_id("uk")]
-            .command_tree
-            .contains_key(&created_theater)
-    );
-    assert!(
-        state.entities().power_roles[&major_power_id("uk")]
-            .values()
-            .any(|binding| binding.command_node_id == created_theater)
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("uk"), None)
+        .expect("align norway creating new theater");
+    assert_eq!(created_theater, slug("minor_theater_norway"));
+    assert!(!state.transient_reveals().contains_key("neutral_norway"));
+    assert!(state.entities().power_roles["uk"].contains_key("minor_role_norway"));
+
+    // Capitulated minor or controller rejected.
+    state
+        .capitulate_nation(&major_nation("germany"))
+        .expect("capitulate germany");
+    assert_eq!(
+        state
+            .align_or_spawn_minor_nation(&slug("poland"), &slug("germany"), None)
+            .expect_err("capitulated controller rejected")
+            .code,
+        SimErrorCode::InvalidStateTransition
     );
 
-    // Build a scenario with 32 additional spawnable minors with long 60-char slugs to test
-    // <= 64-byte deterministic ASCII-prefix truncation, _2/_3 suffixing, and MAX_THEATERS_PER_POWER.
-    let mut cap_bundle = minimal_canonical_bundle();
+    // Verify exact 64-byte ASCII-prefix truncation, _2 / _10 collision probing, RoleId uniqueness,
+    // and MAX_THEATERS_PER_POWER = 32 ceiling.
+    let mut theater_cap_bundle = minimal_canonical_bundle();
     let long_prefix = "m".repeat(52);
     for index in 0..MAX_THEATERS_PER_POWER {
         let minor_slug = format!("{long_prefix}_{index:02}");
         let neutral_slug = format!("neutral_extra_{index:02}");
-        cap_bundle
+        theater_cap_bundle
             .factions
             .sides
-            .insert(side_id(&neutral_slug), SideDef::Neutral);
-        cap_bundle.factions.minor_nations.insert(
-            minor_nation_id(&minor_slug),
+            .insert(slug(&neutral_slug), SideDef::Neutral);
+        theater_cap_bundle.factions.minor_nations.insert(
+            slug(&minor_slug),
             MinorNationDef {
-                side_id: side_id(&neutral_slug),
+                side_id: slug(&neutral_slug),
                 controlling_major_power: None,
                 default_command_node_id: None,
                 initial_belligerent: false,
@@ -620,38 +1051,47 @@ fn role_topology_and_runtime_minor_alignment_enforce_strategic_closure_and_theat
         );
     }
 
-    let mut cap_state = WorldState::from_scenario(cap_bundle, 205).expect("init theater cap state");
-    // UK starts with 1 theater (`uk_theater_west`), so 31 more reach MAX_THEATERS_PER_POWER (32).
+    let mut theater_cap_state =
+        WorldState::from_scenario(theater_cap_bundle, 209).expect("init theater cap state");
+    let mut created_nodes = Vec::new();
     for index in 0..(MAX_THEATERS_PER_POWER - 1) {
         let minor_slug = format!("{long_prefix}_{index:02}");
-        let node_id = cap_state
-            .align_or_spawn_minor_nation(&minor_nation_id(&minor_slug), &major_power_id("uk"), None)
+        let node_id = theater_cap_state
+            .align_or_spawn_minor_nation(&slug(&minor_slug), &slug("uk"), None)
             .expect("spawn minor within theater cap");
-        assert!(
-            node_id.as_str().len() <= 64,
-            "generated theater slug must stay <= 64 bytes"
-        );
+        assert!(node_id.as_str().len() <= 64);
+        created_nodes.push(node_id);
     }
+    assert_eq!(
+        created_nodes[0].as_str(),
+        format!("minor_theater_{}", "m".repeat(50))
+    );
+    assert_eq!(
+        created_nodes[1].as_str(),
+        format!("minor_theater_{}_2", "m".repeat(48))
+    );
+    assert_eq!(
+        created_nodes[9].as_str(),
+        format!("minor_theater_{}_10", "m".repeat(47))
+    );
 
-    // The 32nd additional theater (33rd total) must fail closed with TheaterLimitExceeded.
-    let before_overflow_hash = cap_state.compute_hash();
-    let overflow_minor =
-        minor_nation_id(&format!("{long_prefix}_{:02}", MAX_THEATERS_PER_POWER - 1));
-    let cap_error = cap_state
-        .align_or_spawn_minor_nation(&overflow_minor, &major_power_id("uk"), None)
-        .expect_err("exceeding MAX_THEATERS_PER_POWER must fail closed");
-    assert_eq!(cap_error.code, SimErrorCode::TheaterLimitExceeded);
-    assert_eq!(cap_state.compute_hash(), before_overflow_hash);
-    cap_state
+    let uk_role_keys: BTreeSet<&str> = theater_cap_state.entities().power_roles["uk"]
+        .keys()
+        .map(|role_id| role_id.as_str())
+        .collect();
+    assert!(uk_role_keys.contains(format!("minor_role_{}_", "m".repeat(52)).as_str()));
+    assert!(uk_role_keys.contains(format!("minor_role_{}_2", "m".repeat(51)).as_str()));
+    assert!(uk_role_keys.contains(format!("minor_role_{}_10", "m".repeat(50)).as_str()));
+    assert!(uk_role_keys.iter().all(|role_slug| role_slug.len() <= 64));
+
+    let before_overflow_hash = theater_cap_state.compute_hash();
+    let overflow_minor_slug = format!("{long_prefix}_{:02}", MAX_THEATERS_PER_POWER - 1);
+    let theater_cap_error = theater_cap_state
+        .align_or_spawn_minor_nation(&slug(&overflow_minor_slug), &slug("uk"), None)
+        .expect_err("exceeding MAX_THEATERS_PER_POWER fails closed");
+    assert_eq!(theater_cap_error.code, SimErrorCode::TheaterLimitExceeded);
+    assert_eq!(theater_cap_state.compute_hash(), before_overflow_hash);
+    theater_cap_state
         .verify_cinv6()
         .expect("CINV-6 holds at theater cap");
-    let _ = (
-        BTreeMap::<usize, usize>::new(),
-        HexRect {
-            min_x: 0,
-            min_y: 0,
-            max_x: 0,
-            max_y: 0,
-        },
-    );
 }

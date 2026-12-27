@@ -1,18 +1,20 @@
 //! Cut 2 (`sim_core`) codegen tests for `crates/xtask`: exact 5-DTO transitive closure,
 //! Draft 2020-12 JSON Schema recursive `additionalProperties: false` enforcement, zero `bigint`
-//! emission and native `bigint` token detection, ESM `.js` imports, and `PROTOCOL_ABI_VERSION`
+//! emission and native `bigint` pipeline guard, ESM `.js` imports, and `PROTOCOL_ABI_VERSION`
 //! stability (`INV-6`, `INV-7`, `G-5`).
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 
+use common::{TempDir, compute_expected_protocol_abi, snapshot_directory_hashes};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use sim_core::{DomainEvent, MemoryEnvelope, RoleTopology, TurnAction};
 use ts_rs::TS;
 use xtask::{
-    PROTOCOL_ABI_DOMAIN, contains_bigint_token, generate_in_memory, workspace_root, write_generated,
+    XtaskError, contains_bigint_token, generate_in_memory, validate_no_bigint_in_ts_files,
+    workspace_root, write_generated,
 };
 
 /// Exact five root JSON Schema files expected in Cut 2 (`INV-6`).
@@ -87,8 +89,27 @@ const EXCLUDED_UNREFERENCED_TYPES: &[&str] = &[
     "WeatherZoneId",
 ];
 
+/// All 15 exported domain slug newtypes required to emit `export type <Id> = string;`.
+const EXPECTED_DOMAIN_SLUG_IDS: &[&str] = &[
+    "AirWingId",
+    "CommandNodeId",
+    "ConvoyRouteId",
+    "DecisionOptionId",
+    "EventId",
+    "MajorPowerId",
+    "MinorNationId",
+    "RoleId",
+    "ShipId",
+    "SideId",
+    "StageId",
+    "TaskForceId",
+    "TechTrackId",
+    "UnitId",
+    "UnitTypeId",
+];
+
 /// The 14 field-referenced domain slug newtypes emitted in schema `$defs` (`RoleId` is checked
-/// separately below because it only appears as a `BTreeMap` key in `RoleTopology`).
+/// directly because it appears solely as a `BTreeMap` key in `RoleTopology`).
 const EXPECTED_FIELD_REFERENCED_SLUG_IDS: &[&str] = &[
     "AirWingId",
     "CommandNodeId",
@@ -105,49 +126,6 @@ const EXPECTED_FIELD_REFERENCED_SLUG_IDS: &[&str] = &[
     "UnitId",
     "UnitTypeId",
 ];
-
-/// Encodes a byte slice as lowercase hexadecimal.
-fn encode_lower_hex(bytes: &[u8]) -> String {
-    const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        output.push(HEX_DIGITS[(byte >> 4) as usize] as char);
-        output.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
-    }
-    output
-}
-
-/// Recursively snapshots regular files under `root_dir` as `(forward_slash_rel_path -> sha256_hex)`.
-fn snapshot_directory_hashes(root_dir: &Path) -> BTreeMap<String, String> {
-    let mut snapshot = BTreeMap::new();
-    let mut pending_dirs = vec![(root_dir.to_path_buf(), String::new())];
-
-    while let Some((current_dir, rel_prefix)) = pending_dirs.pop() {
-        let dir_entries = fs::read_dir(&current_dir).expect("read directory for snapshot");
-        for entry_result in dir_entries {
-            let entry = entry_result.expect("directory entry");
-            let entry_path = entry.path();
-            let entry_name = entry
-                .file_name()
-                .into_string()
-                .expect("UTF-8 filename in source crate");
-            let rel_path = if rel_prefix.is_empty() {
-                entry_name
-            } else {
-                format!("{rel_prefix}/{entry_name}")
-            };
-            let metadata = fs::symlink_metadata(&entry_path).expect("inspect entry metadata");
-            if metadata.is_dir() {
-                pending_dirs.push((entry_path, rel_path));
-            } else if metadata.is_file() {
-                let file_bytes = fs::read(&entry_path).expect("read file bytes");
-                snapshot.insert(rel_path, encode_lower_hex(&Sha256::digest(&file_bytes)));
-            }
-        }
-    }
-
-    snapshot
-}
 
 /// Recursively verifies every fixed-property object and tagged-variant schema node declares
 /// `additionalProperties: false` while dictionary map objects emit typed `additionalProperties`.
@@ -222,8 +200,8 @@ fn assert_strict_object_schemas_recursive(node: &Value, json_pointer: &str) {
     }
 }
 
-/// Verifies `generate_in_memory()` emits strictly the 5 schemas and 44 TS DTOs with exact `index.ts`
-/// barrel re-exports and excludes unreferenced `scenario_schema` types (`INV-6`, `INV-7`).
+/// Verifies `generate_in_memory()` emits strictly the 5 schemas, 44 TS DTOs, exact `index.ts`
+/// barrel line set, and excludes unreferenced `scenario_schema` types (`INV-6`, `INV-7`).
 #[test]
 fn generate_in_memory_emits_exact_five_dto_transitive_closure() {
     let generated = generate_in_memory().expect("in-memory codegen must succeed");
@@ -258,18 +236,22 @@ fn generate_in_memory_emits_exact_five_dto_transitive_closure() {
             .expect("ts/index.ts must exist"),
     )
     .expect("ts/index.ts must be UTF-8");
-    for type_name in EXPECTED_TS_DTO_TYPES {
-        let export_line = format!("export type {{ {type_name} }} from \"./{type_name}.js\";");
-        assert!(
-            index_source.lines().any(|line| line == export_line),
-            "ts/index.ts missing export `{export_line}`"
-        );
-    }
-    assert!(
-        index_source
-            .lines()
-            .any(|line| line == "export { PROTOCOL_ABI_VERSION } from \"./protocol_abi.js\";"),
-        "ts/index.ts must export PROTOCOL_ABI_VERSION"
+    let mut expected_index_lines: BTreeSet<String> = EXPECTED_TS_DTO_TYPES
+        .iter()
+        .map(|type_name| format!("export type {{ {type_name} }} from \"./{type_name}.js\";"))
+        .collect();
+    expected_index_lines
+        .insert("export { PROTOCOL_ABI_VERSION } from \"./protocol_abi.js\";".to_owned());
+    let actual_index_lines: BTreeSet<String> =
+        index_source.lines().map(ToOwned::to_owned).collect();
+    assert_eq!(
+        actual_index_lines, expected_index_lines,
+        "ts/index.ts must contain exact barrel exports for all 44 DTO types plus PROTOCOL_ABI_VERSION"
+    );
+    assert_eq!(
+        index_source.lines().count(),
+        expected_index_lines.len(),
+        "ts/index.ts must not contain duplicate or blank lines"
     );
 }
 
@@ -293,7 +275,6 @@ fn generated_schemas_enforce_draft_2020_12_strict_objects_and_scalar_bounds() {
             Some("https://json-schema.org/draft/2020-12/schema"),
             "{schema_path} must declare JSON Schema Draft 2020-12"
         );
-
         assert_strict_object_schemas_recursive(&schema_json, schema_path);
 
         if let Some(defs) = schema_json.get("$defs").and_then(Value::as_object) {
@@ -303,7 +284,6 @@ fn generated_schemas_enforce_draft_2020_12_strict_objects_and_scalar_bounds() {
         }
     }
 
-    // Verify SafeI64 emits JSON-safe integer bounds matching ±MAX_JS_SAFE_INT.
     let safe_i64_schema = discovered_defs
         .get("SafeI64")
         .expect("SafeI64 must appear in generated schema $defs");
@@ -320,7 +300,6 @@ fn generated_schemas_enforce_draft_2020_12_strict_objects_and_scalar_bounds() {
         Some(sim_core::MAX_JS_SAFE_INT)
     );
 
-    // Verify DigestHex emits 64-char lowercase hex regex constraint.
     let digest_schema = discovered_defs
         .get("DigestHex")
         .expect("DigestHex must appear in generated schema $defs");
@@ -333,7 +312,6 @@ fn generated_schemas_enforce_draft_2020_12_strict_objects_and_scalar_bounds() {
         Some("^[0-9a-f]{64}$")
     );
 
-    // Verify all 14 field-referenced domain slug IDs emit string type and canonical slug regex.
     for id_type in EXPECTED_FIELD_REFERENCED_SLUG_IDS {
         let id_schema = discovered_defs
             .get(*id_type)
@@ -350,7 +328,6 @@ fn generated_schemas_enforce_draft_2020_12_strict_objects_and_scalar_bounds() {
         );
     }
 
-    // RoleId appears strictly as a BTreeMap key in PowerRoleTopology; verify its JsonSchema directly.
     let role_id_schema = serde_json::to_value(schemars::schema_for!(scenario_schema::RoleId))
         .expect("serialize RoleId schema");
     assert_eq!(
@@ -363,13 +340,12 @@ fn generated_schemas_enforce_draft_2020_12_strict_objects_and_scalar_bounds() {
     );
 }
 
-/// Verifies generated TypeScript DTOs contain zero `bigint` tokens, use ESM `.js` imports,
-/// and `contains_bigint_token` accurately detects standalone `bigint` tokens (`INV-6`).
+/// Verifies generated TypeScript DTOs emit `string`/`number` aliases, valid ESM `.js` imports,
+/// and zero `bigint` tokens (`INV-6`).
 #[test]
-fn generated_ts_has_zero_bigint_valid_esm_imports_and_native_bigint_detector() {
+fn generated_ts_emits_expected_aliases_valid_esm_imports_and_zero_bigint() {
     let generated = generate_in_memory().expect("in-memory codegen must succeed");
 
-    // Verify all 44 expected DTO files exist before scanning.
     for type_name in EXPECTED_TS_DTO_TYPES {
         let ts_path = format!("ts/{type_name}.ts");
         let ts_bytes = generated
@@ -400,18 +376,35 @@ fn generated_ts_has_zero_bigint_valid_esm_imports_and_native_bigint_detector() {
         }
     }
 
-    let safe_i64_ts = std::str::from_utf8(
-        generated
-            .files
-            .get("ts/SafeI64.ts")
-            .expect("ts/SafeI64.ts must exist"),
-    )
-    .expect("valid UTF-8");
+    let safe_i64_ts = std::str::from_utf8(&generated.files["ts/SafeI64.ts"]).expect("valid UTF-8");
     assert!(
         safe_i64_ts.contains("export type SafeI64 = number;"),
         "SafeI64.ts must export number alias, got:\n{safe_i64_ts}"
     );
 
+    let digest_ts = std::str::from_utf8(&generated.files["ts/DigestHex.ts"]).expect("valid UTF-8");
+    assert!(
+        digest_ts.contains("export type DigestHex = string;"),
+        "DigestHex.ts must export string alias, got:\n{digest_ts}"
+    );
+
+    for slug_type in EXPECTED_DOMAIN_SLUG_IDS {
+        let ts_path = format!("ts/{slug_type}.ts");
+        let ts_source = std::str::from_utf8(&generated.files[&ts_path]).expect("valid UTF-8");
+        let expected_alias = format!("export type {slug_type} = string;");
+        assert!(
+            ts_source.contains(&expected_alias),
+            "{ts_path} must contain `{expected_alias}`, got:\n{ts_source}"
+        );
+    }
+
+    validate_no_bigint_in_ts_files(&generated.files).expect("generated TS bundle is bigint-free");
+}
+
+/// Verifies `contains_bigint_token` boundary cases and `validate_no_bigint_in_ts_files` fail-closed
+/// pipeline guard (`INV-6`).
+#[test]
+fn native_bigint_detector_and_pipeline_guard_reject_bigint_tokens() {
     let bigint_cases: &[(&str, &str, bool)] = &[
         ("type alias bigint", "export type Bad = bigint;\n", true),
         (
@@ -422,6 +415,11 @@ fn generated_ts_has_zero_bigint_valid_esm_imports_and_native_bigint_detector() {
         (
             "array generic bigint",
             "export type List = Array<bigint>;\n",
+            true,
+        ),
+        (
+            "bracket array bigint",
+            "export type List = bigint[];\n",
             true,
         ),
         ("union bigint", "export type Maybe = bigint | null;\n", true),
@@ -440,6 +438,16 @@ fn generated_ts_has_zero_bigint_valid_esm_imports_and_native_bigint_detector() {
             "export type Safe = { not_bigint: number };\n",
             false,
         ),
+        (
+            "dollar-prefixed identifier",
+            "export type Safe = { $bigint: number };\n",
+            false,
+        ),
+        (
+            "dollar-suffixed identifier",
+            "export type Safe = { bigint$: number };\n",
+            false,
+        ),
     ];
     for &(case_label, snippet, expected_detected) in bigint_cases {
         assert_eq!(
@@ -448,10 +456,27 @@ fn generated_ts_has_zero_bigint_valid_esm_imports_and_native_bigint_detector() {
             "contains_bigint_token mismatch for `{case_label}`"
         );
     }
+
+    let poisoned_files = BTreeMap::from([
+        (
+            "ts/Clean.ts".to_owned(),
+            b"export type Clean = number;\n".to_vec(),
+        ),
+        (
+            "ts/BadU64.ts".to_owned(),
+            b"export type BadU64 = { seq: bigint };\n".to_vec(),
+        ),
+    ]);
+    let error = validate_no_bigint_in_ts_files(&poisoned_files)
+        .expect_err("synthetic bigint TS file must fail closed");
+    assert!(
+        matches!(error, XtaskError::BigintTypeRejected { ref file } if file == "ts/BadU64.ts"),
+        "expected BigintTypeRejected for ts/BadU64.ts, got: {error:?}"
+    );
 }
 
 /// Verifies `PROTOCOL_ABI_VERSION` stability, root DTO `output_path` hygiene, and zero source-crate
-/// mutations across `crates/sim_core` and `crates/scenario_schema` (`INV-6`, `INV-7`).
+/// mutations across `crates/sim_core` using an RAII temporary directory (`INV-6`, `INV-7`).
 #[test]
 fn protocol_abi_stability_and_zero_sim_core_source_mutations() {
     assert_eq!(
@@ -475,7 +500,6 @@ fn protocol_abi_stability_and_zero_sim_core_source_mutations() {
     let second_bundle = generate_in_memory().expect("second generation succeeds");
     assert_eq!(first_bundle, second_bundle);
 
-    // Require Cut 2 schemas to be part of PROTOCOL_ABI_VERSION calculation.
     for schema_path in EXPECTED_SCHEMA_FILES {
         assert!(
             first_bundle
@@ -485,30 +509,18 @@ fn protocol_abi_stability_and_zero_sim_core_source_mutations() {
         );
     }
 
-    let mut hasher = Sha256::new();
-    hasher.update(PROTOCOL_ABI_DOMAIN);
-    for (rel_path, file_bytes) in &first_bundle.canonical_hash_inputs {
-        hasher.update((rel_path.len() as u64).to_be_bytes());
-        hasher.update(rel_path.as_bytes());
-        hasher.update((file_bytes.len() as u64).to_be_bytes());
-        hasher.update(file_bytes);
-    }
     assert_eq!(
         first_bundle.protocol_abi_version,
-        encode_lower_hex(&hasher.finalize())
+        compute_expected_protocol_abi(&first_bundle.canonical_hash_inputs)
     );
 
     let root_dir = workspace_root().expect("resolve workspace root");
     let sim_core_dir = root_dir.join("crates").join("sim_core");
     let before_snapshot = snapshot_directory_hashes(&sim_core_dir);
 
-    let scratch_dir = std::env::temp_dir().join(format!(
-        "open-hex-xtask-sim-core-codegen-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch_dir);
-    write_generated(&scratch_dir).expect("write_generated to temp directory succeeds");
-    let _ = fs::remove_dir_all(&scratch_dir);
+    let temporary_dir = TempDir::new("sim-core-codegen");
+    let generated_dir = temporary_dir.path().join("generated");
+    write_generated(&generated_dir).expect("write_generated to temporary directory succeeds");
 
     let after_snapshot = snapshot_directory_hashes(&sim_core_dir);
     assert_eq!(

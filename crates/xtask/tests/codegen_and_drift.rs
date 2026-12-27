@@ -1,45 +1,17 @@
+mod common;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use common::{TempDir, compute_expected_protocol_abi, snapshot_directory_hashes};
 use scenario_schema::{AssetManifest, AssetVersion, AtlasDef, SpriteRef};
-use sha2::{Digest, Sha256};
 use ts_rs::TS;
 use xtask::{
     DriftKind, PROTOCOL_ABI_DOMAIN, XtaskError, check_generated, default_out_dir,
     generate_in_memory, normalize_lf, workspace_root, write_generated,
 };
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("open-hex-xtask-{label}-{pid}-{id}"));
-        if path.exists() {
-            fs::remove_dir_all(&path).expect("clean pre-existing test temp dir");
-        }
-        fs::create_dir_all(&path).expect("create test temp dir");
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 #[cfg(windows)]
 struct JunctionGuard(PathBuf);
@@ -74,51 +46,6 @@ fn create_windows_junction(link_path: &Path, target_dir: &Path) -> JunctionGuard
 
 fn xtask_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_xtask"))
-}
-
-fn lower_hex(bytes: &[u8]) -> String {
-    const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut hex_output = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        hex_output.push(HEX_DIGITS[(byte >> 4) as usize] as char);
-        hex_output.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
-    }
-    hex_output
-}
-
-/// Recursively snapshots every regular file under `root_dir` as `(forward_slash_rel_path -> sha256_hex)`.
-fn snapshot_dir_tree_hashes(root_dir: &Path) -> BTreeMap<String, String> {
-    let mut snapshot = BTreeMap::new();
-    let mut stack = vec![(root_dir.to_path_buf(), String::new())];
-
-    while let Some((current_dir, rel_prefix)) = stack.pop() {
-        let dir_entries = fs::read_dir(&current_dir).expect("read directory for snapshot");
-        for entry_result in dir_entries {
-            let entry = entry_result.expect("directory entry");
-            let entry_path = entry.path();
-            let entry_name = entry
-                .file_name()
-                .into_string()
-                .expect("UTF-8 filename in crate directory");
-            let rel_path = if rel_prefix.is_empty() {
-                entry_name
-            } else {
-                format!("{rel_prefix}/{entry_name}")
-            };
-            let metadata = fs::symlink_metadata(&entry_path).expect("inspect snapshot entry");
-            if metadata.is_dir() {
-                stack.push((entry_path, rel_path));
-            } else if metadata.is_file() {
-                let bytes = fs::read(&entry_path).expect("read file for snapshot");
-                let digest = lower_hex(&Sha256::digest(&bytes));
-                snapshot.insert(rel_path, digest);
-            } else {
-                snapshot.insert(rel_path, "<non-file>".to_string());
-            }
-        }
-    }
-
-    snapshot
 }
 
 #[test]
@@ -163,24 +90,18 @@ fn protocol_abi_version_matches_independent_length_framed_sha256() {
     // domain = b"open-hex:protocol-abi:v1\0"
     // for each sorted (rel_path, lf_bytes):
     //   u64_be(path.len()) || path || u64_be(bytes.len()) || bytes
-    let sorted: BTreeMap<&str, &[u8]> = bundle_a
+    let sorted: BTreeMap<String, Vec<u8>> = bundle_a
         .canonical_hash_inputs
         .keys()
-        .map(|key| (key.as_str(), bundle_a.files[key].as_slice()))
+        .map(|key| (key.clone(), bundle_a.files[key].clone()))
         .collect();
 
-    let mut hasher = Sha256::new();
-    hasher.update(b"open-hex:protocol-abi:v1\0");
     assert_eq!(PROTOCOL_ABI_DOMAIN, b"open-hex:protocol-abi:v1\0");
     for (rel_path, bytes) in &sorted {
         assert!(!bytes.contains(&b'\r'), "{rel_path} must be LF-normalized");
         assert!(bytes.ends_with(b"\n"), "{rel_path} must end with LF");
-        hasher.update((rel_path.len() as u64).to_be_bytes());
-        hasher.update(rel_path.as_bytes());
-        hasher.update((bytes.len() as u64).to_be_bytes());
-        hasher.update(bytes);
     }
-    let expected_abi = lower_hex(&hasher.finalize());
+    let expected_abi = compute_expected_protocol_abi(&sorted);
 
     assert_eq!(expected_abi.len(), 64);
     assert!(
@@ -482,7 +403,7 @@ fn codegen_creates_zero_stray_bindings_or_scenario_schema_mutations() {
 
     // Snapshot every file path + SHA-256 content hash under `crates/scenario_schema` before
     // running BOTH library codegen and CLI codegen from an isolated working directory.
-    let before_snapshot = snapshot_dir_tree_hashes(&scenario_schema_dir);
+    let before_snapshot = snapshot_directory_hashes(&scenario_schema_dir);
 
     let tmp = TempDir::new("no-stray-bindings");
     let tmp_out = tmp.path().join("generated");
@@ -502,7 +423,7 @@ fn codegen_creates_zero_stray_bindings_or_scenario_schema_mutations() {
         String::from_utf8_lossy(&cli_codegen.stderr)
     );
 
-    let after_snapshot = snapshot_dir_tree_hashes(&scenario_schema_dir);
+    let after_snapshot = snapshot_directory_hashes(&scenario_schema_dir);
     assert_eq!(
         before_snapshot, after_snapshot,
         "running codegen must not add, delete, or modify any file under crates/scenario_schema"
