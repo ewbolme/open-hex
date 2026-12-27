@@ -1,24 +1,24 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 5 (`tactical_executor`) Step 4 Green 100% PASS & Confirmation 2 Approved (`DEC-041`); Starting Step 5 Code Critic Swarm
-- **Timestamp:** 2026-12-27T17:22:30-06:00
-- **Branch:** `goal-mode` (committing & pushing verified Cut 5 Red baseline `d24c81d` + Green implementation + docs)
+- **Status:** ACTIVE — Cut 5 (`tactical_executor`) Step 5 Code Critic Iter 1 `APPROVED` (`0` Blocker, `14` Major, `4` Nit; `33/33` clean full audit); Executing Step 5 Repair Round 1 (`DEC-042`)
+- **Timestamp:** 2026-12-27T17:41:00-06:00
+- **Branch:** `goal-mode` (synced with `origin/goal-mode` @ `7b39416`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 5 (`tactical_executor`) Starting Revision:** `4d970a5`
 - **Last Completed Cut:** `ground_and_supply` (Cut 4 — `VERIFIED` @ `4d970a5`; `93/93` native + `4/4` `wasm32`, Code Critic Iter 2 `APPROVED` `0/0/0`)
 - **Current Cut:** `tactical_executor` (Cut 5; depends on `sim_core`, `fog_of_war`, `ground_and_supply`)
-- **Current Phase:** `/sdd-egm-build tactical_executor` Step 5 Code Critic Swarm (Step 4a `87/87` native+stdio, `3/3` `wasm32`, `27/27` `xtask`, `xtask check`, `pnpm`+Node ESM, `open-hex-stdio-host --abi-version`, `doc`, `fmt`, 5x `clippy` ALL PASS)
-- **Test Lock State:** SEALED (12 test files locked in `.test_lock.json`; `LOCK_DIGEST = 32ef62587876a1cdda1cced962ff544c13e7cacc880f0c0544587c3c91c68a51`; `TEST_LOCK_VERIFIED`)
+- **Current Phase:** `/sdd-egm-build tactical_executor` Step 5 Repair Round 1 (`17` accepted findings `CODE-001`, `CODE-002`, `CODE-004`–`CODE-018`; `CODE-003` deferred per `DEC-042`)
+- **Test Lock State:** UNLOCKED FOR STEP 5 ADDITIVE REGRESSION TESTS (re-sealing before Fresh Green Repair)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 00848d3733b8cf449c91c437ef39a1010fce16247898194e80702e384f2733b7` (151 files across 21 root DTOs + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-041`)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-042`)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-27T17:22:14-06:00` (`2026-12-27T23:22:14Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED — watch `gemini-weekly` closely)**
-  - `gemini-weekly`: `14.5%` remaining (reset `2026-12-31T22:00:39Z`)
-  - `gemini-5h`: `24.5%` remaining (reset `2026-12-28T00:01:06Z`)
+- **Checked At:** `2026-12-27T17:39:51-06:00` (`2026-12-27T23:39:51Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED — watch `gemini-weekly` closely)**
+  - `gemini-weekly`: `12.9%` remaining (reset `2026-12-31T22:00:39Z`)
+  - `gemini-5h`: `17.1%` remaining (reset `2026-12-28T00:01:06Z`)
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 

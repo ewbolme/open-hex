@@ -570,3 +570,26 @@
 - **Affected Contracts / Cuts:** `tactical_executor`, `xtask`, `packages/protocol-types`, and downstream Cuts 6, 7, 13, 14, 16.
 - **How to Revisit:** Independent 7-lens Step 5 Code Critic Swarm audits all authored Cut 5 production files in full against `design.md` and `AGENTS.md`.
 
+### DEC-042 — Cut 5 (`tactical_executor`) Step 5 Code Critic Iteration 1 Triage (`CODE-001`–`CODE-018`)
+- **Authority:** Elephant decision (delegated upfront by user — Code Review Policy batched triage)
+- **Cut:** `tactical_executor` (plus `crates/xtask`; zero edits to `scenario_schema`, `sim_core`, `fog_of_war`, `ground_and_supply`, or workspace `Cargo.lock`)
+- **Impact:** Medium (closes 2 behavioral/security gaps [`CODE-001`, `CODE-002`], adds focused additive regression/coverage tests [`CODE-001`, `CODE-002`, `CODE-004`, `CODE-005`, `CODE-006`], resolves all 12 `AGENTS.md` layout/naming/doc findings [`CODE-007`–`CODE-018`], and consistently defers brownfield `serde_json` workspace pin `CODE-003`)
+- **Related Findings:** `tactical_executor` `code_critic_report.md` Iteration 1 `APPROVED` (`0` Blocker, `14` Major, `4` Nit; `33/33` `CleanFullAuditedFiles`; `0` compactions): `17` ACCEPTED (`CODE-001`, `CODE-002`, `CODE-004`–`CODE-018`), `1` DEFERRED (`CODE-003`), `0` REJECTED
+- **Decision:**
+  1. **Behavioral & Security Fixes (`CODE-001`, `CODE-002` — ACCEPTED):**
+     - `CODE-001`: Add early `if has_acted { continue; }` readiness guard in `crates/tactical_executor/src/executor/air_phase.rs::execute_air_phase` before `RebaseAirWing`, paired with an additive Red regression test in `naval_air_execution.rs` covering both already-acted and ready-wing neighbors.
+     - `CODE-002`: Add `fs::symlink_metadata(&normalized_out_dir)` + `is_symlink_or_reparse` rejection (`XtaskError::SymlinkRejected`) at the start of `crates/xtask/src/lib.rs::check_generated_from_bundle`, paired with an additive Red regression test in `crates/xtask/tests/tactical_executor_codegen.rs` covering Windows NTFS junction / Unix symlink `out_dir` rejection and valid directory acceptance.
+  2. **Focused Coverage Closures (`CODE-004`, `CODE-005`, `CODE-006` — ACCEPTED):**
+     - `CODE-004`: Add compact table-driven `EntityNotFound`/`ForeignOwner`/`OutOfSubtree` tests for `AirWingObjective`, `NavalObjective` (task force, embark/disembark ground unit, `AssembleFleet` ships), `RelocateFieldHq` (including non-`FieldHq` `InvalidSpatialTarget`), and naval `RepeatPriorPlan` (`from_prior_plan: true`) in `crates/tactical_executor/tests/plan_validation.rs`.
+     - `CODE-005`: Add focused Phase C post-`MoveUnit` follow-up `AttackHex` integration test (`Offensive`/`Balanced` + `Defensive` blocking) in `crates/tactical_executor/tests/ground_execution.rs`.
+     - `CODE-006`: Add focused Step-2 multi-turn convoy approach fallback test (low-MP task force > 1 step from unblocked route hex) in `crates/tactical_executor/tests/naval_air_execution.rs`.
+  3. **`AGENTS.md` Refactoring, Naming & Docs (`CODE-007`–`CODE-018` — ACCEPTED):**
+     - Decompose multi-screen functions and extract shared helpers across `host.rs`/`host/stdio.rs`, `executor/ground_phase.rs`, `validation.rs`, `executor/naval_phase.rs`, `validation/naval.rs`, and `pathfinding/sea.rs`.
+     - Rename abbreviated identifiers (`backward_dists`, `start_hex_dist`, `candidate_hex_dist`, `current_dist_to_target`, `dist_current`, `dist_target`, `tf_status`, `child_iter`), tighten `EngineTransportErrorCode::ScenarioLoadFailed` doc comment in `dto/transport.rs`, and document inline `mod tests` in `crates/xtask/src/lib.rs`.
+  4. **Pre-Existing Workspace Dependency (`CODE-003` — `Cargo.toml:13` `serde_json = "1.0.154"` — DEFERRED):** Consistent with `DEC-016`, `DEC-033`, and `DEC-037`, no workspace crate enables `raw_value`, parses untrusted `serde_json::Value`/`RawValue`, or deserializes `bool`-keyed maps; defer upgrading `Cargo.lock` across completed Cuts 1–4 to a dedicated workspace dependency bump.
+- **Rationale:** Fixes both real behavioral/security issues (`CODE-001`, `CODE-002`), closes the 3 genuine coverage blind spots with compact additive tests, and brings all Cut 5 production files into full `AGENTS.md` compliance before a fast delta Code Critic Iteration 2 re-audit.
+- **Main Alternative & Trade-off:** Skip refactoring `CODE-007`–`CODE-018` because Iteration 1 already returned `APPROVED` with `0` Blockers. Declined under Code Review Policy ("accept all code-review requests except demands for excessive additional tests") and `AGENTS.md`.
+- **Affected Contracts / Cuts:** `tactical_executor`, `xtask` Step 5 repair round + delta Code Critic Iteration 2 re-audit.
+- **How to Revisit:** Independently re-audited by fresh delta `sdd_egm_synthesizer_code_critic` Iteration 2.
+
+
