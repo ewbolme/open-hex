@@ -294,6 +294,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ground_and_supply"
+version = "0.1.0"
+dependencies = [
+ "fog_of_war",
+ "scenario_schema",
+ "sim_core",
+ "thiserror",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
