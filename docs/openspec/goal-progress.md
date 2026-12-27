@@ -1,23 +1,26 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Quota Guard Operational & SDD-EGM Hidden Plugin Skills/Subagents Verified
-- **Timestamp:** 2026-12-26T18:45:00-06:00
+- **Status:** ACTIVE — Cut 2 (`sim_core`) `/sdd-egm-build` Step 3.5 Test Audit Remediation
+- **Timestamp:** 2026-12-26T20:20:00-06:00
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Last Local Commit:** `af5536c` (pending `sim_core` Iter 3 remediation commit)
-- **Current Cut:** `sim_core` (Cut 2; starting rev `34e307a`; build starting rev after Iter 3 commit)
-- **Current Phase:** `/sdd-egm-build sim_core` — Starting Step 1 Pre-Flight & Step 2 Red Phase (after 3 full design review iterations, all 55 findings remediated)
+- **Cut 2 (`sim_core`) Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca` (build starting rev: `a770eca1c0fa9afcbe6378266251b1181105f5e1`)
+- **Last Local Commit:** `5300f11` (`test(sim_core): red-phase test baseline for sim_core`)
+- **Current Cut:** `sim_core` (Cut 2)
+- **Current Phase:** `/sdd-egm-build sim_core` — Step 3.5 Mid-Build Cut-Local Design Amendment (`TEST-001`, `DEC-013`) & Test Audit Remediation (after Iteration 1 `ESCALATE_SPEC_CONFLICT`)
+- **Test Lock State:** UNLOCKED (`.test_lock.json` not yet sealed; will seal after Test Audit Iteration 2 returns `APPROVED`)
+- **Uncommitted Production Stubs (Intentional Red-Phase Tree):** `Cargo.toml`, `Cargo.lock`, `crates/sim_core/{Cargo.toml,src/*}`, `crates/scenario_schema/src/{lib,validate,types/mod,types/factions}.rs`, `crates/xtask/{Cargo.toml,src/lib.rs}`
 - **Decision Ledger:** `docs/openspec/elephant-decisions.md`
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-26T18:42:04-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: `97.3%` remaining (reset `2026-12-31T22:00:39Z`)
-  - `gemini-5h`: `95.7%` remaining (reset `2026-12-27T04:01:06Z`)
-  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T00:41:58Z`)
-  - `3p-5h`: `100.0%` remaining (reset `2026-12-27T05:41:58Z`)
+- **Checked At:** `2026-12-26T20:18:08-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: `90.6%` remaining (reset `2026-12-31T22:00:39Z`)
+  - `gemini-5h`: `67.9%` remaining (reset `2026-12-27T04:01:06Z`)
+  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T02:18:08Z`)
+  - `3p-5h`: `100.0%` remaining (reset `2026-12-27T07:18:08Z`)
 
 ---
 
@@ -25,8 +28,8 @@
 
 | # | Cut Slug | Depends On | Reconciled Status | Key Paths / Notes |
 | :-: | :--- | :--- | :--- | :--- |
-| 1 | `scenario_schema` | None | **Completed & Verified (`VERIFIED`)** | `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (all native, Windows junction, `wasm32`, `clippy`, `fmt`, `xtask check`, `pnpm build` 100% PASS) |
-| 2 | `sim_core` | `scenario_schema` | **In Progress — Review Iter 1 WIP** | `docs/openspec/specs/sim_core/{design,goldfish_review_report}.md`; 7 open Iter 1 findings remaining |
+| 1 | `scenario_schema` | None | **Completed & Verified (`VERIFIED`)** | `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (100% PASS) |
+| 2 | `sim_core` | `scenario_schema` | **In Progress — `/sdd-egm-build` Step 3.5** | `docs/openspec/specs/sim_core/{design,test_audit_report}.md`; Red baseline `5300f11`; Iter 1 Test Audit `ESCALATE_SPEC_CONFLICT` (`TEST-001`..`TEST-030`) |
 | 3 | `fog_of_war` | `sim_core` | Pending | `docs/openspec/specs/fog_of_war/` |
 | 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | Pending *(playable land turn via `GroundSliceEngine`)* | `docs/openspec/specs/ground_and_supply/` |
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | Pending | `docs/openspec/specs/tactical_executor/` |
@@ -47,6 +50,7 @@
 
 ## Exact Next Action
 
-1. Verify `sdd_egm_concordance_lint.py --structure` on `scenario_schema/design.md` and `sdd_egm_workspace_status.py`, then commit Cut 1 metadata adaptation (`DEC-001`).
-2. Dispatch `sdd_egm_remediator_design` to apply batched Iteration 1 triage dispositions for `sim_core` (`REV-005`, `REV-006`, `REV-008`, `REV-009`, `REV-011`, `REV-015`, `REV-016`) + v1.3.1 metadata/§4.1 adaptation, record Elephant decisions in `docs/openspec/elephant-decisions.md`, align `architecture_brief.md` with settled `REV-004` forward-only mutation decision, verify concordance lint, and commit.
-3. Run Quota Guard check, then dispatch `/sdd-egm-review sim_core` Iteration 2 via `sdd_egm_synthesizer_review`.
+1. Lint `docs/openspec/specs/sim_core/design.md` (`sdd_egm_concordance_lint.py --structure`) and commit cut-local binary framing amendment (`DEC-013`).
+2. Dispatch Step 3.5 test remediation to `red_worker_id` (`ed6e4e97-819b-4bcf-82b3-0b31d34fdb17`) for all accepted findings (`TEST-001`–`TEST-025`, `TEST-027`–`TEST-030`, rejecting `TEST-026` brownfield churn).
+3. Verify True Red across all native/`wasm32`/`scenario_schema`/`xtask` suites, commit remediated test files via path-scoped commit, and dispatch Test Audit Iteration 2 with `--amended-requirement INV-1` until `APPROVED`.
+4. Seal `.test_lock.json`, run Step 4 Green (`sdd_egm_green_implementer`), full §4.3.1 verification, Step 5 Code Critic, and Step 6 finalization.

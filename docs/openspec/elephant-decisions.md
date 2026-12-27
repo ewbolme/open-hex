@@ -13,6 +13,7 @@
 - **`DEC-006` (`sim_core`, `REV-011`):** Locked Cut 2 `xtask` export scope strictly to the 5-DTO transitive closure (`AssetManifest`, `TurnAction`, `DomainEvent`, `MemoryEnvelope`, `RoleTopology`), deferring unreferenced `scenario_schema` codegen derives to Cut 3 (`fog_of_war`).
 - **`DEC-008` (`sim_core`, `REV-017`):** Restricted `RoleTopology` strictly to coordinate-free strategic nodes (`RoleCommandNodeKind { NationalHighCommand, TheaterBranchCommand }`), eliminating `FieldHq` coordinates from global wire DTOs (`CINV-2`), moving immutable `sides` onto `Arc<StaticScenario>`, and deriving `role_topology` from persisted `command_nodes` + `power_roles`.
 - **`DEC-009` (`sim_core`, `REV-019`):** Aligned `StaticScenario::effective_{ground,naval,air}_stats` and `is_hex_in_airfield_range` to take explicit `tier: u8` via `unit_type.tech_track` (so active units pass `refit_tier`), initialized Turn-1 OOB `refit_tier` from `initial_tech_tiers`, and pinned per-domain `TechTierModifiers` formulas and bounds.
+- **`DEC-013` (`sim_core`, `TEST-001`):** Cut-local amendment to `sim_core/design.md` §2.4.2–§2.4.3 pinning canonical big-endian binary framing, `u8` enum discriminants, and struct field traversal order for `WorldStateHash`, `SimRngKey`, and `AiRngKey`.
 
 ---
 
@@ -149,3 +150,14 @@
 - **Main Alternative & Trade-off:** Run Iteration 4 design review to flip `goldfish_review_report.md` frontmatter from `BLOCKED` to `PASSED` (~5–7% 5-hour quota cost). Not required since `/sdd-egm-build` works from `design.md` and `sdd_impl_status: VERIFIED` marks both Design and Built `[DONE]`.
 - **Affected Contracts / Cuts:** `sim_core` build transition only.
 - **How to Revisit:** Can invoke `/sdd-egm-review sim_core` if any `IMPASSE_SPEC_AMBIGUITY` surfaces during build.
+
+### DEC-013 — Pin Canonical Binary Framing for `WorldStateHash`, `SimRngKey`, and `AiRngKey` (Cut-Local Amendment)
+- **Authority:** Elephant decision (delegated upfront by user; cut-local amendment per SDD-EGM §Mid-Build Design Amendment on `ESCALATE_SPEC_CONFLICT`)
+- **Cut:** `sim_core`
+- **Impact:** High (determines exact cross-platform `WorldStateHash` and PRNG byte vectors across Windows, Linux, and `wasm32`)
+- **Related Findings:** `sim_core` `TEST-001` (`SPEC_AMBIGUITY`), `TEST-009`, `TEST-010`
+- **Decision:** Amend `docs/openspec/specs/sim_core/design.md` §2.4.2–§2.4.3 (strictly cut-local, zero cross-cut or `architecture_brief.md` changes) to pin big-endian primitives, `bool` (`0`/`1`), `Option` (`0`/`1`), `u32_be` length framing, declaration-order struct field traversal, and exact `u8` enum discriminants for `PlayableSide`, `NationId`, `CommandNodeKind`, `RoleArchetype`, `GroundUnitLocation`, `ActiveConvoyMissionKind`, `ActiveAirDirectiveKind`, `WeatherState`, and `EntityRngKey` across `WorldStateHash`, `SimRngKey`, and `AiRngKey`. Keep `TEST-009` and `TEST-010` unpinned in `design.md` §2.4.6 by matching contract-compliant `SimErrorCode` sets via `matches!` in tests rather than over-pinning incidental validation-order tie-breakers.
+- **Rationale:** Resolves the `test_rigor` vs `test_fidelity` deadlock in `TEST-001`: Red-phase tests can now implement an independent binary SHA-256 reference hasher in `crates/sim_core/tests/common/mod.rs` and verify bit-identical native and `wasm32` parity (`CINV-1`, §4.3.1 item 3) without hardcoding undocumented byte layouts.
+- **Main Alternative & Trade-off:** Leave byte framing unpinned and replace golden-vector tests with a native-vs-`wasm32` comparison harness (harder to run hermetically inside `cargo test` without an extra orchestration script, and leaves `WorldStateHash` byte layout unspecified for downstream PBEM/replay tooling).
+- **Affected Contracts / Cuts:** `sim_core` internal hash/PRNG binary encoding (preserves all public Rust APIs and `packages/protocol-types` schemas).
+- **How to Revisit:** Changing the binary framing before Cut 12 (`match_protocol`) requires bumping the domain separator (`v1` -> `v2`) or updating `sim_core` reference-hasher tests before any saved replays are published.
