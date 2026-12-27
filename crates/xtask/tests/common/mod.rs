@@ -6,8 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde_json::Value;
 use sha2::{Digest, Sha256};
-use xtask::PROTOCOL_ABI_DOMAIN;
+use xtask::{PROTOCOL_ABI_DOMAIN, contains_bigint_token};
 
 static TEMP_DIR_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -99,4 +100,108 @@ pub fn compute_expected_protocol_abi(canonical_inputs: &BTreeMap<String, Vec<u8>
         hasher.update(file_bytes);
     }
     encode_lower_hex(&hasher.finalize())
+}
+
+/// Recursively verifies fixed-property objects and tagged variants enforce
+/// `additionalProperties: false` while dictionary map objects declare typed
+/// `additionalProperties` schemas.
+#[allow(dead_code)]
+pub fn assert_strict_object_schemas_recursive(node: &Value, json_pointer: &str) {
+    let Some(object_map) = node.as_object() else {
+        return;
+    };
+
+    let declares_object_type = match object_map.get("type") {
+        Some(Value::String(kind)) => kind == "object",
+        Some(Value::Array(kinds)) => kinds.iter().any(|item| item.as_str() == Some("object")),
+        _ => false,
+    };
+    let has_fixed_properties = object_map.contains_key("properties");
+
+    if has_fixed_properties {
+        assert_eq!(
+            object_map.get("additionalProperties"),
+            Some(&Value::Bool(false)),
+            "fixed-property object schema at `{json_pointer}` must set additionalProperties: false"
+        );
+    } else if declares_object_type {
+        let additional = object_map.get("additionalProperties").unwrap_or_else(|| {
+            panic!("map object schema at `{json_pointer}` must declare typed additionalProperties")
+        });
+        assert!(
+            additional.is_object(),
+            "map object schema at `{json_pointer}` must declare a schema object for additionalProperties, got {additional:?}"
+        );
+    }
+
+    if let Some(properties) = object_map.get("properties").and_then(Value::as_object) {
+        for (property_name, property_schema) in properties {
+            assert_strict_object_schemas_recursive(
+                property_schema,
+                &format!("{json_pointer}/properties/{property_name}"),
+            );
+        }
+    }
+    if let Some(defs) = object_map.get("$defs").and_then(Value::as_object) {
+        for (def_name, def_schema) in defs {
+            assert_strict_object_schemas_recursive(
+                def_schema,
+                &format!("{json_pointer}/$defs/{def_name}"),
+            );
+        }
+    }
+    if let Some(additional) = object_map.get("additionalProperties")
+        && additional.is_object()
+    {
+        assert_strict_object_schemas_recursive(
+            additional,
+            &format!("{json_pointer}/additionalProperties"),
+        );
+    }
+    if let Some(items) = object_map.get("items") {
+        assert_strict_object_schemas_recursive(items, &format!("{json_pointer}/items"));
+    }
+    for combiner in ["oneOf", "anyOf", "allOf"] {
+        if let Some(branches) = object_map.get(combiner).and_then(Value::as_array) {
+            for (branch_index, branch_schema) in branches.iter().enumerate() {
+                assert_strict_object_schemas_recursive(
+                    branch_schema,
+                    &format!("{json_pointer}/{combiner}/{branch_index}"),
+                );
+            }
+        }
+    }
+}
+
+/// Verifies every TypeScript DTO in `expected_types` exists under `ts/<Type>.ts`, is LF-normalized
+/// UTF-8, contains zero `bigint` tokens, and uses valid `.js`-suffixed relative ESM imports.
+#[allow(dead_code)]
+pub fn assert_ts_bundle_hygiene(files: &BTreeMap<String, Vec<u8>>, expected_types: &[&str]) {
+    for type_name in expected_types {
+        let ts_path = format!("ts/{type_name}.ts");
+        let ts_bytes = files
+            .get(&ts_path)
+            .unwrap_or_else(|| panic!("missing expected TypeScript file {ts_path}"));
+        let ts_source = std::str::from_utf8(ts_bytes).expect("TS file must be valid UTF-8");
+        assert!(
+            !ts_bytes.contains(&b'\r') && ts_bytes.ends_with(b"\n"),
+            "{ts_path} must be strictly LF-normalized"
+        );
+        assert!(
+            !contains_bigint_token(ts_source),
+            "{ts_path} must not contain bigint tokens"
+        );
+        assert!(
+            !ts_source.contains("..js"),
+            "{ts_path} must not contain double-dot ..js imports"
+        );
+        for line in ts_source.lines() {
+            if line.starts_with("import ") && line.contains(" from \"./") {
+                assert!(
+                    line.ends_with(".js\";"),
+                    "{ts_path} relative import must end with .js: {line}"
+                );
+            }
+        }
+    }
 }

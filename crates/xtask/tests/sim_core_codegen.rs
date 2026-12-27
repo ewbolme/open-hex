@@ -1,14 +1,17 @@
-//! Cut 2 (`sim_core`) codegen tests for `crates/xtask`: exact 5-DTO transitive closure,
-//! Draft 2020-12 JSON Schema recursive `additionalProperties: false` enforcement, zero `bigint`
-//! emission and native `bigint` pipeline guard, ESM `.js` imports, and `PROTOCOL_ABI_VERSION`
-//! stability (`INV-6`, `INV-7`, `G-5`).
+//! Cut 2 (`sim_core`) codegen tests for `crates/xtask`: Cut 2 5-DTO transitive closure subset
+//! preservation, Draft 2020-12 JSON Schema recursive `additionalProperties: false` enforcement,
+//! zero `bigint` emission and native `bigint` pipeline guard, ESM `.js` imports, and
+//! `PROTOCOL_ABI_VERSION` stability (`INV-6`, `INV-7`, `G-5`).
 
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use common::{TempDir, compute_expected_protocol_abi, snapshot_directory_hashes};
+use common::{
+    TempDir, assert_strict_object_schemas_recursive, assert_ts_bundle_hygiene,
+    compute_expected_protocol_abi, snapshot_directory_hashes,
+};
 use serde_json::Value;
 use sim_core::{DomainEvent, MemoryEnvelope, RoleTopology, TurnAction};
 use ts_rs::TS;
@@ -78,16 +81,8 @@ const EXPECTED_TS_DTO_TYPES: &[&str] = &[
     "TurnAction",
 ];
 
-/// Unreferenced `scenario_schema` types that must remain excluded in Cut 2 (`INV-7`).
-const EXCLUDED_UNREFERENCED_TYPES: &[&str] = &[
-    "AttachmentId",
-    "CommandNodeKind",
-    "HexId",
-    "MaterialId",
-    "NavalShipClass",
-    "SeaZoneId",
-    "WeatherZoneId",
-];
+/// Unreferenced `scenario_schema` types that must remain excluded in Cut 2+ (`INV-7`).
+const EXCLUDED_UNREFERENCED_TYPES: &[&str] = &["NavalShipClass"];
 
 /// All 15 exported domain slug newtypes required to emit `export type <Id> = string;`.
 const EXPECTED_DOMAIN_SLUG_IDS: &[&str] = &[
@@ -127,83 +122,11 @@ const EXPECTED_FIELD_REFERENCED_SLUG_IDS: &[&str] = &[
     "UnitTypeId",
 ];
 
-/// Recursively verifies every fixed-property object and tagged-variant schema node declares
-/// `additionalProperties: false` while dictionary map objects emit typed `additionalProperties`.
-fn assert_strict_object_schemas_recursive(node: &Value, json_pointer: &str) {
-    let Some(object_map) = node.as_object() else {
-        return;
-    };
-
-    let declares_object_type = match object_map.get("type") {
-        Some(Value::String(kind)) => kind == "object",
-        Some(Value::Array(kinds)) => kinds.iter().any(|item| item.as_str() == Some("object")),
-        _ => false,
-    };
-    let has_fixed_properties = object_map.contains_key("properties");
-
-    if has_fixed_properties {
-        assert_eq!(
-            object_map.get("additionalProperties"),
-            Some(&Value::Bool(false)),
-            "fixed-property object schema at `{json_pointer}` must set additionalProperties: false"
-        );
-    } else if declares_object_type {
-        let additional = object_map.get("additionalProperties").unwrap_or_else(|| {
-            panic!("map object schema at `{json_pointer}` must declare typed additionalProperties")
-        });
-        assert!(
-            additional.is_object(),
-            "map object schema at `{json_pointer}` must declare a typed schema object for additionalProperties, got {additional:?}"
-        );
-    }
-
-    if let Some(properties) = object_map.get("properties").and_then(Value::as_object) {
-        for (property_name, property_schema) in properties {
-            assert_strict_object_schemas_recursive(
-                property_schema,
-                &format!("{json_pointer}/properties/{property_name}"),
-            );
-        }
-    }
-
-    if let Some(defs) = object_map.get("$defs").and_then(Value::as_object) {
-        for (def_name, def_schema) in defs {
-            assert_strict_object_schemas_recursive(
-                def_schema,
-                &format!("{json_pointer}/$defs/{def_name}"),
-            );
-        }
-    }
-
-    if let Some(additional) = object_map.get("additionalProperties")
-        && additional.is_object()
-    {
-        assert_strict_object_schemas_recursive(
-            additional,
-            &format!("{json_pointer}/additionalProperties"),
-        );
-    }
-
-    if let Some(items) = object_map.get("items") {
-        assert_strict_object_schemas_recursive(items, &format!("{json_pointer}/items"));
-    }
-
-    for combiner in ["oneOf", "anyOf", "allOf"] {
-        if let Some(branches) = object_map.get(combiner).and_then(Value::as_array) {
-            for (branch_index, branch_schema) in branches.iter().enumerate() {
-                assert_strict_object_schemas_recursive(
-                    branch_schema,
-                    &format!("{json_pointer}/{combiner}/{branch_index}"),
-                );
-            }
-        }
-    }
-}
-
-/// Verifies `generate_in_memory()` emits strictly the 5 schemas, 44 TS DTOs, exact `index.ts`
-/// barrel line set, and excludes unreferenced `scenario_schema` types (`INV-6`, `INV-7`).
+/// Verifies `generate_in_memory()` preserves the Cut 2 5-schema / 44-TS-DTO transitive closure
+/// subset, `index.ts` barrel exports without blank/duplicate lines, and excludes unreferenced
+/// `scenario_schema` types (`INV-6`, `INV-7`).
 #[test]
-fn generate_in_memory_emits_exact_five_dto_transitive_closure() {
+fn generate_in_memory_preserves_cut2_five_dto_transitive_closure() {
     let generated = generate_in_memory().expect("in-memory codegen must succeed");
 
     let mut expected_canonical_keys: BTreeSet<String> = EXPECTED_SCHEMA_FILES
@@ -216,9 +139,12 @@ fn generate_in_memory_emits_exact_five_dto_transitive_closure() {
 
     let actual_canonical_keys: BTreeSet<String> =
         generated.canonical_hash_inputs.keys().cloned().collect();
-    assert_eq!(
-        actual_canonical_keys, expected_canonical_keys,
-        "canonical hash inputs must match exact 5-DTO transitive closure"
+    assert!(
+        expected_canonical_keys.is_subset(&actual_canonical_keys),
+        "canonical hash inputs must include all Cut 2 5-DTO transitive closure entries; missing: {:?}",
+        expected_canonical_keys
+            .difference(&actual_canonical_keys)
+            .collect::<Vec<_>>()
     );
 
     for excluded_type in EXCLUDED_UNREFERENCED_TYPES {
@@ -244,14 +170,21 @@ fn generate_in_memory_emits_exact_five_dto_transitive_closure() {
         .insert("export { PROTOCOL_ABI_VERSION } from \"./protocol_abi.js\";".to_owned());
     let actual_index_lines: BTreeSet<String> =
         index_source.lines().map(ToOwned::to_owned).collect();
-    assert_eq!(
-        actual_index_lines, expected_index_lines,
-        "ts/index.ts must contain exact barrel exports for all 44 DTO types plus PROTOCOL_ABI_VERSION"
+    assert!(
+        expected_index_lines.is_subset(&actual_index_lines),
+        "ts/index.ts must preserve all Cut 2 barrel exports; missing: {:?}",
+        expected_index_lines
+            .difference(&actual_index_lines)
+            .collect::<Vec<_>>()
     );
     assert_eq!(
         index_source.lines().count(),
-        expected_index_lines.len(),
-        "ts/index.ts must not contain duplicate or blank lines"
+        actual_index_lines.len(),
+        "ts/index.ts must not contain duplicate lines"
+    );
+    assert!(
+        !actual_index_lines.contains(""),
+        "ts/index.ts must not contain blank lines"
     );
 }
 
@@ -345,36 +278,7 @@ fn generated_schemas_enforce_draft_2020_12_strict_objects_and_scalar_bounds() {
 #[test]
 fn generated_ts_emits_expected_aliases_valid_esm_imports_and_zero_bigint() {
     let generated = generate_in_memory().expect("in-memory codegen must succeed");
-
-    for type_name in EXPECTED_TS_DTO_TYPES {
-        let ts_path = format!("ts/{type_name}.ts");
-        let ts_bytes = generated
-            .files
-            .get(&ts_path)
-            .unwrap_or_else(|| panic!("missing expected TypeScript file {ts_path}"));
-        let ts_source = std::str::from_utf8(ts_bytes).expect("TS file must be valid UTF-8");
-
-        assert!(
-            !ts_bytes.contains(&b'\r') && ts_bytes.ends_with(b"\n"),
-            "{ts_path} must be strictly LF-normalized"
-        );
-        assert!(
-            !contains_bigint_token(ts_source),
-            "{ts_path} must not contain bigint tokens"
-        );
-        assert!(
-            !ts_source.contains("..js"),
-            "{ts_path} must not contain double-dot ..js imports"
-        );
-        for line in ts_source.lines() {
-            if line.starts_with("import ") && line.contains(" from \"./") {
-                assert!(
-                    line.ends_with(".js\";"),
-                    "{ts_path} relative import must end with .js: {line}"
-                );
-            }
-        }
-    }
+    assert_ts_bundle_hygiene(&generated.files, EXPECTED_TS_DTO_TYPES);
 
     let safe_i64_ts = std::str::from_utf8(&generated.files["ts/SafeI64.ts"]).expect("valid UTF-8");
     assert!(
@@ -514,19 +418,24 @@ fn protocol_abi_stability_and_zero_sim_core_source_mutations() {
         compute_expected_protocol_abi(&first_bundle.canonical_hash_inputs)
     );
 
-    let root_dir = workspace_root().expect("resolve workspace root");
-    let sim_core_dir = root_dir.join("crates").join("sim_core");
-    let before_snapshot = snapshot_directory_hashes(&sim_core_dir);
+    let root_directory = workspace_root().expect("resolve workspace root");
+    let sim_core_directory = root_directory.join("crates").join("sim_core");
+    let before_snapshot = snapshot_directory_hashes(&sim_core_directory);
 
-    let temporary_dir = TempDir::new("sim-core-codegen");
-    let generated_dir = temporary_dir.path().join("generated");
-    write_generated(&generated_dir).expect("write_generated to temporary directory succeeds");
+    let temporary_directory = TempDir::new("sim-core-codegen");
+    let generated_directory = temporary_directory.path().join("generated");
+    write_generated(&generated_directory).expect("write_generated to temporary directory succeeds");
 
-    let after_snapshot = snapshot_directory_hashes(&sim_core_dir);
+    let after_snapshot = snapshot_directory_hashes(&sim_core_directory);
     assert_eq!(
         before_snapshot, after_snapshot,
         "running xtask codegen must not mutate any file under crates/sim_core"
     );
-    assert!(!sim_core_dir.join("bindings").exists());
-    assert!(!sim_core_dir.join("src").join("protocol_abi.rs").exists());
+    assert!(!sim_core_directory.join("bindings").exists());
+    assert!(
+        !sim_core_directory
+            .join("src")
+            .join("protocol_abi.rs")
+            .exists()
+    );
 }
