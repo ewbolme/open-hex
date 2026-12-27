@@ -1,26 +1,26 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 3 (`fog_of_war`) Iter 2 Remediated (`REV-043`–`REV-069`, `DEC-020`); Launching Goldfish Review Iter 3
-- **Timestamp:** 2026-12-26T23:57:00-06:00
+- **Status:** ACTIVE — Cut 3 (`fog_of_war`) Iter 3 Design Review Remediated (`REV-070`–`REV-090`, `DEC-021`); Starting `/sdd-egm-build fog_of_war`
+- **Timestamp:** 2026-12-27T00:19:00-06:00
 - **Branch:** `goal-mode` (synced with `origin/goal-mode`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 3 (`fog_of_war`) Starting Revision:** `8e2b4f1bf7c8950461f9b9729f9365d8437b30fe`
 - **Last Completed Cut:** `sim_core` (Cut 2 — `VERIFIED`, 100% native/junction/`wasm32`/`clippy`/`fmt`/`xtask`/TS/ESM + Code Critic Iter 2 `APPROVED`)
 - **Current Cut:** `fog_of_war` (Cut 3; depends on `sim_core`)
-- **Current Phase:** `/sdd-egm-review fog_of_war` Iteration 3 (`InitialFindingIdSeed: 70`)
+- **Current Phase:** `/sdd-egm-build fog_of_war` Step 1–2 (Red Phase)
 - **Test Lock State:** UNLOCKED (removed cleanly upon `sim_core` finalization)
-- **Generated ABI Version:** `PROTOCOL_ABI_VERSION = bc1613adaa11df5e9cea48d4955a06a7ca5d0b653e5292bd53224ed5a9fc181d` (51 files verified clean)
+- **Generated ABI Version:** `PROTOCOL_ABI_VERSION = bc1613adaa11df5e9cea48d4955a06a7ca5d0b653e5292bd53224ed5a9fc181d` (51 files verified clean; Cut 3 will expand to 12 root DTOs)
 - **Decision Ledger:** `docs/openspec/elephant-decisions.md`
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-26T22:56:22-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: `78.1%` remaining (reset `2026-12-31T22:00:39Z`)
-  - `gemini-5h`: `79.1%` remaining (reset `2026-12-27T09:01:06Z`)
-  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T04:56:22Z`)
-  - `3p-5h`: `100.0%` remaining (reset `2026-12-27T09:56:22Z`)
+- **Checked At:** `2026-12-27T00:18:49-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: `70.3%` remaining (reset `2026-12-31T22:00:39Z`)
+  - `gemini-5h`: `47.5%` remaining (reset `2026-12-27T09:01:06Z`)
+  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T06:18:48Z`)
+  - `3p-5h`: `100.0%` remaining (reset `2026-12-27T11:18:48Z`)
 
 ---
 
@@ -30,7 +30,7 @@
 | :-: | :--- | :--- | :--- | :--- |
 | 1 | `scenario_schema` | None | **Completed & Verified (`VERIFIED`)** | `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (100% PASS) |
 | 2 | `sim_core` | `scenario_schema` | **Completed & Verified (`VERIFIED`)** | `crates/sim_core`, `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (51/51 native, 3/3 `wasm32`, 8/8 junction, 5x `clippy`, `xtask check`, TS/ESM, Code Critic Iter 2 `APPROVED`) |
-| 3 | `fog_of_war` | `sim_core` | **In Progress — Design Review** | `docs/openspec/specs/fog_of_war/design.md` (`DEC-018`) |
+| 3 | `fog_of_war` | `sim_core` | **In Progress — Build (Red Phase)** | `docs/openspec/specs/fog_of_war/design.md` (`DEC-018`–`DEC-021`; 3 full Goldfish reviews completed) |
 | 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | Pending *(playable land turn via `GroundSliceEngine`)* | `docs/openspec/specs/ground_and_supply/` |
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | Pending | `docs/openspec/specs/tactical_executor/` |
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | Pending | `docs/openspec/specs/agent_prompts_and_memory/` |
@@ -50,6 +50,6 @@
 
 ## Exact Next Action
 
-1. Commit Cut 3 (`fog_of_war`) initial design specification (`DEC-018`).
-2. Check Quota Guard, read `sdd-egm-review/SKILL.md`, and run `/sdd-egm-review fog_of_war` via `sdd_egm_synthesizer_review`.
-3. Triage and remediate findings, re-run Goldfish, and proceed to `/sdd-egm-build fog_of_war`.
+1. Commit & push Cut 3 (`fog_of_war`) Iter 3 design remediations (`DEC-021`), recording the commit SHA as the Build Starting Revision.
+2. Execute `/sdd-egm-build fog_of_war`: Red Phase (`sdd_egm_red_implementer`) -> True Red verification -> Test Audit (`sdd_egm_synthesizer_test_audit`) -> Lock `.test_lock.json` -> Green Phase (`sdd_egm_green_implementer`) -> Full §4.3.1 verification -> Code Critic Swarm (`sdd_egm_synthesizer_code_critic`) -> Finalization (`VERIFIED`).
+3. Advance sequentially to Cut 4 (`ground_and_supply`).
