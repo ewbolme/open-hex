@@ -127,3 +127,25 @@
 - **Main Alternative & Trade-off:** Expose mutable fields publicly on `WorldState` (breaks `CINV-6` and `DynamicSpatialIndex` lockstep guarantees) or keep `Clear`/`StandDown` in persisted state (creates dual canonical hashes).
 - **Affected Contracts / Cuts:** `sim_core`, `scenario_schema` (tiny additive `is_valid_key_string`), `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`, `turn_engine`, `match_protocol`.
 - **How to Revisit:** Adjust mutator signatures in `crates/sim_core` before Cuts 3–11 consume them.
+
+### DEC-011 — `sim_core` Iteration 3 Contract Hardening & `scenario_schema::validate_canonical_bundle` Reuse
+- **Authority:** Elephant decision (delegated upfront by user)
+- **Cut:** `sim_core`
+- **Impact:** Medium (adds read-only `scenario_schema::validate_canonical_bundle` + `is_valid_key_string`, crate-private `StaticScenario::initial_turn_setup`, non-capitulated belligerency parity, embarked-unit `field_hq_subordinates`, strategic-only `RoleTopology::CommandNodeSummary::children`, and complete mutator preconditions)
+- **Related Findings:** `sim_core` `REV-039`–`REV-055`
+- **Decision:** Keep `StaticScenario` sparse via `pub(crate) initial_turn_setup` (zero public exposure, zero dense hex copy); adopt Option A for `REV-040` (reject capitulated targets in `set_nation_belligerent_true`, propagate belligerency strictly to non-capitulated aligned minors, align `from_checkpoint` check accordingly); track embarked units in `field_hq_subordinates` and block `remove_field_hq` on any map or embarked subordinate; lock `RoleTopology::CommandNodeSummary::children` strictly to strategic nodes (zero `FieldHq` IDs); export additive read-only `validate_canonical_bundle` and `is_valid_key_string` from `crates/scenario_schema` (under `INV-7` preservation) so `StaticScenario::from_bundle` reuses Cut 1 validation without duplication; add 11 missing `scenario_schema` re-exports; rename `mark_acted` -> `has_acted` (unconditional assignment); lock `StaticHex` `HexDir::ALL` bit layout and `scale_bps_*`/`apply_modifier_bps_u16` formulas; defer `ts_rs::TypeVisitor` (`REV-052`) and `i64` supercover rasterization (`REV-053`) to implementation.
+- **Rationale:** Closes every remaining constructor, checkpoint, `CINV-2`, `CINV-6`, and API-visibility gap without duplicating Cut 1's 4,273-line validator.
+- **Main Alternative & Trade-off:** Propagate `belligerent = true` unconditionally to capitulated minors (`REV-040` Option B — simpler equality check, but mutating a capitulated nation's belligerency flag is semantically counterintuitive); duplicate Cut 1 validation inside `sim_core` (high drift risk).
+- **Affected Contracts / Cuts:** `scenario_schema` (additive read-only helpers only), `sim_core`, Cuts 3–13.
+- **How to Revisit:** Adjust inside `crates/sim_core` or `crates/scenario_schema` before Cut 3 (`fog_of_war`) builds on them.
+
+### DEC-012 — Advance `sim_core` to `/sdd-egm-build` After 3 Full Goldfish Design Review Iterations
+- **Authority:** Elephant decision (delegated upfront by user — explicit discretion beyond 3 re-reviews)
+- **Cut:** `sim_core`
+- **Impact:** Low (process pacing; 4-lens Test Audit and 7-lens Code Critic swarms still audit the build)
+- **Related Findings:** `sim_core` `REV-001`–`REV-055` (all 55 findings triaged and remediated; 0 unresolved blockers; `sdd_egm_concordance_lint.py --structure` exit 0)
+- **Decision:** Proceed directly to `/sdd-egm-build sim_core` after remediating all 17 Iteration 3 findings (`REV-039`–`REV-055`) rather than launching a 4th 7-lens design re-review.
+- **Rationale:** `sim_core` has undergone 3 full 7-lens Goldfish reviews with zero relitigations, clean passes on physical grounding, implementation readiness, and conciseness, and every Iteration 3 fix was narrow and unambiguous. Further design-only re-review adds diminishing returns compared to Red/Green TDD + independent 4-lens Test Audit and 7-lens Code Critic swarms across the 15 remaining cuts.
+- **Main Alternative & Trade-off:** Run Iteration 4 design review to flip `goldfish_review_report.md` frontmatter from `BLOCKED` to `PASSED` (~5–7% 5-hour quota cost). Not required since `/sdd-egm-build` works from `design.md` and `sdd_impl_status: VERIFIED` marks both Design and Built `[DONE]`.
+- **Affected Contracts / Cuts:** `sim_core` build transition only.
+- **How to Revisit:** Can invoke `/sdd-egm-review sim_core` if any `IMPASSE_SPEC_AMBIGUITY` surfaces during build.
