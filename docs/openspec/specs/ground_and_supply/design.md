@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-ground_and_supply
 sdd_level: COMPONENT
 sdd_implements: ground_and_supply
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # `ground_and_supply` Technical Design Specification
@@ -412,13 +412,13 @@ No external HTTP/RPC APIs, third-party model SDKs, or net-new Cargo dependencies
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `Cargo.toml` workspace membership for `crates/ground_and_supply` | unit, linter |
-| [ ] | `crates/ground_and_supply` calendar, seasonal weather progression & `SimPhaseId` land tick cadence | unit, linter |
-| [ ] | `crates/ground_and_supply` two-pass non-chaining multi-source Dijkstra supply solver | unit, linter |
-| [ ] | `crates/ground_and_supply` `GroundActionValidator` (`DomainActionValidator`) & visible movement/fuel cost helpers | unit, linter |
-| [ ] | `crates/ground_and_supply` forward-only `execute_ground_action` (`MoveUnit`, `SurpriseEncounter`, `ZocContact`, `AttackHex`, `EntrenchUnit`, `MoveFieldHq`, `ReassignCommand`) | unit, linter |
-| [ ] | `crates/ground_and_supply` seeded ground combat (`resolve_ground_combat`), retreat, `VeterancyXp` gain, `capture_land_hex` supply reset/damage & overrun HQ/attachment reconciliation | unit, linter |
-| [ ] | `crates/ground_and_supply` `GroundSliceEngine` (`SimulationEngine` + `testkit` conformance) | unit, linter |
+| [x] | `Cargo.toml` workspace membership for `crates/ground_and_supply` | unit, linter |
+| [x] | `crates/ground_and_supply` calendar, seasonal weather progression & `SimPhaseId` land tick cadence | unit, linter |
+| [x] | `crates/ground_and_supply` two-pass non-chaining multi-source Dijkstra supply solver | unit, linter |
+| [x] | `crates/ground_and_supply` `GroundActionValidator` (`DomainActionValidator`) & visible movement/fuel cost helpers | unit, linter |
+| [x] | `crates/ground_and_supply` forward-only `execute_ground_action` (`MoveUnit`, `SurpriseEncounter`, `ZocContact`, `AttackHex`, `EntrenchUnit`, `MoveFieldHq`, `ReassignCommand`) | unit, linter |
+| [x] | `crates/ground_and_supply` seeded ground combat (`resolve_ground_combat`), retreat, `VeterancyXp` gain, `capture_land_hex` supply reset/damage & overrun HQ/attachment reconciliation | unit, linter |
+| [x] | `crates/ground_and_supply` `GroundSliceEngine` (`SimulationEngine` + `testkit` conformance) | unit, linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 

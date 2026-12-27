@@ -456,3 +456,14 @@
 - **Main Alternative & Trade-off:** Duplicate every single `GroundActionValidator` rejection matrix verbatim against direct `execute_ground_action` (`CODE-005` part c). Declined under Code Review Policy against excessive additional tests while retaining focused direct-executor guards.
 - **Affected Contracts / Cuts:** `ground_and_supply` Step 5 repair + Code Critic Iteration 2 re-audit.
 - **How to Revisit:** Independently re-audited by Code Critic Iteration 2 (`sdd_egm_synthesizer_code_critic`).
+
+### DEC-034 — Cut 4 (`ground_and_supply`) Confirmation 3 Approval & `VERIFIED` Finalization
+- **Authority:** Elephant decision (delegated upfront by user — Confirmation 3 gate)
+- **Cut:** `ground_and_supply`
+- **Impact:** Low (promotes `docs/openspec/specs/ground_and_supply/design.md` to `sdd_impl_status: VERIFIED`, marks all 7 §4.1 deliverables `[x]`, updates `architecture_brief.md` Cut 4 `Status: Completed`, retains immutable audit/critic reports, unlocks `.test_lock.json`, and advances to Cut 5 `tactical_executor`)
+- **Related Findings:** `ground_and_supply` `code_critic_report.md` Iteration 2 `APPROVED` (`0` Blockers, `0` Majors, `0` Nits, `0` compactions, all 5 active lenses `PASS`, all 9 Iteration 1 findings `RESOLVED`)
+- **Decision:** Approved Confirmation 3 (`1. Proceed to Finalization (Recommended)`) after 100% pass across `93/93` native tests, `4/4` `wasm32` parity tests, `RUSTDOCFLAGS=-D warnings cargo doc --no-deps`, `cargo fmt`, native + `wasm32` `clippy`, `cargo tree`, workspace `default-members`, `scenario_schema --features cli`, `xtask` + `xtask check` (`112` files unchanged), and `8/8` Windows NTFS junction tests.
+- **Rationale:** Every production file earned clean full-audit status (`CompactedAgents: []`), zero active findings remain, and zero upstream regressions exist.
+- **Main Alternative & Trade-off:** Run an optional Final Full-Cut Sweep (`option 4`). Unnecessary because all 15 files already completed clean full-mode audits across Iterations 1–2 with zero compactions and zero remaining findings.
+- **Affected Contracts / Cuts:** Unblocks Cut 5 (`tactical_executor`) and Cut 10 (`naval_and_air_ops`) / Cut 11 (`turn_engine`).
+- **How to Revisit:** Downstream Cut 5 `tactical_executor` will exercise `GroundSliceEngine`, `GroundActionValidator`, `step_movement_cost_visible`, `move_fuel_cost`, and `attack_fuel_cost` directly in integration tests.
