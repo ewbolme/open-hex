@@ -4,9 +4,9 @@
 - **Timestamp:** 2026-12-26T18:45:00-06:00
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Last Local Commit:** `af37947` (pending `architecture_brief.md` `REV-004` alignment commit)
+- **Last Local Commit:** `37c11d6` (pending `sim_core` Iter 2 remediation commit)
 - **Current Cut:** `sim_core` (Cut 2; starting rev `34e307a`)
-- **Current Phase:** `/sdd-egm-review sim_core` — Starting Iteration 2 Goldfish review swarm
+- **Current Phase:** `/sdd-egm-review sim_core` — Iteration 2 remediated (`REV-017`–`REV-038`); launching Iteration 3 Goldfish review swarm
 - **Decision Ledger:** `docs/openspec/elephant-decisions.md`
 
 ---

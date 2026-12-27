@@ -11,6 +11,8 @@
 - **`DEC-003` (`sim_core`, `REV-006`):** Replaced positional `active_power_index: u16` with validated `active_power: MajorPowerId` and locked `MemoryEnvelope::payload_digest` to unprefixed lowercase 64-char hex `SHA-256(payload_utf8.as_bytes())`.
 - **`DEC-005` (`sim_core`, `REV-009`):** Locked `TurnAction` wire ABI (`ReinforceAirWing`, `DisembarkGroundUnit`, `FieldHq` excluded from `CommandableEntityRef` in v1) and open `SimPhaseId(u16)` cut-reserved ranges.
 - **`DEC-006` (`sim_core`, `REV-011`):** Locked Cut 2 `xtask` export scope strictly to the 5-DTO transitive closure (`AssetManifest`, `TurnAction`, `DomainEvent`, `MemoryEnvelope`, `RoleTopology`), deferring unreferenced `scenario_schema` codegen derives to Cut 3 (`fog_of_war`).
+- **`DEC-008` (`sim_core`, `REV-017`):** Restricted `RoleTopology` strictly to coordinate-free strategic nodes (`RoleCommandNodeKind { NationalHighCommand, TheaterBranchCommand }`), eliminating `FieldHq` coordinates from global wire DTOs (`CINV-2`), moving immutable `sides` onto `Arc<StaticScenario>`, and deriving `role_topology` from persisted `command_nodes` + `power_roles`.
+- **`DEC-009` (`sim_core`, `REV-019`):** Aligned `StaticScenario::effective_{ground,naval,air}_stats` and `is_hex_in_airfield_range` to take explicit `tier: u8` via `unit_type.tech_track` (so active units pass `refit_tier`), initialized Turn-1 OOB `refit_tier` from `initial_tech_tiers`, and pinned per-domain `TechTierModifiers` formulas and bounds.
 
 ---
 
@@ -92,3 +94,36 @@
 - **Main Alternative & Trade-off:** Keep `architecture_brief.md` unchanged and carry contradiction notes in every cut's triage log. Rejected because inconsistencies must be resolved at the owning design level.
 - **Affected Contracts / Cuts:** `sim_core`, `fog_of_war`, `llm_orchestrator`, `turn_engine`.
 - **How to Revisit:** Re-introducing transactional rollback would require restoring snapshot/CoW support in `sim_core` and reverting `REV-004` in `architecture_brief.md` and `sim_core/design.md`.
+
+### DEC-008 — Coordinate-Free `RoleTopology` & Single-Source Persistence of `sides` and `power_roles`
+- **Authority:** Elephant decision (delegated upfront by user)
+- **Cut:** `sim_core`
+- **Impact:** High (`CINV-2` Fog-of-War boundary, `RoleTopology` wire schema, and `WorldDynamicState` checkpoint schema)
+- **Related Findings:** `sim_core` `REV-017`, `REV-031`, `REV-033`
+- **Decision:** Replace `CommandNodeKind` inside `RoleTopology::PowerRoleTopology::command_tree` with a coordinate-free `RoleCommandNodeKind { NationalHighCommand, TheaterBranchCommand }` (`#[serde(rename_all = "snake_case")]`), keeping on-map `FieldHq { hex }` nodes strictly inside `EntityState::command_nodes` projected per-side via Cut 3 `fog_of_war`; defer `scenario_schema::CommandNodeKind` `codegen` to Cut 3; move immutable `sides: BTreeMap<SideId, SideDef>` onto `Arc<StaticScenario>`; persist canonical `command_nodes` and `power_roles` in `EntityState`/`WorldDynamicState` (and hash `entities.power_roles`) while keeping `WorldState::role_topology` as a derived cache rebuilt on init/checkpoint load and refreshed on `align_or_spawn_minor_nation`.
+- **Rationale:** Prevents unspotted enemy `FieldHq` coordinates from leaking through global `SimulationEngine::role_topology()` (`CINV-2`), eliminates `command_nodes <-> role_topology` checkpoint drift, and avoids persisting immutable `sides` in every checkpoint.
+- **Main Alternative & Trade-off:** Keep `FieldHq` in `RoleTopology` and add per-side redaction. Rejected because `RoleTopology` is a global strategic staff-cycle structure that does not need tactical HQ coordinates (on-map HQs belong in `FowView`/`RenderSlice`).
+- **Affected Contracts / Cuts:** `sim_core`, `fog_of_war`, `agent_prompts_and_memory`, `llm_orchestrator`, `match_protocol`, `wasm_bridge`, `packages/protocol-types`.
+- **How to Revisit:** Adjust `RoleCommandNodeKind` before Cut 5/6 lock `packages/protocol-types`.
+
+### DEC-009 — `tier: u8` Tech-Stat Resolution, Turn-1 `refit_tier` & Per-Domain Modifier Mapping
+- **Authority:** Elephant decision (delegated upfront by user)
+- **Cut:** `sim_core`
+- **Impact:** High (determines all combat, movement, range, and refit stat calculations across Cuts 4, 8, 10)
+- **Related Findings:** `sim_core` `REV-019`
+- **Decision:** Pass `tier: u8` directly into `StaticScenario::effective_{ground,naval,air}_stats` and `is_hex_in_airfield_range` using Cut 1's `unit_type.tech_track: Option<TechTrackId>` (cumulative `tier_modifiers[tier - 1]`; `tier == 0` when `None`), while `WorldState::*` convenience wrappers resolve a power's current `unlocked_tech_tier` and active units pass their own `refit_tier` (initialized at Turn 1 from `initial_tech_tiers`). Pin `i128` saturating bps formula, `speed_knots`/`movement_points` clamp `1..=u8::MAX`, `range_hexes` `1..=u16::MAX`, `sensor_range` `0..=u8::MAX`, combat/armor/AA/ASW/bombing `0..=u16::MAX`, and explicit per-domain modifier mappings.
+- **Rationale:** Matches Cut 1 `scenario_schema::TechTrackDef` (which has no domain tag), makes paid `RefitEntity` upgrades affect combat/movement stats, and keeps Turn-1 `refit_tier` consistent with initial `movement_points_remaining`.
+- **Main Alternative & Trade-off:** Pass `&BTreeMap<TechTrackId, u8>` into `StaticScenario::effective_*_stats` (forces callers to construct synthetic single-entry maps to evaluate active refitted entities).
+- **Affected Contracts / Cuts:** `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `naval_and_air_ops`.
+- **How to Revisit:** Update stat formulas or clamps inside `crates/sim_core/src/tech.rs` before Cut 4/8/10 golden vectors lock.
+
+### DEC-010 — `sim_core` Complete Encapsulated Mutators, Active-Only Mission State & `MemoryEnvelope` Owner Binding
+- **Authority:** Elephant decision (delegated upfront by user)
+- **Cut:** `sim_core`
+- **Impact:** Medium (public mutator surface and active state enums)
+- **Related Findings:** `sim_core` `REV-018`, `REV-020`–`REV-030`, `REV-034`, `REV-035`
+- **Decision:** Add complete forward-only mutators (`refresh_power_turn_readiness`, `set_ground_unit_mp_and_acted`, `set_task_force_ship_hp_and_xp`, `set_task_force_mp_and_acted`, atomic `relocate_port_ship`, `set_nation_morale_bps`, `set_nation_mobilization_bps`, `set_minor_alignment`); split active-only `ActiveConvoyMissionKind` / `ActiveAirDirectiveKind` enums so idle state is uniquely `None`; seed `next_entity_seq` above authored `dyn_*` suffixes with forward probing; reparent `FieldHq` minor/queue refs on `remove_field_hq` and prune `combat_support` on unit/ship/wing destruction; add `DiplomaticStatusView`-based `MemoryEnvelope::verify_for_owner` and raw-parse -> `verify()?` in `from_verified_json`; defer `scenario_schema::is_valid_key_string` export (`REV-034`) and `compute_world_state_hash`/`dilute_with_replacements` defensive guards (`REV-035`) to implementation.
+- **Rationale:** Eliminates Turn-2 readiness deadlocks, `dyn_*` livelocks, dangling foreign keys, idle-state hash ambiguity, and cross-faction `MemoryEnvelope` slot confusion while preserving `INV-3` forward-only zero-partial-write atomicity.
+- **Main Alternative & Trade-off:** Expose mutable fields publicly on `WorldState` (breaks `CINV-6` and `DynamicSpatialIndex` lockstep guarantees) or keep `Clear`/`StandDown` in persisted state (creates dual canonical hashes).
+- **Affected Contracts / Cuts:** `sim_core`, `scenario_schema` (tiny additive `is_valid_key_string`), `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`, `turn_engine`, `match_protocol`.
+- **How to Revisit:** Adjust mutator signatures in `crates/sim_core` before Cuts 3–11 consume them.
