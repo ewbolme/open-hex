@@ -1256,3 +1256,141 @@ fn tech_stat_kernels_resolve_all_domains_clamping_and_ic_efficiency() {
         SimErrorCode::OutOfBounds
     );
 }
+
+/// Verifies pure-integer supercover rasterization indexes diagonal corner-crossing chunks and
+/// exact non-45-degree sloped multi-chunk corridors while excluding out-of-corridor chunks (`CODE-009`, `INV-5`).
+#[test]
+fn viewport_chunk_supercover_indexes_diagonal_corner_and_sloped_command_links() {
+    // Part 1: exact 45-degree diagonal (1, 1) -> (20, 20) crosses the chunk corner (15, 15)/(16, 16)
+    // and therefore populates both orthogonal corner chunks (1, 0) and (0, 1) plus both endpoints.
+    let state_32 =
+        WorldState::from_scenario(large_grid_canonical_bundle(32, 32), 514).expect("init 32x32");
+    let diagonal_link = CommandLinkRef {
+        hq_id: slug("uk_hq_spanning"),
+        subordinate: CommandableEntityRef::GroundUnit {
+            id: slug("uk_far_unit"),
+        },
+    };
+    let diagonal_chunks = [
+        (
+            ChunkId(0),
+            HexRect {
+                min_x: 0,
+                min_y: 0,
+                max_x: 15,
+                max_y: 15,
+            },
+        ),
+        (
+            ChunkId(1),
+            HexRect {
+                min_x: 16,
+                min_y: 0,
+                max_x: 31,
+                max_y: 15,
+            },
+        ),
+        (
+            ChunkId(2),
+            HexRect {
+                min_x: 0,
+                min_y: 16,
+                max_x: 15,
+                max_y: 31,
+            },
+        ),
+        (
+            ChunkId(3),
+            HexRect {
+                min_x: 16,
+                min_y: 16,
+                max_x: 31,
+                max_y: 31,
+            },
+        ),
+    ];
+    for (expected_chunk_id, chunk_rect) in diagonal_chunks {
+        let query = state_32.query_viewport_chunks(chunk_rect);
+        assert_eq!(query.chunk_ids, vec![expected_chunk_id]);
+        assert!(
+            query.command_links.contains(&diagonal_link),
+            "diagonal link (1, 1) -> (20, 20) must appear in {expected_chunk_id:?}"
+        );
+    }
+
+    // Part 2: non-45-degree sloped link (1, 1) -> (35, 20) on 64x64 visits exactly chunks
+    // (0, 0)=0, (1, 0)=1, (1, 1)=5, (2, 1)=6 and stays absent from out-of-corridor chunks.
+    let mut state_64 =
+        WorldState::from_scenario(large_grid_canonical_bundle(64, 64), 515).expect("init 64x64");
+    let sloped_hex = state_64
+        .hex_id(HexCoord::new(35, 20))
+        .expect("(35, 20) in bounds");
+    state_64
+        .spawn_ground_unit(
+            slug("uk_sloped_unit"),
+            GroundUnitState {
+                unit_type_id: slug("infantry_div"),
+                owner_nation: major_nation("uk"),
+                command_node_id: slug("uk_hq_spanning"),
+                location: GroundUnitLocation::LandHex { hex: sloped_hex },
+                strength_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                entrenchment: 0,
+                movement_points_remaining: 3,
+                has_acted: false,
+                refit_tier: 0,
+            },
+        )
+        .expect("spawn unit at (35, 20)");
+    let sloped_link = CommandLinkRef {
+        hq_id: slug("uk_hq_spanning"),
+        subordinate: CommandableEntityRef::GroundUnit {
+            id: slug("uk_sloped_unit"),
+        },
+    };
+
+    let expected_sloped_chunks = [
+        (0_u16, 0_u16, ChunkId(0)),
+        (1, 0, ChunkId(1)),
+        (1, 1, ChunkId(5)),
+        (2, 1, ChunkId(6)),
+    ];
+    for (chunk_column, chunk_row, expected_chunk_id) in expected_sloped_chunks {
+        let chunk_rect = HexRect {
+            min_x: chunk_column * 16,
+            min_y: chunk_row * 16,
+            max_x: chunk_column * 16 + 15,
+            max_y: chunk_row * 16 + 15,
+        };
+        let query = state_64.query_viewport_chunks(chunk_rect);
+        assert_eq!(query.chunk_ids, vec![expected_chunk_id]);
+        assert!(
+            query.command_links.contains(&sloped_link),
+            "sloped link (1, 1) -> (35, 20) must appear in chunk ({chunk_column}, {chunk_row})"
+        );
+    }
+
+    let excluded_sloped_chunks = [
+        (0_u16, 1_u16, ChunkId(4)),
+        (2, 0, ChunkId(2)),
+        (3, 0, ChunkId(3)),
+        (0, 3, ChunkId(12)),
+    ];
+    for (chunk_column, chunk_row, expected_chunk_id) in excluded_sloped_chunks {
+        let chunk_rect = HexRect {
+            min_x: chunk_column * 16,
+            min_y: chunk_row * 16,
+            max_x: chunk_column * 16 + 15,
+            max_y: chunk_row * 16 + 15,
+        };
+        let query = state_64.query_viewport_chunks(chunk_rect);
+        assert_eq!(query.chunk_ids, vec![expected_chunk_id]);
+        assert!(
+            !query.command_links.contains(&sloped_link),
+            "sloped link (1, 1) -> (35, 20) must not appear in out-of-corridor chunk ({chunk_column}, {chunk_row})"
+        );
+    }
+    state_64
+        .verify_cinv6()
+        .expect("CINV-6 holds for sloped supercover link");
+}

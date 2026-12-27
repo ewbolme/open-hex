@@ -22,11 +22,12 @@ use sim_core::{
     ActiveAirDirective, ActiveAirDirectiveKind, ActiveConvoyMissionKind, AiRngKey, BPS_SCALE,
     CombatSupportInput, ConvoyMissionAssignment, DigestHex, EntityRngKey, FixedAttachmentState,
     GroundUnitLocation, GroundUnitState, HexRect, InitialAlignment, MAX_JS_SAFE_INT,
-    MAX_VETERANCY_XP, NationSlot, PlayableSide, PowerEconomyState, ProductionQueueItem, SafeI64,
-    SimDomainId, SimErrorCode, SimPhaseId, SimRngKey, VeterancyTier, VeterancyXp, WeatherState,
-    WorldDynamicState, WorldState, WorldStateHash, apply_modifier_bps_u16, checked_add_materials,
-    checked_sub_materials, compute_world_state_hash, material_amount, normalize_material_map,
-    scale_bps_i64, scale_bps_u32,
+    MAX_VETERANCY_XP, NationSlot, PlayableSide, PortShipState, PowerEconomyState,
+    ProductionQueueItem, SafeI64, SimDomainId, SimErrorCode, SimPhaseId, SimRngKey,
+    TechTierModifiers, VeterancyTier, VeterancyXp, WeatherState, WorldDynamicState, WorldState,
+    WorldStateHash, apply_modifier_bps_u16, checked_add_materials, checked_sub_materials,
+    compute_world_state_hash, material_amount, normalize_material_map, scale_bps_i64,
+    scale_bps_u32,
 };
 
 /// Builds a richly mutated `WorldState` exercising embarked subordinates, runtime minor theater,
@@ -1443,4 +1444,191 @@ fn basis_point_scaling_helpers_enforce_widening_and_overflow_bounds() {
             "apply_modifier_bps_u16({base}, {modifier_bps}) mismatch"
         );
     }
+}
+
+/// Verifies `WorldState::from_checkpoint` enforces symmetric diplomatic compatibility for
+/// cross-power embarked ground units across aligned minors and controllers (`CODE-002`, `INV-4`).
+#[test]
+fn from_checkpoint_enforces_symmetric_embark_diplomatic_compatibility() {
+    // Case 1: capitulated aligned minor unit symmetrically linked on active Allied MajorPower task force.
+    let mut minor_on_major_state = fresh_world_state(511);
+    minor_on_major_state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
+    minor_on_major_state
+        .add_port_ship(
+            slug("usa_checkpoint_transport"),
+            PortShipState {
+                unit_type_id: slug("transport"),
+                owner_nation: major_nation("usa"),
+                command_node_id: slug("usa_theater_atlantic"),
+                port_hex: hex_id_6x4(1, 0),
+                hp_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add usa transport");
+    minor_on_major_state
+        .assemble_task_force(
+            slug("usa_checkpoint_task_force"),
+            major_nation("usa"),
+            slug("usa_theater_atlantic"),
+            hex_id_6x4(2, 0),
+            &[slug("usa_checkpoint_transport")],
+        )
+        .expect("assemble usa transport task force");
+    minor_on_major_state
+        .embark_ground_unit(
+            &slug("canada_infantry_1"),
+            &slug("usa_checkpoint_task_force"),
+        )
+        .expect("embark active canada_infantry_1 onto usa task force");
+    let valid_minor_checkpoint = minor_on_major_state.to_dynamic_state();
+    let static_scenario = minor_on_major_state.static_scenario().clone();
+
+    WorldState::from_checkpoint(static_scenario.clone(), valid_minor_checkpoint.clone())
+        .expect("valid active belligerent allied embark checkpoint loads");
+
+    let mut capitulated_minor_checkpoint = valid_minor_checkpoint;
+    capitulated_minor_checkpoint
+        .diplomacy_weather
+        .minor_nations
+        .get_mut("canada")
+        .expect("canada exists")
+        .capitulated = true;
+    assert_eq!(
+        WorldState::from_checkpoint(static_scenario.clone(), capitulated_minor_checkpoint)
+            .expect_err("capitulated aligned minor embarked on foreign task force must fail")
+            .code,
+        SimErrorCode::BelligerentRequired
+    );
+
+    // Case 2: active belligerent Allied unit symmetrically linked on minor task force whose controller capitulated.
+    let mut major_on_minor_state = fresh_world_state(512);
+    major_on_minor_state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
+    major_on_minor_state
+        .advance_turn(1, PlayableSide::Allies, slug("usa"))
+        .expect("switch active_power to usa");
+    major_on_minor_state
+        .add_port_ship(
+            slug("canada_checkpoint_transport"),
+            PortShipState {
+                unit_type_id: slug("transport"),
+                owner_nation: minor_nation("canada"),
+                command_node_id: slug("uk_theater_west"),
+                port_hex: hex_id_6x4(1, 2),
+                hp_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add canadian transport");
+    major_on_minor_state
+        .assemble_task_force(
+            slug("canada_checkpoint_task_force"),
+            minor_nation("canada"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("canada_checkpoint_transport")],
+        )
+        .expect("assemble canadian transport task force");
+    major_on_minor_state
+        .embark_ground_unit(
+            &slug("usa_infantry_1"),
+            &slug("canada_checkpoint_task_force"),
+        )
+        .expect("embark active usa_infantry_1 onto canadian task force");
+
+    let mut capitulated_controller_checkpoint = major_on_minor_state.to_dynamic_state();
+    capitulated_controller_checkpoint
+        .diplomacy_weather
+        .major_powers
+        .get_mut("uk")
+        .expect("uk exists")
+        .capitulated = true;
+    assert_eq!(
+        WorldState::from_checkpoint(static_scenario, capitulated_controller_checkpoint)
+            .expect_err("embark on minor task force with capitulated controller must fail")
+            .code,
+        SimErrorCode::BelligerentRequired
+    );
+}
+
+/// Verifies `WorldState::from_checkpoint` rejects emptied or lowered `unlocked_tech_tier` entries
+/// below scenario `tech.initial_tech_tiers` while accepting equal or higher tiers (`CODE-005`, `INV-1`).
+#[test]
+fn from_checkpoint_rejects_unlocked_tech_tier_regression_below_initial_tiers() {
+    let mut bundle = minimal_canonical_bundle();
+    let armor_track = bundle
+        .tech
+        .tracks
+        .get_mut("armor")
+        .expect("armor track exists");
+    armor_track.max_tier = 3;
+    armor_track.tier_costs_ic.push(300);
+    armor_track.tier_modifiers.push(TechTierModifiers {
+        attack_bonus_bps: 1_500,
+        defense_bonus_bps: 900,
+        movement_bonus: 2,
+        range_bonus: 0,
+        sensor_bonus: 1,
+        ic_efficiency_bps: -200,
+    });
+    bundle
+        .tech
+        .initial_tech_tiers
+        .entry(slug("germany"))
+        .or_default()
+        .insert(slug("armor"), 2);
+
+    let baseline = WorldState::from_scenario(bundle, 513).expect("init tier-2 armor scenario");
+    let static_scenario = baseline.static_scenario().clone();
+    let base_checkpoint = baseline.to_dynamic_state();
+
+    // Emptied unlocked_tech_tier map regresses germany.armor from 2 to 0 -> rejected.
+    let mut emptied_checkpoint = base_checkpoint.clone();
+    emptied_checkpoint.economy.unlocked_tech_tier.clear();
+    assert_eq!(
+        WorldState::from_checkpoint(static_scenario.clone(), emptied_checkpoint)
+            .expect_err("emptied unlocked_tech_tier below initial_tech_tiers must fail")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+
+    // Lowered positive tier (1 < initial 2) -> rejected.
+    let mut lowered_checkpoint = base_checkpoint.clone();
+    lowered_checkpoint
+        .economy
+        .unlocked_tech_tier
+        .entry(slug("germany"))
+        .or_default()
+        .insert(slug("armor"), 1);
+    assert_eq!(
+        WorldState::from_checkpoint(static_scenario.clone(), lowered_checkpoint)
+            .expect_err("lowered unlocked_tech_tier below initial_tech_tiers must fail")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+
+    // Valid neighbors: equal to initial tier (2) and strictly higher tier (3) both succeed.
+    WorldState::from_checkpoint(static_scenario.clone(), base_checkpoint.clone())
+        .expect("checkpoint matching initial_tech_tiers succeeds");
+    let mut advanced_checkpoint = base_checkpoint;
+    advanced_checkpoint
+        .economy
+        .unlocked_tech_tier
+        .entry(slug("germany"))
+        .or_default()
+        .insert(slug("armor"), 3);
+    let advanced_state = WorldState::from_checkpoint(static_scenario, advanced_checkpoint)
+        .expect("checkpoint above initial_tech_tiers succeeds");
+    assert_eq!(
+        advanced_state
+            .unlocked_tech_tier(&slug("germany"), &slug("armor"))
+            .expect("query advanced armor tier"),
+        3
+    );
 }

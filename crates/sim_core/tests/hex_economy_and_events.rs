@@ -478,3 +478,69 @@ fn weather_events_flags_reveals_and_combat_support_mutators_fail_closed() {
         .verify_cinv6()
         .expect("CINV-6 holds after event and support updates");
 }
+
+/// Verifies `set_production_queue` rejects non-empty queues for a capitulated enclosing major power
+/// (even for non-capitulated aligned-minor items) while permitting empty cleanup (`CODE-003`, `INV-3`).
+#[test]
+fn set_production_queue_rejects_non_empty_queues_for_capitulated_major_power() {
+    let mut state = fresh_world_state(507);
+    state
+        .capitulate_nation(&major_nation("uk"))
+        .expect("capitulate uk while leaving aligned minor canada active");
+
+    let before_queue_hash = state.compute_hash();
+    let minor_owned_item = ProductionQueueItem {
+        unit_type_id: slug("infantry_div"),
+        target_hex: hex_id_6x4(0, 2),
+        command_node_id: slug("uk_theater_west"),
+        owner_nation: minor_nation("canada"),
+        remaining_ic: 10,
+        total_ic: 10,
+    };
+    assert_eq!(
+        state
+            .set_production_queue(&slug("uk"), vec![minor_owned_item])
+            .expect_err("capitulated major power cannot queue aligned minor production")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    assert_eq!(state.compute_hash(), before_queue_hash);
+
+    let major_owned_item = ProductionQueueItem {
+        unit_type_id: slug("infantry_div"),
+        target_hex: hex_id_6x4(0, 1),
+        command_node_id: slug("uk_theater_west"),
+        owner_nation: major_nation("uk"),
+        remaining_ic: 10,
+        total_ic: 10,
+    };
+    assert_eq!(
+        state
+            .set_production_queue(&slug("uk"), vec![major_owned_item])
+            .expect_err("capitulated major power cannot queue its own production")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    assert_eq!(state.compute_hash(), before_queue_hash);
+
+    // Empty cleanup remains allowed on the capitulated power, and active powers still queue normally.
+    state
+        .set_production_queue(&slug("uk"), Vec::new())
+        .expect("empty queue cleanup succeeds for capitulated major power");
+    state
+        .set_production_queue(
+            &slug("germany"),
+            vec![ProductionQueueItem {
+                unit_type_id: slug("infantry_div"),
+                target_hex: hex_id_6x4(5, 0),
+                command_node_id: slug("germany_theater_west"),
+                owner_nation: major_nation("germany"),
+                remaining_ic: 10,
+                total_ic: 10,
+            }],
+        )
+        .expect("active major power queues valid production item");
+    state
+        .verify_cinv6()
+        .expect("CINV-6 holds after production queue checks");
+}

@@ -1245,3 +1245,414 @@ fn role_topology_and_runtime_minor_alignment_enforce_strategic_closure_and_trunc
         .verify_cinv6()
         .expect("CINV-6 holds at theater cap");
 }
+
+/// Verifies `capitulate_nation` fails closed on active cross-power embarked ground units until
+/// disembarked or destroyed, preserving `verify_cinv6` and `from_checkpoint` (`CODE-001`, `INV-4`).
+#[test]
+fn capitulate_nation_rejects_cross_power_embarked_units_until_disembarked_or_destroyed() {
+    // Case A: belligerent UK ground unit embarked on a belligerent USA transport task force.
+    let mut major_pair_state = fresh_world_state(501);
+    major_pair_state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
+    major_pair_state
+        .add_port_ship(
+            slug("usa_transport_1"),
+            PortShipState {
+                unit_type_id: slug("transport"),
+                owner_nation: major_nation("usa"),
+                command_node_id: slug("usa_theater_atlantic"),
+                port_hex: hex_id_6x4(1, 0),
+                hp_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add usa transport ship");
+    major_pair_state
+        .assemble_task_force(
+            slug("usa_transport_task_force"),
+            major_nation("usa"),
+            slug("usa_theater_atlantic"),
+            hex_id_6x4(2, 0),
+            &[slug("usa_transport_1")],
+        )
+        .expect("assemble usa transport task force");
+    major_pair_state
+        .embark_ground_unit(&slug("uk_infantry_1"), &slug("usa_transport_task_force"))
+        .expect("embark uk_infantry_1 onto usa transport task force");
+
+    let embarked_major_hash = major_pair_state.compute_hash();
+    assert_eq!(
+        major_pair_state
+            .capitulate_nation(&major_nation("uk"))
+            .expect_err("capitulating embarked unit owner must fail closed")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    assert_eq!(major_pair_state.compute_hash(), embarked_major_hash);
+    assert_eq!(
+        major_pair_state
+            .capitulate_nation(&major_nation("usa"))
+            .expect_err("capitulating carrying task force owner must fail closed")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    assert_eq!(major_pair_state.compute_hash(), embarked_major_hash);
+
+    major_pair_state
+        .disembark_ground_unit(&slug("uk_infantry_1"), hex_id_6x4(0, 1))
+        .expect("disembark uk_infantry_1 onto friendly UK land");
+    major_pair_state
+        .capitulate_nation(&major_nation("uk"))
+        .expect("capitulate uk succeeds once cross-power embarked unit disembarks");
+    major_pair_state
+        .verify_cinv6()
+        .expect("CINV-6 holds after disembark and uk capitulation");
+    WorldState::from_checkpoint(
+        major_pair_state.static_scenario().clone(),
+        major_pair_state.to_dynamic_state(),
+    )
+    .expect("checkpoint reload succeeds after disembark and uk capitulation");
+
+    // Case B: aligned minor Canada unit embarked on a foreign Allied USA transport task force.
+    let mut minor_pair_state = fresh_world_state(502);
+    minor_pair_state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
+    minor_pair_state
+        .add_port_ship(
+            slug("usa_transport_2"),
+            PortShipState {
+                unit_type_id: slug("transport"),
+                owner_nation: major_nation("usa"),
+                command_node_id: slug("usa_theater_atlantic"),
+                port_hex: hex_id_6x4(1, 0),
+                hp_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add usa transport ship");
+    minor_pair_state
+        .assemble_task_force(
+            slug("usa_minor_transport_task_force"),
+            major_nation("usa"),
+            slug("usa_theater_atlantic"),
+            hex_id_6x4(2, 0),
+            &[slug("usa_transport_2")],
+        )
+        .expect("assemble usa transport task force");
+    minor_pair_state
+        .embark_ground_unit(
+            &slug("canada_infantry_1"),
+            &slug("usa_minor_transport_task_force"),
+        )
+        .expect("embark canada_infantry_1 onto usa transport task force");
+
+    let embarked_minor_hash = minor_pair_state.compute_hash();
+    for blocked_nation in [
+        minor_nation("canada"),
+        major_nation("uk"),
+        major_nation("usa"),
+    ] {
+        assert_eq!(
+            minor_pair_state
+                .capitulate_nation(&blocked_nation)
+                .expect_err("capitulating nation linked to cross-power embarked unit fails closed")
+                .code,
+            SimErrorCode::InvalidStateTransition
+        );
+        assert_eq!(minor_pair_state.compute_hash(), embarked_minor_hash);
+    }
+
+    minor_pair_state
+        .destroy_ground_unit(&slug("canada_infantry_1"))
+        .expect("destroy cross-power embarked minor unit");
+    minor_pair_state
+        .capitulate_nation(&minor_nation("canada"))
+        .expect("capitulate canada succeeds once embarked unit is destroyed");
+    minor_pair_state
+        .verify_cinv6()
+        .expect("CINV-6 holds after destroying embarked unit and capitulating canada");
+    WorldState::from_checkpoint(
+        minor_pair_state.static_scenario().clone(),
+        minor_pair_state.to_dynamic_state(),
+    )
+    .expect("checkpoint reload succeeds after destroying embarked unit and capitulating canada");
+}
+
+/// Verifies `embark_ground_unit` enforces symmetric diplomatic compatibility across aligned minor
+/// owners and controlling major powers (`CODE-002`, `INV-2`, `INV-4`).
+#[test]
+fn embark_ground_unit_enforces_symmetric_aligned_minor_and_controller_diplomacy() {
+    // Case 1: capitulated aligned minor Canada unit cannot embark on active Allied USA task force.
+    let mut capitulated_minor_state = fresh_world_state(503);
+    capitulated_minor_state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
+    capitulated_minor_state
+        .add_port_ship(
+            slug("usa_transport_1"),
+            PortShipState {
+                unit_type_id: slug("transport"),
+                owner_nation: major_nation("usa"),
+                command_node_id: slug("usa_theater_atlantic"),
+                port_hex: hex_id_6x4(1, 0),
+                hp_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add usa transport");
+    capitulated_minor_state
+        .assemble_task_force(
+            slug("usa_transport_task_force"),
+            major_nation("usa"),
+            slug("usa_theater_atlantic"),
+            hex_id_6x4(2, 0),
+            &[slug("usa_transport_1")],
+        )
+        .expect("assemble usa transport task force");
+    capitulated_minor_state
+        .capitulate_nation(&minor_nation("canada"))
+        .expect("capitulate canada while uk and usa remain active");
+
+    let before_minor_embark_hash = capitulated_minor_state.compute_hash();
+    assert_eq!(
+        capitulated_minor_state
+            .embark_ground_unit(
+                &slug("canada_infantry_1"),
+                &slug("usa_transport_task_force")
+            )
+            .expect_err("capitulated aligned minor unit cannot embark on foreign allied task force")
+            .code,
+        SimErrorCode::BelligerentRequired
+    );
+    assert_eq!(
+        capitulated_minor_state.compute_hash(),
+        before_minor_embark_hash
+    );
+
+    // Case 2: active belligerent USA unit cannot embark on Canada task force whose controller UK capitulated.
+    let mut capitulated_controller_state = fresh_world_state(504);
+    capitulated_controller_state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
+    capitulated_controller_state
+        .add_port_ship(
+            slug("canada_transport_1"),
+            PortShipState {
+                unit_type_id: slug("transport"),
+                owner_nation: minor_nation("canada"),
+                command_node_id: slug("uk_theater_west"),
+                port_hex: hex_id_6x4(1, 2),
+                hp_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add canadian transport");
+    capitulated_controller_state
+        .assemble_task_force(
+            slug("canada_transport_task_force"),
+            minor_nation("canada"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("canada_transport_1")],
+        )
+        .expect("assemble canadian transport task force");
+    capitulated_controller_state
+        .capitulate_nation(&major_nation("uk"))
+        .expect("capitulate uk while canada and usa remain active");
+
+    let before_controller_embark_hash = capitulated_controller_state.compute_hash();
+    assert_eq!(
+        capitulated_controller_state
+            .embark_ground_unit(
+                &slug("usa_infantry_1"),
+                &slug("canada_transport_task_force"),
+            )
+            .expect_err(
+                "active allied unit cannot embark on minor task force with capitulated controller",
+            )
+            .code,
+        SimErrorCode::BelligerentRequired
+    );
+    assert_eq!(
+        capitulated_controller_state.compute_hash(),
+        before_controller_embark_hash
+    );
+
+    // Valid neighbor: active belligerent allied minor and active belligerent controllers succeed.
+    let mut active_allied_state = fresh_world_state(505);
+    active_allied_state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
+    active_allied_state
+        .add_port_ship(
+            slug("canada_transport_active"),
+            PortShipState {
+                unit_type_id: slug("transport"),
+                owner_nation: minor_nation("canada"),
+                command_node_id: slug("uk_theater_west"),
+                port_hex: hex_id_6x4(1, 2),
+                hp_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add active canadian transport");
+    active_allied_state
+        .assemble_task_force(
+            slug("canada_transport_active_task_force"),
+            minor_nation("canada"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("canada_transport_active")],
+        )
+        .expect("assemble active canadian transport task force");
+    active_allied_state
+        .embark_ground_unit(
+            &slug("usa_infantry_1"),
+            &slug("canada_transport_active_task_force"),
+        )
+        .expect("active belligerent usa unit embarks on active belligerent canadian task force");
+    active_allied_state
+        .verify_cinv6()
+        .expect("CINV-6 holds for valid active allied minor embark");
+}
+
+/// Verifies `disband_task_force` rejects capitulated or non-belligerent aligned minor task-force
+/// owners while permitting active belligerent aligned minor disbands (`CODE-004`, `INV-2`, `INV-4`).
+#[test]
+fn disband_task_force_rejects_capitulated_or_non_belligerent_aligned_minor_owner() {
+    // Case 1: capitulated Canada task force cannot disband into controller UK port or Allied USA port.
+    let mut capitulated_minor_state = fresh_world_state(508);
+    capitulated_minor_state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
+    capitulated_minor_state
+        .assemble_task_force(
+            slug("canada_task_force"),
+            minor_nation("canada"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("canada_destroyer_1")],
+        )
+        .expect("assemble canadian task force");
+    capitulated_minor_state
+        .capitulate_nation(&minor_nation("canada"))
+        .expect("capitulate canada");
+
+    let before_controller_port_hash = capitulated_minor_state.compute_hash();
+    assert!(
+        capitulated_minor_state
+            .disband_task_force(&slug("canada_task_force"), hex_id_6x4(1, 2))
+            .is_err(),
+        "capitulated aligned minor task force cannot disband into controller port"
+    );
+    assert_eq!(
+        capitulated_minor_state.compute_hash(),
+        before_controller_port_hash
+    );
+
+    capitulated_minor_state
+        .move_task_force(&slug("canada_task_force"), hex_id_6x4(2, 0), 3, false)
+        .expect("move canadian task force adjacent to usa port (1, 0)");
+    let before_allied_port_hash = capitulated_minor_state.compute_hash();
+    assert!(
+        capitulated_minor_state
+            .disband_task_force(&slug("canada_task_force"), hex_id_6x4(1, 0))
+            .is_err(),
+        "capitulated aligned minor task force cannot disband into foreign allied port"
+    );
+    assert_eq!(
+        capitulated_minor_state.compute_hash(),
+        before_allied_port_hash
+    );
+
+    // Case 2: non-belligerent aligned minor Norway (under pre-war USA) cannot disband into UK port.
+    let mut non_belligerent_minor_state = fresh_world_state(509);
+    non_belligerent_minor_state
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("usa"), None)
+        .expect("align norway under non-belligerent usa");
+    non_belligerent_minor_state
+        .add_port_ship(
+            slug("norway_destroyer_1"),
+            PortShipState {
+                unit_type_id: slug("destroyer"),
+                owner_nation: minor_nation("norway"),
+                command_node_id: slug("usa_theater_atlantic"),
+                port_hex: hex_id_6x4(1, 0),
+                hp_bps: BPS_SCALE,
+                veterancy: VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add norwegian destroyer at usa port");
+    non_belligerent_minor_state
+        .assemble_task_force(
+            slug("norway_task_force"),
+            minor_nation("norway"),
+            slug("usa_theater_atlantic"),
+            hex_id_6x4(2, 0),
+            &[slug("norway_destroyer_1")],
+        )
+        .expect("assemble norwegian task force");
+    non_belligerent_minor_state
+        .move_task_force(&slug("norway_task_force"), hex_id_6x4(2, 2), 4, false)
+        .expect("move norwegian task force adjacent to uk port (1, 2)");
+    let before_non_belligerent_hash = non_belligerent_minor_state.compute_hash();
+    assert!(
+        non_belligerent_minor_state
+            .disband_task_force(&slug("norway_task_force"), hex_id_6x4(1, 2))
+            .is_err(),
+        "non-belligerent aligned minor task force cannot disband into foreign allied port"
+    );
+    assert_eq!(
+        non_belligerent_minor_state.compute_hash(),
+        before_non_belligerent_hash
+    );
+
+    // Valid neighbor: active belligerent aligned minor Canada disbands into controller and allied ports.
+    let mut active_minor_state = fresh_world_state(510);
+    active_minor_state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war");
+    active_minor_state
+        .assemble_task_force(
+            slug("canada_active_task_force"),
+            minor_nation("canada"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("canada_destroyer_1")],
+        )
+        .expect("assemble active canadian task force");
+    active_minor_state
+        .disband_task_force(&slug("canada_active_task_force"), hex_id_6x4(1, 2))
+        .expect("active belligerent canadian task force disbands into controller UK port");
+    active_minor_state
+        .assemble_task_force(
+            slug("canada_allied_task_force"),
+            minor_nation("canada"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("canada_destroyer_1")],
+        )
+        .expect("reassemble active canadian task force");
+    active_minor_state
+        .move_task_force(
+            &slug("canada_allied_task_force"),
+            hex_id_6x4(2, 0),
+            4,
+            false,
+        )
+        .expect("move active canadian task force adjacent to usa port (1, 0)");
+    active_minor_state
+        .disband_task_force(&slug("canada_allied_task_force"), hex_id_6x4(1, 0))
+        .expect("active belligerent canadian task force disbands into foreign allied USA port");
+    active_minor_state
+        .verify_cinv6()
+        .expect("CINV-6 holds after active allied minor disband");
+}

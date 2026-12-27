@@ -1,14 +1,14 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 2 (`sim_core`) `/sdd-egm-build` Step 5 Post-Green Code Critic Swarm
-- **Timestamp:** 2026-12-26T21:45:00-06:00
+- **Status:** ACTIVE — Cut 2 (`sim_core`) `/sdd-egm-build` Step 5 Code Critic Remediation
+- **Timestamp:** 2026-12-26T22:10:00-06:00
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Cut 2 (`sim_core`) Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca` (build starting rev: `a770eca1c0fa9afcbe6378266251b1181105f5e1`)
-- **Last Local Commit:** Pending `sim_core` Green implementation commit (prior: `57cce62`)
+- **Cut 2 (`sim_core`) Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca` (build starting rev: `a770eca1c0fa9afcbe6378266251b1181105f5e1`; Code Critic repair starting rev: `c4f57f7`)
+- **Last Local Commit:** `c4f57f7` (`feat(sim_core): implement deterministic simulation kernel, wire DTOs, and codegen`)
 - **Current Cut:** `sim_core` (Cut 2)
-- **Current Phase:** `/sdd-egm-build sim_core` — Step 5 Post-Green Code Critic Swarm Iteration 1 (after 100% Step 4a pass across all §4.3.1 native, junction, `wasm32`, `fmt`, `clippy`, `xtask`, TS, and Node ESM checks; `DEC-015`)
-- **Test Lock State:** SEALED (`.test_lock.json` over `crates/sim_core/tests`, `LOCK_DIGEST = ccd42b9537cdb5630d1eafe0d18d450b55b37abdb341b18a3e396dae49a8e8d4`, `TEST_LOCK_VERIFIED`)
+- **Current Phase:** `/sdd-egm-build sim_core` — Step 5 Code Critic Iteration 1 Remediation (`DEC-016`: additive Red regression tests for `CODE-001`–`CODE-005` + `CODE-009`, then 2-batch fresh Green repair for `CODE-001`–`CODE-005`, `CODE-015`–`CODE-030`, `CODE-032`–`CODE-037`, then Code Critic Iter 2)
+- **Test Lock State:** TEMPORARILY UNLOCKED for strictly additive Step 5.3 Red regression tests (will re-snapshot before Green repair)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = bc1613adaa11df5e9cea48d4955a06a7ca5d0b653e5292bd53224ed5a9fc181d` (51 files verified clean)
 - **Decision Ledger:** `docs/openspec/elephant-decisions.md`
 
@@ -16,11 +16,11 @@
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-26T21:43:07-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: `86.4%` remaining (reset `2026-12-31T22:00:39Z`)
-  - `gemini-5h`: `48.3%` remaining (reset `2026-12-27T04:01:06Z`)
-  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T03:43:07Z`)
-  - `3p-5h`: `100.0%` remaining (reset `2026-12-27T08:43:07Z`)
+- **Checked At:** `2026-12-26T22:08:42-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: `83.0%` remaining (reset `2026-12-31T22:00:39Z`)
+  - `gemini-5h`: `95.6%` remaining (reset `2026-12-27T09:01:06Z`)
+  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T04:08:42Z`)
+  - `3p-5h`: `100.0%` remaining (reset `2026-12-27T09:08:42Z`)
 
 ---
 
