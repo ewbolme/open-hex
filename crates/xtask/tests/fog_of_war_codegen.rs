@@ -1,8 +1,8 @@
-//! Cut 3 (`fog_of_war`) codegen tests for `crates/xtask`: exact 12-root-DTO transitive closure,
-//! Draft 2020-12 JSON Schema recursive `additionalProperties: false` (including `RenderSlice`
-//! sub-structs and all 3 `CommandNodeKind` variants), scalar/regex bounds (`MaterialId`,
-//! `WeatherZoneId`, `SeaZoneId`, `AttachmentId`, `HexId`), zero `bigint` emission, ESM `.js`
-//! imports, and zero mutations to `crates/fog_of_war` (`INV-5`, `INV-6`, `G-5`).
+//! Cut 3 (`fog_of_war`) codegen tests for `crates/xtask`: Cut 3 12-root-DTO transitive closure
+//! subset preservation, Draft 2020-12 JSON Schema recursive `additionalProperties: false`
+//! (including `RenderSlice` sub-structs and all 3 `CommandNodeKind` variants), scalar/regex bounds
+//! (`MaterialId`, `WeatherZoneId`, `SeaZoneId`, `AttachmentId`, `HexId`), zero `bigint` emission,
+//! ESM `.js` imports, and zero mutations to `crates/fog_of_war` (`INV-5`, `INV-6`, `G-5`).
 
 mod common;
 
@@ -149,10 +149,11 @@ const EXPECTED_CUT3_TS_DTO_TYPES: &[&str] = &[
     "TurnEventLog",
 ];
 
-/// Verifies `generate_in_memory()` emits the exact 12 root JSON Schemas, exact 98-type Cut 3 TS
-/// transitive closure, exact `index.ts` exports, and keeps `NavalShipClass` excluded (`INV-5`).
+/// Verifies `generate_in_memory()` preserves the Cut 3 12-root JSON Schema and 98-type TS
+/// transitive closure subset, `index.ts` exports without duplicates/blanks, and keeps
+/// `NavalShipClass` excluded (`INV-5`).
 #[test]
-fn generate_in_memory_emits_exact_twelve_dto_transitive_closure() {
+fn generate_in_memory_preserves_cut3_twelve_dto_transitive_closure() {
     let generated = generate_in_memory().expect("in-memory codegen must succeed");
 
     let mut expected_canonical_keys: BTreeSet<String> = EXPECTED_CUT3_SCHEMA_FILES
@@ -165,14 +166,17 @@ fn generate_in_memory_emits_exact_twelve_dto_transitive_closure() {
 
     let actual_canonical_keys: BTreeSet<String> =
         generated.canonical_hash_inputs.keys().cloned().collect();
-    assert_eq!(
-        actual_canonical_keys, expected_canonical_keys,
-        "canonical hash inputs must match exact Cut 3 12-DTO transitive closure"
+    assert!(
+        expected_canonical_keys.is_subset(&actual_canonical_keys),
+        "canonical hash inputs must preserve all Cut 3 12-DTO transitive closure entries; missing: {:?}",
+        expected_canonical_keys
+            .difference(&actual_canonical_keys)
+            .collect::<Vec<_>>()
     );
 
     assert!(
         !generated.files.contains_key("ts/NavalShipClass.ts"),
-        "unreferenced NavalShipClass must remain excluded in Cut 3"
+        "unreferenced NavalShipClass must remain excluded in Cut 3+"
     );
 
     let index_source = std::str::from_utf8(
@@ -190,14 +194,21 @@ fn generate_in_memory_emits_exact_twelve_dto_transitive_closure() {
         .insert("export { PROTOCOL_ABI_VERSION } from \"./protocol_abi.js\";".to_owned());
     let actual_index_lines: BTreeSet<String> =
         index_source.lines().map(ToOwned::to_owned).collect();
-    assert_eq!(
-        actual_index_lines, expected_index_lines,
-        "ts/index.ts must export all 98 Cut 3 DTO types plus PROTOCOL_ABI_VERSION"
+    assert!(
+        expected_index_lines.is_subset(&actual_index_lines),
+        "ts/index.ts must preserve all 98 Cut 3 DTO types plus PROTOCOL_ABI_VERSION; missing: {:?}",
+        expected_index_lines
+            .difference(&actual_index_lines)
+            .collect::<Vec<_>>()
     );
     assert_eq!(
         index_source.lines().count(),
-        expected_index_lines.len(),
-        "ts/index.ts must not contain duplicate or blank lines"
+        actual_index_lines.len(),
+        "ts/index.ts must not contain duplicate lines"
+    );
+    assert!(
+        !actual_index_lines.contains(""),
+        "ts/index.ts must not contain blank lines"
     );
 }
 
