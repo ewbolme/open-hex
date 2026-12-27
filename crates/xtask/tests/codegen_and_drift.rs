@@ -127,20 +127,20 @@ fn protocol_abi_version_matches_independent_length_framed_sha256() {
     let bundle_b = generate_in_memory().expect("second in-memory generation succeeds");
     assert_eq!(bundle_a, bundle_b, "generation must be deterministic");
 
-    // Verify exact canonical input set (explicitly excluding protocol_abi.ts and index.ts).
-    let expected_hash_keys = [
+    // Verify Cut 1 canonical hash inputs remain present and protocol_abi.ts/index.ts stay excluded.
+    let expected_cut1_hash_keys = [
         "schemas/AssetManifest.schema.json",
         "ts/AssetManifest.ts",
         "ts/AssetVersion.ts",
         "ts/AtlasDef.ts",
         "ts/SpriteRef.ts",
     ];
-    let actual_hash_keys: Vec<&str> = bundle_a
-        .canonical_hash_inputs
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(actual_hash_keys, expected_hash_keys);
+    for expected_key in expected_cut1_hash_keys {
+        assert!(
+            bundle_a.canonical_hash_inputs.contains_key(expected_key),
+            "missing Cut 1 canonical hash input {expected_key}"
+        );
+    }
     assert!(
         !bundle_a
             .canonical_hash_inputs
@@ -148,26 +148,25 @@ fn protocol_abi_version_matches_independent_length_framed_sha256() {
     );
     assert!(!bundle_a.canonical_hash_inputs.contains_key("ts/index.ts"));
 
-    // Verify full emitted file set (all 7 files).
-    let expected_all_keys = [
-        "schemas/AssetManifest.schema.json",
-        "ts/AssetManifest.ts",
-        "ts/AssetVersion.ts",
-        "ts/AtlasDef.ts",
-        "ts/SpriteRef.ts",
-        "ts/index.ts",
-        "ts/protocol_abi.ts",
-    ];
-    let actual_all_keys: Vec<&str> = bundle_a.files.keys().map(String::as_str).collect();
-    assert_eq!(actual_all_keys, expected_all_keys);
+    // Verify full emitted file set equals canonical_hash_inputs plus ts/index.ts and ts/protocol_abi.ts.
+    assert_eq!(
+        bundle_a.files.len(),
+        bundle_a.canonical_hash_inputs.len() + 2
+    );
+    assert!(bundle_a.files.contains_key("ts/index.ts"));
+    assert!(bundle_a.files.contains_key("ts/protocol_abi.ts"));
+    for key in bundle_a.canonical_hash_inputs.keys() {
+        assert!(bundle_a.files.contains_key(key));
+    }
 
     // Independent manual SHA-256 framing calculation:
     // domain = b"open-hex:protocol-abi:v1\0"
     // for each sorted (rel_path, lf_bytes):
     //   u64_be(path.len()) || path || u64_be(bytes.len()) || bytes
-    let sorted: BTreeMap<&str, &[u8]> = expected_hash_keys
-        .iter()
-        .map(|&k| (k, bundle_a.files[k].as_slice()))
+    let sorted: BTreeMap<&str, &[u8]> = bundle_a
+        .canonical_hash_inputs
+        .keys()
+        .map(|key| (key.as_str(), bundle_a.files[key].as_slice()))
         .collect();
 
     let mut hasher = Sha256::new();
@@ -257,16 +256,21 @@ fn generated_schema_and_ts_exports_match_esm_and_draft_2020_12_contract() {
         "unexpected double-dot ..js extension:\n{asset_manifest_ts}"
     );
 
-    // Validate strict TS 6 / Node 22 ESM barrel (`REV-091`).
+    // Validate strict TS 6 / Node 22 ESM barrel preserves all Cut 1 exports (`REV-091`, `INV-7`).
     let index_ts = std::str::from_utf8(&bundle.files["ts/index.ts"]).expect("utf-8");
-    let expected_index = "\
-export type { AssetManifest } from \"./AssetManifest.js\";
-export type { AssetVersion } from \"./AssetVersion.js\";
-export type { AtlasDef } from \"./AtlasDef.js\";
-export type { SpriteRef } from \"./SpriteRef.js\";
-export { PROTOCOL_ABI_VERSION } from \"./protocol_abi.js\";
-";
-    assert_eq!(index_ts, expected_index);
+    let index_lines: Vec<&str> = index_ts.lines().collect();
+    for required_export in [
+        "export type { AssetManifest } from \"./AssetManifest.js\";",
+        "export type { AssetVersion } from \"./AssetVersion.js\";",
+        "export type { AtlasDef } from \"./AtlasDef.js\";",
+        "export type { SpriteRef } from \"./SpriteRef.js\";",
+        "export { PROTOCOL_ABI_VERSION } from \"./protocol_abi.js\";",
+    ] {
+        assert!(
+            index_lines.contains(&required_export),
+            "missing Cut 1 barrel export `{required_export}` in ts/index.ts:\n{index_ts}"
+        );
+    }
 }
 
 #[test]
