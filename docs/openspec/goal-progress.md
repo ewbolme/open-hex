@@ -1,24 +1,24 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 5 (`tactical_executor`) Design Review Complete (`DEC-038`); Starting `/sdd-egm-build tactical_executor`
-- **Timestamp:** 2026-12-27T14:36:00-06:00
-- **Branch:** `goal-mode` (committing & pushing Cut 5 Iter 3 remediation before Step 1 Red)
+- **Status:** ACTIVE — Cut 5 (`tactical_executor`) Step 4 Green 100% PASS & Confirmation 2 Approved (`DEC-041`); Starting Step 5 Code Critic Swarm
+- **Timestamp:** 2026-12-27T17:22:30-06:00
+- **Branch:** `goal-mode` (committing & pushing verified Cut 5 Red baseline `d24c81d` + Green implementation + docs)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 5 (`tactical_executor`) Starting Revision:** `4d970a5`
 - **Last Completed Cut:** `ground_and_supply` (Cut 4 — `VERIFIED` @ `4d970a5`; `93/93` native + `4/4` `wasm32`, Code Critic Iter 2 `APPROVED` `0/0/0`)
 - **Current Cut:** `tactical_executor` (Cut 5; depends on `sim_core`, `fog_of_war`, `ground_and_supply`)
-- **Current Phase:** `/sdd-egm-review tactical_executor` complete (3 iterations, `REV-001`–`REV-089`) -> Starting `/sdd-egm-build tactical_executor` (Step 1–2 Red)
-- **Test Lock State:** UNLOCKED
-- **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5891f3a8f5dcbb64ddf31a2ce5f1f3b3ce85ad6ea5bb58f5188d772950ee07fd` (112 files across 12 root DTOs; expanding to 21 root DTOs in Cut 5 build)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-038`)
+- **Current Phase:** `/sdd-egm-build tactical_executor` Step 5 Code Critic Swarm (Step 4a `87/87` native+stdio, `3/3` `wasm32`, `27/27` `xtask`, `xtask check`, `pnpm`+Node ESM, `open-hex-stdio-host --abi-version`, `doc`, `fmt`, 5x `clippy` ALL PASS)
+- **Test Lock State:** SEALED (12 test files locked in `.test_lock.json`; `LOCK_DIGEST = 32ef62587876a1cdda1cced962ff544c13e7cacc880f0c0544587c3c91c68a51`; `TEST_LOCK_VERIFIED`)
+- **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 00848d3733b8cf449c91c437ef39a1010fce16247898194e80702e384f2733b7` (151 files across 21 root DTOs + `crates/tactical_executor/src/protocol_abi.rs`)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-041`)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-27T14:32:11-06:00` (`2026-12-27T20:32:11Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: `23.8%` remaining (reset `2026-12-31T22:00:39Z`)
-  - `gemini-5h`: `61.5%` remaining (reset `2026-12-28T00:01:06Z`)
+- **Checked At:** `2026-12-27T17:22:14-06:00` (`2026-12-27T23:22:14Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED — watch `gemini-weekly` closely)**
+  - `gemini-weekly`: `14.5%` remaining (reset `2026-12-31T22:00:39Z`)
+  - `gemini-5h`: `24.5%` remaining (reset `2026-12-28T00:01:06Z`)
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 
@@ -32,7 +32,7 @@
 | 2 | `sim_core` | `scenario_schema` | **Completed & Verified (`VERIFIED`)** | `crates/sim_core`, `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (100% PASS) |
 | 3 | `fog_of_war` | `sim_core` | **Completed & Verified (`VERIFIED`)** | `crates/fog_of_war`, `crates/sim_core`, `crates/xtask`, `packages/protocol-types` (100% PASS @ `a835662`) |
 | 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/ground_and_supply`, `93/93` native + `4/4` `wasm32`, Code Critic `APPROVED` (`0/0/0` @ `4d970a5`) |
-| 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | **In Progress — `/sdd-egm-build` (Step 1–2 Red)** | `docs/openspec/specs/tactical_executor/design.md` |
+| 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | **In Progress — `/sdd-egm-build` (Step 5 Code Critic)** | `crates/tactical_executor`, `crates/xtask`, `packages/protocol-types` (`87/87` native+stdio, `3/3` `wasm32`, `27/27` `xtask`) |
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | Pending | `docs/openspec/specs/agent_prompts_and_memory/` |
 | 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | Pending *(playable land-only LLM vertical slice)* | `docs/openspec/specs/llm_orchestrator/` |
 | 8 | `economy_and_production` | `sim_core`, `fog_of_war` | Pending | `docs/openspec/specs/economy_and_production/` |
@@ -50,6 +50,6 @@
 
 ## Exact Next Action
 
-1. Commit & push Cut 5 Iteration 3 review remediation (`design.md`, `goldfish_review_report.md`, `review_triage_log.md`, `DEC-038`, `goal-progress.md`).
-2. Check Quota Guard and execute `/sdd-egm-build tactical_executor` (Step 1–2 Red via `sdd_egm_red_implementer` -> Step 3 Test Audit -> Seal `.test_lock.json` -> Step 4 Green -> Step 5 Code Critic -> Step 6 Finalize).
-3. Continue sequentially through Cuts 6–17 and final end-to-end playable MVP verification.
+1. Commit & push verified Cut 5 Green implementation (`feat(tactical_executor): ...`) and docs/decision ledger updates (`DEC-039`–`DEC-041`), keeping `.test_lock.json*` untracked.
+2. Execute Cut 5 Step 5 Code Critic Swarm (`sdd_egm_synthesizer_code_critic` Iter 1 over all authored Cut 5 production files) -> triage -> repairs/re-audit -> Step 6 Finalization (`VERIFIED`).
+3. Continue sequentially through Cuts 6–17 and final end-to-end playable MVP verification (watching `gemini-weekly` at `14.5%` closely against the 10% Quota Guard threshold).
