@@ -1757,3 +1757,497 @@ fn validate_theater_plan_bundle_repeat_prior_plan_isolates_domains_and_falls_thr
             })
     );
 }
+
+/// Builds a `ReferenceEngine` containing in-subtree, out-of-subtree, and foreign allied air, naval, and FieldHq entities.
+fn ownership_validation_engine(match_seed: u64) -> ReferenceEngine {
+    use scenario_schema::{
+        AirWingPlacement, CommandNodeDef, NavalShipPlacement, TaskForcePlacement,
+    };
+    use std::collections::BTreeMap;
+
+    let mut bundle = sandbox_bundle();
+    bundle
+        .map
+        .hex_overrides
+        .get_mut(&common::sandbox_hex_id(0, 5))
+        .expect("Washington hex override")
+        .airfield_level = 1;
+    bundle.oob.command_nodes.insert(
+        slug("uk_hq_reserve"),
+        CommandNodeDef {
+            major_power_id: slug("uk"),
+            parent: Some(slug("uk_theater_reserve")),
+            kind: CommandNodeKind::FieldHq {
+                hex: HexCoord::new(0, 1),
+            },
+        },
+    );
+    bundle.oob.command_nodes.insert(
+        slug("usa_hq_atlantic"),
+        CommandNodeDef {
+            major_power_id: slug("usa"),
+            parent: Some(slug("usa_theater_atlantic")),
+            kind: CommandNodeKind::FieldHq {
+                hex: HexCoord::new(1, 5),
+            },
+        },
+    );
+    for (wing_name, owner_power, command_node_name, airfield_hex) in [
+        (
+            "uk_reserve_air_wing",
+            "uk",
+            "uk_theater_reserve",
+            HexCoord::new(0, 0),
+        ),
+        (
+            "usa_air_wing_1",
+            "usa",
+            "usa_theater_atlantic",
+            HexCoord::new(0, 5),
+        ),
+    ] {
+        bundle.oob.air_wings.insert(
+            slug(wing_name),
+            AirWingPlacement {
+                unit_type_id: slug("fighter_wing"),
+                owner_nation: major_nation(owner_power),
+                command_node_id: slug(command_node_name),
+                airfield_hex,
+                strength_bps: 10_000,
+            },
+        );
+    }
+    bundle.oob.port_ships.insert(
+        slug("usa_port_ship_1"),
+        PortShipPlacement {
+            unit_type_id: slug("destroyer"),
+            owner_nation: major_nation("usa"),
+            command_node_id: slug("usa_theater_atlantic"),
+            port_hex: HexCoord::new(5, 3),
+            hp_bps: 10_000,
+        },
+    );
+    for (task_force_name, ship_name, owner_power, command_node_name, sea_hex) in [
+        (
+            "uk_west_task_force",
+            "uk_west_destroyer",
+            "uk",
+            "uk_theater_west",
+            HexCoord::new(4, 5),
+        ),
+        (
+            "uk_reserve_task_force",
+            "uk_reserve_ship",
+            "uk",
+            "uk_theater_reserve",
+            HexCoord::new(4, 4),
+        ),
+        (
+            "usa_task_force_1",
+            "usa_destroyer_1",
+            "usa",
+            "usa_theater_atlantic",
+            HexCoord::new(5, 4),
+        ),
+    ] {
+        bundle.oob.task_forces.insert(
+            slug(task_force_name),
+            TaskForcePlacement {
+                owner_nation: major_nation(owner_power),
+                command_node_id: slug(command_node_name),
+                sea_hex,
+                ships: BTreeMap::from([(
+                    slug(ship_name),
+                    NavalShipPlacement {
+                        unit_type_id: slug("destroyer"),
+                        hp_bps: 10_000,
+                    },
+                )]),
+            },
+        );
+    }
+    ReferenceEngine::new(WorldState::from_scenario(bundle, match_seed).expect("ownership world"))
+}
+
+/// Verifies `AirWingObjective` rejects missing, foreign-owned, and out-of-subtree air wings (`G-2`, `INV-4`).
+#[test]
+fn validate_theater_plan_bundle_rejects_air_wing_ownership_violations() {
+    let engine = ownership_validation_engine(616);
+    let view = engine.active_fow_view().expect("ownership view");
+    let scenario = engine.static_scenario();
+    let topology = engine.role_topology();
+
+    let air_cases = [
+        (
+            "unknown air wing",
+            "missing_air_wing",
+            DegradedObjectiveReason::EntityNotFound,
+        ),
+        (
+            "foreign allied air wing",
+            "usa_air_wing_1",
+            DegradedObjectiveReason::ForeignOwner,
+        ),
+        (
+            "out-of-subtree UK reserve air wing",
+            "uk_reserve_air_wing",
+            DegradedObjectiveReason::OutOfSubtree,
+        ),
+    ];
+
+    for (case_label, air_wing_name, expected_reason) in air_cases {
+        let mut air_plan = simple_air_plan(1);
+        air_plan.directives[0].air_wing_id = slug(air_wing_name);
+        let validated = validate_theater_plan_bundle(
+            view,
+            scenario,
+            topology,
+            &uk_west_request(
+                616,
+                Some(TheaterPlanBundle {
+                    operational: None,
+                    air: Some(air_plan),
+                    naval: None,
+                }),
+                FallbackPolicyMode::Hold,
+                None,
+            ),
+        )
+        .expect("air ownership rejection degrades cleanly");
+        assert!(validated.air.is_none(), "{case_label}");
+        assert!(validated.fallback_used, "{case_label}");
+        assert!(!validated.ground_hold_fallback, "{case_label}");
+        assert_eq!(
+            validated.degraded_objectives,
+            vec![DegradedObjectiveNote {
+                domain: TacticalDomain::Air,
+                objective_index: Some(0),
+                reason: expected_reason,
+                from_prior_plan: false,
+            }],
+            "{case_label}"
+        );
+    }
+}
+
+/// Verifies `RelocateFieldHq` rejects missing, foreign, out-of-subtree, and non-`FieldHq` nodes (`G-2`, `INV-4`).
+#[test]
+fn validate_theater_plan_bundle_rejects_field_hq_ownership_and_kind_violations() {
+    let engine = ownership_validation_engine(616);
+    let view = engine.active_fow_view().expect("ownership view");
+    let scenario = engine.static_scenario();
+    let topology = engine.role_topology();
+
+    let field_hq_cases = [
+        (
+            "unknown FieldHq command node",
+            "missing_field_hq",
+            DegradedObjectiveReason::EntityNotFound,
+        ),
+        (
+            "foreign allied FieldHq command node",
+            "usa_hq_atlantic",
+            DegradedObjectiveReason::ForeignOwner,
+        ),
+        (
+            "out-of-subtree UK reserve FieldHq",
+            "uk_hq_reserve",
+            DegradedObjectiveReason::OutOfSubtree,
+        ),
+        (
+            "non-FieldHq TheaterBranchCommand node",
+            "uk_theater_west",
+            DegradedObjectiveReason::InvalidSpatialTarget,
+        ),
+    ];
+
+    for (case_label, command_node_name, expected_reason) in field_hq_cases {
+        let operational = OperationalPlan {
+            objectives: vec![GroundObjective::RelocateFieldHq {
+                command_node_id: slug(command_node_name),
+                target_hex: HexCoord::new(2, 1),
+            }],
+            ..simple_operational_plan(1)
+        };
+        let validated = validate_theater_plan_bundle(
+            view,
+            scenario,
+            topology,
+            &uk_west_request(
+                616,
+                Some(TheaterPlanBundle {
+                    operational: Some(operational),
+                    air: None,
+                    naval: None,
+                }),
+                FallbackPolicyMode::Hold,
+                None,
+            ),
+        )
+        .expect("FieldHq ownership rejection degrades cleanly");
+        assert!(validated.operational.is_none(), "{case_label}");
+        assert!(validated.fallback_used, "{case_label}");
+        assert!(validated.ground_hold_fallback, "{case_label}");
+        assert_eq!(
+            validated.degraded_objectives,
+            vec![DegradedObjectiveNote {
+                domain: TacticalDomain::Ground,
+                objective_index: Some(0),
+                reason: expected_reason,
+                from_prior_plan: false,
+            }],
+            "{case_label}"
+        );
+    }
+}
+
+/// Verifies `NavalObjective` rejects missing, foreign, and out-of-subtree task forces, embark/disembark units, and ships (`G-2`, `INV-4`).
+#[test]
+fn validate_theater_plan_bundle_rejects_naval_entity_ownership_violations() {
+    let engine = ownership_validation_engine(616);
+    let view = engine.active_fow_view().expect("ownership view");
+    let scenario = engine.static_scenario();
+    let topology = engine.role_topology();
+    let valid_task_force_id: TaskForceId = slug("uk_west_task_force");
+
+    let naval_cases = [
+        (
+            "PatrolOrMove unknown task_force_id",
+            NavalObjective::PatrolOrMove {
+                task_force_id: slug("missing_task_force"),
+                target_hex: HexCoord::new(5, 5),
+            },
+            DegradedObjectiveReason::EntityNotFound,
+        ),
+        (
+            "PatrolOrMove foreign task_force_id",
+            NavalObjective::PatrolOrMove {
+                task_force_id: slug("usa_task_force_1"),
+                target_hex: HexCoord::new(5, 5),
+            },
+            DegradedObjectiveReason::ForeignOwner,
+        ),
+        (
+            "PatrolOrMove out-of-subtree task_force_id",
+            NavalObjective::PatrolOrMove {
+                task_force_id: slug("uk_reserve_task_force"),
+                target_hex: HexCoord::new(5, 5),
+            },
+            DegradedObjectiveReason::OutOfSubtree,
+        ),
+        (
+            "EmbarkUnit unknown unit_id",
+            NavalObjective::EmbarkUnit {
+                task_force_id: valid_task_force_id.clone(),
+                unit_id: slug("missing_ground_unit"),
+            },
+            DegradedObjectiveReason::EntityNotFound,
+        ),
+        (
+            "EmbarkUnit foreign unit_id",
+            NavalObjective::EmbarkUnit {
+                task_force_id: valid_task_force_id.clone(),
+                unit_id: slug("usa_infantry_1"),
+            },
+            DegradedObjectiveReason::ForeignOwner,
+        ),
+        (
+            "EmbarkUnit out-of-subtree unit_id",
+            NavalObjective::EmbarkUnit {
+                task_force_id: valid_task_force_id.clone(),
+                unit_id: slug("uk_reserve_1"),
+            },
+            DegradedObjectiveReason::OutOfSubtree,
+        ),
+        (
+            "DisembarkUnit unknown unit_id",
+            NavalObjective::DisembarkUnit {
+                task_force_id: valid_task_force_id.clone(),
+                unit_id: slug("missing_ground_unit"),
+                target_hex: HexCoord::new(3, 4),
+            },
+            DegradedObjectiveReason::EntityNotFound,
+        ),
+        (
+            "DisembarkUnit foreign unit_id",
+            NavalObjective::DisembarkUnit {
+                task_force_id: valid_task_force_id.clone(),
+                unit_id: slug("usa_infantry_1"),
+                target_hex: HexCoord::new(3, 4),
+            },
+            DegradedObjectiveReason::ForeignOwner,
+        ),
+        (
+            "DisembarkUnit out-of-subtree unit_id",
+            NavalObjective::DisembarkUnit {
+                task_force_id: valid_task_force_id,
+                unit_id: slug("uk_reserve_1"),
+                target_hex: HexCoord::new(3, 4),
+            },
+            DegradedObjectiveReason::OutOfSubtree,
+        ),
+        (
+            "AssembleFleet unknown ship_id",
+            NavalObjective::AssembleFleet {
+                port_hex: HexCoord::new(3, 5),
+                ship_ids: vec![slug("missing_port_ship")],
+                sea_hex: HexCoord::new(4, 5),
+                owner_nation: major_nation("uk"),
+            },
+            DegradedObjectiveReason::EntityNotFound,
+        ),
+        (
+            "AssembleFleet foreign ship_id",
+            NavalObjective::AssembleFleet {
+                port_hex: HexCoord::new(3, 5),
+                ship_ids: vec![slug("usa_port_ship_1")],
+                sea_hex: HexCoord::new(4, 5),
+                owner_nation: major_nation("uk"),
+            },
+            DegradedObjectiveReason::ForeignOwner,
+        ),
+        (
+            "AssembleFleet out-of-subtree ship_id",
+            NavalObjective::AssembleFleet {
+                port_hex: HexCoord::new(3, 5),
+                ship_ids: vec![slug("uk_reserve_destroyer")],
+                sea_hex: HexCoord::new(4, 5),
+                owner_nation: major_nation("uk"),
+            },
+            DegradedObjectiveReason::OutOfSubtree,
+        ),
+    ];
+
+    for (case_label, mission, expected_reason) in naval_cases {
+        let naval_plan = NavalMissionPlan {
+            missions: vec![mission],
+            ..simple_naval_plan(1)
+        };
+        let validated = validate_theater_plan_bundle(
+            view,
+            scenario,
+            topology,
+            &uk_west_request(
+                616,
+                Some(TheaterPlanBundle {
+                    operational: None,
+                    air: None,
+                    naval: Some(naval_plan),
+                }),
+                FallbackPolicyMode::Hold,
+                None,
+            ),
+        )
+        .expect("naval ownership rejection degrades cleanly");
+        assert!(validated.naval.is_none(), "{case_label}");
+        assert!(validated.fallback_used, "{case_label}");
+        assert!(!validated.ground_hold_fallback, "{case_label}");
+        assert_eq!(
+            validated.degraded_objectives,
+            vec![DegradedObjectiveNote {
+                domain: TacticalDomain::Naval,
+                objective_index: Some(0),
+                reason: expected_reason,
+                from_prior_plan: false,
+            }],
+            "{case_label}"
+        );
+    }
+}
+
+/// Verifies domain-isolated and full-bundle naval `RepeatPriorPlan` replay tags prior degradations with `from_prior_plan: true` while isolating absent sibling domains (`G-2`, `INV-3`).
+#[test]
+fn validate_theater_plan_bundle_repeats_prior_naval_plan_with_domain_isolation() {
+    let mut engine = ReferenceEngine::new(sandbox_world(617));
+    for _ in 0..3 {
+        engine.end_turn().expect("advance to turn 2");
+    }
+    let view = engine.active_fow_view().expect("turn 2 view");
+    assert_eq!(view.turn, 2);
+    let scenario = engine.static_scenario();
+    let topology = engine.role_topology();
+
+    let mut prior_naval = simple_naval_plan(1);
+    prior_naval.missions.push(NavalObjective::AssembleFleet {
+        port_hex: HexCoord::new(99, 99),
+        ship_ids: vec![slug("uk_transport_1")],
+        sea_hex: HexCoord::new(4, 5),
+        owner_nation: major_nation("uk"),
+    });
+
+    // Domain-isolated naval fallback: rejected current naval replays prior naval while absent ground/air stay isolated.
+    let isolated_replay = validate_theater_plan_bundle(
+        view,
+        scenario,
+        topology,
+        &uk_west_request(
+            617,
+            Some(TheaterPlanBundle {
+                operational: None,
+                air: None,
+                naval: Some(simple_naval_plan(99)),
+            }),
+            FallbackPolicyMode::RepeatPriorPlan,
+            Some(TheaterPlanBundle {
+                operational: Some(simple_operational_plan(1)),
+                air: Some(simple_air_plan(1)),
+                naval: Some(prior_naval.clone()),
+            }),
+        ),
+    )
+    .expect("domain-isolated naval RepeatPriorPlan succeeds");
+    assert!(isolated_replay.fallback_used);
+    assert!(!isolated_replay.ground_hold_fallback);
+    assert!(isolated_replay.operational.is_none());
+    assert!(isolated_replay.air.is_none());
+    assert_eq!(isolated_replay.naval, Some(simple_naval_plan(1)));
+    assert_eq!(
+        isolated_replay.degraded_objectives,
+        vec![
+            DegradedObjectiveNote {
+                domain: TacticalDomain::Naval,
+                objective_index: None,
+                reason: DegradedObjectiveReason::PlanOwnershipRejected,
+                from_prior_plan: false,
+            },
+            DegradedObjectiveNote {
+                domain: TacticalDomain::Naval,
+                objective_index: Some(1),
+                reason: DegradedObjectiveReason::OutOfBounds,
+                from_prior_plan: true,
+            },
+        ]
+    );
+
+    // Full-bundle absent plan (`plan: None`) replays prior naval while empty sibling prior slots remain isolated.
+    let full_replay = validate_theater_plan_bundle(
+        view,
+        scenario,
+        topology,
+        &uk_west_request(
+            617,
+            None,
+            FallbackPolicyMode::RepeatPriorPlan,
+            Some(TheaterPlanBundle {
+                operational: None,
+                air: None,
+                naval: Some(prior_naval),
+            }),
+        ),
+    )
+    .expect("full-bundle naval RepeatPriorPlan succeeds");
+    assert!(full_replay.fallback_used);
+    assert!(full_replay.ground_hold_fallback);
+    assert!(full_replay.operational.is_none());
+    assert!(full_replay.air.is_none());
+    assert_eq!(full_replay.naval, Some(simple_naval_plan(1)));
+    assert_eq!(
+        full_replay.degraded_objectives,
+        vec![DegradedObjectiveNote {
+            domain: TacticalDomain::Naval,
+            objective_index: Some(1),
+            reason: DegradedObjectiveReason::OutOfBounds,
+            from_prior_plan: true,
+        }]
+    );
+}

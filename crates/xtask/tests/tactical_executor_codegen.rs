@@ -830,3 +830,77 @@ fn unix_rust_protocol_abi_rejects_symlink_parent_and_target_without_mutating_tar
     assert!(!reverse_fail.status.success());
     assert!(!untouched_abi.exists());
 }
+
+/// Verifies `check_generated` and `check_all_targets` accept a regular `out_dir` and reject a linked `out_dir` (`INV-5`).
+#[cfg(any(windows, unix))]
+fn assert_check_rejects_linked_out_dir_and_accepts_regular(
+    regular_output_directory: &Path,
+    linked_output_directory: &Path,
+    rust_abi_file: &Path,
+) {
+    let generated_report =
+        check_generated(regular_output_directory).expect("regular out_dir check succeeds");
+    assert!(generated_report.is_clean());
+    let (all_output_report, all_rust_report) =
+        xtask::check_all_targets(regular_output_directory, Some(rust_abi_file))
+            .expect("regular out_dir check_all_targets succeeds");
+    assert!(all_output_report.is_clean());
+    assert!(all_rust_report.expect("rust ABI report present").is_clean());
+
+    assert!(matches!(
+        check_generated(linked_output_directory),
+        Err(XtaskError::SymlinkRejected { .. })
+    ));
+    assert!(matches!(
+        check_generated(&linked_output_directory.join(".")),
+        Err(XtaskError::SymlinkRejected { .. })
+    ));
+    assert!(matches!(
+        xtask::check_all_targets(linked_output_directory, None),
+        Err(XtaskError::SymlinkRejected { .. })
+    ));
+    assert!(matches!(
+        xtask::check_all_targets(linked_output_directory, Some(rust_abi_file)),
+        Err(XtaskError::SymlinkRejected { .. })
+    ));
+}
+
+/// Verifies `check_generated` and `check_all_targets` reject a Windows NTFS junction `out_dir` while accepting a regular directory (`G-1`, `INV-5`).
+#[cfg(windows)]
+#[test]
+fn windows_check_generated_and_check_all_targets_reject_junction_out_dir() {
+    let temporary_directory = TempDir::new("win-check-junction-out-dir");
+    let regular_output_directory = temporary_directory.path().join("regular_generated");
+    let rust_abi_file = temporary_directory.path().join("protocol_abi.rs");
+    write_generated(&regular_output_directory).expect("write valid generated protocol types");
+    write_rust_protocol_abi(&rust_abi_file).expect("write valid rust protocol abi");
+
+    let junction_output_directory = temporary_directory.path().join("junction_generated");
+    let _junction_guard =
+        create_windows_junction(&junction_output_directory, &regular_output_directory);
+    assert_check_rejects_linked_out_dir_and_accepts_regular(
+        &regular_output_directory,
+        &junction_output_directory,
+        &rust_abi_file,
+    );
+}
+
+/// Verifies `check_generated` and `check_all_targets` reject a Unix symlink `out_dir` while accepting a regular directory (`G-1`, `INV-5`).
+#[cfg(unix)]
+#[test]
+fn unix_check_generated_and_check_all_targets_reject_symlink_out_dir() {
+    let temporary_directory = TempDir::new("unix-check-symlink-out-dir");
+    let regular_output_directory = temporary_directory.path().join("regular_generated");
+    let rust_abi_file = temporary_directory.path().join("protocol_abi.rs");
+    write_generated(&regular_output_directory).expect("write valid generated protocol types");
+    write_rust_protocol_abi(&rust_abi_file).expect("write valid rust protocol abi");
+
+    let symlink_output_directory = temporary_directory.path().join("symlink_generated");
+    std::os::unix::fs::symlink(&regular_output_directory, &symlink_output_directory)
+        .expect("create out_dir symlink");
+    assert_check_rejects_linked_out_dir_and_accepts_regular(
+        &regular_output_directory,
+        &symlink_output_directory,
+        &rust_abi_file,
+    );
+}

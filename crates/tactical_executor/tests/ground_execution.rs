@@ -1769,3 +1769,181 @@ fn executor_mixed_infantry_and_armor_backward_dijkstra_paths_match_stateless_ast
         Some(expected_infantry_path)
     );
 }
+
+/// Extracts all committed ground actions executed by `unit_name` in application order.
+fn ground_actions_for_unit<'a>(
+    applied_actions: &'a [TurnAction],
+    unit_name: &str,
+) -> Vec<&'a GroundAction> {
+    applied_actions
+        .iter()
+        .filter_map(|action| match action {
+            TurnAction::Ground { action } => Some(action),
+            _ => None,
+        })
+        .filter(|action| match action {
+            GroundAction::MoveUnit { unit_id, .. }
+            | GroundAction::AttackHex {
+                attacker_id: unit_id,
+                ..
+            }
+            | GroundAction::EntrenchUnit { unit_id } => unit_id.as_str() == unit_name,
+            _ => false,
+        })
+        .collect()
+}
+
+/// Executes one post-`MoveUnit` follow-up `AttackHex` scenario with `uk_infantry_1` starting at distance 2 from a spotted enemy at `(4, 1)`.
+fn assert_post_move_attack_followup_case(
+    case_label: &str,
+    posture: OperationalPosture,
+    objective: GroundObjective,
+    movement_points: u8,
+    expected_attack: Option<HexCoord>,
+) {
+    let executor = DeterministicTacticalExecutor;
+    let enemy_coordinate = HexCoord::new(4, 1);
+    let mut world = sandbox_world(818);
+    world
+        .move_ground_unit(
+            &slug("germany_infantry_1"),
+            sandbox_hex_id(enemy_coordinate.x, enemy_coordinate.y),
+            4,
+            false,
+        )
+        .expect("place spotted enemy at (4, 1)");
+    world
+        .move_ground_unit(
+            &slug("uk_infantry_1"),
+            sandbox_hex_id(2, 1),
+            movement_points,
+            false,
+        )
+        .expect("configure uk_infantry_1 movement points");
+    let mut engine = GroundSliceEngine::new(world).expect("post-move attack engine");
+    assert!(
+        engine
+            .active_fow_view()
+            .expect("initial ground view")
+            .spotted_ground_units
+            .contains_key("germany_infantry_1"),
+        "{case_label}: enemy at (4, 1) must be spotted before movement"
+    );
+
+    let response = executor
+        .execute_theater_plan(
+            &mut engine,
+            &uk_west_request(
+                818,
+                Some(uk_operational_plan(posture, vec![objective])),
+                FallbackPolicyMode::Hold,
+                None,
+            ),
+        )
+        .expect("post-move attack execution succeeds");
+
+    let infantry_actions = ground_actions_for_unit(&response.applied_actions, "uk_infantry_1");
+    let moved_terminal = match infantry_actions.first() {
+        Some(GroundAction::MoveUnit { path, .. }) => {
+            *path.last().expect("MoveUnit path must be non-empty")
+        }
+        other => panic!("{case_label}: expected MoveUnit first, got {other:?}"),
+    };
+    assert_eq!(
+        hex_distance(moved_terminal, enemy_coordinate),
+        1,
+        "{case_label}: MoveUnit must land adjacent to spotted enemy at (4, 1)"
+    );
+
+    match expected_attack {
+        Some(target_coordinate) => {
+            assert_eq!(
+                infantry_actions.len(),
+                2,
+                "{case_label}: expected MoveUnit followed by AttackHex, got {infantry_actions:?}"
+            );
+            assert_eq!(
+                infantry_actions[1],
+                &GroundAction::AttackHex {
+                    attacker_id: slug("uk_infantry_1"),
+                    target_hex: target_coordinate,
+                },
+                "{case_label}"
+            );
+            assert_eq!(response.combat_reports.len(), 1, "{case_label}");
+        }
+        None => {
+            assert_eq!(
+                infantry_actions.len(),
+                1,
+                "{case_label}: Defensive flank enemy must not trigger follow-up AttackHex: {infantry_actions:?}"
+            );
+            assert!(response.combat_reports.is_empty(), "{case_label}");
+        }
+    }
+}
+
+/// Verifies Phase C commits post-`MoveUnit` follow-up `AttackHex` across `Offensive`, `Balanced`, and `Defensive` blocking vs flank postures (`G-3`, `INV-3`).
+#[test]
+fn executor_performs_post_move_attack_followup_across_postures() {
+    let enemy_coordinate = HexCoord::new(4, 1);
+    assert_eq!(hex_distance(HexCoord::new(2, 1), enemy_coordinate), 2);
+
+    let followup_cases = [
+        (
+            "Offensive follow-up on occupied target",
+            OperationalPosture::Offensive,
+            GroundObjective::CaptureHex {
+                target_hex: enemy_coordinate,
+                priority: 9,
+                assigned_units: vec![slug("uk_infantry_1")],
+            },
+            4_u8,
+            Some(enemy_coordinate),
+        ),
+        (
+            "Balanced follow-up on occupied target",
+            OperationalPosture::Balanced,
+            GroundObjective::CaptureHex {
+                target_hex: enemy_coordinate,
+                priority: 9,
+                assigned_units: vec![slug("uk_infantry_1")],
+            },
+            4_u8,
+            Some(enemy_coordinate),
+        ),
+        (
+            "Defensive follow-up on strictly closer blocking enemy",
+            OperationalPosture::Defensive,
+            GroundObjective::CaptureHex {
+                target_hex: HexCoord::new(5, 1),
+                priority: 9,
+                assigned_units: vec![slug("uk_infantry_1")],
+            },
+            1_u8,
+            Some(enemy_coordinate),
+        ),
+        (
+            "Defensive flank restraint after moving onto HoldHex",
+            OperationalPosture::Defensive,
+            GroundObjective::HoldHex {
+                target_hex: HexCoord::new(3, 1),
+                priority: 9,
+                entrench: false,
+                assigned_units: vec![slug("uk_infantry_1")],
+            },
+            4_u8,
+            None,
+        ),
+    ];
+
+    for (case_label, posture, objective, movement_points, expected_attack) in followup_cases {
+        assert_post_move_attack_followup_case(
+            case_label,
+            posture,
+            objective,
+            movement_points,
+            expected_attack,
+        );
+    }
+}

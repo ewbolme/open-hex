@@ -986,3 +986,223 @@ fn executor_phase_b_approaches_distant_naval_strike_and_degrades_with_domain_not
         }]
     );
 }
+
+/// Builds a UK Phase A request ordering `uk_air_wing_1` to rebase to `target_airfield_hex`.
+fn uk_air_wing_rebase_request(
+    match_seed: u64,
+    target_airfield_hex: HexCoord,
+) -> tactical_executor::TacticalExecuteRequest {
+    let air_plan = AirDirectivePlan {
+        major_power_id: slug("uk"),
+        theater_command_id: slug("uk_theater_west"),
+        role_id: slug("uk_theater_west_role"),
+        turn: 1,
+        directives: vec![AirWingObjective {
+            air_wing_id: slug("uk_air_wing_1"),
+            directive: AirDirectiveKind::CloseAirSupport,
+            target_hex: HexCoord::new(3, 1),
+            radius_hexes: 1,
+            rebase_to_airfield: Some(target_airfield_hex),
+        }],
+        notes: None,
+    };
+    uk_west_request(
+        match_seed,
+        Some(TheaterPlanBundle {
+            operational: None,
+            air: Some(air_plan),
+            naval: None,
+        }),
+        FallbackPolicyMode::Hold,
+        None,
+    )
+}
+
+/// Verifies Phase A skips rebasing an already-acted air wing without emitting a degraded note (`G-4`, `INV-3`).
+#[test]
+fn executor_phase_a_skips_already_acted_air_wing_rebase_without_degraded_note() {
+    let executor = DeterministicTacticalExecutor;
+    let mut engine = ReferenceEngine::new(sandbox_world(909));
+    engine
+        .apply_action(&TurnAction::NavalAir {
+            action: NavalAirAction::SetAirDirective {
+                air_wing_id: slug("uk_air_wing_1"),
+                directive: AirDirectiveKind::AirSuperiority,
+                target_hex: HexCoord::new(2, 1),
+                radius_hexes: 1,
+            },
+        })
+        .expect("mark uk_air_wing_1 as already acted at (0, 0)");
+
+    let pre_execution_wing = &engine
+        .active_fow_view()
+        .expect("active view before Phase A")
+        .friendly_air_wings["uk_air_wing_1"];
+    assert!(pre_execution_wing.has_acted);
+    assert_eq!(pre_execution_wing.airfield_hex, HexCoord::new(0, 0));
+
+    let response = executor
+        .execute_theater_plan(
+            &mut engine,
+            &uk_air_wing_rebase_request(909, HexCoord::new(2, 0)),
+        )
+        .expect("Phase A execution over already-acted wing succeeds");
+
+    assert!(response.applied_actions.is_empty());
+    assert!(response.degraded_objectives.is_empty());
+    assert_eq!(
+        engine.world().entities().air_wings["uk_air_wing_1"].airfield_hex,
+        sandbox_hex_id(0, 0)
+    );
+}
+
+/// Verifies Phase A commits `RebaseAirWing` for a ready air wing rebasing to another friendly airfield (`G-4`, `INV-3`).
+#[test]
+fn executor_phase_a_rebases_ready_air_wing_to_other_friendly_airfield() {
+    let executor = DeterministicTacticalExecutor;
+    let mut engine = ReferenceEngine::new(sandbox_world(910));
+
+    let response = executor
+        .execute_theater_plan(
+            &mut engine,
+            &uk_air_wing_rebase_request(910, HexCoord::new(2, 0)),
+        )
+        .expect("Phase A execution over ready wing succeeds");
+
+    assert_eq!(
+        response.applied_actions,
+        vec![TurnAction::NavalAir {
+            action: NavalAirAction::RebaseAirWing {
+                air_wing_id: slug("uk_air_wing_1"),
+                target_airfield_hex: HexCoord::new(2, 0),
+            },
+        }]
+    );
+    assert!(response.degraded_objectives.is_empty());
+    assert_eq!(
+        engine.world().entities().air_wings["uk_air_wing_1"].airfield_hex,
+        sandbox_hex_id(2, 0)
+    );
+}
+
+/// Builds a `ReferenceEngine` with a 1-movement-point UK escort at `(8, 5)` and spotted enemy blockers.
+fn build_low_movement_convoy_engine(blocker_coordinates: &[HexCoord]) -> ReferenceEngine {
+    let mut bundle = sandbox_bundle();
+    insert_task_force(
+        &mut bundle,
+        "uk_convoy_escort",
+        "uk_escort_destroyer",
+        "destroyer",
+        major_nation("uk"),
+        "uk_theater_west",
+        HexCoord::new(8, 5),
+    );
+    for (blocker_index, &blocker_coordinate) in blocker_coordinates.iter().enumerate() {
+        insert_task_force(
+            &mut bundle,
+            &format!("germany_blocker_{blocker_index}"),
+            &format!("germany_blocker_ship_{blocker_index}"),
+            "destroyer",
+            major_nation("germany"),
+            "germany_theater_west",
+            blocker_coordinate,
+        );
+    }
+
+    let mut world = WorldState::from_scenario(bundle, 911).expect("convoy approach world");
+    world
+        .move_task_force(&slug("uk_convoy_escort"), sandbox_hex_id(8, 5), 1, false)
+        .expect("limit uk_convoy_escort to 1 movement point");
+    ReferenceEngine::new(world)
+}
+
+/// Verifies Phase B Step-2 convoy fallback commits a partial-turn move toward the canonical nearest unblocked route hex (`G-4`, `INV-3`).
+#[test]
+fn executor_phase_b_executes_step_two_partial_convoy_approach_without_setting_mission() {
+    let executor = DeterministicTacticalExecutor;
+    let start_coordinate = HexCoord::new(8, 5);
+    assert_eq!(
+        sim_core::hex_distance(start_coordinate, HexCoord::new(6, 4)),
+        2
+    );
+    assert_eq!(
+        sim_core::hex_distance(start_coordinate, HexCoord::new(6, 5)),
+        2
+    );
+    assert!(sandbox_hex_id(6, 4) < sandbox_hex_id(6, 5));
+
+    let approach_cases: &[(&str, &[HexCoord], HexCoord, HexCoord)] = &[
+        (
+            "unblocked route ties break toward lower HexId (6, 4)",
+            &[],
+            HexCoord::new(6, 4),
+            HexCoord::new(7, 4),
+        ),
+        (
+            "blocked (6, 4) and (7, 4) divert toward next unblocked route hex (6, 5)",
+            &[HexCoord::new(6, 4), HexCoord::new(7, 4)],
+            HexCoord::new(6, 5),
+            HexCoord::new(7, 5),
+        ),
+    ];
+
+    for &(case_label, blocker_coordinates, expected_route_goal, expected_step) in approach_cases {
+        let mut engine = build_low_movement_convoy_engine(blocker_coordinates);
+        let initial_view = engine.active_fow_view().expect("initial naval view");
+        for blocker_index in 0..blocker_coordinates.len() {
+            assert!(
+                initial_view
+                    .spotted_task_forces
+                    .contains_key(format!("germany_blocker_{blocker_index}").as_str()),
+                "{case_label}: blocker {blocker_index} must be spotted"
+            );
+        }
+        let expected_path = find_bounded_sea_path(
+            initial_view,
+            engine.static_scenario(),
+            &slug("uk_convoy_escort"),
+            expected_route_goal,
+            SeaGoalMode::ExactHex,
+        )
+        .expect("bounded sea path toward nearest unblocked route hex");
+        assert_eq!(expected_path, vec![expected_step], "{case_label}");
+
+        let naval_plan = uk_naval_plan(vec![NavalObjective::ConvoyMission {
+            task_force_id: slug("uk_convoy_escort"),
+            route_id: slug("convoy_mid_east"),
+            mission: ConvoyMissionKind::Escort,
+        }]);
+        let response = executor
+            .execute_theater_plan(
+                &mut engine,
+                &uk_west_request(
+                    911,
+                    Some(TheaterPlanBundle {
+                        operational: None,
+                        air: None,
+                        naval: Some(naval_plan),
+                    }),
+                    FallbackPolicyMode::Hold,
+                    None,
+                ),
+            )
+            .expect("Step-2 partial convoy approach succeeds");
+
+        assert_eq!(
+            response.applied_actions,
+            vec![TurnAction::NavalAir {
+                action: NavalAirAction::MoveTaskForce {
+                    task_force_id: slug("uk_convoy_escort"),
+                    path: vec![expected_step],
+                },
+            }],
+            "{case_label}: must commit only partial MoveTaskForce without SetConvoyMission"
+        );
+        assert!(response.degraded_objectives.is_empty(), "{case_label}");
+        assert_eq!(
+            engine.world().entities().task_forces["uk_convoy_escort"].convoy_mission,
+            None,
+            "{case_label}: convoy mission must remain unset while still off-route"
+        );
+    }
+}
