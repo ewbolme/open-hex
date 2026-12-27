@@ -523,3 +523,78 @@ fn run_land_turn_transition_leaves_world_unmodified_on_invalid_cursor() {
         assert_eq!(world.compute_hash(), baseline_hash, "{label}");
     }
 }
+
+/// Regression test (`CODE-004`): `run_land_turn_transition` rejects post-victory states, skipped
+/// rounds, backward rounds, and unknown major powers with `PreconditionFailed` and zero state
+/// mutation (`G-6`, `INV-3`).
+#[test]
+fn run_land_turn_transition_rejects_post_victory_skipped_backward_and_unknown_power_cursors() {
+    let mut post_victory_world = sandbox_world(67);
+    post_victory_world
+        .set_victor(PlayableSide::Allies)
+        .expect("declare Allies victor");
+
+    let skipped_round_world = sandbox_world(68);
+    assert!(
+        skipped_round_world
+            .static_scenario()
+            .meta()
+            .calendar
+            .max_rounds
+            >= 5
+    );
+
+    let mut backward_round_world = sandbox_world(69);
+    backward_round_world
+        .advance_turn(2, PlayableSide::Allies, slug("uk"))
+        .expect("advance world to turn 2");
+
+    let unknown_power_world = sandbox_world(70);
+
+    let rejection_cases = [
+        (
+            "post_victory_world",
+            post_victory_world,
+            TurnCursor {
+                turn: 1,
+                active_side: PlayableSide::Allies,
+                active_power: slug("usa"),
+            },
+        ),
+        (
+            "skipped_round_one_to_three",
+            skipped_round_world,
+            TurnCursor {
+                turn: 3,
+                active_side: PlayableSide::Allies,
+                active_power: slug("uk"),
+            },
+        ),
+        (
+            "backward_round_two_to_one",
+            backward_round_world,
+            TurnCursor {
+                turn: 1,
+                active_side: PlayableSide::Allies,
+                active_power: slug("uk"),
+            },
+        ),
+        (
+            "unknown_major_power_id",
+            unknown_power_world,
+            TurnCursor {
+                turn: 1,
+                active_side: PlayableSide::Allies,
+                active_power: slug("missing_power"),
+            },
+        ),
+    ];
+
+    for (label, mut world, invalid_cursor) in rejection_cases {
+        let baseline_hash = world.compute_hash();
+        let error = run_land_turn_transition(&mut world, &invalid_cursor)
+            .expect_err(&format!("{label}: must fail closed"));
+        assert_eq!(error.code, GroundErrorCode::PreconditionFailed, "{label}");
+        assert_eq!(world.compute_hash(), baseline_hash, "{label}");
+    }
+}

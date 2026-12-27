@@ -1,26 +1,26 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 4 (`ground_and_supply`) Step 4 Green `100%` Verified (`DEC-032`); Preparing Step 5 Code Critic Swarm
-- **Timestamp:** 2026-12-27T12:15:00-06:00
-- **Branch:** `goal-mode` (committing & pushing Red baseline `4063138`, `DEC-030`–`DEC-032` docs, and Green implementation)
+- **Status:** ACTIVE — Resumed after `gemini-5h` Reset (`99.0%`); Running Cut 4 (`ground_and_supply`) Step 5.4 Fresh Green Repair
+- **Timestamp:** 2026-12-27T13:04:00-06:00
+- **Branch:** `goal-mode` (`HEAD = 0e5a8dca4cf523c52328f0a475d23ad088763daf`, synced with `origin/goal-mode`; uncommitted Step 5 additive Red regression tests + `code_critic_report.md` + `DEC-033` preserved cleanly on disk)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Cut 4 (`ground_and_supply`) Starting Revision:** `a83566273f542975752e1afc5417ca8a8b280cbb` (Build Starting Revision: `924fdee1b8dad6fdc8f30ad26d83f8a43e79b848`)
+- **Cut 4 (`ground_and_supply`) Starting Revision:** `a83566273f542975752e1afc5417ca8a8b280cbb` (Build Starting Revision: `924fdee1b8dad6fdc8f30ad26d83f8a43e79b848`; Step 5 Repair Starting Revision: `0e5a8dca4cf523c52328f0a475d23ad088763daf`)
 - **Last Completed Cut:** `fog_of_war` (Cut 3 — `VERIFIED` @ `a835662`)
 - **Current Cut:** `ground_and_supply` (Cut 4; depends on `sim_core`, `fog_of_war` — earliest playable land turn via `GroundSliceEngine`)
-- **Current Phase:** `/sdd-egm-build ground_and_supply` — Step 4 Green verified `100%` (`84/84` native, `4/4` `wasm32`, `fmt`, native + `wasm32` `clippy`, `cargo tree`, `xtask check`, `8/8` Windows NTFS junction tests, `TEST_LOCK_VERIFIED`); Confirmation 2 approved (`DEC-032`); entering Step 5 Code Critic Swarm
-- **Test Lock State:** SEALED (`LOCK_DIGEST = fd8d3fe380c1b7123262776d54829b901d3843e2cb32b4e40bff5ddeb16da87f`, `8` files verified intact @ `4063138`)
+- **Current Phase:** `/sdd-egm-build ground_and_supply` — Step 5 Code Critic Iter 1 (`CHANGES_REQUESTED`: `1` Blocker `CODE-001`, `6` Majors `CODE-002`–`CODE-007`, `2` Nits `CODE-008`–`CODE-009`; `DEC-033`); strictly-additive Red regression tests verified True Red (`90 passed, 3 failed` on `CODE-001`–`CODE-003`; `+571/-0` lines across `calendar_and_weather.rs`, `ground_execution.rs`, `validation_and_costs.rs`); `.test_lock.json` re-sealed; paused BEFORE Step 5.4 Fresh Green Repair
+- **Test Lock State:** SEALED (`LOCK_DIGEST = 95e8cef58e8dec02d201884387e8e0a5306d461995c4683e1b98c6329fd1126f`, `8` files locked @ `0e5a8dc` with uncommitted Step 5 additive tests captured in `.test_lock.json.backup/`)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5891f3a8f5dcbb64ddf31a2ce5f1f3b3ce85ad6ea5bb58f5188d772950ee07fd` (112 files across 12 root DTOs; unchanged in Cut 4)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-032`)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-033`)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-27T12:13:07-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: `35.8%` remaining (reset `2026-12-31T22:00:39Z`)
-  - `gemini-5h`: `17.1%` remaining (reset `2026-12-27T19:01:06Z`)
-  - `3p-weekly`: `100.0%` remaining
-  - `3p-5h`: `100.0%` remaining
+- **Checked At:** `2026-12-27T13:03:46-06:00` (`2026-12-27T19:03:46Z`) — **ALL POOLS > 10% (RESUMED)**
+  - `gemini-weekly`: `32.3%` remaining (reset `2026-12-31T22:00:39Z`)
+  - `gemini-5h`: `99.0%` remaining (reset `2026-12-28T00:01:06Z`)
+  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T19:03:46Z`)
+  - `3p-5h`: `100.0%` remaining (reset `2026-12-28T00:03:46Z`)
 
 ---
 
@@ -31,7 +31,7 @@
 | 1 | `scenario_schema` | None | **Completed & Verified (`VERIFIED`)** | `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (100% PASS) |
 | 2 | `sim_core` | `scenario_schema` | **Completed & Verified (`VERIFIED`)** | `crates/sim_core`, `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (100% PASS) |
 | 3 | `fog_of_war` | `sim_core` | **Completed & Verified (`VERIFIED`)** | `crates/fog_of_war`, `crates/sim_core`, `crates/xtask`, `packages/protocol-types` (100% PASS @ `a835662`) |
-| 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | **In Progress — `/sdd-egm-build` Step 5 (Code Critic)** *(Green `100%` verified: `84` native + `4` `wasm32`, `TEST_LOCK_VERIFIED`)* | `crates/ground_and_supply/`, `docs/openspec/specs/ground_and_supply/` |
+| 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | **In Progress — `/sdd-egm-build` Step 5.4 (Green Repair)** *(Fresh Green Repair dispatched for `CODE-001`–`CODE-009`)* | `crates/ground_and_supply/`, `docs/openspec/specs/ground_and_supply/` |
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | Pending | `docs/openspec/specs/tactical_executor/` |
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | Pending | `docs/openspec/specs/agent_prompts_and_memory/` |
 | 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | Pending *(playable land-only LLM vertical slice)* | `docs/openspec/specs/llm_orchestrator/` |
@@ -50,6 +50,9 @@
 
 ## Exact Next Action
 
-1. Commit & push Cut 4 `DEC-030`–`DEC-032` docs + Green implementation (`crates/ground_and_supply/src/**`, `Cargo.toml`, `Cargo.lock`) to `origin/goal-mode` (never committing `.test_lock.json*`).
-2. Check Quota Guard (`agy usage --json`), then run Step 5 Code Critic Swarm (`sdd_egm_synthesizer_code_critic`), remediate accepted findings with additive regression tests + fresh Green + re-audit until `APPROVED`, and finalize Cut 4 (`VERIFIED`).
-3. Continue sequentially through Cuts 5–17 and final end-to-end playable MVP verification.
+1. **On wake:** Recheck ALL quota pools via `C:\Users\ericw\.gemini\bin\agy usage --json`. Resume ONLY when every pool is `> 10%`; otherwise stay paused and schedule the next check.
+2. **Resume Cut 4 (`ground_and_supply`) Step 5.4 Fresh Green Repair (against sealed `.test_lock.json` `LOCK_DIGEST = 95e8cef58e8dec02d201884387e8e0a5306d461995c4683e1b98c6329fd1126f`):**
+   - Dispatch ONE fresh `sdd_egm_green_implementer` (`RepoRulesFiles: ["AGENTS.md"]` + verbatim `DefaultRules`) fixing `CODE-001` (`executor.rs`), `CODE-002` (`validator.rs`), `CODE-003` (`executor.rs`), `CODE-006` (`movement.rs` docs), `CODE-007` (`combat.rs` docs), `CODE-008` (`executor.rs` `power_fuel_stockpile` + helper splits), `CODE-009` (`movement.rs` `direction_between_coordinates` + `supply.rs` `group_slot`).
+   - Verify `.test_lock.json` (`--expected-digest 95e8cef58e8dec02d201884387e8e0a5306d461995c4683e1b98c6329fd1126f`), full §4.3.1 native (`93/93`), `wasm32` (`4/4`), `cargo doc --no-deps -p ground_and_supply`, `fmt`, native + `wasm32` `clippy`, workspace tests, `xtask check`, and `8/8` Windows NTFS junction tests.
+   - Commit the verified Step 5 additive tests + `DEC-033` + `code_critic_report.md` and the verified Step 5 Green repair (`git push origin goal-mode`), generate `sdd_egm_diff_index.py` (`--iteration 2 --require-clean-audit` using `step5_prod_repair.diff` against `0e5a8dc` and `step5_test_diff.diff`), and run Code Critic Iteration 2 (`sdd_egm_synthesizer_code_critic`) until `APPROVED`.
+3. Finalize Cut 4 (`sdd_impl_status: VERIFIED`, mark §4.1 `[x]`, update `architecture_brief.md`, unlock `.test_lock.json`, commit & push), then proceed sequentially through Cuts 5–17 and final end-to-end playable MVP verification.

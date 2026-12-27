@@ -435,3 +435,24 @@
 - **Main Alternative & Trade-off:** Keep all code in fewer larger files or use a generation-stamped full-map `Vec` for Pass 2 HQ Dijkstra. A 13-module split enforces `AGENTS.md` ("One job per file") cleanly and a local `<= 91`-entry `BTreeMap` has strictly O(1) per-HQ footprint with zero map-size clearing overhead.
 - **Affected Contracts / Cuts:** `ground_and_supply` Step 5 Code Critic.
 - **How to Revisit:** Step 5 Code Critic audits all 15 production/manifest files in full (`ReadMode: "full"`).
+
+### DEC-033 — Cut 4 (`ground_and_supply`) Step 5 Code Critic Iteration 1 Triage (`CODE-001`–`CODE-009`)
+- **Authority:** Elephant decision (delegated upfront by user — Code Critic Iter 1 triage under Code Review Policy)
+- **Cut:** `ground_and_supply`
+- **Impact:** Medium (closes 1 `CINV-2` rejection oracle Blocker, 2 validator/executor contract parity Majors, 2 doc-comment Majors, 2 focused coverage Majors, and 2 readability/naming Nits; preserves zero upstream crate edits)
+- **Related Findings:** `ground_and_supply` `code_critic_report.md` Iteration 1 (`CODE-001`–`CODE-009`: `8` ACCEPTED, `1` ACCEPTED MODIFIED [`CODE-005`], `0` REJECTED; `1` `[PRE-EXISTING]` `Cargo.toml:13` `serde_json` advisory DEFERRED to workspace dependency maintenance)
+- **Decision:**
+  1. **Behavioral Fixes (`CODE-001`, `CODE-002`, `CODE-003` — ACCEPTED with strictly-additive Red regression tests):**
+     - `CODE-001`: Require `resolve_active_controller(world, &occupant.owner_nation).is_ok()` in `executor.rs::evaluate_occupied_move_step` before `plan_hostile_surprise_encounter`, falling through to `NonHostileHalt` so unseen hostile minor units of a capitulated controlling power never emit a `CINV-2` rejection oracle error.
+     - `CODE-002`: Require active non-capitulated controlling major power for spotted defenders in `validator.rs::validate_attack_hex`, rejecting capitulated-controller minors with `ValidationErrorCode::RuleViolation`.
+     - `CODE-003`: Reject active same-side non-belligerent occupants in `executor.rs::validate_move_field_hq_target` with `GroundErrorCode::PreconditionFailed` and zero mutation, reserving the defensive no-move + recon fallback strictly for unseen non-friendly occupants.
+  2. **Focused Coverage (`CODE-004` ACCEPTED; `CODE-005` ACCEPTED MODIFIED):**
+     - Add 1 table-driven `run_land_turn_transition` Phase 1 guard test (post-victory, skipped round, backward round, unknown power) in `calendar_and_weather.rs`.
+     - Add focused table-driven coverage for `ReassignCommand` across all 4 `CommandableEntityRef` variants (`GroundUnit`, `PortShip`, `TaskForce`, `AirWing`), `FieldHq` destination acceptance, unknown destination rejection, friendly-access-occupied `MoveFieldHq` success (validator + executor), and distinct untested direct `execute_ground_action` guards (`EntrenchUnit` max entrenchment / `0` MP, `MoveFieldHq` out-of-range / wrong power), declining redundant duplicate permutations already covered via `GroundActionValidator`.
+  3. **Contract Docs & Readability (`CODE-006`, `CODE-007`, `CODE-008`, `CODE-009` — ACCEPTED):**
+     - Expand public doc comments on `move_fuel_cost`, `attack_fuel_cost`, and `resolve_ground_combat`; extract `power_fuel_stockpile` and split oversized helpers in `executor.rs`; rename `direction_between_coords` -> `direction_between_coordinates` and `slot_ref` -> `group_slot`.
+  4. **Pre-Existing Workspace Dependency (`Cargo.toml:13` `serde_json = "1.0.154"` — DEFERRED):** Untouched brownfield line outside Cut 4 scope (`crates/ground_and_supply` has zero `serde_json` production dependency); tracked for a dedicated workspace dependency bump to `>= 1.0.157`.
+- **Rationale:** Every accepted fix closes a real `CINV-2` / contract / `AGENTS.md` gap while keeping additive tests compact and proportional.
+- **Main Alternative & Trade-off:** Duplicate every single `GroundActionValidator` rejection matrix verbatim against direct `execute_ground_action` (`CODE-005` part c). Declined under Code Review Policy against excessive additional tests while retaining focused direct-executor guards.
+- **Affected Contracts / Cuts:** `ground_and_supply` Step 5 repair + Code Critic Iteration 2 re-audit.
+- **How to Revisit:** Independently re-audited by Code Critic Iteration 2 (`sdd_egm_synthesizer_code_critic`).

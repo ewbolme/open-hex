@@ -1312,3 +1312,347 @@ fn reassign_command_updates_command_node_preserving_readiness_and_fuel() {
     assert_economy_frame_with_fuel_delta(&world, &pre_stockpile, 0, "reassign_command");
     world.verify_cinv6().expect("CINV-6 holds");
 }
+
+/// Builds a sandbox world with German-aligned belligerent `poland_infantry_1` unseen at unowned
+/// `(7, 2)` across a strait from `(6, 2)`, optionally capitulating `germany` (`CODE-001`).
+fn world_with_unseen_german_aligned_minor(match_seed: u64, capitulate_germany: bool) -> WorldState {
+    let mut bundle = sandbox_bundle();
+    bundle.map.hex_overrides.insert(
+        sandbox_hex_id(6, 2),
+        CanonicalHexOverride {
+            weather_zone_id: Some(slug("continental")),
+            strait_edges: BTreeSet::from([HexDir::SE]),
+            ..CanonicalHexOverride::default()
+        },
+    );
+    bundle.map.hex_overrides.insert(
+        sandbox_hex_id(7, 2),
+        CanonicalHexOverride {
+            weather_zone_id: Some(slug("continental")),
+            strait_edges: BTreeSet::from([HexDir::NW]),
+            ..CanonicalHexOverride::default()
+        },
+    );
+    let mut world = WorldState::from_scenario(bundle, match_seed).expect("minor encounter world");
+    world
+        .align_or_spawn_minor_nation(
+            &slug("poland"),
+            &slug("germany"),
+            Some(slug("germany_theater_west")),
+        )
+        .expect("align poland under germany");
+    world
+        .move_ground_unit(&slug("uk_infantry_1"), sandbox_hex_id(4, 2), 4, false)
+        .expect("place uk_infantry_1 at (4, 2)");
+    world
+        .move_ground_unit(&slug("uk_armor_1"), sandbox_hex_id(0, 1), 5, false)
+        .expect("move uk_armor_1 away from (7, 2)");
+    spawn_land_unit(
+        &mut world,
+        "poland_infantry_1",
+        "infantry_div",
+        minor_nation("poland"),
+        "germany_theater_west",
+        HexCoord::new(7, 2),
+        10_000,
+        0,
+    );
+    if capitulate_germany {
+        world
+            .capitulate_nation(&major_nation("germany"))
+            .expect("capitulate controlling major power germany");
+    }
+    let poland_state = &world.diplomacy_weather().minor_nations["poland"];
+    assert!(poland_state.spawned && !poland_state.capitulated && poland_state.belligerent);
+    world
+}
+
+/// Regression test (`CODE-001`): entering an unseen hex occupied by a belligerent minor whose
+/// controlling major power has capitulated halts non-hostilely with zero combat instead of
+/// failing with an engine error (`G-4`, `INV-2`, `INV-3`).
+#[test]
+fn move_unit_halts_as_non_hostile_when_unseen_minor_controller_has_capitulated() {
+    let world = world_with_unseen_german_aligned_minor(60, true);
+    let mut engine = GroundSliceEngine::new(world).expect("init GroundSliceEngine");
+    assert!(
+        !engine
+            .active_fow_view()
+            .expect("active fow view")
+            .is_hex_visible(sandbox_hex_id(7, 2)),
+        "occupied minor hex (7, 2) must be unseen before MoveUnit"
+    );
+
+    let apply_result = engine
+        .apply_action(&TurnAction::Ground {
+            action: GroundAction::MoveUnit {
+                unit_id: slug("uk_infantry_1"),
+                path: vec![
+                    HexCoord::new(5, 2),
+                    HexCoord::new(6, 2),
+                    HexCoord::new(7, 2),
+                ],
+            },
+        })
+        .expect("unseen minor with capitulated controller must halt non-hostilely");
+
+    let halted_unit = &engine.world().entities().ground_units["uk_infantry_1"];
+    assert_eq!(
+        halted_unit.location,
+        GroundUnitLocation::LandHex {
+            hex: sandbox_hex_id(6, 2)
+        }
+    );
+    assert_eq!(halted_unit.movement_points_remaining, 0);
+    assert!(halted_unit.has_acted);
+    assert!(
+        engine.world().transient_reveals()["allies"].contains(&sandbox_hex_id(7, 2)),
+        "non-hostile halt must reveal the occupied hex in transient_reveals"
+    );
+    assert!(apply_result.combat_reports.is_empty());
+    assert!(
+        !apply_result
+            .events
+            .iter()
+            .any(|event| matches!(event, FilteredDomainEvent::SurpriseEncounter { .. }))
+    );
+    engine.world().verify_cinv6().expect("CINV-6 holds");
+}
+
+/// Companion valid-neighbor test (`CODE-001`): entering the same unseen minor-occupied hex while
+/// its controlling major power remains active still triggers `SurpriseEncounter` ambush combat
+/// (`G-4`, `INV-2`).
+#[test]
+fn move_unit_triggers_surprise_ambush_when_unseen_minor_controller_is_active() {
+    let world = world_with_unseen_german_aligned_minor(60, false);
+    let mut engine = GroundSliceEngine::new(world).expect("init GroundSliceEngine");
+    assert!(
+        !engine
+            .active_fow_view()
+            .expect("active fow view")
+            .is_hex_visible(sandbox_hex_id(7, 2)),
+        "occupied minor hex (7, 2) must be unseen before MoveUnit"
+    );
+
+    let apply_result = engine
+        .apply_action(&TurnAction::Ground {
+            action: GroundAction::MoveUnit {
+                unit_id: slug("uk_infantry_1"),
+                path: vec![
+                    HexCoord::new(5, 2),
+                    HexCoord::new(6, 2),
+                    HexCoord::new(7, 2),
+                ],
+            },
+        })
+        .expect("unseen minor with active controller must trigger SurpriseEncounter ambush");
+
+    let halted_unit = &engine.world().entities().ground_units["uk_infantry_1"];
+    assert_eq!(
+        halted_unit.location,
+        GroundUnitLocation::LandHex {
+            hex: sandbox_hex_id(6, 2)
+        }
+    );
+    assert_eq!(halted_unit.movement_points_remaining, 0);
+    assert!(halted_unit.has_acted);
+    assert!(engine.world().transient_reveals()["allies"].contains(&sandbox_hex_id(7, 2)));
+    assert!(
+        apply_result
+            .events
+            .iter()
+            .any(|event| matches!(event, FilteredDomainEvent::SurpriseEncounter { .. }))
+    );
+    assert_eq!(apply_result.combat_reports.len(), 1);
+    assert_eq!(
+        apply_result.combat_reports[0].domain,
+        CombatDomain::SurpriseAmbush
+    );
+    engine.world().verify_cinv6().expect("CINV-6 holds");
+}
+
+/// Regression test (`CODE-003`, `CODE-005`): direct `execute_ground_action` for `MoveFieldHq`
+/// rejects an active same-side non-belligerent occupant with `PreconditionFailed` and zero
+/// mutation, while permitting relocation onto a friendly-access occupied hex (`G-4`, `INV-3`).
+#[test]
+fn execute_ground_action_move_field_hq_rejects_active_same_side_non_belligerent_occupant_and_allows_friendly_access()
+ {
+    let mut world = sandbox_world(61);
+    world
+        .move_ground_unit(&slug("usa_infantry_1"), sandbox_hex_id(0, 1), 4, false)
+        .expect("place active same-side non-belligerent usa_infantry_1 on UK-owned (0, 1)");
+    let pre_reject_hash = world.compute_hash();
+
+    let reject_error = execute_ground_action(
+        &mut world,
+        &GroundAction::MoveFieldHq {
+            command_node_id: slug("uk_hq_west"),
+            target_hex: HexCoord::new(0, 1),
+        },
+    )
+    .expect_err("MoveFieldHq onto active same-side non-belligerent occupant must fail closed");
+    assert_eq!(reject_error.code, GroundErrorCode::PreconditionFailed);
+    assert_eq!(world.compute_hash(), pre_reject_hash);
+
+    let friendly_outcome = execute_ground_action(
+        &mut world,
+        &GroundAction::MoveFieldHq {
+            command_node_id: slug("uk_hq_west"),
+            target_hex: HexCoord::new(2, 1),
+        },
+    )
+    .expect("MoveFieldHq onto friendly-access occupied hex must succeed");
+    assert!(friendly_outcome.events.is_empty());
+    assert!(friendly_outcome.combat_reports.is_empty());
+    assert_eq!(
+        world.entities().command_nodes["uk_hq_west"].kind,
+        CommandNodeKind::FieldHq {
+            hex: HexCoord::new(2, 1)
+        }
+    );
+    world.verify_cinv6().expect("CINV-6 holds");
+}
+
+/// Regression test (`CODE-005`): direct `execute_ground_action` for `ReassignCommand` accepts all
+/// four `CommandableEntityRef` variants targeting a `FieldHq` and rejects unknown destination
+/// command nodes with `PreconditionFailed` and zero mutation (`G-4`, `INV-3`).
+#[test]
+fn execute_ground_action_reassign_command_supports_all_entity_variants_and_field_hq_target() {
+    let mut world = sandbox_world(62);
+    world
+        .assemble_task_force(
+            slug("uk_task_force_1"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            sandbox_hex_id(4, 5),
+            &[slug("uk_transport_1")],
+        )
+        .expect("assemble UK task force for ReassignCommand coverage");
+
+    let target_variants = [
+        CommandableEntityRef::GroundUnit {
+            id: slug("uk_armor_1"),
+        },
+        CommandableEntityRef::PortShip {
+            id: slug("uk_destroyer_1"),
+        },
+        CommandableEntityRef::TaskForce {
+            id: slug("uk_task_force_1"),
+        },
+        CommandableEntityRef::AirWing {
+            id: slug("uk_air_wing_1"),
+        },
+    ];
+    for target in target_variants {
+        let outcome = execute_ground_action(
+            &mut world,
+            &GroundAction::ReassignCommand {
+                target,
+                new_command_node_id: slug("uk_hq_west"),
+            },
+        )
+        .expect("ReassignCommand onto same-power FieldHq must succeed");
+        assert!(outcome.events.is_empty());
+        assert!(outcome.combat_reports.is_empty());
+    }
+
+    assert_eq!(
+        world.entities().ground_units["uk_armor_1"].command_node_id,
+        slug("uk_hq_west")
+    );
+    assert_eq!(
+        world.entities().port_ships["uk_destroyer_1"].command_node_id,
+        slug("uk_hq_west")
+    );
+    assert_eq!(
+        world.entities().task_forces["uk_task_force_1"].command_node_id,
+        slug("uk_hq_west")
+    );
+    assert_eq!(
+        world.entities().air_wings["uk_air_wing_1"].command_node_id,
+        slug("uk_hq_west")
+    );
+
+    let pre_error_hash = world.compute_hash();
+    let unknown_node_error = execute_ground_action(
+        &mut world,
+        &GroundAction::ReassignCommand {
+            target: CommandableEntityRef::GroundUnit {
+                id: slug("uk_armor_1"),
+            },
+            new_command_node_id: slug("missing_command_node"),
+        },
+    )
+    .expect_err("unknown destination command node must fail closed");
+    assert_eq!(unknown_node_error.code, GroundErrorCode::PreconditionFailed);
+    assert_eq!(world.compute_hash(), pre_error_hash);
+    world.verify_cinv6().expect("CINV-6 holds");
+}
+
+/// Regression test (`CODE-005`): direct `execute_ground_action` rejects invalid `EntrenchUnit`
+/// and `MoveFieldHq` preconditions with `PreconditionFailed` and zero state mutation (`INV-3`).
+#[test]
+fn execute_ground_action_direct_entrench_and_move_field_hq_reject_invalid_preconditions() {
+    let mut world = sandbox_world(63);
+    world
+        .entrench_ground_unit(
+            &slug("uk_infantry_1"),
+            ground_and_supply::MAX_ENTRENCHMENT,
+            false,
+        )
+        .expect("entrench uk_infantry_1 to MAX_ENTRENCHMENT");
+    world
+        .set_ground_unit_mp_and_acted(&slug("uk_armor_1"), 0, false)
+        .expect("zero uk_armor_1 remaining movement points");
+    world
+        .add_field_hq(
+            slug("usa_hq_atlantic"),
+            slug("usa"),
+            slug("usa_theater_atlantic"),
+            sandbox_hex_id(0, 5),
+        )
+        .expect("add USA FieldHq");
+    world
+        .set_hex_owner(sandbox_hex_id(8, 0), Some(major_nation("uk")))
+        .expect("uk owns out-of-range (8, 0)");
+    assert!(
+        sim_core::hex_distance(HexCoord::new(1, 1), HexCoord::new(8, 0))
+            > u32::from(ground_and_supply::FIELD_HQ_MOVE_RANGE_HEXES)
+    );
+
+    let baseline_hash = world.compute_hash();
+    let invalid_cases = [
+        (
+            "entrench_at_max_entrenchment",
+            GroundAction::EntrenchUnit {
+                unit_id: slug("uk_infantry_1"),
+            },
+        ),
+        (
+            "entrench_at_zero_movement_points",
+            GroundAction::EntrenchUnit {
+                unit_id: slug("uk_armor_1"),
+            },
+        ),
+        (
+            "move_field_hq_beyond_move_range",
+            GroundAction::MoveFieldHq {
+                command_node_id: slug("uk_hq_west"),
+                target_hex: HexCoord::new(8, 0),
+            },
+        ),
+        (
+            "move_field_hq_owned_by_other_power",
+            GroundAction::MoveFieldHq {
+                command_node_id: slug("usa_hq_atlantic"),
+                target_hex: HexCoord::new(2, 0),
+            },
+        ),
+    ];
+
+    for (label, ground_action) in invalid_cases {
+        let error = execute_ground_action(&mut world, &ground_action)
+            .expect_err(&format!("{label}: must fail closed"));
+        assert_eq!(error.code, GroundErrorCode::PreconditionFailed, "{label}");
+        assert_eq!(world.compute_hash(), baseline_hash, "{label}");
+    }
+}

@@ -1221,3 +1221,155 @@ fn validator_reassign_command_enforces_ownership_and_operational_node_rules() {
         .is_ok()
     );
 }
+
+/// Regression test (`CODE-002`): `AttackHex` validation rejects a spotted belligerent minor whose
+/// controlling major power has capitulated with `RuleViolation` (preventing engine-layer failure
+/// in `GroundSliceEngine::apply_action`), while allowing attacks when its controller is active
+/// (`G-3`, `INV-3`).
+#[test]
+fn validator_attack_hex_rejects_spotted_minor_with_capitulated_controller_and_allows_active_controller()
+ {
+    let mut world = sandbox_world(64);
+    world
+        .align_or_spawn_minor_nation(
+            &slug("poland"),
+            &slug("germany"),
+            Some(slug("germany_theater_west")),
+        )
+        .expect("align poland under germany");
+    spawn_land_unit(
+        &mut world,
+        "poland_infantry_1",
+        "infantry_div",
+        minor_nation("poland"),
+        "germany_theater_west",
+        HexCoord::new(3, 1),
+        10_000,
+        0,
+    );
+    let attack_action = ground_turn_action(GroundAction::AttackHex {
+        attacker_id: slug("uk_infantry_1"),
+        target_hex: HexCoord::new(3, 1),
+    });
+
+    assert!(
+        validate_live(&world, &attack_action).is_ok(),
+        "AttackHex against spotted belligerent minor with active controller must validate Ok"
+    );
+
+    world
+        .capitulate_nation(&major_nation("germany"))
+        .expect("capitulate controlling major power germany");
+    let poland_state = &world.diplomacy_weather().minor_nations["poland"];
+    assert!(poland_state.spawned && !poland_state.capitulated && poland_state.belligerent);
+
+    let validation_error = validate_live(&world, &attack_action)
+        .expect_err("AttackHex against minor with capitulated controller must fail validation");
+    assert_eq!(validation_error.code(), ValidationErrorCode::RuleViolation);
+
+    let mut engine = ground_and_supply::GroundSliceEngine::new(world).expect("init engine");
+    let apply_error = fog_of_war::SimulationEngine::apply_action(&mut engine, &attack_action)
+        .expect_err("apply_action must reject via Validation(RuleViolation), not Engine");
+    assert!(
+        matches!(
+            apply_error,
+            fog_of_war::ApplyActionError::Validation(ref error)
+                if error.code() == ValidationErrorCode::RuleViolation
+        ),
+        "expected ApplyActionError::Validation(RuleViolation), got {apply_error:?}"
+    );
+}
+
+/// Regression test (`CODE-005`): `MoveFieldHq` validation accepts relocating onto a ZOC-free
+/// UK-owned hex occupied by a friendly-access ground unit (`G-3`).
+#[test]
+fn validator_move_field_hq_accepts_friendly_access_occupied_hex() {
+    let world = sandbox_world(65);
+    assert_eq!(
+        world.ground_unit_at(sandbox_hex_id(2, 1)),
+        Some(&slug("uk_infantry_1"))
+    );
+    assert!(
+        validate_live(
+            &world,
+            &ground_turn_action(GroundAction::MoveFieldHq {
+                command_node_id: slug("uk_hq_west"),
+                target_hex: HexCoord::new(2, 1),
+            })
+        )
+        .is_ok(),
+        "MoveFieldHq onto ZOC-free UK-owned hex occupied by friendly uk_infantry_1 must pass"
+    );
+}
+
+/// Regression test (`CODE-005`): `ReassignCommand` validation accepts all four
+/// `CommandableEntityRef` variants targeting a same-power `FieldHq` and rejects an unknown
+/// command node with `InvalidCommandNode` (`G-3`).
+#[test]
+fn validator_reassign_command_supports_all_entity_variants_field_hq_and_unknown_node() {
+    let mut world = sandbox_world(66);
+    world
+        .assemble_task_force(
+            slug("uk_task_force_1"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            sandbox_hex_id(4, 5),
+            &[slug("uk_transport_1")],
+        )
+        .expect("assemble UK task force for ReassignCommand validation");
+
+    let valid_cases = [
+        (
+            "ground_unit_to_field_hq",
+            CommandableEntityRef::GroundUnit {
+                id: slug("uk_armor_1"),
+            },
+        ),
+        (
+            "port_ship_to_field_hq",
+            CommandableEntityRef::PortShip {
+                id: slug("uk_destroyer_1"),
+            },
+        ),
+        (
+            "task_force_to_field_hq",
+            CommandableEntityRef::TaskForce {
+                id: slug("uk_task_force_1"),
+            },
+        ),
+        (
+            "air_wing_to_field_hq",
+            CommandableEntityRef::AirWing {
+                id: slug("uk_air_wing_1"),
+            },
+        ),
+    ];
+    for (label, target) in valid_cases {
+        assert!(
+            validate_live(
+                &world,
+                &ground_turn_action(GroundAction::ReassignCommand {
+                    target,
+                    new_command_node_id: slug("uk_hq_west"),
+                })
+            )
+            .is_ok(),
+            "{label}: must validate Ok"
+        );
+    }
+
+    let unknown_error = validate_live(
+        &world,
+        &ground_turn_action(GroundAction::ReassignCommand {
+            target: CommandableEntityRef::GroundUnit {
+                id: slug("uk_armor_1"),
+            },
+            new_command_node_id: slug("missing_command_node"),
+        }),
+    )
+    .expect_err("unknown destination command node must fail validation");
+    assert_eq!(
+        unknown_error.code(),
+        ValidationErrorCode::InvalidCommandNode
+    );
+}
