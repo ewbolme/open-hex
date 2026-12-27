@@ -1,0 +1,440 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DomainEvent",
+  "description": "Authoritative ground-truth simulation domain event stream (filtered by `fog_of_war` before UI/AI).",
+  "oneOf": [
+    {
+      "description": "Ownership of a land hex transferred to a new nation.",
+      "type": "object",
+      "properties": {
+        "has_airfield": {
+          "description": "Whether the hex contains an airfield.",
+          "type": "boolean"
+        },
+        "has_port": {
+          "description": "Whether the hex contains a naval port.",
+          "type": "boolean"
+        },
+        "hex": {
+          "description": "Captured hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "kind": {
+          "type": "string",
+          "const": "hex_captured"
+        },
+        "new_owner": {
+          "description": "New owning nation.",
+          "$ref": "#/$defs/NationId"
+        },
+        "old_owner": {
+          "description": "Previous owning nation, if any.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NationId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "hex",
+        "new_owner",
+        "has_port",
+        "has_airfield"
+      ]
+    },
+    {
+      "description": "A major power or minor nation capitulated.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "nation_capitulated"
+        },
+        "nation": {
+          "description": "Capitulating nation.",
+          "$ref": "#/$defs/NationId"
+        },
+        "victor_side": {
+          "description": "Playable side that forced the capitulation.",
+          "$ref": "#/$defs/PlayableSide"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "nation",
+        "victor_side"
+      ]
+    },
+    {
+      "description": "A moving ground unit halted due to an unexpected enemy encounter.",
+      "type": "object",
+      "properties": {
+        "halting_hex": {
+          "description": "Hex where movement halted.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "kind": {
+          "type": "string",
+          "const": "surprise_encounter"
+        },
+        "moving_unit_id": {
+          "description": "Moving ground unit identifier.",
+          "$ref": "#/$defs/UnitId"
+        },
+        "spotted_enemy_hex": {
+          "description": "Hex containing the spotted enemy unit.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "spotted_enemy_unit_id": {
+          "description": "Identifier of the spotted enemy unit.",
+          "$ref": "#/$defs/UnitId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "moving_unit_id",
+        "halting_hex",
+        "spotted_enemy_hex",
+        "spotted_enemy_unit_id"
+      ]
+    },
+    {
+      "description": "A moving ground unit halted upon entering enemy Zone of Control.",
+      "type": "object",
+      "properties": {
+        "contact_hexes": {
+          "description": "Adjacent enemy hexes projecting ZOC.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HexCoord"
+          }
+        },
+        "halted_hex": {
+          "description": "Hex where movement halted.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "kind": {
+          "type": "string",
+          "const": "zoc_contact"
+        },
+        "moving_unit_id": {
+          "description": "Moving ground unit identifier.",
+          "$ref": "#/$defs/UnitId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "moving_unit_id",
+        "halted_hex",
+        "contact_hexes"
+      ]
+    },
+    {
+      "description": "A naval task force halted upon encountering non-belligerent or neutral naval units.",
+      "type": "object",
+      "properties": {
+        "halted_hex": {
+          "description": "Sea hex where movement halted.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "kind": {
+          "type": "string",
+          "const": "non_combat_sea_contact"
+        },
+        "neutral_hex": {
+          "description": "Sea hex containing the non-combat contact.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "task_force_id": {
+          "description": "Halted task force identifier.",
+          "$ref": "#/$defs/TaskForceId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "task_force_id",
+        "halted_hex",
+        "neutral_hex"
+      ]
+    },
+    {
+      "description": "A nation transitioned to belligerent war status.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "war_entered"
+        },
+        "nation": {
+          "description": "Nation entering war.",
+          "$ref": "#/$defs/NationId"
+        },
+        "side_id": {
+          "description": "Immutable faction side of the nation.",
+          "$ref": "#/$defs/SideId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "nation",
+        "side_id"
+      ]
+    },
+    {
+      "description": "An unaligned minor nation aligned with a controlling major power.",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Default command node assigned to the minor nation.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "controlling_major_power": {
+          "description": "Controlling major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "kind": {
+          "type": "string",
+          "const": "minor_aligned"
+        },
+        "minor_nation_id": {
+          "description": "Aligned minor nation identifier.",
+          "$ref": "#/$defs/MinorNationId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "minor_nation_id",
+        "controlling_major_power",
+        "command_node_id"
+      ]
+    },
+    {
+      "description": "A mid-game spawnable minor nation entered the campaign.",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Default command node assigned to the minor nation.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "controlling_major_power": {
+          "description": "Controlling major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "kind": {
+          "type": "string",
+          "const": "minor_spawned"
+        },
+        "minor_nation_id": {
+          "description": "Spawned minor nation identifier.",
+          "$ref": "#/$defs/MinorNationId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "minor_nation_id",
+        "controlling_major_power",
+        "command_node_id"
+      ]
+    },
+    {
+      "description": "Ships and air wings stationed at a captured port or airfield were relocated or destroyed.",
+      "type": "object",
+      "properties": {
+        "destroyed_air_wings": {
+          "description": "Air wings destroyed for lack of refuge.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AirWingId"
+          }
+        },
+        "destroyed_ships": {
+          "description": "Ships destroyed for lack of refuge.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShipId"
+          }
+        },
+        "hex": {
+          "description": "Captured facility hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "kind": {
+          "type": "string",
+          "const": "facility_reconciled"
+        },
+        "relocated_air_wings": {
+          "description": "Air wings relocated to a friendly airfield.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AirWingId"
+          }
+        },
+        "relocated_ships": {
+          "description": "Ships relocated to a friendly port.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShipId"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "hex",
+        "relocated_ships",
+        "destroyed_ships",
+        "relocated_air_wings",
+        "destroyed_air_wings"
+      ]
+    },
+    {
+      "description": "Campaign victory conditions were satisfied.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "victory_triggered"
+        },
+        "winner": {
+          "description": "Winning playable side.",
+          "$ref": "#/$defs/PlayableSide"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "winner"
+      ]
+    }
+  ],
+  "$defs": {
+    "AirWingId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "CommandNodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "HexCoord": {
+      "description": "Authored 2D flat-top `odd-q` hex coordinate (`y = 0` North).",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "0-based column index (`0..width`).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "y": {
+          "description": "0-based row index (`0..height`, increasing southward).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MinorNationId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "NationId": {
+      "description": "Reference to either a `MajorPower` or a `MinorNation`.",
+      "oneOf": [
+        {
+          "description": "Reference to a playable major power.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::major_powers`.",
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "major"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Reference to a minor nation.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::minor_nations`.",
+              "$ref": "#/$defs/MinorNationId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "minor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "PlayableSide": {
+      "description": "The two playable sides in v1 scenarios.",
+      "oneOf": [
+        {
+          "description": "Allied powers side.",
+          "type": "string",
+          "const": "allies"
+        },
+        {
+          "description": "Axis powers side.",
+          "type": "string",
+          "const": "axis"
+        }
+      ]
+    },
+    "ShipId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "TaskForceId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "UnitId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

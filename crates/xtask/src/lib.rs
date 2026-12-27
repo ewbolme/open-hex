@@ -1,18 +1,22 @@
 //! Workspace codegen and drift-check tasks for `packages/protocol-types`.
 //!
-//! Exports JSON Schema Draft 2020-12 and ESM TypeScript DTOs from
-//! `scenario_schema` (`AssetManifest` and its nested types), computes the
-//! deterministic length-framed SHA-256 `PROTOCOL_ABI_VERSION`, and verifies
-//! exact byte-for-byte and file-set parity on disk.
+//! Exports JSON Schema Draft 2020-12 and ESM TypeScript DTOs strictly for the
+//! transitive closure of the five root wire DTOs (`AssetManifest`, `DomainEvent`,
+//! `MemoryEnvelope`, `RoleTopology`, `TurnAction`), rejects disallowed `bigint`
+//! tokens, computes the deterministic length-framed SHA-256 `PROTOCOL_ABI_VERSION`,
+//! and verifies exact byte-for-byte and file-set parity on disk.
 
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use scenario_schema::{AssetManifest, AssetVersion, AtlasDef, SpriteRef};
+use scenario_schema::AssetManifest;
 use sha2::{Digest, Sha256};
+use sim_core::{DomainEvent, MemoryEnvelope, RoleTopology, TurnAction};
+use ts_rs::TypeVisitor;
 
 /// Domain separation prefix for `PROTOCOL_ABI_VERSION` (`REV-036`, `REV-101`).
 pub const PROTOCOL_ABI_DOMAIN: &[u8] = b"open-hex:protocol-abi:v1\0";
@@ -154,6 +158,8 @@ pub enum XtaskError {
     InvalidFilename { path: PathBuf },
     /// Refused to write into or prune a managed directory that is a symlink or reparse point.
     SymlinkRejected { path: PathBuf },
+    /// Generated TypeScript output contained a disallowed `bigint` type token.
+    BigintTypeRejected { file: String },
     /// Unable to resolve the workspace root directory from `CARGO_MANIFEST_DIR`.
     WorkspaceRootNotFound,
 }
@@ -162,10 +168,7 @@ impl fmt::Display for XtaskError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SchemaSerialize(error) => {
-                write!(
-                    f,
-                    "failed to serialize JSON Schema for AssetManifest: {error}"
-                )
+                write!(f, "failed to serialize JSON Schema document: {error}")
             }
             Self::TsExport { type_name, source } => {
                 write!(f, "failed to export TypeScript DTO `{type_name}`: {source}")
@@ -187,6 +190,12 @@ impl fmt::Display for XtaskError {
                     path.display()
                 )
             }
+            Self::BigintTypeRejected { file } => {
+                write!(
+                    f,
+                    "disallowed TypeScript `bigint` token detected in generated file `{file}`"
+                )
+            }
             Self::WorkspaceRootNotFound => {
                 write!(f, "unable to locate workspace root from CARGO_MANIFEST_DIR")
             }
@@ -202,6 +211,7 @@ impl std::error::Error for XtaskError {
             Self::Io { source, .. } => Some(source),
             Self::InvalidFilename { .. }
             | Self::SymlinkRejected { .. }
+            | Self::BigintTypeRejected { .. }
             | Self::WorkspaceRootNotFound => None,
         }
     }
@@ -251,6 +261,54 @@ pub fn normalize_lf(input: &str) -> String {
     normalized
 }
 
+/// Returns `true` when `character` is a valid JavaScript/TypeScript identifier character.
+fn is_js_identifier_char(character: char) -> bool {
+    character.is_alphanumeric() || character == '_' || character == '$'
+}
+
+/// Returns `true` when generated TypeScript source `ts_source` contains a standalone `bigint`
+/// type token outside identifier substrings.
+#[must_use]
+pub fn contains_bigint_token(ts_source: &str) -> bool {
+    const TOKEN: &str = "bigint";
+    for (start_index, _) in ts_source.match_indices(TOKEN) {
+        let end_index = start_index + TOKEN.len();
+        let preceded_by_ident = ts_source[..start_index]
+            .chars()
+            .next_back()
+            .is_some_and(is_js_identifier_char);
+        let followed_by_ident = ts_source[end_index..]
+            .chars()
+            .next()
+            .is_some_and(is_js_identifier_char);
+        if !preceded_by_ident && !followed_by_ident {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates that no generated `.ts` file in `files` contains a standalone `bigint` type token.
+///
+/// # Errors
+///
+/// Returns [`XtaskError::BigintTypeRejected`] naming the first offending `.ts` file path if a
+/// `bigint` type token is detected.
+pub fn validate_no_bigint_in_ts_files(files: &BTreeMap<String, Vec<u8>>) -> Result<(), XtaskError> {
+    for (rel_path, file_bytes) in files {
+        if !rel_path.ends_with(".ts") {
+            continue;
+        }
+        let ts_source = String::from_utf8_lossy(file_bytes);
+        if contains_bigint_token(&ts_source) {
+            return Err(XtaskError::BigintTypeRejected {
+                file: rel_path.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Computes `PROTOCOL_ABI_VERSION` over sorted `(forward_slash_rel_path, lf_bytes)` pairs
 /// using domain separator [`PROTOCOL_ABI_DOMAIN`] and big-endian `u64` length framing
 /// (`REV-002`, `REV-036`, `REV-101`).
@@ -277,20 +335,145 @@ fn encode_lower_hex(bytes: &[u8]) -> String {
     hex_output
 }
 
-fn export_ts_dto<T: ts_rs::TS + 'static>(
-    ts_config: &ts_rs::Config,
-    type_name: &'static str,
-) -> Result<Vec<u8>, XtaskError> {
-    let raw_ts = T::export_to_string(ts_config)
-        .map_err(|source| XtaskError::TsExport { type_name, source })?;
-    Ok(normalize_lf(&raw_ts).into_bytes())
+/// Normalizes dictionary map object schemas emitted with a single `patternProperties` entry and
+/// `additionalProperties: false` into the semantically equivalent Draft 2020-12 form using
+/// `propertyNames` + typed `additionalProperties` value schema while preserving `schemars::Schema`
+/// canonical key serialization order (`INV-7`).
+fn normalize_map_object_map(object_map: &mut serde_json::Map<String, serde_json::Value>) {
+    let is_object_type = match object_map.get("type") {
+        Some(serde_json::Value::String(kind)) => kind == "object",
+        Some(serde_json::Value::Array(kinds)) => {
+            kinds.iter().any(|item| item.as_str() == Some("object"))
+        }
+        _ => false,
+    };
+    let is_single_pattern_map = is_object_type
+        && !object_map.contains_key("properties")
+        && object_map.get("additionalProperties") == Some(&serde_json::Value::Bool(false))
+        && object_map
+            .get("patternProperties")
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|patterns| patterns.len() == 1);
+
+    if is_single_pattern_map
+        && let Some(serde_json::Value::Object(patterns)) = object_map.remove("patternProperties")
+        && let Some((key_pattern, value_schema)) = patterns.into_iter().next()
+    {
+        object_map.insert(
+            "propertyNames".to_owned(),
+            serde_json::json!({
+                "type": "string",
+                "pattern": key_pattern,
+            }),
+        );
+        object_map.insert("additionalProperties".to_owned(), value_schema);
+    }
+
+    if let Some(serde_json::Value::Object(properties)) = object_map.get_mut("properties") {
+        for property_schema in properties.values_mut() {
+            if let Some(nested_map) = property_schema.as_object_mut() {
+                normalize_map_object_map(nested_map);
+            }
+        }
+    }
+    if let Some(serde_json::Value::Object(defs)) = object_map.get_mut("$defs") {
+        for def_schema in defs.values_mut() {
+            if let Some(nested_map) = def_schema.as_object_mut() {
+                normalize_map_object_map(nested_map);
+            }
+        }
+    }
+    if let Some(serde_json::Value::Object(additional)) = object_map.get_mut("additionalProperties")
+    {
+        normalize_map_object_map(additional);
+    }
+    if let Some(serde_json::Value::Object(items)) = object_map.get_mut("items") {
+        normalize_map_object_map(items);
+    }
+    for combiner in ["oneOf", "anyOf", "allOf"] {
+        if let Some(serde_json::Value::Array(branches)) = object_map.get_mut(combiner) {
+            for branch_schema in branches {
+                if let Some(nested_map) = branch_schema.as_object_mut() {
+                    normalize_map_object_map(nested_map);
+                }
+            }
+        }
+    }
+}
+
+/// Serializes the JSON Schema Draft 2020-12 document for `T` with normalized LF line endings.
+fn export_json_schema<T: schemars::JsonSchema>() -> Result<Vec<u8>, XtaskError> {
+    let mut schema = schemars::schema_for!(T);
+    if let Some(root_map) = schema.as_object_mut() {
+        normalize_map_object_map(root_map);
+    }
+    let schema_json = serde_json::to_string_pretty(&schema).map_err(XtaskError::SchemaSerialize)?;
+    Ok(normalize_lf(&schema_json).into_bytes())
+}
+
+/// Visitor that discovers and exports the transitive closure of `ts-rs` DTO definitions without
+/// maintaining hardcoded duplicate type lists.
+struct TsDtoCollector<'a> {
+    ts_config: &'a ts_rs::Config,
+    visited: BTreeSet<TypeId>,
+    exported_dtos: BTreeMap<String, Vec<u8>>,
+    error: Option<XtaskError>,
+}
+
+impl<'a> TsDtoCollector<'a> {
+    /// Creates an empty collector bound to programmatic `ts_config`.
+    fn new(ts_config: &'a ts_rs::Config) -> Self {
+        Self {
+            ts_config,
+            visited: BTreeSet::new(),
+            exported_dtos: BTreeMap::new(),
+            error: None,
+        }
+    }
+
+    /// Consumes the collector, returning the sorted map of `TypeName -> LF-normalized bytes`.
+    fn finish(self) -> Result<BTreeMap<String, Vec<u8>>, XtaskError> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        Ok(self.exported_dtos)
+    }
+}
+
+impl TypeVisitor for TsDtoCollector<'_> {
+    fn visit<T: ts_rs::TS + 'static + ?Sized>(&mut self) {
+        if self.error.is_some() || !self.visited.insert(TypeId::of::<T>()) {
+            return;
+        }
+        if let Some(output_path) = T::output_path()
+            && let Some(type_name) = output_path.file_stem().and_then(|stem| stem.to_str())
+        {
+            match T::export_to_string(self.ts_config) {
+                Ok(raw_ts) => {
+                    self.exported_dtos
+                        .insert(type_name.to_owned(), normalize_lf(&raw_ts).into_bytes());
+                }
+                Err(source) => {
+                    self.error = Some(XtaskError::TsExport {
+                        type_name: std::any::type_name::<T>(),
+                        source,
+                    });
+                    return;
+                }
+            }
+        }
+        T::visit_generics(self);
+        T::visit_dependencies(self);
+    }
 }
 
 /// Generates all schemas, TypeScript DTOs, `protocol_abi.ts`, and `index.ts` strictly in memory.
 ///
 /// Uses programmatic `ts_rs::Config::default().with_import_extension(Some("js"))`
 /// (`ts-rs` 12.0.1 prepends the leading `.` automatically, yielding `./AssetVersion.js`;
-/// `REV-036`, `REV-058`) and performs zero filesystem I/O (never creates `bindings/`).
+/// `REV-036`, `REV-058`), exports strictly the transitive closure of the five root DTOs,
+/// enforces native `bigint`-token rejection, and performs zero filesystem I/O (never creates
+/// `bindings/`).
 ///
 /// # Returns
 ///
@@ -299,44 +482,54 @@ fn export_ts_dto<T: ts_rs::TS + 'static>(
 ///
 /// # Errors
 ///
-/// Returns [`XtaskError::SchemaSerialize`] if JSON Schema serialization fails or
-/// [`XtaskError::TsExport`] if `ts-rs` fails to export any DTO definition.
+/// Returns [`XtaskError::SchemaSerialize`] if JSON Schema serialization fails,
+/// [`XtaskError::TsExport`] if `ts-rs` fails to export any DTO definition, or
+/// [`XtaskError::BigintTypeRejected`] if any generated `.ts` file emits a `bigint` token.
 pub fn generate_in_memory() -> Result<GeneratedBundle, XtaskError> {
     let mut canonical_hash_inputs = BTreeMap::new();
 
-    // 1. JSON Schema Draft 2020-12 for AssetManifest.
-    let schema = schemars::schema_for!(AssetManifest);
-    let schema_json = serde_json::to_string_pretty(&schema).map_err(XtaskError::SchemaSerialize)?;
+    // 1. JSON Schema Draft 2020-12 for the five root wire DTOs.
     canonical_hash_inputs.insert(
         "schemas/AssetManifest.schema.json".to_string(),
-        normalize_lf(&schema_json).into_bytes(),
+        export_json_schema::<AssetManifest>()?,
+    );
+    canonical_hash_inputs.insert(
+        "schemas/DomainEvent.schema.json".to_string(),
+        export_json_schema::<DomainEvent>()?,
+    );
+    canonical_hash_inputs.insert(
+        "schemas/MemoryEnvelope.schema.json".to_string(),
+        export_json_schema::<MemoryEnvelope>()?,
+    );
+    canonical_hash_inputs.insert(
+        "schemas/RoleTopology.schema.json".to_string(),
+        export_json_schema::<RoleTopology>()?,
+    );
+    canonical_hash_inputs.insert(
+        "schemas/TurnAction.schema.json".to_string(),
+        export_json_schema::<TurnAction>()?,
     );
 
-    // 2. TypeScript DTOs via programmatic ts-rs Config (REV-036, REV-058).
+    // 2. Transitive TypeScript DTO closure via programmatic ts-rs Config (REV-036, REV-058).
     // Note: ts-rs 12.0.1 prepends '.' automatically when formatting import extensions,
     // so passing `Some("js")` produces `./AssetVersion.js` (passing `".js"` would emit `..js`).
     let ts_config = ts_rs::Config::default().with_import_extension(Some("js"));
-    canonical_hash_inputs.insert(
-        "ts/AssetManifest.ts".to_string(),
-        export_ts_dto::<AssetManifest>(&ts_config, "AssetManifest")?,
-    );
-    canonical_hash_inputs.insert(
-        "ts/AssetVersion.ts".to_string(),
-        export_ts_dto::<AssetVersion>(&ts_config, "AssetVersion")?,
-    );
-    canonical_hash_inputs.insert(
-        "ts/AtlasDef.ts".to_string(),
-        export_ts_dto::<AtlasDef>(&ts_config, "AtlasDef")?,
-    );
-    canonical_hash_inputs.insert(
-        "ts/SpriteRef.ts".to_string(),
-        export_ts_dto::<SpriteRef>(&ts_config, "SpriteRef")?,
-    );
+    let mut collector = TsDtoCollector::new(&ts_config);
+    collector.visit::<AssetManifest>();
+    collector.visit::<DomainEvent>();
+    collector.visit::<MemoryEnvelope>();
+    collector.visit::<RoleTopology>();
+    collector.visit::<TurnAction>();
+    let exported_dtos = collector.finish()?;
+
+    for (type_name, ts_bytes) in &exported_dtos {
+        canonical_hash_inputs.insert(format!("ts/{type_name}.ts"), ts_bytes.clone());
+    }
 
     // 3. Deterministic PROTOCOL_ABI_VERSION strictly over schema + DTO files.
     let protocol_abi_version = compute_protocol_abi_version(&canonical_hash_inputs);
 
-    // 4. Assemble full output set including protocol_abi.ts and index.ts.
+    // 4. Assemble full output set including protocol_abi.ts and sorted index.ts barrel.
     let mut files = canonical_hash_inputs.clone();
 
     let protocol_abi_ts =
@@ -346,14 +539,17 @@ pub fn generate_in_memory() -> Result<GeneratedBundle, XtaskError> {
         protocol_abi_ts.into_bytes(),
     );
 
-    let index_ts = "\
-export type { AssetManifest } from \"./AssetManifest.js\";
-export type { AssetVersion } from \"./AssetVersion.js\";
-export type { AtlasDef } from \"./AtlasDef.js\";
-export type { SpriteRef } from \"./SpriteRef.js\";
-export { PROTOCOL_ABI_VERSION } from \"./protocol_abi.js\";
-";
-    files.insert("ts/index.ts".to_string(), index_ts.as_bytes().to_vec());
+    let mut index_ts = String::new();
+    for type_name in exported_dtos.keys() {
+        index_ts.push_str(&format!(
+            "export type {{ {type_name} }} from \"./{type_name}.js\";\n"
+        ));
+    }
+    index_ts.push_str("export { PROTOCOL_ABI_VERSION } from \"./protocol_abi.js\";\n");
+    files.insert("ts/index.ts".to_string(), index_ts.into_bytes());
+
+    // 5. Fail-closed bigint pipeline guard across all generated `.ts` files (`INV-6`).
+    validate_no_bigint_in_ts_files(&files)?;
 
     Ok(GeneratedBundle {
         protocol_abi_version,

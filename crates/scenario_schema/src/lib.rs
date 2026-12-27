@@ -162,6 +162,30 @@ pub fn compute_bundle_hash(bundle: &ScenarioBundle) -> Result<ScenarioBundleHash
     hash::compute_bundle_hash(bundle)
 }
 
+/// Read-only validator checking that a [`ScenarioBundle`] satisfies all static domain rules
+/// and canonical normalization invariants without mutating `bundle`.
+///
+/// # Returns
+///
+/// Returns `Ok(())` when `bundle` is statically valid and already canonically normalized.
+///
+/// # Errors
+///
+/// Returns a non-reflecting [`ScenarioError`] with [`ErrorCode::VersionMismatch`] if any
+/// version header in `bundle.meta` mismatches the supported constants, or
+/// [`ErrorCode::ValidationFailed`] if any static domain rule or canonical normalization
+/// invariant is violated.
+pub fn validate_canonical_bundle(bundle: &ScenarioBundle) -> Result<(), ScenarioError> {
+    validate::validate_canonical_bundle(bundle)
+}
+
+/// Returns `true` if `value` satisfies the machine-matched key/flag string hygiene policy:
+/// non-empty (not whitespace-only), at most 256 UTF-8 bytes, and free of control, Unicode Bidi,
+/// zero-width space, BOM, ZWNJ (`U+200C`), and ZWJ (`U+200D`) characters.
+pub fn is_valid_key_string(value: &str) -> bool {
+    validate::is_valid_key_string(value)
+}
+
 /// Native-only reproducible `.openhex` packager (`REV-039`, decoupled from `feature = "cli"`).
 ///
 /// Rejects `out_path` targets resolving inside `root`, ingests `root` once into an

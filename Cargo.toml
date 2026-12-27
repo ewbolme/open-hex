@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/scenario_schema", "crates/xtask"]
-default-members = ["crates/scenario_schema"]
+members = ["crates/scenario_schema", "crates/sim_core", "crates/xtask"]
+default-members = ["crates/scenario_schema", "crates/sim_core"]
 
 [workspace.package]
 version = "0.1.0"

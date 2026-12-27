@@ -208,56 +208,95 @@ define_id_newtype!(
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
+/// Implements `schemars::JsonSchema` for a validated domain slug newtype under `feature = "codegen"`.
+#[cfg(feature = "codegen")]
+macro_rules! impl_domain_id_json_schema {
+    ($($name:ident),+ $(,)?) => {
+        $(
+            impl schemars::JsonSchema for $name {
+                fn schema_name() -> std::borrow::Cow<'static, str> {
+                    std::borrow::Cow::Borrowed(stringify!($name))
+                }
+
+                fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                    schemars::json_schema!({
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                    })
+                }
+            }
+        )+
+    };
+}
+
 define_id_newtype!(
     /// Validated faction side identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct SideId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated major power identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct MajorPowerId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated minor nation identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct MinorNationId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated unit type identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct UnitTypeId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated command node identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct CommandNodeId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated ground unit identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct UnitId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated naval ship identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct ShipId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated naval task force identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct TaskForceId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated air wing identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct AirWingId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
@@ -270,39 +309,70 @@ define_id_newtype!(
 );
 define_id_newtype!(
     /// Validated convoy route identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct ConvoyRouteId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated hardware R&D tech track identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct TechTrackId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated declarative event identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct EventId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated event decision option identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct DecisionOptionId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated LLM staff cycle stage identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct StageId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated LLM staff role identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct RoleId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
+);
+
+#[cfg(feature = "codegen")]
+impl_domain_id_json_schema!(
+    SideId,
+    MajorPowerId,
+    MinorNationId,
+    UnitTypeId,
+    CommandNodeId,
+    UnitId,
+    ShipId,
+    TaskForceId,
+    AirWingId,
+    ConvoyRouteId,
+    TechTrackId,
+    EventId,
+    DecisionOptionId,
+    StageId,
+    RoleId,
 );
 
 /// Deterministic map of material slugs to non-negative quantities (`>= 0`).
@@ -328,6 +398,7 @@ pub struct CalendarSpec {
 
 /// Authored 2D flat-top `odd-q` hex coordinate (`y = 0` North).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct HexCoord {
     /// 0-based column index (`0..width`).
@@ -376,6 +447,7 @@ impl fmt::Display for HexId {
 
 /// Reference to either a `MajorPower` or a `MinorNation`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NationId {
     /// Reference to a playable major power.

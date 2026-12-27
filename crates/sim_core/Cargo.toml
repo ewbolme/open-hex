@@ -1,0 +1,22 @@
+[package]
+name = "sim_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+codegen = ["scenario_schema/codegen", "dep:schemars", "dep:ts-rs"]
+
+[dependencies]
+scenario_schema = { path = "../scenario_schema" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+schemars = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-test = { workspace = true }

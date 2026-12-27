@@ -161,3 +161,25 @@
 - **Main Alternative & Trade-off:** Leave byte framing unpinned and replace golden-vector tests with a native-vs-`wasm32` comparison harness (harder to run hermetically inside `cargo test` without an extra orchestration script, and leaves `WorldStateHash` byte layout unspecified for downstream PBEM/replay tooling).
 - **Affected Contracts / Cuts:** `sim_core` internal hash/PRNG binary encoding (preserves all public Rust APIs and `packages/protocol-types` schemas).
 - **How to Revisit:** Changing the binary framing before Cut 12 (`match_protocol`) requires bumping the domain separator (`v1` -> `v2`) or updating `sim_core` reference-hasher tests before any saved replays are published.
+
+### DEC-014 — Confirmation 1 Approval for `sim_core` Green Phase After Test Audit Iteration 3 `APPROVED`
+- **Authority:** Elephant decision (delegated upfront by user at Confirmation 1 gate)
+- **Cut:** `sim_core`
+- **Impact:** Low (build phase transition; zero contract changes)
+- **Related Findings:** `sim_core` Test Audit Iter 1 (`ESCALATE_SPEC_CONFLICT` -> resolved by `DEC-013`), Iter 2 (`CHANGES_REQUESTED` -> all 10 Blockers/Majors resolved), Iter 3 (`APPROVED`, `0` Blockers, `0` Majors, `1` non-blocking Nit `TEST-001` deferred)
+- **Decision:** Approve Confirmation 1 (`1. Proceed to Green Phase`), seal `.test_lock.json` (`LOCK_DIGEST: ccd42b9537cdb5630d1eafe0d18d450b55b37abdb341b18a3e396dae49a8e8d4` at commit `57cce62`), defer the single non-blocking Iter 3 Nit (`oracle_bps_draw` 12-line closure duplication across native/`wasm32`), and launch `sdd_egm_green_implementer`.
+- **Rationale:** All 13 active test files (56 net-new Cut 2 tests) have achieved clean uncompacted full-audit coverage, True Red verification (`0/56` passing), and `APPROVED` status with zero Blockers/Majors.
+- **Main Alternative & Trade-off:** Run a 4th test-audit round solely for a 12-line test closure Nit. Rejected to avoid unnecessary churn and quota cost after `APPROVED`.
+- **Affected Contracts / Cuts:** `sim_core` Step 3 -> Step 4 build transition only.
+- **How to Revisit:** Can factor `reference_draw_bps` into `common/reference.rs` if tests are ever unlocked in Step 4.5 or Step 5.
+
+### DEC-015 — Confirmation 2 Approval for `sim_core` Step 5 Code Critic Swarm
+- **Authority:** Elephant decision (delegated upfront by user at Confirmation 2 gate)
+- **Cut:** `sim_core`
+- **Impact:** Low (build phase transition; zero contract changes)
+- **Related Findings:** None (`Step 4a` 100% PASS across all native, Windows NTFS junction, `wasm32`, `fmt`, 5x `clippy -D warnings`, `xtask check`, TypeScript 6.0.3, and Node ESM checks; `.test_lock.json` `TEST_LOCK_VERIFIED`)
+- **Decision:** Approve Confirmation 2 (`1. Proceed to Code Critic Swarm`), commit the verified Green implementation locally, and dispatch the 7-lens `sdd_egm_synthesizer_code_critic` swarm over all 25 authored Cut 2 production files (`Cargo.toml`, `crates/sim_core/{Cargo.toml,src/**}`, `crates/scenario_schema/src/**`, `crates/xtask/{Cargo.toml,src/lib.rs}`).
+- **Rationale:** Every locked test, Cut 1 baseline regression test (including all 8 Windows NTFS junction tests unsandboxed), `wasm32` parity test, dep-tree isolation check, clippy/fmt check, and generated-protocol check passed independently with zero test-lock tampering.
+- **Main Alternative & Trade-off:** Re-run or refine Green before Code Critic. Unnecessary since 100% of §4.3.1 checks pass cleanly and the independent 7-lens Code Critic will identify any code-quality or contract defects systematically.
+- **Affected Contracts / Cuts:** `sim_core` Step 4 -> Step 5 build transition only.
+- **How to Revisit:** Step 5 Code Critic findings will route through fresh Green repair rounds as needed.

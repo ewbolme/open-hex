@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RoleTopology",
+  "description": "Coordinate-free live command-staff topology derived from `StaticScenario` and `EntityState`.",
+  "type": "object",
+  "properties": {
+    "major_powers": {
+      "description": "Per-major-power strategic command trees and role bindings.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/PowerRoleTopology"
+      },
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      }
+    },
+    "staff_cycle": {
+      "description": "Ordered sequential staff execution waves.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/StaffStageDef"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "staff_cycle",
+    "major_powers"
+  ],
+  "$defs": {
+    "CommandNodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "CommandNodeSummary": {
+      "description": "Strategic command node summary in [`PowerRoleTopology`] (`children` contains strictly strategic\nnode keys; zero `FieldHq` IDs or coordinates).",
+      "type": "object",
+      "properties": {
+        "children": {
+          "description": "Child strategic nodes strictly closed over `PowerRoleTopology::command_tree`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommandNodeId"
+          },
+          "uniqueItems": true
+        },
+        "kind": {
+          "description": "Strategic node tier (`national_high_command` or `theater_branch_command`).",
+          "$ref": "#/$defs/RoleCommandNodeKind"
+        },
+        "parent": {
+          "description": "Parent strategic node, or `None` for `NationalHighCommand`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "children"
+      ]
+    },
+    "PowerRoleTopology": {
+      "description": "Per-major-power strategic command tree and staff role binding topology.",
+      "type": "object",
+      "properties": {
+        "command_tree": {
+          "description": "Strategic command tree (excluding all on-map `FieldHq` nodes).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CommandNodeSummary"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "national_high_command": {
+          "description": "Root `NationalHighCommand` node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "roles": {
+          "description": "Canonical role bindings for this major power.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RoleBindingDef"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "side_id": {
+          "description": "Immutable playable faction side of this major power.",
+          "$ref": "#/$defs/SideId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "side_id",
+        "national_high_command",
+        "command_tree",
+        "roles"
+      ]
+    },
+    "RoleArchetype": {
+      "description": "Fixed v1 LLM staff role archetypes.",
+      "oneOf": [
+        {
+          "description": "National political/diplomatic leadership (`Strategic` phase; binds to `NationalHighCommand`).",
+          "type": "string",
+          "const": "civilian_leadership"
+        },
+        {
+          "description": "National intelligence analysis (`Strategic` phase; binds to `NationalHighCommand`).",
+          "type": "string",
+          "const": "intelligence_office"
+        },
+        {
+          "description": "National strategic military command (`Strategic` phase; binds to `NationalHighCommand`).",
+          "type": "string",
+          "const": "high_command"
+        },
+        {
+          "description": "Theater/branch operational command (`Report` & `Operational` phases; binds 1:1 to `TheaterBranchCommand`).",
+          "type": "string",
+          "const": "theater_branch_commander"
+        }
+      ]
+    },
+    "RoleBindingDef": {
+      "description": "Binding of a role to an archetype and owning `MajorPower`'s command node.",
+      "type": "object",
+      "properties": {
+        "archetype": {
+          "description": "Role archetype assigned to this staff seat.",
+          "$ref": "#/$defs/RoleArchetype"
+        },
+        "command_node_id": {
+          "description": "Command node owned by the enclosing `MajorPower` (`NationalHighCommand` or `TheaterBranchCommand`).",
+          "$ref": "#/$defs/CommandNodeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "archetype",
+        "command_node_id"
+      ]
+    },
+    "RoleCommandNodeKind": {
+      "description": "Strictly coordinate-free strategic command node kind exposed in [`RoleTopology`].",
+      "oneOf": [
+        {
+          "description": "Root national high command strategic node.",
+          "type": "string",
+          "const": "national_high_command"
+        },
+        {
+          "description": "Strategic theater or service branch command node.",
+          "type": "string",
+          "const": "theater_branch_command"
+        }
+      ]
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "StaffStageDef": {
+      "description": "One sequential wave in `RolesSpec::staff_cycle`; roles within a stage run in parallel.",
+      "type": "object",
+      "properties": {
+        "phase": {
+          "description": "Phase governing role-archetype compatibility and monotonic ordering.",
+          "$ref": "#/$defs/StaffStagePhase"
+        },
+        "roles": {
+          "description": "Non-empty set of role archetypes executing concurrently in this wave.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoleArchetype"
+          },
+          "uniqueItems": true
+        },
+        "stage_id": {
+          "description": "Unique identifier for this staff wave across `staff_cycle`.",
+          "$ref": "#/$defs/StageId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stage_id",
+        "phase",
+        "roles"
+      ]
+    },
+    "StaffStagePhase": {
+      "description": "Monotonically ordered staff cycle phases (`Report < Strategic < Operational`).",
+      "oneOf": [
+        {
+          "description": "Initial theater reporting wave (`TheaterBranchCommander`).",
+          "type": "string",
+          "const": "report"
+        },
+        {
+          "description": "National strategic planning wave (`CivilianLeadership`, `IntelligenceOffice`, `HighCommand`).",
+          "type": "string",
+          "const": "strategic"
+        },
+        {
+          "description": "Theater operational execution wave (`TheaterBranchCommander`).",
+          "type": "string",
+          "const": "operational"
+        }
+      ]
+    },
+    "StageId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

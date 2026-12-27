@@ -8,6 +8,7 @@ use super::{CommandNodeId, HexCoord, MajorPowerId, MinorNationId, RoleId, SideId
 
 /// The two playable sides in v1 scenarios.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PlayableSide {
     /// Allied powers side.
@@ -134,6 +135,7 @@ pub struct FactionsSpec {
 
 /// Fixed v1 LLM staff role archetypes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RoleArchetype {
     /// National political/diplomatic leadership (`Strategic` phase; binds to `NationalHighCommand`).
@@ -148,6 +150,7 @@ pub enum RoleArchetype {
 
 /// Monotonically ordered staff cycle phases (`Report < Strategic < Operational`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum StaffStagePhase {
     /// Initial theater reporting wave (`TheaterBranchCommander`).
@@ -160,6 +163,7 @@ pub enum StaffStagePhase {
 
 /// One sequential wave in `RolesSpec::staff_cycle`; roles within a stage run in parallel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct StaffStageDef {
     /// Unique identifier for this staff wave across `staff_cycle`.
@@ -172,6 +176,7 @@ pub struct StaffStageDef {
 
 /// Binding of a role to an archetype and owning `MajorPower`'s command node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct RoleBindingDef {
     /// Role archetype assigned to this staff seat.

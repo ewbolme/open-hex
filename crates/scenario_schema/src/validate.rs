@@ -91,6 +91,125 @@ enum StringPolicy {
     Key,
 }
 
+/// Returns `true` if `value` satisfies the machine-matched key/flag string hygiene policy.
+pub(crate) fn is_valid_key_string(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= MAX_SHORT_TEXT_BYTES
+        && !value.chars().any(is_disallowed_key_char)
+}
+
+/// Validates a [`ScenarioBundle`] read-only against all domain rules and canonical normalization
+/// invariants without mutating `bundle`.
+pub(crate) fn validate_canonical_bundle(bundle: &ScenarioBundle) -> Result<(), ScenarioError> {
+    // 1. Version pins, scenario_id, and Gregorian calendar.
+    validate_scenario_meta(&bundle.meta, "scenario")?;
+
+    // 2. Weather zones.
+    validate_weather(&bundle.weather, "weather")?;
+
+    // 3. Factions structural validation (strict canonical: zero-bps alignments rejected).
+    let neutral_sides = validate_sides(&bundle.factions.sides, "factions")?;
+    validate_major_powers(&bundle.factions, "factions")?;
+    validate_minor_nations_readonly(&bundle.factions, &neutral_sides, true, "factions")?;
+
+    // 4. Canonical sparse map validation (bounds, sea zones, no-op/default override rejection, edges/ports).
+    validate_canonical_map(&bundle.map, &bundle.weather, &bundle.factions, "map")?;
+
+    // 5. Factions map-dependent checks (capital ownership, spawnable_midgame zero owned hexes).
+    validate_factions_against_map(&bundle.factions, &bundle.map, "factions", "map")?;
+
+    // 6. Tech tracks, affinities, and initial tiers (strict canonical: zero/empty maps rejected).
+    validate_tech_readonly(&bundle.tech, &bundle.factions, true, "tech")?;
+
+    // 7. Unit types (strict canonical: zero material entries rejected).
+    validate_unit_types_readonly(&bundle.unit_types, &bundle.tech, true, "unit_types")?;
+
+    // 8. Command trees (strict 3-tier hierarchy + FieldHq uniform basing).
+    let command_index = validate_command_trees(&bundle.oob, &bundle.map, &bundle.factions, "oob")?;
+
+    // 9. Factions aligned-minor default_command_node_id bindings.
+    validate_factions_command_bindings(&bundle.factions, &bundle.oob.command_nodes, "factions")?;
+
+    // 10. OOB active placements, sorted fixed attachments, and canonical minor mobilization rosters.
+    validate_ground_units(
+        &bundle.oob,
+        &bundle.map,
+        &bundle.factions,
+        &bundle.unit_types,
+        "oob",
+    )?;
+    let mut seen_ship_ids = validate_port_ships(
+        &bundle.oob,
+        &bundle.map,
+        &bundle.factions,
+        &bundle.unit_types,
+        "oob",
+    )?;
+    validate_task_forces(
+        &bundle.oob,
+        &mut seen_ship_ids,
+        &bundle.map,
+        &bundle.factions,
+        &bundle.unit_types,
+        "oob",
+    )?;
+    validate_air_wings(
+        &bundle.oob,
+        &bundle.map,
+        &bundle.factions,
+        &bundle.unit_types,
+        "oob",
+    )?;
+    validate_fixed_attachments_readonly(
+        &bundle.oob.fixed_attachments,
+        &bundle.map,
+        &bundle.factions,
+        true,
+        "oob",
+    )?;
+    validate_minor_mobilization_readonly(
+        &bundle.oob.minor_mobilization_forces,
+        &bundle.map,
+        &bundle.factions,
+        &bundle.unit_types,
+        true,
+        "oob",
+    )?;
+
+    // 11. Economy stockpiles, factory rules, canonical deposits, and convoy routes.
+    validate_initial_stockpiles_readonly(
+        &bundle.economy.initial_stockpiles,
+        &bundle.factions,
+        true,
+        "economy",
+    )?;
+    validate_factory_rules_readonly(&bundle.economy.factory_rules, true, "economy")?;
+    validate_canonical_deposits(&bundle.economy.deposit_hexes, &bundle.map, "economy")?;
+    validate_convoy_routes_readonly(
+        &bundle.economy.convoy_routes,
+        &bundle.map,
+        &bundle.factions,
+        true,
+        "economy",
+    )?;
+
+    // 12. Declarative events (strict canonical: TransferHexes sorted/unique, GrantResources zero-stripped).
+    validate_events_readonly(
+        &bundle.events,
+        &bundle.map,
+        &bundle.factions,
+        &bundle.unit_types,
+        &bundle.oob.command_nodes,
+        true,
+        "events",
+    )?;
+
+    // 13. LLM staff topology.
+    validate_roles(&bundle.roles, &bundle.factions, &command_index, "roles")?;
+
+    Ok(())
+}
+
 /// Runs all §2.3/§2.4 static validations, canonical normalizations, PNG `IHDR` verification,
 /// and post-asset stray-file checks (`REV-087`), moving verified PNG blobs out of `source`.
 pub(crate) fn validate_and_normalize(
@@ -343,10 +462,11 @@ fn validate_gregorian_date(
     Ok(())
 }
 
-/// Rejects negative material quantities and canonically strips zero-valued entries so explicit
-/// zeroes hash identically to omitted keys (`REV-034`).
-fn validate_and_normalize_material_map(
-    material_map: &mut MaterialMap,
+/// Validates all quantities in `material_map` are non-negative, and optionally rejects explicit
+/// zero-valued entries when enforcing canonical normalization (`REV-034`).
+fn validate_material_map_readonly(
+    material_map: &MaterialMap,
+    reject_zero: bool,
     file: &str,
     field_path: &str,
 ) -> Result<(), ScenarioError> {
@@ -358,7 +478,25 @@ fn validate_and_normalize_material_map(
                 "material quantities must be non-negative",
             ));
         }
+        if reject_zero && quantity == 0 {
+            return Err(validation_error(
+                file,
+                field_path,
+                "canonical material map must not contain explicit zero entries",
+            ));
+        }
     }
+    Ok(())
+}
+
+/// Rejects negative material quantities and canonically strips zero-valued entries so explicit
+/// zeroes hash identically to omitted keys (`REV-034`).
+fn validate_and_normalize_material_map(
+    material_map: &mut MaterialMap,
+    file: &str,
+    field_path: &str,
+) -> Result<(), ScenarioError> {
+    validate_material_map_readonly(material_map, false, file, field_path)?;
     material_map.retain(|_, &mut quantity| quantity > 0);
     Ok(())
 }
@@ -447,10 +585,17 @@ fn resolve_active_owner_major_power<'a>(
 // 1. Manifest Validation
 // ---------------------------------------------------------------------------
 
-/// Validates root manifest version pins, `scenario_id` grammar, display/metadata string hygiene,
-/// and Gregorian calendar bounds (`REV-055`, `REV-073`, `REV-080`).
-fn validate_manifest(manifest: &ScenarioManifest, file: &str) -> Result<(), ScenarioError> {
-    if manifest.schema_version != SCHEMA_VERSION {
+/// Validates exact header version pins, `scenario_id` grammar, and Gregorian calendar fields
+/// shared by `validate_manifest` and `validate_canonical_bundle`.
+fn validate_header_versions_and_calendar(
+    schema_version: &str,
+    ruleset_version: &str,
+    canonical_hash_version: &str,
+    scenario_id: &str,
+    calendar: &crate::types::CalendarSpec,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    if schema_version != SCHEMA_VERSION {
         return Err(ScenarioError::new(
             ErrorCode::VersionMismatch,
             "schema_version does not match supported version",
@@ -458,7 +603,7 @@ fn validate_manifest(manifest: &ScenarioManifest, file: &str) -> Result<(), Scen
         .with_file(file)
         .with_field_path("schema_version"));
     }
-    if manifest.ruleset_version != RULESET_VERSION {
+    if ruleset_version != RULESET_VERSION {
         return Err(ScenarioError::new(
             ErrorCode::VersionMismatch,
             "ruleset_version does not match supported version",
@@ -466,7 +611,7 @@ fn validate_manifest(manifest: &ScenarioManifest, file: &str) -> Result<(), Scen
         .with_file(file)
         .with_field_path("ruleset_version"));
     }
-    if manifest.canonical_hash_version != CANONICAL_HASH_VERSION {
+    if canonical_hash_version != CANONICAL_HASH_VERSION {
         return Err(ScenarioError::new(
             ErrorCode::VersionMismatch,
             "canonical_hash_version does not match supported version",
@@ -474,13 +619,63 @@ fn validate_manifest(manifest: &ScenarioManifest, file: &str) -> Result<(), Scen
         .with_file(file)
         .with_field_path("canonical_hash_version"));
     }
-    if !is_valid_scenario_id(&manifest.scenario_id) {
+    if !is_valid_scenario_id(scenario_id) {
         return Err(validation_error(
             file,
             "scenario_id",
             "scenario_id must match ^[a-z][a-z0-9_-]{1,63}$",
         ));
     }
+
+    validate_gregorian_date(
+        calendar.start_year,
+        calendar.start_month,
+        calendar.start_day,
+        file,
+        "calendar",
+    )?;
+
+    if calendar.days_per_round < 1 {
+        return Err(validation_error(
+            file,
+            "calendar.days_per_round",
+            "calendar.days_per_round must be >= 1",
+        ));
+    }
+    if calendar.max_rounds < 1 {
+        return Err(validation_error(
+            file,
+            "calendar.max_rounds",
+            "calendar.max_rounds must be >= 1",
+        ));
+    }
+
+    Ok(())
+}
+
+/// Validates gameplay metadata header fields inside a canonical [`ScenarioBundle`].
+fn validate_scenario_meta(meta: &ScenarioMeta, file: &str) -> Result<(), ScenarioError> {
+    validate_header_versions_and_calendar(
+        &meta.schema_version,
+        &meta.ruleset_version,
+        &meta.canonical_hash_version,
+        &meta.scenario_id,
+        &meta.calendar,
+        file,
+    )
+}
+
+/// Validates root manifest version pins, `scenario_id` grammar, display/metadata string hygiene,
+/// and Gregorian calendar bounds (`REV-055`, `REV-073`, `REV-080`).
+fn validate_manifest(manifest: &ScenarioManifest, file: &str) -> Result<(), ScenarioError> {
+    validate_header_versions_and_calendar(
+        &manifest.schema_version,
+        &manifest.ruleset_version,
+        &manifest.canonical_hash_version,
+        &manifest.scenario_id,
+        &manifest.calendar,
+        file,
+    )?;
 
     validate_clean_string(
         &manifest.display_name,
@@ -511,29 +706,6 @@ fn validate_manifest(manifest: &ScenarioManifest, file: &str) -> Result<(), Scen
             file,
             "attribution",
         )?;
-    }
-
-    validate_gregorian_date(
-        manifest.calendar.start_year,
-        manifest.calendar.start_month,
-        manifest.calendar.start_day,
-        file,
-        "calendar",
-    )?;
-
-    if manifest.calendar.days_per_round < 1 {
-        return Err(validation_error(
-            file,
-            "calendar.days_per_round",
-            "calendar.days_per_round must be >= 1",
-        ));
-    }
-    if manifest.calendar.max_rounds < 1 {
-        return Err(validation_error(
-            file,
-            "calendar.max_rounds",
-            "calendar.max_rounds must be >= 1",
-        ));
     }
 
     Ok(())
@@ -708,17 +880,17 @@ fn validate_major_powers(factions: &FactionsSpec, file: &str) -> Result<(), Scen
     Ok(())
 }
 
-/// Validates `minor_nations` namespace disjointness from `major_powers`, three-way lifecycle rules
-/// (`spawnable_midgame`, pre-aligned, and unaligned neutral), 1:1 `Neutral` side ownership
-/// (`REV-049`), and canonical zero-alignment stripping (`REV-088`).
-fn validate_and_normalize_minor_nations(
-    factions: &mut FactionsSpec,
+/// Validates `minor_nations` read-only across namespace disjointness, three-way lifecycle rules,
+/// 1:1 `Neutral` side ownership (`REV-049`), and optional strict canonical zero-alignment rejection.
+fn validate_minor_nations_readonly(
+    factions: &FactionsSpec,
     neutral_sides: &BTreeSet<SideId>,
+    reject_zero_alignment: bool,
     file: &str,
 ) -> Result<(), ScenarioError> {
     let mut claimed_neutral_sides: BTreeSet<SideId> = BTreeSet::new();
 
-    for (minor_index, (minor_id, minor)) in factions.minor_nations.iter_mut().enumerate() {
+    for (minor_index, (minor_id, minor)) in factions.minor_nations.iter().enumerate() {
         if factions.major_powers.contains_key(minor_id.as_str()) {
             return Err(validation_error(
                 file,
@@ -862,12 +1034,16 @@ fn validate_and_normalize_minor_nations(
                     "unaligned minor nation must have default_command_node_id = None",
                 ));
             }
-            // Canonical alignment normalization (`REV-088`): Some(bps == 0) -> None.
-            if minor
-                .initial_alignment
-                .is_some_and(|alignment| alignment.bps == 0)
+            if reject_zero_alignment
+                && minor
+                    .initial_alignment
+                    .is_some_and(|alignment| alignment.bps == 0)
             {
-                minor.initial_alignment = None;
+                return Err(validation_error(
+                    file,
+                    format!("minor_nations[{minor_index}].initial_alignment"),
+                    "canonical minor initial_alignment must not have bps == 0",
+                ));
             }
         }
     }
@@ -881,6 +1057,26 @@ fn validate_and_normalize_minor_nations(
         ));
     }
 
+    Ok(())
+}
+
+/// Validates `minor_nations` namespace disjointness from `major_powers`, three-way lifecycle rules
+/// (`spawnable_midgame`, pre-aligned, and unaligned neutral), 1:1 `Neutral` side ownership
+/// (`REV-049`), and canonical zero-alignment stripping (`REV-088`).
+fn validate_and_normalize_minor_nations(
+    factions: &mut FactionsSpec,
+    neutral_sides: &BTreeSet<SideId>,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    validate_minor_nations_readonly(factions, neutral_sides, false, file)?;
+    for minor in factions.minor_nations.values_mut() {
+        if minor
+            .initial_alignment
+            .is_some_and(|alignment| alignment.bps == 0)
+        {
+            minor.initial_alignment = None;
+        }
+    }
     Ok(())
 }
 
@@ -982,8 +1178,13 @@ fn hex_id_to_coord(hex_id: HexId, map_width: u16) -> Option<HexCoord> {
 
 /// Validates all `sea_zones` display names and symmetric non-self adjacency, plus consistency of
 /// `default_sea_zone_id` with `default_terrain` (`REV-051`).
-fn validate_sea_zones(raw_map: &RawMapSpec, file: &str) -> Result<(), ScenarioError> {
-    for (sea_zone_index, (sea_zone_id, sea_zone)) in raw_map.sea_zones.iter().enumerate() {
+fn validate_sea_zones_fields(
+    default_terrain: TerrainType,
+    default_sea_zone_id: Option<&SeaZoneId>,
+    sea_zones: &BTreeMap<SeaZoneId, SeaZoneDef>,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    for (sea_zone_index, (sea_zone_id, sea_zone)) in sea_zones.iter().enumerate() {
         validate_clean_string(
             &sea_zone.name,
             MAX_SHORT_TEXT_BYTES,
@@ -1001,7 +1202,7 @@ fn validate_sea_zones(raw_map: &RawMapSpec, file: &str) -> Result<(), ScenarioEr
                     "sea zone cannot be adjacent to itself",
                 ));
             }
-            let Some(adjacent_sea_zone) = raw_map.sea_zones.get(adjacent_sea_zone_id) else {
+            let Some(adjacent_sea_zone) = sea_zones.get(adjacent_sea_zone_id) else {
                 return Err(validation_error(
                     file,
                     format!("sea_zones[{sea_zone_index}].adjacent_sea_zones"),
@@ -1018,22 +1219,22 @@ fn validate_sea_zones(raw_map: &RawMapSpec, file: &str) -> Result<(), ScenarioEr
         }
     }
 
-    if raw_map.default_terrain.is_sea() {
-        let Some(ref default_sea_zone) = raw_map.default_sea_zone_id else {
+    if default_terrain.is_sea() {
+        let Some(default_sea_zone) = default_sea_zone_id else {
             return Err(validation_error(
                 file,
                 "default_sea_zone_id",
                 "default_sea_zone_id is required when default_terrain is Ocean or Coastal",
             ));
         };
-        if !raw_map.sea_zones.contains_key(default_sea_zone) {
+        if !sea_zones.contains_key(default_sea_zone) {
             return Err(validation_error(
                 file,
                 "default_sea_zone_id",
                 "default_sea_zone_id references unknown sea zone",
             ));
         }
-    } else if raw_map.default_sea_zone_id.is_some() {
+    } else if default_sea_zone_id.is_some() {
         return Err(validation_error(
             file,
             "default_sea_zone_id",
@@ -1042,6 +1243,274 @@ fn validate_sea_zones(raw_map: &RawMapSpec, file: &str) -> Result<(), ScenarioEr
     }
 
     Ok(())
+}
+
+/// Validates sea zones and default sea zone consistency on a raw authored map.
+fn validate_sea_zones(raw_map: &RawMapSpec, file: &str) -> Result<(), ScenarioError> {
+    validate_sea_zones_fields(
+        raw_map.default_terrain,
+        raw_map.default_sea_zone_id.as_ref(),
+        &raw_map.sea_zones,
+        file,
+    )
+}
+
+/// Borrowed view of per-hex override fields shared by authored [`HexOverride`] and canonical
+/// [`CanonicalHexOverride`] validation.
+struct HexOverrideFields<'a> {
+    terrain: Option<TerrainType>,
+    weather_zone_id: Option<&'a WeatherZoneId>,
+    sea_zone_id: Option<&'a SeaZoneId>,
+    initial_owner: Option<&'a NationId>,
+    city_name: Option<&'a str>,
+    victory_points: u16,
+    civilian_factories: u16,
+    military_factories: u16,
+    port_level: u8,
+    airfield_level: u8,
+    depot_level: u8,
+    fort_level: u8,
+    rail: bool,
+    road: bool,
+    river_edges: &'a BTreeSet<HexDir>,
+    strait_edges: &'a BTreeSet<HexDir>,
+}
+
+/// Validates terrain-specific land vs sea invariants, zone references, city-name hygiene,
+/// factory ownership, and river/strait disjointness on a single hex override, returning its
+/// resolved [`TerrainType`].
+fn validate_hex_override_fields(
+    fields: HexOverrideFields<'_>,
+    defaults: &MapDefaults<'_>,
+    weather: &WeatherSpec,
+    factions: &FactionsSpec,
+    file: &str,
+    override_index: usize,
+) -> Result<TerrainType, ScenarioError> {
+    if let Some(weather_zone_id) = fields.weather_zone_id
+        && !weather.zones.contains_key(weather_zone_id)
+    {
+        return Err(validation_error(
+            file,
+            format!("hex_overrides[{override_index}].weather_zone_id"),
+            "hex override references unknown weather zone",
+        ));
+    }
+
+    if let Some(sea_zone_id) = fields.sea_zone_id
+        && !defaults.sea_zones.contains_key(sea_zone_id)
+    {
+        return Err(validation_error(
+            file,
+            format!("hex_overrides[{override_index}].sea_zone_id"),
+            "hex override references unknown sea zone",
+        ));
+    }
+
+    let resolved_terrain = fields.terrain.unwrap_or(defaults.default_terrain);
+
+    if resolved_terrain.is_sea() {
+        let resolved_sea_zone = fields.sea_zone_id.or(defaults.default_sea_zone_id);
+        if resolved_sea_zone.is_none() {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}].sea_zone_id"),
+                "Ocean or Coastal hex requires a valid sea_zone_id",
+            ));
+        }
+        if fields.initial_owner.is_some()
+            || fields.city_name.is_some()
+            || fields.victory_points > 0
+            || fields.civilian_factories > 0
+            || fields.military_factories > 0
+            || fields.port_level > 0
+            || fields.airfield_level > 0
+            || fields.depot_level > 0
+            || fields.fort_level > 0
+            || fields.rail
+            || fields.road
+            || !fields.river_edges.is_empty()
+            || !fields.strait_edges.is_empty()
+        {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}]"),
+                "sea hex cannot have initial_owner, city, VP, factories, infrastructure, or river/strait edges",
+            ));
+        }
+    } else {
+        if fields.sea_zone_id.is_some() {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}].sea_zone_id"),
+                "land hex cannot specify sea_zone_id",
+            ));
+        }
+        if let Some(owner) = fields.initial_owner
+            && !nation_exists(owner, factions)
+        {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}].initial_owner"),
+                "hex initial_owner references unknown nation",
+            ));
+        }
+        if let Some(city_name) = fields.city_name {
+            validate_clean_string(
+                city_name,
+                MAX_SHORT_TEXT_BYTES,
+                StringPolicy::Display,
+                ErrorCode::ValidationFailed,
+                file,
+                &format!("hex_overrides[{override_index}].city_name"),
+            )?;
+        }
+        if (fields.civilian_factories > 0 || fields.military_factories > 0)
+            && fields.initial_owner.is_none()
+        {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}]"),
+                "hex with civilian or military factories must have an initial_owner",
+            ));
+        }
+        if fields
+            .river_edges
+            .iter()
+            .any(|direction| fields.strait_edges.contains(direction))
+        {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}]"),
+                "hex edge cannot be both a river edge and a strait edge",
+            ));
+        }
+    }
+
+    Ok(resolved_terrain)
+}
+
+/// Validates a canonical sparse [`MapBundle`] read-only, rejecting out-of-bounds `HexId`s, no-op
+/// overrides, redundant default fields, and any domain or symmetry violation (`REV-051`, `REV-073`).
+fn validate_canonical_map(
+    map: &MapBundle,
+    weather: &WeatherSpec,
+    factions: &FactionsSpec,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    if map.width == 0 {
+        return Err(validation_error(file, "width", "map width must be >= 1"));
+    }
+    if map.height == 0 {
+        return Err(validation_error(file, "height", "map height must be >= 1"));
+    }
+    let hex_count = map.hex_count();
+    if hex_count > MAX_HEX_COUNT_U32 {
+        return Err(validation_error(
+            file,
+            "width",
+            "map hex count (width * height) exceeds MAX_HEX_COUNT",
+        ));
+    }
+    if !weather.zones.contains_key(&map.default_weather_zone) {
+        return Err(validation_error(
+            file,
+            "default_weather_zone",
+            "default_weather_zone references unknown weather zone",
+        ));
+    }
+
+    validate_sea_zones_fields(
+        map.default_terrain,
+        map.default_sea_zone_id.as_ref(),
+        &map.sea_zones,
+        file,
+    )?;
+
+    if map.hex_overrides.len() > MAX_HEX_COUNT {
+        return Err(validation_error(
+            file,
+            "hex_overrides",
+            "hex_overrides exceeds MAX_HEX_COUNT",
+        ));
+    }
+
+    let defaults = MapDefaults {
+        width: map.width,
+        height: map.height,
+        default_terrain: map.default_terrain,
+        default_weather_zone: &map.default_weather_zone,
+        default_sea_zone_id: map.default_sea_zone_id.as_ref(),
+        sea_zones: &map.sea_zones,
+    };
+
+    for (override_index, (&hex_id, hex_override)) in map.hex_overrides.iter().enumerate() {
+        if hex_id.0 >= hex_count {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}]"),
+                "hex override HexId is out of bounds",
+            ));
+        }
+        if hex_override.is_noop() {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}]"),
+                "canonical hex override must not be a no-op",
+            ));
+        }
+        if hex_override.terrain == Some(map.default_terrain) {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}].terrain"),
+                "canonical hex override must omit terrain matching default_terrain",
+            ));
+        }
+        if hex_override.weather_zone_id.as_ref() == Some(&map.default_weather_zone) {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}].weather_zone_id"),
+                "canonical hex override must omit weather_zone_id matching default_weather_zone",
+            ));
+        }
+        let resolved_terrain = validate_hex_override_fields(
+            HexOverrideFields {
+                terrain: hex_override.terrain,
+                weather_zone_id: hex_override.weather_zone_id.as_ref(),
+                sea_zone_id: hex_override.sea_zone_id.as_ref(),
+                initial_owner: hex_override.initial_owner.as_ref(),
+                city_name: hex_override.city_name.as_deref(),
+                victory_points: hex_override.victory_points,
+                civilian_factories: hex_override.civilian_factories,
+                military_factories: hex_override.military_factories,
+                port_level: hex_override.port_level,
+                airfield_level: hex_override.airfield_level,
+                depot_level: hex_override.depot_level,
+                fort_level: hex_override.fort_level,
+                rail: hex_override.rail,
+                road: hex_override.road,
+                river_edges: &hex_override.river_edges,
+                strait_edges: &hex_override.strait_edges,
+            },
+            &defaults,
+            weather,
+            factions,
+            file,
+            override_index,
+        )?;
+        if resolved_terrain.is_sea()
+            && hex_override.sea_zone_id.is_some()
+            && hex_override.sea_zone_id.as_ref() == map.default_sea_zone_id.as_ref()
+        {
+            return Err(validation_error(
+                file,
+                format!("hex_overrides[{override_index}].sea_zone_id"),
+                "canonical hex override must omit sea_zone_id matching default_sea_zone_id",
+            ));
+        }
+    }
+
+    validate_map_edges_and_ports(map, file)
 }
 
 /// Validates every authored [`HexOverride`] (bounds, coordinate uniqueness, terrain-specific land
@@ -1085,112 +1554,31 @@ fn validate_and_normalize_hex_overrides(
             ));
         }
 
-        if let Some(ref weather_zone_id) = hex_override.weather_zone_id
-            && !weather.zones.contains_key(weather_zone_id)
-        {
-            return Err(validation_error(
-                file,
-                format!("hex_overrides[{override_index}].weather_zone_id"),
-                "hex override references unknown weather zone",
-            ));
-        }
-
-        if let Some(ref sea_zone_id) = hex_override.sea_zone_id
-            && !defaults.sea_zones.contains_key(sea_zone_id)
-        {
-            return Err(validation_error(
-                file,
-                format!("hex_overrides[{override_index}].sea_zone_id"),
-                "hex override references unknown sea zone",
-            ));
-        }
-
-        let resolved_terrain = hex_override.terrain.unwrap_or(defaults.default_terrain);
-
-        if resolved_terrain.is_sea() {
-            // Sea hex inherits default_sea_zone_id only when resolved terrain is Ocean | Coastal (`REV-051`).
-            let resolved_sea_zone = hex_override
-                .sea_zone_id
-                .as_ref()
-                .or(defaults.default_sea_zone_id);
-            if resolved_sea_zone.is_none() {
-                return Err(validation_error(
-                    file,
-                    format!("hex_overrides[{override_index}].sea_zone_id"),
-                    "Ocean or Coastal hex requires a valid sea_zone_id",
-                ));
-            }
-            // Sea hexes forbid ownership, cities, VP, infrastructure, factories, and river/strait edges (`REV-073`).
-            if hex_override.initial_owner.is_some()
-                || hex_override.city_name.is_some()
-                || hex_override.victory_points > 0
-                || hex_override.civilian_factories > 0
-                || hex_override.military_factories > 0
-                || hex_override.port_level > 0
-                || hex_override.airfield_level > 0
-                || hex_override.depot_level > 0
-                || hex_override.fort_level > 0
-                || hex_override.rail
-                || hex_override.road
-                || !hex_override.river_edges.is_empty()
-                || !hex_override.strait_edges.is_empty()
-            {
-                return Err(validation_error(
-                    file,
-                    format!("hex_overrides[{override_index}]"),
-                    "sea hex cannot have initial_owner, city, VP, factories, infrastructure, or river/strait edges",
-                ));
-            }
-        } else {
-            // Land hex MUST have sea_zone_id == None even on Ocean-default maps (`REV-051`).
-            if hex_override.sea_zone_id.is_some() {
-                return Err(validation_error(
-                    file,
-                    format!("hex_overrides[{override_index}].sea_zone_id"),
-                    "land hex cannot specify sea_zone_id",
-                ));
-            }
-            if let Some(ref owner) = hex_override.initial_owner
-                && !nation_exists(owner, factions)
-            {
-                return Err(validation_error(
-                    file,
-                    format!("hex_overrides[{override_index}].initial_owner"),
-                    "hex initial_owner references unknown nation",
-                ));
-            }
-            if let Some(ref city_name) = hex_override.city_name {
-                validate_clean_string(
-                    city_name,
-                    MAX_SHORT_TEXT_BYTES,
-                    StringPolicy::Display,
-                    ErrorCode::ValidationFailed,
-                    file,
-                    &format!("hex_overrides[{override_index}].city_name"),
-                )?;
-            }
-            if (hex_override.civilian_factories > 0 || hex_override.military_factories > 0)
-                && hex_override.initial_owner.is_none()
-            {
-                return Err(validation_error(
-                    file,
-                    format!("hex_overrides[{override_index}]"),
-                    "hex with civilian or military factories must have an initial_owner",
-                ));
-            }
-            // Forbid simultaneous river + strait on the same (hex, HexDir) (`REV-073`).
-            if hex_override
-                .river_edges
-                .iter()
-                .any(|direction| hex_override.strait_edges.contains(direction))
-            {
-                return Err(validation_error(
-                    file,
-                    format!("hex_overrides[{override_index}]"),
-                    "hex edge cannot be both a river edge and a strait edge",
-                ));
-            }
-        }
+        let resolved_terrain = validate_hex_override_fields(
+            HexOverrideFields {
+                terrain: hex_override.terrain,
+                weather_zone_id: hex_override.weather_zone_id.as_ref(),
+                sea_zone_id: hex_override.sea_zone_id.as_ref(),
+                initial_owner: hex_override.initial_owner.as_ref(),
+                city_name: hex_override.city_name.as_deref(),
+                victory_points: hex_override.victory_points,
+                civilian_factories: hex_override.civilian_factories,
+                military_factories: hex_override.military_factories,
+                port_level: hex_override.port_level,
+                airfield_level: hex_override.airfield_level,
+                depot_level: hex_override.depot_level,
+                fort_level: hex_override.fort_level,
+                rail: hex_override.rail,
+                road: hex_override.road,
+                river_edges: &hex_override.river_edges,
+                strait_edges: &hex_override.strait_edges,
+            },
+            defaults,
+            weather,
+            factions,
+            file,
+            override_index,
+        )?;
 
         // Sparse canonical normalization (`REV-051`): reset default-matching fields to None,
         // convert to CanonicalHexOverride (no coord), and strip wholly no-op entries.
@@ -1455,12 +1843,12 @@ fn validate_factions_against_map(
 // 6. Hardware R&D (`TechSpec`) Validation & Normalization
 // ---------------------------------------------------------------------------
 
-/// Validates R&D track tier counts, positive IC costs, national affinity bounds, starting tech
-/// tiers (`0..=track.max_tier`), and canonically strips zero entries and empty per-power maps
-/// (`CINV-1`, `REV-034`).
-fn validate_and_normalize_tech(
-    tech: &mut TechSpec,
+/// Validates R&D track definitions, affinities, and starting tiers read-only, optionally rejecting
+/// explicit zero entries and empty per-power maps when enforcing canonical normalization.
+fn validate_tech_readonly(
+    tech: &TechSpec,
     factions: &FactionsSpec,
+    require_canonical: bool,
     file: &str,
 ) -> Result<(), ScenarioError> {
     for (track_index, track) in tech.tracks.values().enumerate() {
@@ -1497,9 +1885,7 @@ fn validate_and_normalize_tech(
         }
     }
 
-    for (power_index, (major_power_id, affinities)) in
-        tech.national_affinities.iter_mut().enumerate()
-    {
+    for (power_index, (major_power_id, affinities)) in tech.national_affinities.iter().enumerate() {
         if !factions.major_powers.contains_key(major_power_id) {
             return Err(validation_error(
                 file,
@@ -1507,7 +1893,14 @@ fn validate_and_normalize_tech(
                 "national_affinities references unknown major power",
             ));
         }
-        for (track_id, &affinity_bps) in affinities.iter() {
+        if require_canonical && affinities.is_empty() {
+            return Err(validation_error(
+                file,
+                format!("national_affinities[{power_index}]"),
+                "canonical national_affinities must not contain empty inner maps",
+            ));
+        }
+        for (track_id, &affinity_bps) in affinities {
             if !tech.tracks.contains_key(track_id) {
                 return Err(validation_error(
                     file,
@@ -1522,22 +1915,29 @@ fn validate_and_normalize_tech(
                     "national tech affinity exceeds MAX_TECH_AFFINITY_BPS",
                 ));
             }
+            if require_canonical && affinity_bps == 0 {
+                return Err(validation_error(
+                    file,
+                    format!("national_affinities[{power_index}]"),
+                    "canonical national_affinities must not contain explicit zero entries",
+                ));
+            }
         }
-        // Zero-strip explicit 0 affinities (`REV-034`).
-        affinities.retain(|_, &mut affinity_bps| affinity_bps > 0);
     }
-    // Strip resulting empty per-power maps (`REV-034`).
-    tech.national_affinities
-        .retain(|_, affinity_map| !affinity_map.is_empty());
 
-    for (power_index, (major_power_id, track_tiers)) in
-        tech.initial_tech_tiers.iter_mut().enumerate()
-    {
+    for (power_index, (major_power_id, track_tiers)) in tech.initial_tech_tiers.iter().enumerate() {
         if !factions.major_powers.contains_key(major_power_id) {
             return Err(validation_error(
                 file,
                 format!("initial_tech_tiers[{power_index}]"),
                 "initial_tech_tiers references unknown major power",
+            ));
+        }
+        if require_canonical && track_tiers.is_empty() {
+            return Err(validation_error(
+                file,
+                format!("initial_tech_tiers[{power_index}]"),
+                "canonical initial_tech_tiers must not contain empty inner maps",
             ));
         }
         for (track_index, (track_id, &tier)) in track_tiers.iter().enumerate() {
@@ -1555,11 +1955,38 @@ fn validate_and_normalize_tech(
                     "initial tech tier exceeds track max_tier",
                 ));
             }
+            if require_canonical && tier == 0 {
+                return Err(validation_error(
+                    file,
+                    format!("initial_tech_tiers[{power_index}][{track_index}]"),
+                    "canonical initial_tech_tiers must not contain explicit zero entries",
+                ));
+            }
         }
-        // Zero-strip explicit 0 starting tiers (`CINV-1`, `REV-034`).
+    }
+
+    Ok(())
+}
+
+/// Validates R&D track tier counts, positive IC costs, national affinity bounds, starting tech
+/// tiers (`0..=track.max_tier`), and canonically strips zero entries and empty per-power maps
+/// (`CINV-1`, `REV-034`).
+fn validate_and_normalize_tech(
+    tech: &mut TechSpec,
+    factions: &FactionsSpec,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    validate_tech_readonly(tech, factions, false, file)?;
+
+    for affinities in tech.national_affinities.values_mut() {
+        affinities.retain(|_, &mut affinity_bps| affinity_bps > 0);
+    }
+    tech.national_affinities
+        .retain(|_, affinity_map| !affinity_map.is_empty());
+
+    for track_tiers in tech.initial_tech_tiers.values_mut() {
         track_tiers.retain(|_, &mut tier| tier > 0);
     }
-    // Strip resulting empty per-power maps (`CINV-1`, `REV-034`).
     tech.initial_tech_tiers
         .retain(|_, track_tiers| !track_tiers.is_empty());
 
@@ -1570,21 +1997,22 @@ fn validate_and_normalize_tech(
 // 7. Unit Types Validation & Normalization
 // ---------------------------------------------------------------------------
 
-/// Mutable view of the shared economic cost and R&D track fields present on every ground, naval,
+/// Read-only view of the shared economic cost and R&D track fields present on every ground, naval,
 /// and air unit type definition.
-struct SharedUnitCosts<'a> {
+struct SharedUnitCostsRef<'a> {
     ic_cost: i64,
     manpower_cost: i64,
-    material_costs: &'a mut MaterialMap,
-    refit_material_costs: &'a mut MaterialMap,
+    material_costs: &'a MaterialMap,
+    refit_material_costs: &'a MaterialMap,
     tech_track: Option<&'a TechTrackId>,
 }
 
-/// Validates non-negative IC/manpower/material costs, strips zero-valued material entries
-/// (`REV-034`), and verifies any optional `tech_track` reference across all unit domains.
-fn validate_shared_unit_costs(
-    costs: SharedUnitCosts<'_>,
+/// Validates non-negative IC/manpower/material costs and optional `tech_track` reference across all
+/// unit domains read-only.
+fn validate_shared_unit_costs_readonly(
+    costs: SharedUnitCostsRef<'_>,
     tech: &TechSpec,
+    reject_zero_materials: bool,
     file: &str,
     field_prefix: &str,
 ) -> Result<(), ScenarioError> {
@@ -1602,13 +2030,15 @@ fn validate_shared_unit_costs(
             "unit manpower_cost must be >= 0",
         ));
     }
-    validate_and_normalize_material_map(
+    validate_material_map_readonly(
         costs.material_costs,
+        reject_zero_materials,
         file,
         &format!("{field_prefix}.material_costs"),
     )?;
-    validate_and_normalize_material_map(
+    validate_material_map_readonly(
         costs.refit_material_costs,
+        reject_zero_materials,
         file,
         &format!("{field_prefix}.refit_material_costs"),
     )?;
@@ -1624,17 +2054,18 @@ fn validate_shared_unit_costs(
     Ok(())
 }
 
-/// Validates unit type stat bounds, global [`UnitTypeId`] uniqueness across ground/naval/air
-/// domains, tech-track references, and canonical zero-stripping of material cost maps (`REV-034`).
-fn validate_and_normalize_unit_types(
-    unit_types: &mut UnitTypesSpec,
+/// Validates unit type stat bounds, global [`UnitTypeId`] uniqueness, tech-track references, and
+/// material cost maps read-only.
+fn validate_unit_types_readonly(
+    unit_types: &UnitTypesSpec,
     tech: &TechSpec,
+    reject_zero_materials: bool,
     file: &str,
 ) -> Result<(), ScenarioError> {
-    let mut seen_unit_type_ids: BTreeSet<UnitTypeId> = BTreeSet::new();
+    let mut seen_unit_type_ids: BTreeSet<&UnitTypeId> = BTreeSet::new();
 
-    for (unit_index, (unit_type_id, ground_unit)) in unit_types.ground.iter_mut().enumerate() {
-        seen_unit_type_ids.insert(unit_type_id.clone());
+    for (unit_index, (unit_type_id, ground_unit)) in unit_types.ground.iter().enumerate() {
+        seen_unit_type_ids.insert(unit_type_id);
         if ground_unit.max_strength == 0 {
             return Err(validation_error(
                 file,
@@ -1656,22 +2087,23 @@ fn validate_and_normalize_unit_types(
                 "ground unit movement_points must be > 0",
             ));
         }
-        validate_shared_unit_costs(
-            SharedUnitCosts {
+        validate_shared_unit_costs_readonly(
+            SharedUnitCostsRef {
                 ic_cost: ground_unit.ic_cost,
                 manpower_cost: ground_unit.manpower_cost,
-                material_costs: &mut ground_unit.material_costs,
-                refit_material_costs: &mut ground_unit.refit_material_costs,
+                material_costs: &ground_unit.material_costs,
+                refit_material_costs: &ground_unit.refit_material_costs,
                 tech_track: ground_unit.tech_track.as_ref(),
             },
             tech,
+            reject_zero_materials,
             file,
             &format!("ground[{unit_index}]"),
         )?;
     }
 
-    for (unit_index, (unit_type_id, naval_ship)) in unit_types.naval.iter_mut().enumerate() {
-        if !seen_unit_type_ids.insert(unit_type_id.clone()) {
+    for (unit_index, (unit_type_id, naval_ship)) in unit_types.naval.iter().enumerate() {
+        if !seen_unit_type_ids.insert(unit_type_id) {
             return Err(validation_error(
                 file,
                 format!("naval[{unit_index}]"),
@@ -1699,22 +2131,23 @@ fn validate_and_normalize_unit_types(
                 "naval ship range_hexes must be > 0",
             ));
         }
-        validate_shared_unit_costs(
-            SharedUnitCosts {
+        validate_shared_unit_costs_readonly(
+            SharedUnitCostsRef {
                 ic_cost: naval_ship.ic_cost,
                 manpower_cost: naval_ship.manpower_cost,
-                material_costs: &mut naval_ship.material_costs,
-                refit_material_costs: &mut naval_ship.refit_material_costs,
+                material_costs: &naval_ship.material_costs,
+                refit_material_costs: &naval_ship.refit_material_costs,
                 tech_track: naval_ship.tech_track.as_ref(),
             },
             tech,
+            reject_zero_materials,
             file,
             &format!("naval[{unit_index}]"),
         )?;
     }
 
-    for (unit_index, (unit_type_id, air_wing)) in unit_types.air.iter_mut().enumerate() {
-        if !seen_unit_type_ids.insert(unit_type_id.clone()) {
+    for (unit_index, (unit_type_id, air_wing)) in unit_types.air.iter().enumerate() {
+        if !seen_unit_type_ids.insert(unit_type_id) {
             return Err(validation_error(
                 file,
                 format!("air[{unit_index}]"),
@@ -1735,20 +2168,44 @@ fn validate_and_normalize_unit_types(
                 "air wing range_hexes must be > 0",
             ));
         }
-        validate_shared_unit_costs(
-            SharedUnitCosts {
+        validate_shared_unit_costs_readonly(
+            SharedUnitCostsRef {
                 ic_cost: air_wing.ic_cost,
                 manpower_cost: air_wing.manpower_cost,
-                material_costs: &mut air_wing.material_costs,
-                refit_material_costs: &mut air_wing.refit_material_costs,
+                material_costs: &air_wing.material_costs,
+                refit_material_costs: &air_wing.refit_material_costs,
                 tech_track: air_wing.tech_track.as_ref(),
             },
             tech,
+            reject_zero_materials,
             file,
             &format!("air[{unit_index}]"),
         )?;
     }
 
+    Ok(())
+}
+
+/// Validates unit type stat bounds, global [`UnitTypeId`] uniqueness across ground/naval/air
+/// domains, tech-track references, and canonical zero-stripping of material cost maps (`REV-034`).
+fn validate_and_normalize_unit_types(
+    unit_types: &mut UnitTypesSpec,
+    tech: &TechSpec,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    validate_unit_types_readonly(unit_types, tech, false, file)?;
+    for ground_unit in unit_types.ground.values_mut() {
+        ground_unit.material_costs.retain(|_, &mut q| q > 0);
+        ground_unit.refit_material_costs.retain(|_, &mut q| q > 0);
+    }
+    for naval_ship in unit_types.naval.values_mut() {
+        naval_ship.material_costs.retain(|_, &mut q| q > 0);
+        naval_ship.refit_material_costs.retain(|_, &mut q| q > 0);
+    }
+    for air_wing in unit_types.air.values_mut() {
+        air_wing.material_costs.retain(|_, &mut q| q > 0);
+        air_wing.refit_material_costs.retain(|_, &mut q| q > 0);
+    }
     Ok(())
 }
 
@@ -2448,23 +2905,35 @@ fn validate_air_wings(
     Ok(())
 }
 
-/// Validates fixed hex attachments (unique [`AttachmentId`], valid `owner_power`, uniform land
-/// basing, and coastal adjacency for coastal batteries) and sorts canonically by `id` (`REV-034`).
-fn validate_and_sort_fixed_attachments(
-    fixed_attachments: &mut [FixedAttachmentPlacement],
+/// Validates fixed hex attachments read-only, optionally enforcing canonical ascending `id` order.
+fn validate_fixed_attachments_readonly(
+    fixed_attachments: &[FixedAttachmentPlacement],
     map: &MapBundle,
     factions: &FactionsSpec,
+    require_sorted: bool,
     file: &str,
 ) -> Result<(), ScenarioError> {
-    let mut seen_attachment_ids: BTreeSet<AttachmentId> = BTreeSet::new();
+    let mut seen_attachment_ids: BTreeSet<&AttachmentId> = BTreeSet::new();
+    let mut previous_id: Option<&AttachmentId> = None;
     for (attachment_index, attachment) in fixed_attachments.iter().enumerate() {
-        if !seen_attachment_ids.insert(attachment.id.clone()) {
+        if !seen_attachment_ids.insert(&attachment.id) {
             return Err(validation_error(
                 file,
                 format!("fixed_attachments[{attachment_index}].id"),
                 "duplicate fixed attachment id",
             ));
         }
+        if require_sorted
+            && let Some(prev) = previous_id
+            && prev >= &attachment.id
+        {
+            return Err(validation_error(
+                file,
+                format!("fixed_attachments[{attachment_index}].id"),
+                "canonical fixed_attachments must be strictly sorted by id",
+            ));
+        }
+        previous_id = Some(&attachment.id);
         if !factions.major_powers.contains_key(&attachment.owner_power) {
             return Err(validation_error(
                 file,
@@ -2488,22 +2957,33 @@ fn validate_and_sort_fixed_attachments(
             ));
         }
     }
+    Ok(())
+}
+
+/// Validates fixed hex attachments (unique [`AttachmentId`], valid `owner_power`, uniform land
+/// basing, and coastal adjacency for coastal batteries) and sorts canonically by `id` (`REV-034`).
+fn validate_and_sort_fixed_attachments(
+    fixed_attachments: &mut [FixedAttachmentPlacement],
+    map: &MapBundle,
+    factions: &FactionsSpec,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    validate_fixed_attachments_readonly(fixed_attachments, map, factions, false, file)?;
     fixed_attachments.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(())
 }
 
-/// Validates mobilization templates for unaligned and `spawnable_midgame` minor nations (land
-/// hexes, ownership for non-spawnable minors, domain facility requirements, and at most one
-/// ground unit per hex per minor), sorts canonically by `(y, x, unit_type_id)`, and strips empty
-/// vectors (`REV-034`).
-fn validate_and_normalize_minor_mobilization(
-    minor_mobilization_forces: &mut BTreeMap<MinorNationId, Vec<MobilizationUnitDef>>,
+/// Validates mobilization templates for unaligned and `spawnable_midgame` minor nations read-only,
+/// optionally rejecting empty rosters and unsorted entries when enforcing canonical normalization.
+fn validate_minor_mobilization_readonly(
+    minor_mobilization_forces: &BTreeMap<MinorNationId, Vec<MobilizationUnitDef>>,
     map: &MapBundle,
     factions: &FactionsSpec,
     unit_types: &UnitTypesSpec,
+    require_canonical: bool,
     file: &str,
 ) -> Result<(), ScenarioError> {
-    for (minor_index, (minor_id, units)) in minor_mobilization_forces.iter_mut().enumerate() {
+    for (minor_index, (minor_id, units)) in minor_mobilization_forces.iter().enumerate() {
         let Some(minor) = factions.minor_nations.get(minor_id) else {
             return Err(validation_error(
                 file,
@@ -2518,9 +2998,30 @@ fn validate_and_normalize_minor_mobilization(
                 "pre-aligned minor nation cannot declare minor_mobilization_forces",
             ));
         }
+        if require_canonical && units.is_empty() {
+            return Err(validation_error(
+                file,
+                format!("minor_mobilization_forces[{minor_index}]"),
+                "canonical minor_mobilization_forces must not contain empty rosters",
+            ));
+        }
 
         let mut minor_ground_hexes: BTreeSet<HexCoord> = BTreeSet::new();
+        let mut previous_sort_key: Option<((u16, u16), &UnitTypeId)> = None;
         for (unit_index, unit) in units.iter().enumerate() {
+            let current_sort_key = (unit.hex.row_major_key(), &unit.unit_type_id);
+            if require_canonical
+                && let Some(prev_key) = previous_sort_key
+                && prev_key > current_sort_key
+            {
+                return Err(validation_error(
+                    file,
+                    format!("minor_mobilization_forces[{minor_index}][{unit_index}]"),
+                    "canonical minor_mobilization_forces must be sorted by (y, x, unit_type_id)",
+                ));
+            }
+            previous_sort_key = Some(current_sort_key);
+
             let Some(domain) = unit_type_domain(unit_types, &unit.unit_type_id) else {
                 return Err(validation_error(
                     file,
@@ -2584,7 +3085,31 @@ fn validate_and_normalize_minor_mobilization(
                 }
             }
         }
+    }
 
+    Ok(())
+}
+
+/// Validates mobilization templates for unaligned and `spawnable_midgame` minor nations (land
+/// hexes, ownership for non-spawnable minors, domain facility requirements, and at most one
+/// ground unit per hex per minor), sorts canonically by `(y, x, unit_type_id)`, and strips empty
+/// vectors (`REV-034`).
+fn validate_and_normalize_minor_mobilization(
+    minor_mobilization_forces: &mut BTreeMap<MinorNationId, Vec<MobilizationUnitDef>>,
+    map: &MapBundle,
+    factions: &FactionsSpec,
+    unit_types: &UnitTypesSpec,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    validate_minor_mobilization_readonly(
+        minor_mobilization_forces,
+        map,
+        factions,
+        unit_types,
+        false,
+        file,
+    )?;
+    for units in minor_mobilization_forces.values_mut() {
         units.sort_by(|left, right| {
             left.hex
                 .row_major_key()
@@ -2635,11 +3160,12 @@ fn is_adjacent_to_sea_zone(map: &MapBundle, coord: HexCoord, target_sea_zone: &S
     })
 }
 
-/// Validates that `initial_stockpiles` keys match `factions.major_powers` 1:1, rejects negative
-/// fuel/manpower/material values, and zero-strips material maps (`REV-034`).
-fn validate_initial_stockpiles(
-    initial_stockpiles: &mut BTreeMap<MajorPowerId, NationEconomyInit>,
+/// Validates `initial_stockpiles` keys match `factions.major_powers` 1:1 and checks fuel,
+/// manpower, and material quantities read-only.
+fn validate_initial_stockpiles_readonly(
+    initial_stockpiles: &BTreeMap<MajorPowerId, NationEconomyInit>,
     factions: &FactionsSpec,
+    reject_zero_materials: bool,
     file: &str,
 ) -> Result<(), ScenarioError> {
     if !initial_stockpiles.keys().eq(factions.major_powers.keys()) {
@@ -2650,7 +3176,7 @@ fn validate_initial_stockpiles(
         ));
     }
 
-    for (power_index, stockpile) in initial_stockpiles.values_mut().enumerate() {
+    for (power_index, stockpile) in initial_stockpiles.values().enumerate() {
         if stockpile.fuel < 0 {
             return Err(validation_error(
                 file,
@@ -2665,8 +3191,9 @@ fn validate_initial_stockpiles(
                 "initial manpower stockpile must be >= 0",
             ));
         }
-        validate_and_normalize_material_map(
-            &mut stockpile.materials,
+        validate_material_map_readonly(
+            &stockpile.materials,
+            reject_zero_materials,
             file,
             &format!("initial_stockpiles[{power_index}].materials"),
         )?;
@@ -2674,10 +3201,25 @@ fn validate_initial_stockpiles(
     Ok(())
 }
 
+/// Validates that `initial_stockpiles` keys match `factions.major_powers` 1:1, rejects negative
+/// fuel/manpower/material values, and zero-strips material maps (`REV-034`).
+fn validate_initial_stockpiles(
+    initial_stockpiles: &mut BTreeMap<MajorPowerId, NationEconomyInit>,
+    factions: &FactionsSpec,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    validate_initial_stockpiles_readonly(initial_stockpiles, factions, false, file)?;
+    for stockpile in initial_stockpiles.values_mut() {
+        stockpile.materials.retain(|_, &mut q| q > 0);
+    }
+    Ok(())
+}
+
 /// Validates scenario-wide factory production, conversion, construction, and repair cost bounds
-/// and zero-strips `input_recipe` (`REV-034`).
-fn validate_factory_rules(
-    factory_rules: &mut FactoryRules,
+/// read-only.
+fn validate_factory_rules_readonly(
+    factory_rules: &FactoryRules,
+    reject_zero_materials: bool,
     file: &str,
 ) -> Result<(), ScenarioError> {
     if factory_rules.ic_per_military_factory <= 0 {
@@ -2722,11 +3264,77 @@ fn validate_factory_rules(
             "infra_repair_ic_cost must be > 0",
         ));
     }
-    validate_and_normalize_material_map(
-        &mut factory_rules.input_recipe,
+    validate_material_map_readonly(
+        &factory_rules.input_recipe,
+        reject_zero_materials,
         file,
         "factory_rules.input_recipe",
     )
+}
+
+/// Validates scenario-wide factory production, conversion, construction, and repair cost bounds
+/// and zero-strips `input_recipe` (`REV-034`).
+fn validate_factory_rules(
+    factory_rules: &mut FactoryRules,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    validate_factory_rules_readonly(factory_rules, false, file)?;
+    factory_rules.input_recipe.retain(|_, &mut q| q > 0);
+    Ok(())
+}
+
+/// Validates canonical [`HexId`]-keyed resource deposits read-only (in-bounds land hexes,
+/// non-negative fuel yield, and zero-stripped `yield_per_turn`).
+fn validate_canonical_deposits(
+    deposit_hexes: &BTreeMap<HexId, DepositDef>,
+    map: &MapBundle,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    let hex_count = map.hex_count();
+    for (deposit_index, (&hex_id, deposit)) in deposit_hexes.iter().enumerate() {
+        if hex_id.0 >= hex_count {
+            return Err(validation_error(
+                file,
+                format!("deposit_hexes[{deposit_index}]"),
+                "deposit HexId is out of bounds",
+            ));
+        }
+        let Some(coord) = hex_id_to_coord(hex_id, map.width) else {
+            return Err(validation_error(
+                file,
+                format!("deposit_hexes[{deposit_index}]"),
+                "deposit HexId is out of bounds",
+            ));
+        };
+        let Some(hex) = map.hex_at(coord) else {
+            return Err(validation_error(
+                file,
+                format!("deposit_hexes[{deposit_index}]"),
+                "deposit coordinate is out of bounds",
+            ));
+        };
+        if !hex.terrain.is_land() {
+            return Err(validation_error(
+                file,
+                format!("deposit_hexes[{deposit_index}]"),
+                "resource deposit must be placed on a land hex",
+            ));
+        }
+        if deposit.fuel_yield < 0 {
+            return Err(validation_error(
+                file,
+                format!("deposit_hexes[{deposit_index}].fuel_yield"),
+                "deposit fuel_yield must be >= 0",
+            ));
+        }
+        validate_material_map_readonly(
+            &deposit.yield_per_turn,
+            true,
+            file,
+            &format!("deposit_hexes[{deposit_index}].yield_per_turn"),
+        )?;
+    }
+    Ok(())
 }
 
 /// Validates authored resource deposits (unique in-bounds land coordinates, non-negative yields)
@@ -2790,15 +3398,16 @@ fn validate_and_normalize_deposits(
     Ok(deposit_hexes)
 }
 
-/// Validates sea convoy routes (distinct same-side powers, distinct port endpoints, simple
-/// adjacent sea-zone path, endpoint sea-zone adjacency, and non-negative payloads) (`REV-070`).
-fn validate_convoy_routes(
-    convoy_routes: &mut BTreeMap<ConvoyRouteId, ConvoyRouteDef>,
+/// Validates sea convoy routes read-only (distinct same-side powers, distinct port endpoints,
+/// simple adjacent sea-zone path, endpoint sea-zone adjacency, and payloads) (`REV-070`).
+fn validate_convoy_routes_readonly(
+    convoy_routes: &BTreeMap<ConvoyRouteId, ConvoyRouteDef>,
     map: &MapBundle,
     factions: &FactionsSpec,
+    reject_zero_materials: bool,
     file: &str,
 ) -> Result<(), ScenarioError> {
-    for (route_index, route) in convoy_routes.values_mut().enumerate() {
+    for (route_index, route) in convoy_routes.values().enumerate() {
         let Some(sender_power) = factions.major_powers.get(&route.sender) else {
             return Err(validation_error(
                 file,
@@ -2928,11 +3537,26 @@ fn validate_convoy_routes(
                 "convoy fuel amount must be >= 0",
             ));
         }
-        validate_and_normalize_material_map(
-            &mut route.materials,
+        validate_material_map_readonly(
+            &route.materials,
+            reject_zero_materials,
             file,
             &format!("convoy_routes[{route_index}].materials"),
         )?;
+    }
+    Ok(())
+}
+
+/// Validates sea convoy routes and strips zero-valued material entries (`REV-034`, `REV-070`).
+fn validate_convoy_routes(
+    convoy_routes: &mut BTreeMap<ConvoyRouteId, ConvoyRouteDef>,
+    map: &MapBundle,
+    factions: &FactionsSpec,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    validate_convoy_routes_readonly(convoy_routes, map, factions, false, file)?;
+    for route in convoy_routes.values_mut() {
+        route.materials.retain(|_, &mut q| q > 0);
     }
     Ok(())
 }
@@ -3217,12 +3841,13 @@ fn validate_spawn_minor_nation_effect(
     Ok(())
 }
 
-/// Validates an [`EventEffect::TransferHexes`] effect (existing recipient, unique in-bounds land
-/// hexes) and sorts `hexes` canonically in row-major `(y, x)` order (`REV-034`).
-fn validate_and_sort_transfer_hexes_effect(
-    hexes: &mut [HexCoord],
+/// Validates an [`EventEffect::TransferHexes`] effect read-only, optionally enforcing canonical
+/// strictly ascending row-major `(y, x)` order (`REV-034`).
+fn validate_transfer_hexes_effect_readonly(
+    hexes: &[HexCoord],
     new_owner: &NationId,
     context: &EventValidationContext<'_>,
+    require_sorted: bool,
     field_path: &str,
 ) -> Result<(), ScenarioError> {
     if !nation_exists(new_owner, context.factions) {
@@ -3233,7 +3858,8 @@ fn validate_and_sort_transfer_hexes_effect(
         ));
     }
     let mut seen_coords: BTreeSet<HexCoord> = BTreeSet::new();
-    for &coord in hexes.iter() {
+    let mut previous_key: Option<(u16, u16)> = None;
+    for &coord in hexes {
         let Some(hex) = context.map.hex_at(coord) else {
             return Err(validation_error(
                 context.file,
@@ -3255,8 +3881,19 @@ fn validate_and_sort_transfer_hexes_effect(
                 "TransferHexes contains duplicate hex coordinates",
             ));
         }
+        let current_key = coord.row_major_key();
+        if require_sorted
+            && let Some(prev) = previous_key
+            && prev >= current_key
+        {
+            return Err(validation_error(
+                context.file,
+                field_path,
+                "canonical TransferHexes coordinates must be strictly sorted in row-major order",
+            ));
+        }
+        previous_key = Some(current_key);
     }
-    hexes.sort_by_key(|coord| coord.row_major_key());
     Ok(())
 }
 
@@ -3370,49 +4007,49 @@ fn validate_spawn_unit_effect(
     Ok(())
 }
 
-/// Validates an [`EventEffect::GrantResources`] effect (existing recipient power, non-negative
-/// fuel/manpower/materials) and canonically zero-strips `materials` (`REV-034`).
-fn validate_grant_resources_effect(
+/// Validates an [`EventEffect::GrantResources`] effect read-only.
+fn validate_grant_resources_effect_readonly(
     major_power: &MajorPowerId,
-    materials: &mut MaterialMap,
+    materials: &MaterialMap,
     fuel: i64,
     manpower: i64,
-    factions: &FactionsSpec,
-    file: &str,
+    context: &EventValidationContext<'_>,
+    reject_zero_materials: bool,
     field_path: &str,
 ) -> Result<(), ScenarioError> {
-    if !factions.major_powers.contains_key(major_power) {
+    if !context.factions.major_powers.contains_key(major_power) {
         return Err(validation_error(
-            file,
+            context.file,
             field_path,
             "GrantResources references unknown major power",
         ));
     }
     if fuel < 0 {
         return Err(validation_error(
-            file,
+            context.file,
             field_path,
             "GrantResources fuel must be >= 0",
         ));
     }
     if manpower < 0 {
         return Err(validation_error(
-            file,
+            context.file,
             field_path,
             "GrantResources manpower must be >= 0",
         ));
     }
-    validate_and_normalize_material_map(materials, file, field_path)
+    validate_material_map_readonly(materials, reject_zero_materials, context.file, field_path)
 }
 
-/// Validates and canonically normalizes a slice of declarative [`EventEffect`]s (used for both
-/// top-level `event.effects` and nested `decision_prompt.options[*].effects`) (`REV-034`).
-fn validate_and_normalize_effects(
-    effects: &mut [EventEffect],
+/// Validates a slice of declarative [`EventEffect`]s read-only, optionally enforcing canonical
+/// normalization (`TransferHexes` sorted/unique and `GrantResources` zero-stripped).
+fn validate_effects_readonly(
+    effects: &[EventEffect],
     context: &EventValidationContext<'_>,
+    require_canonical: bool,
     base_field_path: &str,
 ) -> Result<(), ScenarioError> {
-    for (effect_index, effect) in effects.iter_mut().enumerate() {
+    for (effect_index, effect) in effects.iter().enumerate() {
         let field_path = format!("{base_field_path}[{effect_index}]");
         match effect {
             EventEffect::SetBelligerent {
@@ -3455,7 +4092,13 @@ fn validate_and_normalize_effects(
                 )?;
             }
             EventEffect::TransferHexes { hexes, new_owner } => {
-                validate_and_sort_transfer_hexes_effect(hexes, new_owner, context, &field_path)?;
+                validate_transfer_hexes_effect_readonly(
+                    hexes,
+                    new_owner,
+                    context,
+                    require_canonical,
+                    &field_path,
+                )?;
             }
             EventEffect::SpawnMinorNation {
                 minor_nation,
@@ -3515,13 +4158,13 @@ fn validate_and_normalize_effects(
                 fuel,
                 manpower,
             } => {
-                validate_grant_resources_effect(
+                validate_grant_resources_effect_readonly(
                     major_power,
                     materials,
                     *fuel,
                     *manpower,
-                    context.factions,
-                    context.file,
+                    context,
+                    require_canonical,
                     &field_path,
                 )?;
             }
@@ -3531,11 +4174,27 @@ fn validate_and_normalize_effects(
     Ok(())
 }
 
-/// Validates an event's optional [`DecisionSpec`] (existing target power, key-policy `prompt_key`
-/// and `label_key`, valid `default_option_id`, and normalized per-option effects).
-fn validate_and_normalize_decision_prompt(
-    decision: &mut DecisionSpec,
+/// Canonically normalizes validated [`EventEffect`]s (sorting `TransferHexes` and zero-stripping
+/// `GrantResources`).
+fn normalize_effects_in_place(effects: &mut [EventEffect]) {
+    for effect in effects {
+        match effect {
+            EventEffect::TransferHexes { hexes, .. } => {
+                hexes.sort_by_key(|coord| coord.row_major_key());
+            }
+            EventEffect::GrantResources { materials, .. } => {
+                materials.retain(|_, &mut q| q > 0);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Validates an event's optional [`DecisionSpec`] read-only.
+fn validate_decision_prompt_readonly(
+    decision: &DecisionSpec,
     context: &EventValidationContext<'_>,
+    require_canonical: bool,
     event_index: usize,
 ) -> Result<(), ScenarioError> {
     if !context
@@ -3564,7 +4223,7 @@ fn validate_and_normalize_decision_prompt(
             "decision default_option_id must exist in decision options",
         ));
     }
-    for (option_index, option) in decision.options.values_mut().enumerate() {
+    for (option_index, option) in decision.options.values().enumerate() {
         validate_clean_string(
             &option.label_key,
             MAX_SHORT_TEXT_BYTES,
@@ -3573,12 +4232,56 @@ fn validate_and_normalize_decision_prompt(
             context.file,
             &format!("events[{event_index}].decision_prompt.options[{option_index}].label_key"),
         )?;
-        validate_and_normalize_effects(
-            &mut option.effects,
+        validate_effects_readonly(
+            &option.effects,
             context,
+            require_canonical,
             &format!("events[{event_index}].decision_prompt.options[{option_index}].effects"),
         )?;
     }
+    Ok(())
+}
+
+/// Validates all declarative events, triggers, decision prompts, and effects read-only.
+fn validate_events_readonly(
+    events: &EventsSpec,
+    map: &MapBundle,
+    factions: &FactionsSpec,
+    unit_types: &UnitTypesSpec,
+    command_nodes: &BTreeMap<CommandNodeId, CommandNodeDef>,
+    require_canonical: bool,
+    file: &str,
+) -> Result<(), ScenarioError> {
+    let context = EventValidationContext {
+        map,
+        factions,
+        unit_types,
+        command_nodes,
+        file,
+    };
+
+    for (event_index, event) in events.events.values().enumerate() {
+        validate_condition_expr(
+            &event.condition,
+            1,
+            map,
+            factions,
+            file,
+            &format!("events[{event_index}].condition"),
+        )?;
+
+        if let Some(ref decision) = event.decision_prompt {
+            validate_decision_prompt_readonly(decision, &context, require_canonical, event_index)?;
+        }
+
+        validate_effects_readonly(
+            &event.effects,
+            &context,
+            require_canonical,
+            &format!("events[{event_index}].effects"),
+        )?;
+    }
+
     Ok(())
 }
 
@@ -3592,35 +4295,23 @@ fn validate_and_normalize_events(
     command_nodes: &BTreeMap<CommandNodeId, CommandNodeDef>,
     file: &str,
 ) -> Result<(), ScenarioError> {
-    let context = EventValidationContext {
+    validate_events_readonly(
+        events,
         map,
         factions,
         unit_types,
         command_nodes,
+        false,
         file,
-    };
-
-    for (event_index, event) in events.events.values_mut().enumerate() {
-        validate_condition_expr(
-            &event.condition,
-            1,
-            map,
-            factions,
-            file,
-            &format!("events[{event_index}].condition"),
-        )?;
-
+    )?;
+    for event in events.events.values_mut() {
         if let Some(ref mut decision) = event.decision_prompt {
-            validate_and_normalize_decision_prompt(decision, &context, event_index)?;
+            for option in decision.options.values_mut() {
+                normalize_effects_in_place(&mut option.effects);
+            }
         }
-
-        validate_and_normalize_effects(
-            &mut event.effects,
-            &context,
-            &format!("events[{event_index}].effects"),
-        )?;
+        normalize_effects_in_place(&mut event.effects);
     }
-
     Ok(())
 }
 
