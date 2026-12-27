@@ -1,18 +1,22 @@
-//! Workspace codegen and drift-check tasks for `packages/protocol-types`.
+//! Workspace codegen and drift-check tasks for `packages/protocol-types` and
+//! `crates/tactical_executor/src/protocol_abi.rs`.
 //!
 //! Exports JSON Schema Draft 2020-12 and ESM TypeScript DTOs strictly for the
-//! transitive closure of the twelve root wire DTOs (`AssetManifest`, `DomainEvent`,
-//! `MemoryEnvelope`, `RoleTopology`, `TurnAction`, `FowView`, `TheaterFowSlice`,
-//! `RenderSlice`, `ObserverView`, `TurnEventLog`, `CombatReport`, `CombatReportLog`),
-//! rejects disallowed `bigint` tokens, computes the deterministic length-framed SHA-256
-//! `PROTOCOL_ABI_VERSION`, and verifies exact byte-for-byte and file-set parity on disk.
+//! transitive closure of the twenty-one root wire DTOs (twelve Cut 1–3 DTOs plus
+//! nine Cut 5 `tactical_executor` DTOs), rejects disallowed `bigint` tokens,
+//! computes the deterministic length-framed SHA-256 `PROTOCOL_ABI_VERSION`,
+//! syncs the Rust `PROTOCOL_ABI_VERSION` module without including it in
+//! `canonical_hash_inputs`, and verifies exact byte-for-byte and file-set parity
+//! on disk (`design.md` §2.3.5).
+
+mod filesystem;
 
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use fog_of_war::{
     CombatReport, CombatReportLog, FowView, ObserverView, RenderSlice, TheaterFowSlice,
@@ -21,7 +25,18 @@ use fog_of_war::{
 use scenario_schema::AssetManifest;
 use sha2::{Digest, Sha256};
 use sim_core::{DomainEvent, MemoryEnvelope, RoleTopology, TurnAction};
+use tactical_executor::{
+    AirDirectivePlan, EngineTransportRequest, EngineTransportResponse, NavalMissionPlan,
+    OperationalPlan, Stage2aDeltaSummary, TacticalExecuteRequest, TacticalExecuteResponse,
+    TheaterPlanBundle,
+};
 use ts_rs::TypeVisitor;
+
+use crate::filesystem::{
+    DiskEntry, RustAbiDiskState, collect_managed_entries, inspect_rust_abi_for_check,
+    is_symlink_or_reparse, join_relative_path, normalize_path_for_lstat, prune_stale_in_dir,
+    validate_out_dir_for_write, validate_rust_abi_for_write,
+};
 
 /// Domain separation prefix for `PROTOCOL_ABI_VERSION` (`REV-036`, `REV-101`).
 pub const PROTOCOL_ABI_DOMAIN: &[u8] = b"open-hex:protocol-abi:v1\0";
@@ -35,43 +50,55 @@ pub struct GeneratedBundle {
     /// Lowercase 64-character SHA-256 hex digest over canonical schema + DTO outputs.
     pub protocol_abi_version: String,
     /// Canonical hash input files (`schemas/*.schema.json` and `ts-rs` DTO `.ts` files,
-    /// explicitly excluding `ts/protocol_abi.ts` and `ts/index.ts`), sorted by forward-slash path.
+    /// explicitly excluding `ts/protocol_abi.ts`, `ts/index.ts`, and Rust `protocol_abi.rs`),
+    /// sorted by forward-slash path.
     pub canonical_hash_inputs: BTreeMap<String, Vec<u8>>,
     /// All output files to emit under `<out_dir>`, keyed by forward-slash relative path.
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
-/// Summary returned by [`write_generated`].
+/// Summary returned by [`write_generated`] and [`write_rust_protocol_abi`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodegenReport {
+    /// Deterministic 64-character lowercase hex `PROTOCOL_ABI_VERSION`.
     pub protocol_abi_version: String,
+    /// Relative paths or target labels written during this operation.
     pub written_files: Vec<String>,
+    /// Managed stale entries pruned during directory codegen (always empty for single-file Rust ABI writes).
     pub pruned_entries: Vec<String>,
 }
 
-/// Individual file/directory discrepancy detected by [`check_generated`].
+/// Individual file/directory discrepancy detected by [`check_generated`] or [`check_rust_protocol_abi`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DriftKind {
     /// Expected generated file is missing from disk.
     Missing,
-    /// On-disk file differs byte-for-byte from generated output.
-    Modified { has_crlf: bool },
+    /// On-disk entry differs byte-for-byte from generated output or is a non-regular file.
+    Modified {
+        /// `true` when on-disk bytes contain Windows CRLF (`\r\n`) line endings.
+        has_crlf: bool,
+    },
     /// Unexpected stale file or subdirectory exists inside `schemas/` or `ts/`.
     Extra,
 }
 
-/// A single drifted entry reported by [`check_generated`].
+/// A single drifted entry reported by [`check_generated`] or [`check_rust_protocol_abi`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriftItem {
+    /// Relative path (or target filename) of the drifted entry.
     pub rel_path: String,
+    /// Classification of the detected discrepancy.
     pub kind: DriftKind,
 }
 
-/// Result of comparing in-memory generated outputs against `<out_dir>`.
+/// Result of comparing in-memory generated outputs against `<out_dir>` or a Rust ABI file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriftReport {
+    /// Deterministic 64-character lowercase hex `PROTOCOL_ABI_VERSION`.
     pub protocol_abi_version: String,
+    /// Number of expected canonical files verified.
     pub expected_file_count: usize,
+    /// Sorted list of detected drift items (empty when clean).
     pub items: Vec<DriftItem>,
 }
 
@@ -90,14 +117,14 @@ impl DriftReport {
             .any(|item| matches!(item.kind, DriftKind::Modified { has_crlf: true }))
     }
 
-    /// Formats a plain-English report for developers (`REV-017`, `REV-058`).
+    /// Formats a plain-English report for developers (`REV-017`, `REV-058`, `design.md` §2.3.5).
     #[must_use]
-    pub fn format_human_report(&self, out_dir: &Path) -> String {
+    pub fn format_human_report(&self, target_path: &Path) -> String {
         if self.is_clean() {
             return format!(
-                "Protocol types are up to date ({} files verified in {}).\nPROTOCOL_ABI_VERSION = {}\n",
+                "Protocol types are up to date ({} file(s) verified in {}).\nPROTOCOL_ABI_VERSION = {}\n",
                 self.expected_file_count,
-                out_dir.display(),
+                target_path.display(),
                 self.protocol_abi_version,
             );
         }
@@ -105,7 +132,7 @@ impl DriftReport {
         let mut report = String::new();
         report.push_str(&format!(
             "Protocol types drift detected in {} ({} issue(s)):\n",
-            out_dir.display(),
+            target_path.display(),
             self.items.len()
         ));
 
@@ -131,7 +158,7 @@ impl DriftReport {
 
         report.push_str("\nHow to fix:\n");
         report.push_str(
-            "  Run `cargo run -p xtask -- codegen` to regenerate and sync all files in packages/protocol-types/generated/.\n",
+            "  Run `cargo run -p xtask -- codegen` to regenerate and sync packages/protocol-types/generated/ and crates/tactical_executor/src/protocol_abi.rs.\n",
         );
 
         if self.has_crlf_drift() {
@@ -139,7 +166,7 @@ impl DriftReport {
                 "  CRLF line-ending hint: One or more drifted files contain Windows CRLF (`\\r\\n`) bytes, whereas canonical generated outputs require LF (`\\n`).\n",
             );
             report.push_str(
-                "  Ensure `.gitattributes` enforces `eol=lf` for `packages/protocol-types/generated/**`, check `git config core.autocrlf`, and re-run `cargo run -p xtask -- codegen`.\n",
+                "  Ensure `.gitattributes` enforces `eol=lf` for `packages/protocol-types/generated/**` and `crates/tactical_executor/src/protocol_abi.rs`, check `git config core.autocrlf`, and re-run `cargo run -p xtask -- codegen`.\n",
             );
         }
 
@@ -154,17 +181,33 @@ pub enum XtaskError {
     SchemaSerialize(serde_json::Error),
     /// Failed to export a TypeScript DTO definition via `ts-rs`.
     TsExport {
+        /// Rust type name whose `ts-rs` export failed.
         type_name: &'static str,
+        /// Underlying `ts-rs` export error.
         source: ts_rs::ExportError,
     },
-    /// A filesystem operation failed at `path`.
-    Io { path: PathBuf, source: io::Error },
+    /// A filesystem operation or path-kind policy check failed at `path`.
+    Io {
+        /// Offending filesystem path.
+        path: PathBuf,
+        /// Underlying I/O or validation error.
+        source: io::Error,
+    },
     /// A directory entry inside a managed output directory had a non-UTF-8 name.
-    InvalidFilename { path: PathBuf },
-    /// Refused to write into or prune a managed directory that is a symlink or reparse point.
-    SymlinkRejected { path: PathBuf },
+    InvalidFilename {
+        /// Path containing a non-UTF-8 filename component.
+        path: PathBuf,
+    },
+    /// Refused to write into, inspect, or prune a path that is a symlink or reparse point.
+    SymlinkRejected {
+        /// Offending symbolic link or Windows reparse point path.
+        path: PathBuf,
+    },
     /// Generated TypeScript output contained a disallowed `bigint` type token.
-    BigintTypeRejected { file: String },
+    BigintTypeRejected {
+        /// Relative `.ts` file path where a `bigint` token was detected.
+        file: String,
+    },
     /// Unable to resolve the workspace root directory from `CARGO_MANIFEST_DIR`.
     WorkspaceRootNotFound,
 }
@@ -197,7 +240,7 @@ impl fmt::Display for XtaskError {
             Self::SymlinkRejected { path } => {
                 write!(
                     formatter,
-                    "refusing to write or prune managed path `{}` because it is a symbolic link or reparse point",
+                    "xtask policy error: refusing to access symbolic link or reparse point `{}`; restore a regular file or non-symlink directory",
                     path.display()
                 )
             }
@@ -263,6 +306,24 @@ pub fn default_out_dir() -> Result<PathBuf, XtaskError> {
         .join("packages")
         .join("protocol-types")
         .join("generated"))
+}
+
+/// Returns the default Rust protocol ABI output file:
+/// `<workspace_root>/crates/tactical_executor/src/protocol_abi.rs`.
+///
+/// # Returns
+///
+/// The default [`PathBuf`] where the synced Rust `PROTOCOL_ABI_VERSION` module lives.
+///
+/// # Errors
+///
+/// Returns [`XtaskError::WorkspaceRootNotFound`] if [`workspace_root`] cannot be resolved.
+pub fn default_rust_abi_file() -> Result<PathBuf, XtaskError> {
+    Ok(workspace_root()?
+        .join("crates")
+        .join("tactical_executor")
+        .join("src")
+        .join("protocol_abi.rs"))
 }
 
 /// Normalizes line endings to LF (`\n`) and guarantees a single trailing newline.
@@ -348,6 +409,16 @@ fn encode_lower_hex(bytes: &[u8]) -> String {
         hex_output.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
     }
     hex_output
+}
+
+/// Renders the canonical `rustfmt`-clean LF-normalized Rust `PROTOCOL_ABI_VERSION` module bytes.
+fn render_rust_protocol_abi(protocol_abi_version: &str) -> Vec<u8> {
+    format!(
+        "//! Generated `PROTOCOL_ABI_VERSION` fingerprint synced with `packages/protocol-types` via `xtask`.\n\n\
+         /// Canonical 64-character lowercase hex SHA-256 ABI version synced with `packages/protocol-types`.\n\
+         pub const PROTOCOL_ABI_VERSION: &str =\n    \"{protocol_abi_version}\";\n"
+    )
+    .into_bytes()
 }
 
 /// Normalizes dictionary map object schemas emitted with a single `patternProperties` entry and
@@ -482,13 +553,27 @@ impl TypeVisitor for TsDtoCollector<'_> {
     }
 }
 
+/// Registers one root wire DTO into both the canonical JSON Schema map and the `ts-rs` collector.
+fn register_root_wire_dto<T: schemars::JsonSchema + ts_rs::TS + 'static>(
+    schema_name: &str,
+    canonical_hash_inputs: &mut BTreeMap<String, Vec<u8>>,
+    collector: &mut TsDtoCollector<'_>,
+) -> Result<(), XtaskError> {
+    canonical_hash_inputs.insert(
+        format!("schemas/{schema_name}.schema.json"),
+        export_json_schema::<T>()?,
+    );
+    collector.visit::<T>();
+    Ok(())
+}
+
 /// Generates all schemas, TypeScript DTOs, `protocol_abi.ts`, and `index.ts` strictly in memory.
 ///
 /// Uses programmatic `ts_rs::Config::default().with_import_extension(Some("js"))`
 /// (`ts-rs` 12.0.1 prepends the leading `.` automatically, yielding `./AssetVersion.js`;
-/// `REV-036`, `REV-058`), exports strictly the transitive closure of the twelve root wire DTOs,
-/// enforces native `bigint`-token rejection, and performs zero filesystem I/O (never creates
-/// `bindings/`).
+/// `REV-036`, `REV-058`), exports strictly the transitive closure of the twenty-one root wire DTOs,
+/// enforces native `bigint`-token rejection, excludes `protocol_abi.ts`, `index.ts`, and
+/// `protocol_abi.rs` from `canonical_hash_inputs`, and performs zero filesystem I/O.
 ///
 /// # Returns
 ///
@@ -502,86 +587,118 @@ impl TypeVisitor for TsDtoCollector<'_> {
 /// [`XtaskError::BigintTypeRejected`] if any generated `.ts` file emits a `bigint` token.
 pub fn generate_in_memory() -> Result<GeneratedBundle, XtaskError> {
     let mut canonical_hash_inputs = BTreeMap::new();
-
-    // 1. JSON Schema Draft 2020-12 for the twelve root wire DTOs.
-    canonical_hash_inputs.insert(
-        "schemas/AssetManifest.schema.json".to_string(),
-        export_json_schema::<AssetManifest>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/CombatReport.schema.json".to_string(),
-        export_json_schema::<CombatReport>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/CombatReportLog.schema.json".to_string(),
-        export_json_schema::<CombatReportLog>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/DomainEvent.schema.json".to_string(),
-        export_json_schema::<DomainEvent>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/FowView.schema.json".to_string(),
-        export_json_schema::<FowView>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/MemoryEnvelope.schema.json".to_string(),
-        export_json_schema::<MemoryEnvelope>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/ObserverView.schema.json".to_string(),
-        export_json_schema::<ObserverView>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/RenderSlice.schema.json".to_string(),
-        export_json_schema::<RenderSlice>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/RoleTopology.schema.json".to_string(),
-        export_json_schema::<RoleTopology>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/TheaterFowSlice.schema.json".to_string(),
-        export_json_schema::<TheaterFowSlice>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/TurnAction.schema.json".to_string(),
-        export_json_schema::<TurnAction>()?,
-    );
-    canonical_hash_inputs.insert(
-        "schemas/TurnEventLog.schema.json".to_string(),
-        export_json_schema::<TurnEventLog>()?,
-    );
-
-    // 2. Transitive TypeScript DTO closure via programmatic ts-rs Config (REV-036, REV-058).
-    // Note: ts-rs 12.0.1 prepends '.' automatically when formatting import extensions,
-    // so passing `Some("js")` produces `./AssetVersion.js` (passing `".js"` would emit `..js`).
     let ts_config = ts_rs::Config::default().with_import_extension(Some("js"));
     let mut collector = TsDtoCollector::new(&ts_config);
-    collector.visit::<AssetManifest>();
-    collector.visit::<CombatReport>();
-    collector.visit::<CombatReportLog>();
-    collector.visit::<DomainEvent>();
-    collector.visit::<FowView>();
-    collector.visit::<MemoryEnvelope>();
-    collector.visit::<ObserverView>();
-    collector.visit::<RenderSlice>();
-    collector.visit::<RoleTopology>();
-    collector.visit::<TheaterFowSlice>();
-    collector.visit::<TurnAction>();
-    collector.visit::<TurnEventLog>();
-    let exported_dtos = collector.finish()?;
 
+    // Cut 1–3 root wire DTOs (12)
+    register_root_wire_dto::<AssetManifest>(
+        "AssetManifest",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<CombatReport>(
+        "CombatReport",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<CombatReportLog>(
+        "CombatReportLog",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<DomainEvent>(
+        "DomainEvent",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<FowView>("FowView", &mut canonical_hash_inputs, &mut collector)?;
+    register_root_wire_dto::<MemoryEnvelope>(
+        "MemoryEnvelope",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<ObserverView>(
+        "ObserverView",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<RenderSlice>(
+        "RenderSlice",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<RoleTopology>(
+        "RoleTopology",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<TheaterFowSlice>(
+        "TheaterFowSlice",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<TurnAction>("TurnAction", &mut canonical_hash_inputs, &mut collector)?;
+    register_root_wire_dto::<TurnEventLog>(
+        "TurnEventLog",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+
+    // Cut 5 net-new tactical_executor root wire DTOs (9)
+    register_root_wire_dto::<AirDirectivePlan>(
+        "AirDirectivePlan",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<EngineTransportRequest>(
+        "EngineTransportRequest",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<EngineTransportResponse>(
+        "EngineTransportResponse",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<NavalMissionPlan>(
+        "NavalMissionPlan",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<OperationalPlan>(
+        "OperationalPlan",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<Stage2aDeltaSummary>(
+        "Stage2aDeltaSummary",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<TacticalExecuteRequest>(
+        "TacticalExecuteRequest",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<TacticalExecuteResponse>(
+        "TacticalExecuteResponse",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+    register_root_wire_dto::<TheaterPlanBundle>(
+        "TheaterPlanBundle",
+        &mut canonical_hash_inputs,
+        &mut collector,
+    )?;
+
+    let exported_dtos = collector.finish()?;
     for (type_name, ts_bytes) in &exported_dtos {
         canonical_hash_inputs.insert(format!("ts/{type_name}.ts"), ts_bytes.clone());
     }
 
-    // 3. Deterministic PROTOCOL_ABI_VERSION strictly over schema + DTO files.
     let protocol_abi_version = compute_protocol_abi_version(&canonical_hash_inputs);
 
-    // 4. Assemble full output set including protocol_abi.ts and sorted index.ts barrel.
     let mut files = canonical_hash_inputs.clone();
-
     let protocol_abi_ts =
         format!("export const PROTOCOL_ABI_VERSION = \"{protocol_abi_version}\" as const;\n");
     files.insert(
@@ -598,7 +715,6 @@ pub fn generate_in_memory() -> Result<GeneratedBundle, XtaskError> {
     index_ts.push_str("export { PROTOCOL_ABI_VERSION } from \"./protocol_abi.js\";\n");
     files.insert("ts/index.ts".to_string(), index_ts.into_bytes());
 
-    // 5. Fail-closed bigint pipeline guard across all generated `.ts` files (`INV-6`).
     validate_no_bigint_in_ts_files(&files)?;
 
     Ok(GeneratedBundle {
@@ -608,38 +724,11 @@ pub fn generate_in_memory() -> Result<GeneratedBundle, XtaskError> {
     })
 }
 
-/// Generates all outputs and writes them under `<out_dir>`, pruning stale files
-/// strictly inside `<out_dir>/schemas` and `<out_dir>/ts` (`REV-036`).
-///
-/// Before creating directories or pruning any entries, inspects `<out_dir>`,
-/// `<out_dir>/schemas`, and `<out_dir>/ts` via `symlink_metadata` and refuses to
-/// operate on symbolic links or Windows reparse points (such as NTFS junctions).
-///
-/// # Returns
-///
-/// A [`CodegenReport`] recording `protocol_abi_version`, all written relative paths,
-/// and all pruned stale relative paths.
-///
-/// # Errors
-///
-/// Returns:
-/// - [`XtaskError::SchemaSerialize`] or [`XtaskError::TsExport`] if in-memory codegen fails.
-/// - [`XtaskError::SymlinkRejected`] if `<out_dir>`, `<out_dir>/schemas`, or `<out_dir>/ts`
-///   is a symbolic link or Windows reparse point.
-/// - [`XtaskError::InvalidFilename`] if a managed directory contains a non-UTF-8 entry name.
-/// - [`XtaskError::Io`] if any filesystem metadata, directory creation, prune, or write fails.
-pub fn write_generated(out_dir: &Path) -> Result<CodegenReport, XtaskError> {
-    let bundle = generate_in_memory()?;
-    let normalized_out_dir = normalize_path_for_lstat(out_dir);
-
-    // Validate `<out_dir>` and ALL managed subdirectories BEFORE creating or pruning anything
-    // so a symlinked or junctioned target aborts cleanly with zero side effects (`CODE-005`).
-    reject_if_symlink_or_reparse(&normalized_out_dir)?;
-    for subdirectory in MANAGED_SUBDIRS {
-        let dir_path = normalized_out_dir.join(subdirectory);
-        reject_if_symlink_or_reparse(&dir_path)?;
-    }
-
+/// Writes a pre-generated [`GeneratedBundle`] into a pre-validated `normalized_out_dir`.
+fn write_generated_from_bundle(
+    normalized_out_dir: &Path,
+    bundle: &GeneratedBundle,
+) -> Result<CodegenReport, XtaskError> {
     for subdirectory in MANAGED_SUBDIRS {
         let dir_path = normalized_out_dir.join(subdirectory);
         fs::create_dir_all(&dir_path).map_err(|source| XtaskError::Io {
@@ -649,9 +738,6 @@ pub fn write_generated(out_dir: &Path) -> Result<CodegenReport, XtaskError> {
     }
 
     let expected_keys: BTreeSet<&str> = bundle.files.keys().map(String::as_str).collect();
-
-    // Prune stale/wrong-case entries and unexpected subdirectories before writing so
-    // case-preserving filesystems (Windows NTFS) always materialize exact expected filenames.
     let mut pruned_entries = Vec::new();
     for subdirectory in MANAGED_SUBDIRS {
         let dir_path = normalized_out_dir.join(subdirectory);
@@ -661,7 +747,7 @@ pub fn write_generated(out_dir: &Path) -> Result<CodegenReport, XtaskError> {
 
     let mut written_files = Vec::with_capacity(bundle.files.len());
     for (relative_path, file_bytes) in &bundle.files {
-        let full_path = join_relative_path(&normalized_out_dir, relative_path);
+        let full_path = join_relative_path(normalized_out_dir, relative_path);
         if let Some(parent_dir) = full_path.parent() {
             fs::create_dir_all(parent_dir).map_err(|source| XtaskError::Io {
                 path: parent_dir.to_path_buf(),
@@ -676,32 +762,40 @@ pub fn write_generated(out_dir: &Path) -> Result<CodegenReport, XtaskError> {
     }
 
     Ok(CodegenReport {
-        protocol_abi_version: bundle.protocol_abi_version,
+        protocol_abi_version: bundle.protocol_abi_version.clone(),
         written_files,
         pruned_entries,
     })
 }
 
-/// Checks `<out_dir>/schemas` and `<out_dir>/ts` against freshly generated in-memory
-/// outputs for exact file-set equality and byte-for-byte parity (`REV-036`, `REV-058`).
-///
-/// Symbolic links and Windows reparse points (such as NTFS junctions) are never traversed;
-/// they are recorded as non-file drift entries (`DriftKind::Extra` or `DriftKind::Modified`)
-/// so cyclic junctions terminate immediately (`CODE-006`).
-///
-/// # Returns
-///
-/// A [`DriftReport`] listing any missing, modified, or extra entries in sorted path order.
-///
-/// # Errors
-///
-/// Returns:
-/// - [`XtaskError::SchemaSerialize`] or [`XtaskError::TsExport`] if in-memory codegen fails.
-/// - [`XtaskError::InvalidFilename`] if a managed directory contains a non-UTF-8 entry name.
-/// - [`XtaskError::Io`] if inspecting directories or reading managed files fails with an
-///   error other than `NotFound` on `<out_dir>/schemas` or `<out_dir>/ts`.
-pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
-    let bundle = generate_in_memory()?;
+/// Writes the single Rust `PROTOCOL_ABI_VERSION` file for `bundle` to a pre-validated path.
+fn write_rust_protocol_abi_from_bundle(
+    normalized_abi_path: &Path,
+    bundle: &GeneratedBundle,
+) -> Result<CodegenReport, XtaskError> {
+    let rust_bytes = render_rust_protocol_abi(&bundle.protocol_abi_version);
+    fs::write(normalized_abi_path, &rust_bytes).map_err(|source| XtaskError::Io {
+        path: normalized_abi_path.to_path_buf(),
+        source,
+    })?;
+    let file_label = normalized_abi_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("protocol_abi.rs")
+        .to_owned();
+
+    Ok(CodegenReport {
+        protocol_abi_version: bundle.protocol_abi_version.clone(),
+        written_files: vec![file_label],
+        pruned_entries: Vec::new(),
+    })
+}
+
+/// Checks `<out_dir>` against a pre-generated [`GeneratedBundle`].
+fn check_generated_from_bundle(
+    out_dir: &Path,
+    bundle: &GeneratedBundle,
+) -> Result<DriftReport, XtaskError> {
     let normalized_out_dir = normalize_path_for_lstat(out_dir);
     let mut actual_entries = BTreeMap::new();
 
@@ -712,8 +806,6 @@ pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
                 collect_managed_entries(&dir_path, subdirectory, &mut actual_entries)?;
             }
             Ok(_) => {
-                // A non-directory, symbolic link, or Windows reparse point occupies
-                // `schemas` or `ts`; record it without descending (`CODE-006`).
                 actual_entries.insert((*subdirectory).to_string(), DiskEntry::NonFile);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -727,8 +819,6 @@ pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
     }
 
     let mut drift_items = Vec::new();
-
-    // Check expected files against on-disk entries (exact case-sensitive key lookup).
     for (relative_path, expected_bytes) in &bundle.files {
         match actual_entries.get(relative_path) {
             None => {
@@ -755,7 +845,6 @@ pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
         }
     }
 
-    // Detect any stale extra files, unexpected directories, or links inside `schemas/` or `ts/`.
     for relative_path in actual_entries.keys() {
         if !bundle.files.contains_key(relative_path) {
             drift_items.push(DriftItem {
@@ -768,265 +857,148 @@ pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
     drift_items.sort_by(|left, right| left.rel_path.cmp(&right.rel_path));
 
     Ok(DriftReport {
-        protocol_abi_version: bundle.protocol_abi_version,
+        protocol_abi_version: bundle.protocol_abi_version.clone(),
         expected_file_count: bundle.files.len(),
         items: drift_items,
     })
 }
 
-/// Classified on-disk entry encountered while scanning managed output subdirectories.
-enum DiskEntry {
-    File(Vec<u8>),
-    NonFile,
-}
+/// Checks a single Rust `protocol_abi.rs` file against a pre-generated [`GeneratedBundle`].
+fn check_rust_protocol_abi_from_bundle(
+    path: &Path,
+    bundle: &GeneratedBundle,
+) -> Result<DriftReport, XtaskError> {
+    let (normalized_path, disk_state) = inspect_rust_abi_for_check(path)?;
+    let expected_bytes = render_rust_protocol_abi(&bundle.protocol_abi_version);
+    let file_label = normalized_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("protocol_abi.rs")
+        .to_owned();
 
-/// Strips trailing path separators and trailing `.` components from non-root paths
-/// (including Windows verbatim `\\?\...\.` paths) so `symlink_metadata` inspects the
-/// target entry itself instead of dereferencing a trailing link or junction.
-fn normalize_path_for_lstat(path: &Path) -> PathBuf {
-    let mut components: Vec<Component<'_>> = path.components().collect();
-    while components.len() > 1 && matches!(components.last(), Some(Component::CurDir)) {
-        components.pop();
-    }
-    components.into_iter().collect()
-}
-
-/// Returns `true` on Windows if `metadata` has `FILE_ATTRIBUTE_REPARSE_POINT` (`0x0400`),
-/// covering NTFS junctions, mount points, and symbolic links (`CODE-005`, `CODE-006`).
-#[cfg(windows)]
-fn is_reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_metadata: &fs::Metadata) -> bool {
-    false
-}
-
-/// Returns `true` if `metadata` represents a symbolic link or (on Windows) a reparse point.
-fn is_symlink_or_reparse(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_symlink() || is_reparse_point(metadata)
-}
-
-/// Inspects `path` via `symlink_metadata` and fails with [`XtaskError::SymlinkRejected`]
-/// if it exists and is a symbolic link or Windows reparse point.
-fn reject_if_symlink_or_reparse(path: &Path) -> Result<(), XtaskError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if is_symlink_or_reparse(&metadata) => Err(XtaskError::SymlinkRejected {
-            path: path.to_path_buf(),
+    let mut items = Vec::new();
+    match disk_state {
+        RustAbiDiskState::Missing => items.push(DriftItem {
+            rel_path: file_label,
+            kind: DriftKind::Missing,
         }),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(XtaskError::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
-    }
-}
-
-/// Unlinks a symbolic link or Windows reparse point entry itself without touching its target.
-#[cfg(windows)]
-fn remove_symlink_or_reparse(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
-    use std::os::windows::fs::{FileTypeExt, MetadataExt};
-
-    // Directory symlinks and NTFS junctions carry `FILE_ATTRIBUTE_DIRECTORY` and must be
-    // removed with `remove_dir` (which unlinks the reparse entry without deleting target files).
-    // File symlinks must be removed with `remove_file`.
-    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
-    let is_directory_link = metadata.file_type().is_symlink_dir()
-        || (is_reparse_point(metadata)
-            && (metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0);
-    if is_directory_link {
-        fs::remove_dir(path)
-    } else {
-        fs::remove_file(path)
-    }
-}
-
-#[cfg(not(windows))]
-fn remove_symlink_or_reparse(path: &Path, _metadata: &fs::Metadata) -> io::Result<()> {
-    fs::remove_file(path)
-}
-
-/// Recursively collects managed directory entries into `entries_by_relative_path` without following links.
-fn collect_managed_entries(
-    dir_path: &Path,
-    relative_prefix: &str,
-    entries_by_relative_path: &mut BTreeMap<String, DiskEntry>,
-) -> Result<(), XtaskError> {
-    let mut pending_dirs = vec![(dir_path.to_path_buf(), relative_prefix.to_string())];
-
-    while let Some((current_dir, current_prefix)) = pending_dirs.pop() {
-        let dir_entries = fs::read_dir(&current_dir).map_err(|source| XtaskError::Io {
-            path: current_dir.clone(),
-            source,
-        })?;
-
-        for entry_result in dir_entries {
-            let entry = entry_result.map_err(|source| XtaskError::Io {
-                path: current_dir.clone(),
-                source,
-            })?;
-            let entry_path = entry.path();
-            let entry_name =
-                entry
-                    .file_name()
-                    .into_string()
-                    .map_err(|_| XtaskError::InvalidFilename {
-                        path: entry_path.clone(),
-                    })?;
-            let relative_path = format!("{current_prefix}/{entry_name}");
-            let metadata = fs::symlink_metadata(&entry_path).map_err(|source| XtaskError::Io {
-                path: entry_path.clone(),
-                source,
-            })?;
-
-            if is_symlink_or_reparse(&metadata) {
-                // Never descend into or read through symlinks or Windows reparse points (`CODE-006`).
-                entries_by_relative_path.insert(relative_path, DiskEntry::NonFile);
-            } else if metadata.is_dir() {
-                // Record unexpected empty subdirectories so `check` catches them, and descend
-                // into non-empty subdirectories so nested files are reported explicitly.
-                let mut child_iter =
-                    fs::read_dir(&entry_path).map_err(|source| XtaskError::Io {
-                        path: entry_path.clone(),
-                        source,
-                    })?;
-                if child_iter.next().is_some() {
-                    pending_dirs.push((entry_path, relative_path));
-                } else {
-                    entries_by_relative_path.insert(relative_path, DiskEntry::NonFile);
-                }
-            } else if metadata.is_file() {
-                let file_bytes = fs::read(&entry_path).map_err(|source| XtaskError::Io {
-                    path: entry_path.clone(),
-                    source,
-                })?;
-                entries_by_relative_path.insert(relative_path, DiskEntry::File(file_bytes));
-            } else {
-                entries_by_relative_path.insert(relative_path, DiskEntry::NonFile);
+        RustAbiDiskState::RegularFile(actual_bytes) => {
+            if actual_bytes != expected_bytes {
+                let has_crlf = actual_bytes.windows(2).any(|window| window == b"\r\n");
+                items.push(DriftItem {
+                    rel_path: file_label,
+                    kind: DriftKind::Modified { has_crlf },
+                });
             }
         }
+        RustAbiDiskState::NonRegularFile => items.push(DriftItem {
+            rel_path: file_label,
+            kind: DriftKind::Modified { has_crlf: false },
+        }),
     }
 
-    Ok(())
+    Ok(DriftReport {
+        protocol_abi_version: bundle.protocol_abi_version.clone(),
+        expected_file_count: 1,
+        items,
+    })
 }
 
-/// Prunes stale files, unexpected subdirectories, links, and non-regular entries inside `dir_path`.
-fn prune_stale_in_dir(
-    dir_path: &Path,
-    relative_prefix: &str,
-    expected_keys: &BTreeSet<&str>,
-    pruned_entries: &mut Vec<String>,
-) -> Result<(), XtaskError> {
-    let dir_entries = fs::read_dir(dir_path).map_err(|source| XtaskError::Io {
-        path: dir_path.to_path_buf(),
-        source,
-    })?;
-
-    for entry_result in dir_entries {
-        let entry = entry_result.map_err(|source| XtaskError::Io {
-            path: dir_path.to_path_buf(),
-            source,
-        })?;
-        let entry_path = entry.path();
-        let entry_name =
-            entry
-                .file_name()
-                .into_string()
-                .map_err(|_| XtaskError::InvalidFilename {
-                    path: entry_path.clone(),
-                })?;
-        let relative_path = format!("{relative_prefix}/{entry_name}");
-        let metadata = fs::symlink_metadata(&entry_path).map_err(|source| XtaskError::Io {
-            path: entry_path.clone(),
-            source,
-        })?;
-
-        if is_symlink_or_reparse(&metadata) {
-            // Unlink symlinks, directory symlinks, and NTFS junctions safely without touching targets (`CODE-005`).
-            remove_symlink_or_reparse(&entry_path, &metadata).map_err(|source| XtaskError::Io {
-                path: entry_path.clone(),
-                source,
-            })?;
-            pruned_entries.push(relative_path);
-        } else if metadata.is_dir() {
-            // None of the expected outputs live in nested subdirectories under `schemas/` or `ts/`.
-            remove_dir_tree_safely(&entry_path)?;
-            pruned_entries.push(relative_path);
-        } else if !metadata.is_file() || !expected_keys.contains(relative_path.as_str()) {
-            fs::remove_file(&entry_path).map_err(|source| XtaskError::Io {
-                path: entry_path.clone(),
-                source,
-            })?;
-            pruned_entries.push(relative_path);
-        }
-    }
-
-    Ok(())
+/// Generates all outputs and writes them under `<out_dir>`, pruning stale files
+/// strictly inside `<out_dir>/schemas` and `<out_dir>/ts` (`REV-036`).
+///
+/// # Errors
+///
+/// Returns [`XtaskError::SymlinkRejected`] if `<out_dir>`, `<out_dir>/schemas`, or
+/// `<out_dir>/ts` is a symbolic link or Windows reparse point, [`XtaskError::Io`] on
+/// non-directory or filesystem errors, or codegen errors.
+pub fn write_generated(out_dir: &Path) -> Result<CodegenReport, XtaskError> {
+    let bundle = generate_in_memory()?;
+    let normalized_out_dir = validate_out_dir_for_write(out_dir)?;
+    write_generated_from_bundle(&normalized_out_dir, &bundle)
 }
 
-/// Iteratively removes an unmanaged real directory tree while unlinking any nested
-/// symbolic links or Windows reparse points without descending into their targets.
-fn remove_dir_tree_safely(root_dir: &Path) -> Result<(), XtaskError> {
-    let mut stack = vec![(root_dir.to_path_buf(), false)];
-
-    while let Some((current_dir, children_removed)) = stack.pop() {
-        if children_removed {
-            fs::remove_dir(&current_dir).map_err(|source| XtaskError::Io {
-                path: current_dir,
-                source,
-            })?;
-            continue;
-        }
-
-        stack.push((current_dir.clone(), true));
-
-        let dir_entries = fs::read_dir(&current_dir).map_err(|source| XtaskError::Io {
-            path: current_dir.clone(),
-            source,
-        })?;
-        for entry_result in dir_entries {
-            let entry = entry_result.map_err(|source| XtaskError::Io {
-                path: current_dir.clone(),
-                source,
-            })?;
-            let child_path = entry.path();
-            let metadata = fs::symlink_metadata(&child_path).map_err(|source| XtaskError::Io {
-                path: child_path.clone(),
-                source,
-            })?;
-
-            if is_symlink_or_reparse(&metadata) {
-                remove_symlink_or_reparse(&child_path, &metadata).map_err(|source| {
-                    XtaskError::Io {
-                        path: child_path,
-                        source,
-                    }
-                })?;
-            } else if metadata.is_dir() {
-                stack.push((child_path, false));
-            } else {
-                fs::remove_file(&child_path).map_err(|source| XtaskError::Io {
-                    path: child_path,
-                    source,
-                })?;
-            }
-        }
-    }
-
-    Ok(())
+/// Checks `<out_dir>/schemas` and `<out_dir>/ts` against freshly generated in-memory
+/// outputs for exact file-set equality and byte-for-byte parity (`REV-036`, `REV-058`).
+///
+/// # Errors
+///
+/// Returns codegen errors, [`XtaskError::InvalidFilename`], or [`XtaskError::Io`] on
+/// unreadable entries.
+pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
+    let bundle = generate_in_memory()?;
+    check_generated_from_bundle(out_dir, &bundle)
 }
 
-/// Appends a forward-slash `relative_path` onto `base_dir` using native path separators.
-fn join_relative_path(base_dir: &Path, relative_path: &str) -> PathBuf {
-    let mut full_path = base_dir.to_path_buf();
-    for segment in relative_path.split('/') {
-        full_path.push(segment);
-    }
-    full_path
+/// Writes the LF-normalized Rust `PROTOCOL_ABI_VERSION` module strictly to `path` without
+/// scanning or pruning sibling `.rs` files in `path.parent()` (`design.md` §2.3.5).
+///
+/// # Errors
+///
+/// Returns [`XtaskError::SymlinkRejected`] if `path` or `path.parent()` is a symbolic link or
+/// Windows reparse point, or [`XtaskError::Io`] on missing/non-directory parent or non-regular target.
+pub fn write_rust_protocol_abi(path: &Path) -> Result<CodegenReport, XtaskError> {
+    let bundle = generate_in_memory()?;
+    let normalized_abi_path = validate_rust_abi_for_write(path)?;
+    write_rust_protocol_abi_from_bundle(&normalized_abi_path, &bundle)
+}
+
+/// Checks `path` for byte-for-byte parity against the freshly generated Rust `PROTOCOL_ABI_VERSION`
+/// module, reporting missing, modified, CRLF, or non-file drift (`design.md` §2.3.5).
+///
+/// # Errors
+///
+/// Returns [`XtaskError::SymlinkRejected`] if `path` or `path.parent()` is a symbolic link or
+/// Windows reparse point, or [`XtaskError::Io`] on missing/non-directory parent or read failure.
+pub fn check_rust_protocol_abi(path: &Path) -> Result<DriftReport, XtaskError> {
+    let bundle = generate_in_memory()?;
+    check_rust_protocol_abi_from_bundle(path, &bundle)
+}
+
+/// Pre-validates BOTH `out_dir` and optional `rust_abi_file` before performing any filesystem
+/// mutation, then writes all active targets from one shared in-memory codegen pass
+/// (`design.md` §2.3.5).
+///
+/// # Errors
+///
+/// Returns [`XtaskError`] before mutating either target if in-memory codegen or dual-target
+/// pre-validation fails.
+pub fn write_all_targets(
+    out_dir: &Path,
+    rust_abi_file: Option<&Path>,
+) -> Result<(CodegenReport, Option<CodegenReport>), XtaskError> {
+    let bundle = generate_in_memory()?;
+    let normalized_out_dir = validate_out_dir_for_write(out_dir)?;
+    let normalized_abi_path = match rust_abi_file {
+        Some(path) => Some(validate_rust_abi_for_write(path)?),
+        None => None,
+    };
+
+    let out_report = write_generated_from_bundle(&normalized_out_dir, &bundle)?;
+    let rust_report = match normalized_abi_path {
+        Some(path) => Some(write_rust_protocol_abi_from_bundle(&path, &bundle)?),
+        None => None,
+    };
+    Ok((out_report, rust_report))
+}
+
+/// Verifies `out_dir` and optional `rust_abi_file` against one shared in-memory codegen pass
+/// (`design.md` §2.3.5).
+///
+/// # Errors
+///
+/// Returns [`XtaskError`] on in-memory codegen, symlink policy, or filesystem read failures.
+pub fn check_all_targets(
+    out_dir: &Path,
+    rust_abi_file: Option<&Path>,
+) -> Result<(DriftReport, Option<DriftReport>), XtaskError> {
+    let bundle = generate_in_memory()?;
+    let out_report = check_generated_from_bundle(out_dir, &bundle)?;
+    let rust_report = match rust_abi_file {
+        Some(path) => Some(check_rust_protocol_abi_from_bundle(path, &bundle)?),
+        None => None,
+    };
+    Ok((out_report, rust_report))
 }
 
 #[cfg(test)]

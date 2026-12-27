@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AirDirectivePlan",
+  "description": "Air theater directive plan submitted for a single theater command subtree.",
+  "type": "object",
+  "properties": {
+    "directives": {
+      "description": "Ordered list of air wing directives (`<= MAX_PLAN_OBJECTIVES`).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AirWingObjective"
+      }
+    },
+    "major_power_id": {
+      "description": "Active major power owning this theater plan.",
+      "$ref": "#/$defs/MajorPowerId"
+    },
+    "notes": {
+      "description": "Optional non-simulation planner notes (`<= MAX_PLAN_NOTES_BYTES` UTF-8 bytes).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "role_id": {
+      "description": "Staff role identifier submitting this plan.",
+      "$ref": "#/$defs/RoleId"
+    },
+    "theater_command_id": {
+      "description": "Target `TheaterBranchCommand` root identifier.",
+      "$ref": "#/$defs/CommandNodeId"
+    },
+    "turn": {
+      "description": "1-based campaign turn number for which this plan was authored.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "major_power_id",
+    "theater_command_id",
+    "role_id",
+    "turn",
+    "directives"
+  ],
+  "$defs": {
+    "AirDirectiveKind": {
+      "description": "Wire air wing directive command kind (includes `StandDown` to clear an active directive).",
+      "oneOf": [
+        {
+          "description": "Contest airspace around the target hex.",
+          "type": "string",
+          "const": "air_superiority"
+        },
+        {
+          "description": "Provide tactical close air support to ground combat.",
+          "type": "string",
+          "const": "close_air_support"
+        },
+        {
+          "description": "Interdict enemy supply and movement in the target sector.",
+          "type": "string",
+          "const": "interdiction"
+        },
+        {
+          "description": "Bomb enemy factories and infrastructure.",
+          "type": "string",
+          "const": "strategic_bombing"
+        },
+        {
+          "description": "Conduct aerial reconnaissance and maritime patrol.",
+          "type": "string",
+          "const": "recon_naval_patrol"
+        },
+        {
+          "description": "Clear the active directive and stand down.",
+          "type": "string",
+          "const": "stand_down"
+        }
+      ]
+    },
+    "AirWingId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "AirWingObjective": {
+      "description": "Air wing directive entry within an [`AirDirectivePlan`].",
+      "type": "object",
+      "properties": {
+        "air_wing_id": {
+          "description": "Subtree air wing identifier.",
+          "$ref": "#/$defs/AirWingId"
+        },
+        "directive": {
+          "description": "Air operational directive kind.",
+          "$ref": "#/$defs/AirDirectiveKind"
+        },
+        "radius_hexes": {
+          "description": "Mission radius in hexes.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "rebase_to_airfield": {
+          "description": "Optional friendly airfield destination for rebasing prior to directive assignment.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HexCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_hex": {
+          "description": "Target sector center hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "air_wing_id",
+        "directive",
+        "target_hex",
+        "radius_hexes"
+      ]
+    },
+    "CommandNodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "HexCoord": {
+      "description": "Authored 2D flat-top `odd-q` hex coordinate (`y = 0` North).",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "0-based column index (`0..width`).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "y": {
+          "description": "0-based row index (`0..height`, increasing southward).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "RoleId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

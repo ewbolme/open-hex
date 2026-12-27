@@ -1,0 +1,395 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NavalMissionPlan",
+  "description": "Naval theater mission plan submitted for a single theater command subtree.",
+  "type": "object",
+  "properties": {
+    "major_power_id": {
+      "description": "Active major power owning this theater plan.",
+      "$ref": "#/$defs/MajorPowerId"
+    },
+    "missions": {
+      "description": "Ordered list of naval mission objectives (`<= MAX_PLAN_OBJECTIVES`).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NavalObjective"
+      }
+    },
+    "notes": {
+      "description": "Optional non-simulation planner notes (`<= MAX_PLAN_NOTES_BYTES` UTF-8 bytes).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "role_id": {
+      "description": "Staff role identifier submitting this plan.",
+      "$ref": "#/$defs/RoleId"
+    },
+    "theater_command_id": {
+      "description": "Target `TheaterBranchCommand` root identifier.",
+      "$ref": "#/$defs/CommandNodeId"
+    },
+    "turn": {
+      "description": "1-based campaign turn number for which this plan was authored.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "major_power_id",
+    "theater_command_id",
+    "role_id",
+    "turn",
+    "missions"
+  ],
+  "$defs": {
+    "CommandNodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "ConvoyMissionKind": {
+      "description": "Wire convoy mission command kind (includes `Clear` to cancel an active mission).",
+      "oneOf": [
+        {
+          "description": "Assign task force to raid an enemy convoy route.",
+          "type": "string",
+          "const": "raid"
+        },
+        {
+          "description": "Assign task force to escort a friendly convoy route.",
+          "type": "string",
+          "const": "escort"
+        },
+        {
+          "description": "Clear the task force's active convoy mission.",
+          "type": "string",
+          "const": "clear"
+        }
+      ]
+    },
+    "ConvoyRouteId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "HexCoord": {
+      "description": "Authored 2D flat-top `odd-q` hex coordinate (`y = 0` North).",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "0-based column index (`0..width`).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "y": {
+          "description": "0-based row index (`0..height`, increasing southward).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MinorNationId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "NationId": {
+      "description": "Reference to either a `MajorPower` or a `MinorNation`.",
+      "oneOf": [
+        {
+          "description": "Reference to a playable major power.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::major_powers`.",
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "major"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Reference to a minor nation.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::minor_nations`.",
+              "$ref": "#/$defs/MinorNationId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "minor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "NavalObjective": {
+      "description": "Tagged naval mission objective within a [`NavalMissionPlan`].",
+      "oneOf": [
+        {
+          "description": "Move or patrol a task force to a target sea hex.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "patrol_or_move"
+            },
+            "target_hex": {
+              "description": "Target sea hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Assign or clear a convoy escort/raid mission on a convoy route.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "convoy_mission"
+            },
+            "mission": {
+              "description": "Convoy mission assignment kind.",
+              "$ref": "#/$defs/ConvoyMissionKind"
+            },
+            "route_id": {
+              "description": "Target convoy route identifier.",
+              "$ref": "#/$defs/ConvoyRouteId"
+            },
+            "task_force_id": {
+              "description": "Subtree task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "route_id",
+            "mission"
+          ]
+        },
+        {
+          "description": "Approach and launch a naval strike against a target sea hex.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "naval_strike"
+            },
+            "target_hex": {
+              "description": "Target sea hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Move adjacent to a coastal ground unit and embark it aboard the task force.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "embark_unit"
+            },
+            "task_force_id": {
+              "description": "Subtree carrying task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "unit_id": {
+              "description": "Subtree non-embarked coastal ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "unit_id"
+          ]
+        },
+        {
+          "description": "Move adjacent to a friendly coastal land hex and disembark an embarked unit.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disembark_unit"
+            },
+            "target_hex": {
+              "description": "Destination friendly coastal land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree carrying task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "unit_id": {
+              "description": "Embarked ground unit identifier aboard `task_force_id`.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "unit_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Move adjacent to a coastal land hex and launch an amphibious assault.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "amphibious_landing"
+            },
+            "target_hex": {
+              "description": "Target coastal land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree carrying task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "unit_id": {
+              "description": "Embarked ground unit identifier aboard `task_force_id`.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "unit_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Assemble docked port ships into a new task force on an adjacent sea hex.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "assemble_fleet"
+            },
+            "owner_nation": {
+              "description": "Owning nation controlled by the active major power.",
+              "$ref": "#/$defs/NationId"
+            },
+            "port_hex": {
+              "description": "Friendly port land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "sea_hex": {
+              "description": "Adjacent sea hex coordinate where the task force deploys.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "ship_ids": {
+              "description": "Docked port ship identifiers (`1..=MAX_SHIPS_PER_FLEET`).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ShipId"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "port_hex",
+            "ship_ids",
+            "sea_hex",
+            "owner_nation"
+          ]
+        },
+        {
+          "description": "Move adjacent to a friendly port and disband the task force into port.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "return_to_port"
+            },
+            "port_hex": {
+              "description": "Destination friendly port hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "port_hex"
+          ]
+        }
+      ]
+    },
+    "RoleId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "ShipId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "TaskForceId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "UnitId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

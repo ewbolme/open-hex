@@ -8,6 +8,7 @@ license.workspace = true
 scenario_schema = { path = "../scenario_schema", features = ["codegen"] }
 sim_core = { path = "../sim_core", features = ["codegen"] }
 fog_of_war = { path = "../fog_of_war", features = ["codegen"] }
+tactical_executor = { path = "../tactical_executor", features = ["codegen"] }
 schemars = { workspace = true }
 ts-rs = { workspace = true }
 serde_json = { workspace = true }

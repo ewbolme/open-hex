@@ -684,6 +684,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tactical_executor"
+version = "0.1.0"
+dependencies = [
+ "fog_of_war",
+ "ground_and_supply",
+ "scenario_schema",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sim_core",
+ "thiserror",
+ "ts-rs",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "termcolor"
 version = "1.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -964,6 +981,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sim_core",
+ "tactical_executor",
  "ts-rs",
 ]
 

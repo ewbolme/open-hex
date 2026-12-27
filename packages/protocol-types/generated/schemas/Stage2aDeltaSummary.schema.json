@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Stage2aDeltaSummary",
+  "description": "Strictly own-side economic, research, production, belligerency, and decision delta summary\nderived across Stage 2a strategic orders (`CINV-2`, `RSK-072`, `RSK-125`).",
+  "type": "object",
+  "properties": {
+    "available_ic_delta": {
+      "description": "Net change in available industrial capacity (`after - before`).",
+      "$ref": "#/$defs/SafeI64"
+    },
+    "belligerent_changed_to_true": {
+      "description": "Public nations transitioning from `belligerent == false` to `true`, sorted ascending.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NationId"
+      }
+    },
+    "committed_action_count": {
+      "description": "Number of Stage 2 actions committed during the current Stage 2 session.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "economy_after": {
+      "description": "Active major power's economy stockpile snapshot after Stage 2a orders.",
+      "$ref": "#/$defs/PowerEconomyView"
+    },
+    "economy_before": {
+      "description": "Active major power's economy stockpile snapshot before Stage 2a orders.",
+      "$ref": "#/$defs/PowerEconomyView"
+    },
+    "fuel_delta": {
+      "description": "Net change in fuel stockpile (`after - before`).",
+      "$ref": "#/$defs/SafeI64"
+    },
+    "major_power_id": {
+      "description": "Active major power whose own-side Stage 2a changes are summarized.",
+      "$ref": "#/$defs/MajorPowerId"
+    },
+    "manpower_delta": {
+      "description": "Net change in manpower reserve (`after - before`).",
+      "$ref": "#/$defs/SafeI64"
+    },
+    "material_deltas": {
+      "description": "Non-zero raw material stockpile deltas keyed by `MaterialId`.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/SafeI64"
+      },
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+      }
+    },
+    "newly_queued_production_count": {
+      "description": "Net increase in queued production items for `major_power_id`.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "resolved_pending_decisions": {
+      "description": "Pending decisions owned by `major_power_id` resolved during Stage 2, sorted ascending.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EventId"
+      }
+    },
+    "turn": {
+      "description": "1-based campaign turn number.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "unlocked_tech_tier_changes": {
+      "description": "Tech tracks whose unlocked tier increased, mapped to their new unlocked tier (`after_tier`).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "format": "uint8",
+        "maximum": 255,
+        "minimum": 0
+      },
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "major_power_id",
+    "turn",
+    "committed_action_count",
+    "economy_before",
+    "economy_after",
+    "fuel_delta",
+    "manpower_delta",
+    "available_ic_delta",
+    "material_deltas",
+    "unlocked_tech_tier_changes",
+    "newly_queued_production_count",
+    "belligerent_changed_to_true",
+    "resolved_pending_decisions"
+  ],
+  "$defs": {
+    "EventId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MinorNationId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "NationId": {
+      "description": "Reference to either a `MajorPower` or a `MinorNation`.",
+      "oneOf": [
+        {
+          "description": "Reference to a playable major power.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::major_powers`.",
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "major"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Reference to a minor nation.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::minor_nations`.",
+              "$ref": "#/$defs/MinorNationId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "minor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "PowerEconomyView": {
+      "description": "Own-side or observer economy stockpiles for a single major power (53-bit JSON-safe integers).",
+      "type": "object",
+      "properties": {
+        "available_ic": {
+          "description": "Available industrial capacity for the current turn wrapped in [`SafeI64`].",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "fuel": {
+          "description": "Non-negative fuel stockpile wrapped in [`SafeI64`].",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "last_ic_headroom_bps": {
+          "description": "Last turn's industrial capacity headroom in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "manpower": {
+          "description": "Non-negative manpower reserve wrapped in [`SafeI64`].",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "materials": {
+          "description": "Zero-stripped raw material stockpiles wrapped in [`SafeI64`].",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SafeI64"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "materials",
+        "fuel",
+        "manpower",
+        "available_ic",
+        "last_ic_headroom_bps"
+      ]
+    },
+    "SafeI64": {
+      "type": "integer",
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991
+    }
+  }
+}

@@ -1,0 +1,5117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EngineTransportResponse",
+  "description": "Tagged response envelope returned by [`crate::EngineTransportHost`].",
+  "oneOf": [
+    {
+      "description": "Response to `AbiVersion`.",
+      "type": "object",
+      "properties": {
+        "abi_version": {
+          "description": "Compiled 64-character lowercase hex `PROTOCOL_ABI_VERSION`.",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "const": "abi_version"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "abi_version"
+      ]
+    },
+    {
+      "description": "Response to `InitMatch` and `GetStateSummary`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "state_summary"
+        },
+        "summary": {
+          "description": "Current engine session summary.",
+          "$ref": "#/$defs/EngineStateSummary"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "summary"
+      ]
+    },
+    {
+      "description": "Response to `GetFowView`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "fow_view"
+        },
+        "view": {
+          "description": "Projected side-scoped `FowView`.",
+          "$ref": "#/$defs/FowView"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "view"
+      ]
+    },
+    {
+      "description": "Response to `GetTheaterFowSlice`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "theater_fow_slice"
+        },
+        "slice": {
+          "description": "Projected dynamically AO-bounded `TheaterFowSlice`.",
+          "$ref": "#/$defs/TheaterFowSlice"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "slice"
+      ]
+    },
+    {
+      "description": "Response to `GetTurnLogs`.",
+      "type": "object",
+      "properties": {
+        "combat_reports": {
+          "description": "Filtered combat report log snapshot.",
+          "$ref": "#/$defs/CombatReportLog"
+        },
+        "kind": {
+          "type": "string",
+          "const": "turn_logs"
+        },
+        "turn_event_log": {
+          "description": "Filtered turn event log snapshot.",
+          "$ref": "#/$defs/TurnEventLog"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "turn_event_log",
+        "combat_reports"
+      ]
+    },
+    {
+      "description": "Response to `BeginStage2`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "stage2_started"
+        },
+        "summary": {
+          "description": "Updated engine session summary in `Stage2Strategic`.",
+          "$ref": "#/$defs/EngineStateSummary"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "summary"
+      ]
+    },
+    {
+      "description": "Response to `GetStage2DeltaSummary`.",
+      "type": "object",
+      "properties": {
+        "delta": {
+          "description": "Own-side Stage 2a delta summary.",
+          "$ref": "#/$defs/Stage2aDeltaSummary"
+        },
+        "kind": {
+          "type": "string",
+          "const": "stage2_delta"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "delta"
+      ]
+    },
+    {
+      "description": "Response to `FinishStage2`.",
+      "type": "object",
+      "properties": {
+        "delta": {
+          "description": "Final own-side Stage 2a delta summary.",
+          "$ref": "#/$defs/Stage2aDeltaSummary"
+        },
+        "kind": {
+          "type": "string",
+          "const": "stage2_finished"
+        },
+        "view": {
+          "description": "Post-Stage-2 refreshed active-side `FowView`.",
+          "$ref": "#/$defs/FowView"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "view",
+        "delta"
+      ]
+    },
+    {
+      "description": "Response to a succeeding `ValidateAction`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "validation_ok"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Response to a succeeding `ApplyAction`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "action_applied"
+        },
+        "result": {
+          "description": "Committed action outputs and updated state hash.",
+          "$ref": "#/$defs/ApplyActionWireResult"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "result"
+      ]
+    },
+    {
+      "description": "Response to `ExecuteTheaterPlan` (including partial-commit `halted_error` completions).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "theater_plan_executed"
+        },
+        "result": {
+          "description": "Theater execution response payload.",
+          "$ref": "#/$defs/TacticalExecuteResponse"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "result"
+      ]
+    },
+    {
+      "description": "Response to `EndTurn`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "turn_ended"
+        },
+        "result": {
+          "description": "Completed-turn snapshots and next-turn cursor.",
+          "$ref": "#/$defs/EndTurnWireResult"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "result"
+      ]
+    },
+    {
+      "description": "Response to `Shutdown`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "shutdown_ack"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Non-reflecting error response.",
+      "type": "object",
+      "properties": {
+        "error": {
+          "description": "Structured transport error payload.",
+          "$ref": "#/$defs/EngineTransportError"
+        },
+        "kind": {
+          "type": "string",
+          "const": "error"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "error"
+      ]
+    }
+  ],
+  "$defs": {
+    "ActiveAirDirectiveKind": {
+      "description": "Active persisted air directive kind (excludes `StandDown` so idle is uniquely `None`).",
+      "oneOf": [
+        {
+          "description": "Air superiority sweeps.",
+          "type": "string",
+          "const": "air_superiority"
+        },
+        {
+          "description": "Close air support missions.",
+          "type": "string",
+          "const": "close_air_support"
+        },
+        {
+          "description": "Interdiction missions.",
+          "type": "string",
+          "const": "interdiction"
+        },
+        {
+          "description": "Strategic bombing missions.",
+          "type": "string",
+          "const": "strategic_bombing"
+        },
+        {
+          "description": "Aerial reconnaissance and naval patrol.",
+          "type": "string",
+          "const": "recon_naval_patrol"
+        }
+      ]
+    },
+    "ActiveAirDirectiveView": {
+      "description": "Active air wing directive projected into detailed friendly or observer views.",
+      "type": "object",
+      "properties": {
+        "directive": {
+          "description": "Active air directive kind.",
+          "$ref": "#/$defs/ActiveAirDirectiveKind"
+        },
+        "radius_hexes": {
+          "description": "Operational mission radius in hexes.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "target_hex": {
+          "description": "Target center hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "directive",
+        "target_hex",
+        "radius_hexes"
+      ]
+    },
+    "ActiveConvoyMissionKind": {
+      "description": "Active persisted convoy mission kind (excludes `Clear` so idle is uniquely `None`).",
+      "oneOf": [
+        {
+          "description": "Raiding an enemy convoy route.",
+          "type": "string",
+          "const": "raid"
+        },
+        {
+          "description": "Escorting a friendly convoy route.",
+          "type": "string",
+          "const": "escort"
+        }
+      ]
+    },
+    "AirDirectiveKind": {
+      "description": "Wire air wing directive command kind (includes `StandDown` to clear an active directive).",
+      "oneOf": [
+        {
+          "description": "Contest airspace around the target hex.",
+          "type": "string",
+          "const": "air_superiority"
+        },
+        {
+          "description": "Provide tactical close air support to ground combat.",
+          "type": "string",
+          "const": "close_air_support"
+        },
+        {
+          "description": "Interdict enemy supply and movement in the target sector.",
+          "type": "string",
+          "const": "interdiction"
+        },
+        {
+          "description": "Bomb enemy factories and infrastructure.",
+          "type": "string",
+          "const": "strategic_bombing"
+        },
+        {
+          "description": "Conduct aerial reconnaissance and maritime patrol.",
+          "type": "string",
+          "const": "recon_naval_patrol"
+        },
+        {
+          "description": "Clear the active directive and stand down.",
+          "type": "string",
+          "const": "stand_down"
+        }
+      ]
+    },
+    "AirWingId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "ApplyActionWireResult": {
+      "description": "Wire projection of a single committed action's active-side outputs and new state hash.",
+      "type": "object",
+      "properties": {
+        "combat_reports": {
+          "description": "Filtered combat reports visible to the active side.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CombatReport"
+          }
+        },
+        "events": {
+          "description": "Filtered domain events visible to the active side.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FilteredDomainEvent"
+          }
+        },
+        "state_hash": {
+          "description": "Canonical `WorldStateHash` immediately following the committed action.",
+          "$ref": "#/$defs/DigestHex"
+        },
+        "visibility_expanded": {
+          "description": "`true` iff live execution expanded active-side visibility.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "events",
+        "combat_reports",
+        "visibility_expanded",
+        "state_hash"
+      ]
+    },
+    "AttachmentId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "CampaignAction": {
+      "description": "Diplomatic and campaign-decision turn actions.",
+      "oneOf": [
+        {
+          "description": "Declare war against a non-same-side nation.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "declare_war"
+            },
+            "target": {
+              "description": "Target major power or minor nation.",
+              "$ref": "#/$defs/NationId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "target"
+          ]
+        },
+        {
+          "description": "Spend IC to diplomatically influence an unaligned neutral minor nation.",
+          "type": "object",
+          "properties": {
+            "ic_spend": {
+              "description": "Industrial capacity spent on diplomatic influence.",
+              "$ref": "#/$defs/SafeI64"
+            },
+            "kind": {
+              "type": "string",
+              "const": "influence_minor"
+            },
+            "minor_nation_id": {
+              "description": "Target minor nation identifier.",
+              "$ref": "#/$defs/MinorNationId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "minor_nation_id",
+            "ic_spend"
+          ]
+        },
+        {
+          "description": "Respond to a pending declarative event decision prompt.",
+          "type": "object",
+          "properties": {
+            "event_id": {
+              "description": "Pending event identifier.",
+              "$ref": "#/$defs/EventId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "respond_decision"
+            },
+            "option_id": {
+              "description": "Selected decision option identifier.",
+              "$ref": "#/$defs/DecisionOptionId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "event_id",
+            "option_id"
+          ]
+        }
+      ]
+    },
+    "CombatDomain": {
+      "description": "Domain classification for a combat engagement report.",
+      "oneOf": [
+        {
+          "description": "Standard land combat engagement.",
+          "type": "string",
+          "const": "ground"
+        },
+        {
+          "description": "Surprise ambush triggered during movement.",
+          "type": "string",
+          "const": "surprise_ambush"
+        },
+        {
+          "description": "Surface or subsurface naval engagement.",
+          "type": "string",
+          "const": "naval"
+        },
+        {
+          "description": "Amphibious landing assault against a coastal hex.",
+          "type": "string",
+          "const": "amphibious"
+        },
+        {
+          "description": "Tactical air-to-air or air-to-surface engagement.",
+          "type": "string",
+          "const": "air"
+        },
+        {
+          "description": "Strategic bombing raid against industry or infrastructure.",
+          "type": "string",
+          "const": "strategic_bombing"
+        }
+      ]
+    },
+    "CombatParticipantRef": {
+      "description": "Typed identifier referencing a combat participant across all domains.",
+      "oneOf": [
+        {
+          "description": "Ground combat unit participant.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "ground_unit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Naval task force participant.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "task_force"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Individual ship participant.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Ship identifier.",
+              "$ref": "#/$defs/ShipId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "ship"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Air wing participant.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Air wing identifier.",
+              "$ref": "#/$defs/AirWingId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "air_wing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Fixed hex attachment participant.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Fixed attachment identifier.",
+              "$ref": "#/$defs/AttachmentId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "fixed_attachment"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "CombatReport": {
+      "description": "Per-side Fog-of-War redacted combat report wire DTO (`CINV-2`, `RSK-035`).",
+      "type": "object",
+      "properties": {
+        "attacker_destroyed": {
+          "description": "Filtered destroyed attacking participants visible to the viewing side.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CombatParticipantRef"
+          }
+        },
+        "attacker_losses_bps": {
+          "description": "Total attacker strength/HP losses in basis points.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "attacker_nations": {
+          "description": "Filtered attacking nations visible to the viewing side.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NationId"
+          },
+          "uniqueItems": true
+        },
+        "attacker_participants": {
+          "description": "Filtered attacking participants visible to the viewing side.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CombatParticipantRef"
+          }
+        },
+        "attacker_side": {
+          "description": "Attacking faction side identifier.",
+          "$ref": "#/$defs/SideId"
+        },
+        "cas_applied": {
+          "description": "Whether close air support was applied.",
+          "type": "boolean"
+        },
+        "defender_destroyed": {
+          "description": "Filtered destroyed defending participants visible to the viewing side.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CombatParticipantRef"
+          }
+        },
+        "defender_losses_bps": {
+          "description": "Total defender strength/HP losses in basis points.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "defender_nations": {
+          "description": "Filtered defending nations visible to the viewing side.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NationId"
+          },
+          "uniqueItems": true
+        },
+        "defender_participants": {
+          "description": "Filtered defending participants visible to the viewing side.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CombatParticipantRef"
+          }
+        },
+        "defender_side": {
+          "description": "Defending faction side identifier.",
+          "$ref": "#/$defs/SideId"
+        },
+        "domain": {
+          "description": "Combat engagement domain.",
+          "$ref": "#/$defs/CombatDomain"
+        },
+        "hex": {
+          "description": "Contested target hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "hex_captured": {
+          "description": "Whether the contested hex changed ownership.",
+          "type": "boolean"
+        },
+        "infra_damage_delta": {
+          "description": "Infrastructure damage delta inflicted during combat.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "own_combat_support_summary": {
+          "description": "Attacker's combat support summary (`Some` strictly for `attacker_side`, else `None`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CombatSupportView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "report_seq": {
+          "description": "Per-side 0-based monotonic report sequence index.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "shore_bombardment_applied": {
+          "description": "Whether coastal shore bombardment was applied.",
+          "type": "boolean"
+        },
+        "turn": {
+          "description": "1-based campaign turn when combat occurred.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "report_seq",
+        "turn",
+        "domain",
+        "hex",
+        "attacker_side",
+        "defender_side",
+        "attacker_nations",
+        "defender_nations",
+        "attacker_participants",
+        "defender_participants",
+        "attacker_losses_bps",
+        "defender_losses_bps",
+        "attacker_destroyed",
+        "defender_destroyed",
+        "hex_captured",
+        "cas_applied",
+        "shore_bombardment_applied",
+        "infra_damage_delta"
+      ]
+    },
+    "CombatReportLog": {
+      "description": "Bounded per-side filtered combat report log (`RSK-035`, `RSK-076`).",
+      "type": "object",
+      "properties": {
+        "reports": {
+          "description": "Retained filtered combat reports in emission order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CombatReport"
+          }
+        },
+        "truncated_count": {
+          "description": "Count of reports dropped after reaching [`crate::MAX_COMBAT_REPORTS_PER_TURN`].",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "turn": {
+          "description": "Campaign turn associated with this log snapshot.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "viewing_side": {
+          "description": "Viewing faction side identifier.",
+          "$ref": "#/$defs/SideId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "viewing_side",
+        "turn",
+        "truncated_count",
+        "reports"
+      ]
+    },
+    "CombatSupportView": {
+      "description": "Allowlist view of active close air support and coastal shore bombardment modifiers.",
+      "type": "object",
+      "properties": {
+        "attacker_side": {
+          "description": "Attacking playable side receiving support.",
+          "$ref": "#/$defs/PlayableSide"
+        },
+        "cas_attack_bonus_bps": {
+          "description": "Additive CAS attack bonus in basis points.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "cas_defense_penalty_bps": {
+          "description": "Defender penalty from CAS in basis points.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "shore_bombardment_attack_bonus_bps": {
+          "description": "Additive shore-bombardment attack bonus in basis points.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "shore_bombardment_defense_penalty_bps": {
+          "description": "Defender penalty from shore bombardment in basis points.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "supporting_air_wings": {
+          "description": "Supporting active air wings on `attacker_side`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AirWingId"
+          },
+          "uniqueItems": true
+        },
+        "supporting_task_forces": {
+          "description": "Supporting active naval task forces on `attacker_side`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskForceId"
+          },
+          "uniqueItems": true
+        },
+        "target_hex": {
+          "description": "Target land hex coordinate receiving combat support.",
+          "$ref": "#/$defs/HexCoord"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target_hex",
+        "attacker_side",
+        "cas_attack_bonus_bps",
+        "cas_defense_penalty_bps",
+        "shore_bombardment_attack_bonus_bps",
+        "shore_bombardment_defense_penalty_bps",
+        "supporting_air_wings",
+        "supporting_task_forces"
+      ]
+    },
+    "CommandNodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "CommandNodeKind": {
+      "description": "Command hierarchy node tier (`NationalHighCommand -> TheaterBranchCommand -> FieldHq`).",
+      "oneOf": [
+        {
+          "description": "Root strategic command node (exactly one per `MajorPower`; `parent` must be `None`).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "national_high_command"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Theater or service branch command (parent must be same-power `NationalHighCommand`).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "theater_branch_command"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "On-map field headquarters (parent must be same-power `TheaterBranchCommand`).",
+          "type": "object",
+          "properties": {
+            "hex": {
+              "description": "Valid owned land hex where this Field HQ is stationed.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "field_hq"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hex"
+          ]
+        }
+      ]
+    },
+    "CommandNodeState": {
+      "description": "Canonical runtime command hierarchy node owned strictly by a `MajorPower`.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Command node tier and optional on-map position for `FieldHq`.",
+          "$ref": "#/$defs/CommandNodeKind"
+        },
+        "major_power_id": {
+          "description": "Owning major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "parent": {
+          "description": "Parent command node within the same major power (`None` only for `NationalHighCommand`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "major_power_id",
+        "kind"
+      ]
+    },
+    "CommandNodeSummary": {
+      "description": "Strategic command node summary in [`PowerRoleTopology`] (`children` contains strictly strategic\nnode keys; zero `FieldHq` IDs or coordinates).",
+      "type": "object",
+      "properties": {
+        "children": {
+          "description": "Child strategic nodes strictly closed over `PowerRoleTopology::command_tree`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommandNodeId"
+          },
+          "uniqueItems": true
+        },
+        "kind": {
+          "description": "Strategic node tier (`national_high_command` or `theater_branch_command`).",
+          "$ref": "#/$defs/RoleCommandNodeKind"
+        },
+        "parent": {
+          "description": "Parent strategic node, or `None` for `NationalHighCommand`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "children"
+      ]
+    },
+    "CommandableEntityRef": {
+      "description": "Entity reference targetable by `GroundAction::ReassignCommand` and `WorldState::reassign_command`.",
+      "oneOf": [
+        {
+          "description": "Ground unit target.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the ground unit.",
+              "$ref": "#/$defs/UnitId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "ground_unit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Port-stationed ship target.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the port ship.",
+              "$ref": "#/$defs/ShipId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "port_ship"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Sea-deployed naval task force target.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the naval task force.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "task_force"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Airfield-stationed air wing target.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the air wing.",
+              "$ref": "#/$defs/AirWingId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "air_wing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "ConvoyMissionAssignment": {
+      "description": "Active convoy route mission assignment stored on a [`TaskForceState`].",
+      "type": "object",
+      "properties": {
+        "mission": {
+          "description": "Active mission kind (`raid` or `escort`).",
+          "$ref": "#/$defs/ActiveConvoyMissionKind"
+        },
+        "route_id": {
+          "description": "Target convoy route identifier.",
+          "$ref": "#/$defs/ConvoyRouteId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "route_id",
+        "mission"
+      ]
+    },
+    "ConvoyMissionKind": {
+      "description": "Wire convoy mission command kind (includes `Clear` to cancel an active mission).",
+      "oneOf": [
+        {
+          "description": "Assign task force to raid an enemy convoy route.",
+          "type": "string",
+          "const": "raid"
+        },
+        {
+          "description": "Assign task force to escort a friendly convoy route.",
+          "type": "string",
+          "const": "escort"
+        },
+        {
+          "description": "Clear the task force's active convoy mission.",
+          "type": "string",
+          "const": "clear"
+        }
+      ]
+    },
+    "ConvoyRouteId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "DecisionOptionId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "DegradedObjectiveNote": {
+      "description": "Structured record describing one degraded objective or rejected sub-plan.",
+      "type": "object",
+      "properties": {
+        "domain": {
+          "description": "Tactical domain containing the degraded objective or sub-plan.",
+          "$ref": "#/$defs/TacticalDomain"
+        },
+        "from_prior_plan": {
+          "description": "`true` when this note originated while replaying `prior_plan`.",
+          "type": "boolean"
+        },
+        "objective_index": {
+          "description": "Original 0-based objective index within the submitted sub-plan (`None` for whole-plan errors).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "reason": {
+          "description": "Closed reason classifying why the entry degraded.",
+          "$ref": "#/$defs/DegradedObjectiveReason"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "reason",
+        "from_prior_plan"
+      ]
+    },
+    "DegradedObjectiveReason": {
+      "description": "Closed reason codes explaining why an objective or sub-plan degraded during validation or\nexecution.",
+      "oneOf": [
+        {
+          "description": "Referenced entity belongs to a different command subtree of the active power.",
+          "type": "string",
+          "const": "OUT_OF_SUBTREE"
+        },
+        {
+          "description": "Referenced entity or nation is not controlled by the active major power.",
+          "type": "string",
+          "const": "FOREIGN_OWNER"
+        },
+        {
+          "description": "Referenced entity does not exist in the active side's Fog-of-War view.",
+          "type": "string",
+          "const": "ENTITY_NOT_FOUND"
+        },
+        {
+          "description": "Target coordinate lies outside map bounds.",
+          "type": "string",
+          "const": "OUT_OF_BOUNDS"
+        },
+        {
+          "description": "Target hex, terrain, facility, embarkation state, or range violates domain spatial rules.",
+          "type": "string",
+          "const": "INVALID_SPATIAL_TARGET"
+        },
+        {
+          "description": "Entity was already claimed by an earlier or higher-priority objective.",
+          "type": "string",
+          "const": "DUPLICATE_ASSIGNMENT"
+        },
+        {
+          "description": "Engine returned `ValidationErrorCode::DomainNotSupported` for the planned action.",
+          "type": "string",
+          "const": "DOMAIN_NOT_SUPPORTED"
+        },
+        {
+          "description": "Objective failed nested-vector cap checks or engine action validation.",
+          "type": "string",
+          "const": "VALIDATION_REJECTED"
+        },
+        {
+          "description": "Bounded pathfinding found no legal progress toward the planned objective target.",
+          "type": "string",
+          "const": "UNREACHABLE_TARGET"
+        },
+        {
+          "description": "Sub-plan header ownership, turn, objective cap, or notes ceiling failed verification.",
+          "type": "string",
+          "const": "PLAN_OWNERSHIP_REJECTED"
+        }
+      ]
+    },
+    "DetailedAirWingView": {
+      "description": "Detailed allowlist view of a friendly or observer air wing stationed at an airfield.",
+      "type": "object",
+      "properties": {
+        "air_wing_id": {
+          "description": "Unique air wing identifier.",
+          "$ref": "#/$defs/AirWingId"
+        },
+        "airfield_hex": {
+          "description": "Airfield hex coordinate where the air wing is based.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "command_node_id": {
+          "description": "Assigned operational command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "directive": {
+          "description": "Optional active operational air directive.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActiveAirDirectiveView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "has_acted": {
+          "description": "Whether this air wing has acted this turn.",
+          "type": "boolean"
+        },
+        "owner_nation": {
+          "description": "Owning nation of the air wing.",
+          "$ref": "#/$defs/NationId"
+        },
+        "refit_tier": {
+          "description": "Current hardware technology refit tier.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "strength_bps": {
+          "description": "Active airframe strength in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "unit_type_id": {
+          "description": "Air wing template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        },
+        "veterancy_tier": {
+          "description": "Discrete veterancy tier band.",
+          "$ref": "#/$defs/VeterancyTier"
+        },
+        "veterancy_xp": {
+          "description": "Cumulative combat veterancy experience.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "air_wing_id",
+        "unit_type_id",
+        "owner_nation",
+        "command_node_id",
+        "airfield_hex",
+        "strength_bps",
+        "veterancy_xp",
+        "veterancy_tier",
+        "refit_tier",
+        "has_acted"
+      ]
+    },
+    "DetailedGroundUnitView": {
+      "description": "Detailed allowlist view of a friendly or observer ground combat unit.",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Assigned operational command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "entrenchment": {
+          "description": "Current entrenchment level.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "has_acted": {
+          "description": "Whether this unit has acted this turn.",
+          "type": "boolean"
+        },
+        "location": {
+          "description": "Land coordinate or carrying task force custody.",
+          "$ref": "#/$defs/GroundUnitLocationView"
+        },
+        "movement_points_remaining": {
+          "description": "Remaining movement points this turn.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of the unit.",
+          "$ref": "#/$defs/NationId"
+        },
+        "refit_tier": {
+          "description": "Current hardware technology refit tier.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "strength_bps": {
+          "description": "Active combat strength in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "unit_id": {
+          "description": "Unique ground unit identifier.",
+          "$ref": "#/$defs/UnitId"
+        },
+        "unit_type_id": {
+          "description": "Ground unit template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        },
+        "veterancy_tier": {
+          "description": "Discrete veterancy tier band.",
+          "$ref": "#/$defs/VeterancyTier"
+        },
+        "veterancy_xp": {
+          "description": "Cumulative combat veterancy experience.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit_id",
+        "unit_type_id",
+        "owner_nation",
+        "command_node_id",
+        "location",
+        "strength_bps",
+        "veterancy_xp",
+        "veterancy_tier",
+        "entrenchment",
+        "movement_points_remaining",
+        "has_acted",
+        "refit_tier"
+      ]
+    },
+    "DetailedPortShipView": {
+      "description": "Detailed allowlist view of a friendly or observer ship stationed in a land port.",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Assigned operational command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "hp_bps": {
+          "description": "Active hull hit points in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of the ship.",
+          "$ref": "#/$defs/NationId"
+        },
+        "port_hex": {
+          "description": "Port hex coordinate where the ship is stationed.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "refit_tier": {
+          "description": "Current hardware technology refit tier.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "ship_id": {
+          "description": "Unique ship identifier.",
+          "$ref": "#/$defs/ShipId"
+        },
+        "unit_type_id": {
+          "description": "Naval ship template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        },
+        "veterancy_tier": {
+          "description": "Discrete veterancy tier band.",
+          "$ref": "#/$defs/VeterancyTier"
+        },
+        "veterancy_xp": {
+          "description": "Cumulative combat veterancy experience.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ship_id",
+        "unit_type_id",
+        "owner_nation",
+        "command_node_id",
+        "port_hex",
+        "hp_bps",
+        "veterancy_xp",
+        "veterancy_tier",
+        "refit_tier"
+      ]
+    },
+    "DetailedShipView": {
+      "description": "Detailed view of an individual ship operating inside a friendly or observer task force.",
+      "type": "object",
+      "properties": {
+        "hp_bps": {
+          "description": "Active hull hit points in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Preserved original owning nation of this ship.",
+          "$ref": "#/$defs/NationId"
+        },
+        "refit_tier": {
+          "description": "Current hardware technology refit tier.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "ship_id": {
+          "description": "Unique ship identifier.",
+          "$ref": "#/$defs/ShipId"
+        },
+        "unit_type_id": {
+          "description": "Naval ship template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        },
+        "veterancy_tier": {
+          "description": "Discrete veterancy tier band.",
+          "$ref": "#/$defs/VeterancyTier"
+        },
+        "veterancy_xp": {
+          "description": "Cumulative combat veterancy experience.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ship_id",
+        "unit_type_id",
+        "owner_nation",
+        "hp_bps",
+        "veterancy_xp",
+        "veterancy_tier",
+        "refit_tier"
+      ]
+    },
+    "DetailedTaskForceView": {
+      "description": "Detailed allowlist view of a friendly or observer sea-deployed naval task force.",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Assigned operational command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "convoy_mission": {
+          "description": "Optional active convoy escort or raid mission.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConvoyMissionAssignment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "embarked_ground_units": {
+          "description": "Ground units currently embarked aboard this task force.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnitId"
+          },
+          "uniqueItems": true
+        },
+        "has_acted": {
+          "description": "Whether this task force has acted this turn.",
+          "type": "boolean"
+        },
+        "movement_points_remaining": {
+          "description": "Remaining naval movement points this turn.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of the task force.",
+          "$ref": "#/$defs/NationId"
+        },
+        "sea_hex": {
+          "description": "Current sea hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "ships": {
+          "description": "Ships operating inside this task force, sorted ascending by `ship_id`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DetailedShipView"
+          }
+        },
+        "task_force_id": {
+          "description": "Unique task force identifier.",
+          "$ref": "#/$defs/TaskForceId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "task_force_id",
+        "owner_nation",
+        "command_node_id",
+        "sea_hex",
+        "ships",
+        "embarked_ground_units",
+        "movement_points_remaining",
+        "has_acted"
+      ]
+    },
+    "DigestHex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "EconomyAction": {
+      "description": "Economy, research, and production turn actions.",
+      "oneOf": [
+        {
+          "description": "Convert civilian factories into military factories on an owned land hex.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "Number of civilian factories to convert.",
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "hex": {
+              "description": "Target owned land hex.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "convert_civilian_factory"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hex",
+            "count"
+          ]
+        },
+        {
+          "description": "Construct new military factories on an owned land hex.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "description": "Number of military factories to construct.",
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "hex": {
+              "description": "Target owned land hex.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "build_military_factory"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hex",
+            "count"
+          ]
+        },
+        {
+          "description": "Develop a resource deposit mine on an owned land hex.",
+          "type": "object",
+          "properties": {
+            "hex": {
+              "description": "Target deposit hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "develop_mine"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hex"
+          ]
+        },
+        {
+          "description": "Spend IC to repair infrastructure damage on a land hex.",
+          "type": "object",
+          "properties": {
+            "hex": {
+              "description": "Target land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "ic_spend": {
+              "description": "Industrial capacity to spend.",
+              "$ref": "#/$defs/SafeI64"
+            },
+            "kind": {
+              "type": "string",
+              "const": "repair_infra"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hex",
+            "ic_spend"
+          ]
+        },
+        {
+          "description": "Invest IC into a hardware technology track.",
+          "type": "object",
+          "properties": {
+            "ic_spend": {
+              "description": "Industrial capacity to invest.",
+              "$ref": "#/$defs/SafeI64"
+            },
+            "kind": {
+              "type": "string",
+              "const": "invest_research"
+            },
+            "tech_track_id": {
+              "description": "Target technology track identifier.",
+              "$ref": "#/$defs/TechTrackId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "tech_track_id",
+            "ic_spend"
+          ]
+        },
+        {
+          "description": "Enqueue a new unit or ship in national production.",
+          "type": "object",
+          "properties": {
+            "command_node_id": {
+              "description": "Assigned `TheaterBranchCommand` or `FieldHq` node.",
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "queue_production"
+            },
+            "owner_nation": {
+              "description": "Nation that will own the completed unit.",
+              "$ref": "#/$defs/NationId"
+            },
+            "target_hex": {
+              "description": "Target deployment hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "unit_type_id": {
+              "description": "Unit type template to produce.",
+              "$ref": "#/$defs/UnitTypeId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "unit_type_id",
+            "target_hex",
+            "command_node_id",
+            "owner_nation"
+          ]
+        },
+        {
+          "description": "Reinforce a damaged ground unit.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reinforce_ground_unit"
+            },
+            "unit_id": {
+              "description": "Target ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "unit_id"
+          ]
+        },
+        {
+          "description": "Repair a damaged ship stationed in port.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "repair_port_ship"
+            },
+            "ship_id": {
+              "description": "Target port ship identifier.",
+              "$ref": "#/$defs/ShipId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "ship_id"
+          ]
+        },
+        {
+          "description": "Reinforce a damaged air wing.",
+          "type": "object",
+          "properties": {
+            "air_wing_id": {
+              "description": "Target air wing identifier.",
+              "$ref": "#/$defs/AirWingId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "reinforce_air_wing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "air_wing_id"
+          ]
+        },
+        {
+          "description": "Upgrade an entity to the controlling power's latest unlocked hardware tech tier.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "refit_entity"
+            },
+            "target": {
+              "description": "Target ground unit, port ship, or air wing.",
+              "$ref": "#/$defs/RefitEntityRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "target"
+          ]
+        }
+      ]
+    },
+    "EndTurnWireResult": {
+      "description": "Wire projection of `SimulationEngine::end_turn` outputs and resulting state hash.",
+      "type": "object",
+      "properties": {
+        "combat_reports": {
+          "description": "Filtered combat report log snapshot for `completed_side_id`.",
+          "$ref": "#/$defs/CombatReportLog"
+        },
+        "completed_power": {
+          "description": "Major power whose turn completed.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "completed_side_id": {
+          "description": "Playable side identifier of `completed_power`.",
+          "$ref": "#/$defs/SideId"
+        },
+        "completed_turn": {
+          "description": "1-based turn number of the completed turn.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "next_active_power": {
+          "description": "Next active major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "next_active_side": {
+          "description": "Next active playable side.",
+          "$ref": "#/$defs/PlayableSide"
+        },
+        "next_turn": {
+          "description": "Next 1-based campaign turn number.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "state_hash": {
+          "description": "Canonical `WorldStateHash` immediately after turn advancement.",
+          "$ref": "#/$defs/DigestHex"
+        },
+        "transient_reveals_cleared": {
+          "description": "`true` iff end-of-side-half transient reveal clearing occurred.",
+          "type": "boolean"
+        },
+        "turn_event_log": {
+          "description": "Filtered turn event log snapshot for `completed_side_id`.",
+          "$ref": "#/$defs/TurnEventLog"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "completed_turn",
+        "completed_power",
+        "completed_side_id",
+        "transient_reveals_cleared",
+        "turn_event_log",
+        "combat_reports",
+        "next_turn",
+        "next_active_side",
+        "next_active_power",
+        "state_hash"
+      ]
+    },
+    "EngineStateSummary": {
+      "description": "Compact summary of the active engine session returned over `EngineTransport`.",
+      "type": "object",
+      "properties": {
+        "active_power": {
+          "description": "Currently active major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "active_side": {
+          "description": "Currently active playable side.",
+          "$ref": "#/$defs/PlayableSide"
+        },
+        "active_side_id": {
+          "description": "Currently active playable side identifier.",
+          "$ref": "#/$defs/SideId"
+        },
+        "role_topology": {
+          "description": "Coordinate-free command-staff `RoleTopology`.",
+          "$ref": "#/$defs/RoleTopology"
+        },
+        "scenario_bundle_hash": {
+          "description": "Canonical SHA-256 digest of the loaded `ScenarioBundle`.",
+          "$ref": "#/$defs/DigestHex"
+        },
+        "stage": {
+          "description": "Current monotonic turn execution stage.",
+          "$ref": "#/$defs/TurnExecutionStage"
+        },
+        "state_hash": {
+          "description": "Canonical SHA-256 digest of the current `WorldState`.",
+          "$ref": "#/$defs/DigestHex"
+        },
+        "turn": {
+          "description": "Current 1-based campaign turn number.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "victor": {
+          "description": "Permanent campaign victor once declared.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayableSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "turn",
+        "active_side",
+        "active_side_id",
+        "active_power",
+        "stage",
+        "scenario_bundle_hash",
+        "state_hash",
+        "role_topology"
+      ]
+    },
+    "EngineTransportError": {
+      "description": "Strictly non-reflecting wire error returned by [`crate::EngineTransportHost`].",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Machine-readable transport error code.",
+          "$ref": "#/$defs/EngineTransportErrorCode"
+        },
+        "fow_error_code": {
+          "description": "Underlying Fog-of-War error code when applicable.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FowErrorCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "description": "Static non-reflecting diagnostic message.",
+          "type": "string"
+        },
+        "validation_error": {
+          "description": "Structured action validation error when `code == ValidationFailed`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ValidationError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "EngineTransportErrorCode": {
+      "description": "Closed machine-readable error codes returned over `EngineTransport`.",
+      "oneOf": [
+        {
+          "description": "Client `abi_version` did not match `PROTOCOL_ABI_VERSION`.",
+          "type": "string",
+          "const": "ABI_MISMATCH"
+        },
+        {
+          "description": "Match-scoped request was issued before `InitMatch` succeeded.",
+          "type": "string",
+          "const": "MATCH_NOT_INITIALIZED"
+        },
+        {
+          "description": "Malformed request framing, invalid UTF-8, blank line, bad path, or mismatched seed.",
+          "type": "string",
+          "const": "INVALID_REQUEST"
+        },
+        {
+          "description": "Request line or base64 `.openhex` payload exceeded configured byte ceilings.",
+          "type": "string",
+          "const": "FRAMING_LIMIT_EXCEEDED"
+        },
+        {
+          "description": "Scenario directory/archive loading, base64 decoding, or engine initialization failed.",
+          "type": "string",
+          "const": "SCENARIO_LOAD_FAILED"
+        },
+        {
+          "description": "Operation is unsupported on this target or host factory (`DirectoryPath` on `wasm32`, `NoEngineFactory`).",
+          "type": "string",
+          "const": "UNSUPPORTED_OPERATION"
+        },
+        {
+          "description": "`ValidateAction` or `ApplyAction` rejected an illegal `TurnAction`.",
+          "type": "string",
+          "const": "VALIDATION_FAILED"
+        },
+        {
+          "description": "Underlying `SimulationEngine` returned a `FowError`.",
+          "type": "string",
+          "const": "ENGINE_ERROR"
+        },
+        {
+          "description": "`TacticalExecutor` returned a zero-mutation pre-validation `TacticalError`.",
+          "type": "string",
+          "const": "TACTICAL_ERROR"
+        }
+      ]
+    },
+    "EventId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "FilteredDomainEvent": {
+      "description": "Per-side Fog-of-War filtered mirror of all 10 `sim_core::DomainEvent` variants (`CINV-2`).",
+      "oneOf": [
+        {
+          "description": "Ownership of a land hex transferred to a new nation.",
+          "type": "object",
+          "properties": {
+            "has_airfield": {
+              "description": "Whether the hex contains an airfield.",
+              "type": "boolean"
+            },
+            "has_port": {
+              "description": "Whether the hex contains a naval port.",
+              "type": "boolean"
+            },
+            "hex": {
+              "description": "Captured hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "hex_captured"
+            },
+            "new_owner": {
+              "description": "New owning nation.",
+              "$ref": "#/$defs/NationId"
+            },
+            "old_owner": {
+              "description": "Previous owning nation, if any.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NationId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hex",
+            "new_owner",
+            "has_port",
+            "has_airfield"
+          ]
+        },
+        {
+          "description": "A major power or minor nation capitulated.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "nation_capitulated"
+            },
+            "nation": {
+              "description": "Capitulating nation.",
+              "$ref": "#/$defs/NationId"
+            },
+            "victor_side": {
+              "description": "Playable side that forced capitulation.",
+              "$ref": "#/$defs/PlayableSide"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "nation",
+            "victor_side"
+          ]
+        },
+        {
+          "description": "A moving ground unit halted upon an unexpected enemy encounter.",
+          "type": "object",
+          "properties": {
+            "halting_hex": {
+              "description": "Halting hex coordinate (`None` when redacted for an observer who cannot see it).",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HexCoord"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "surprise_encounter"
+            },
+            "moving_unit_id": {
+              "description": "Moving ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            },
+            "spotted_enemy_hex": {
+              "description": "Hex containing the spotted enemy unit.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "spotted_enemy_unit_id": {
+              "description": "Identifier of the spotted enemy unit.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "moving_unit_id",
+            "spotted_enemy_hex",
+            "spotted_enemy_unit_id"
+          ]
+        },
+        {
+          "description": "A moving ground unit halted upon entering enemy Zone of Control.",
+          "type": "object",
+          "properties": {
+            "contact_hexes": {
+              "description": "Adjacent enemy hexes projecting ZOC.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HexCoord"
+              }
+            },
+            "halted_hex": {
+              "description": "Hex where movement halted.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "zoc_contact"
+            },
+            "moving_unit_id": {
+              "description": "Moving ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "moving_unit_id",
+            "halted_hex",
+            "contact_hexes"
+          ]
+        },
+        {
+          "description": "A naval task force halted upon encountering non-combat sea units.",
+          "type": "object",
+          "properties": {
+            "halted_hex": {
+              "description": "Sea hex where movement halted.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "non_combat_sea_contact"
+            },
+            "neutral_hex": {
+              "description": "Sea hex containing the non-combat contact.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Halted task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "halted_hex",
+            "neutral_hex"
+          ]
+        },
+        {
+          "description": "A nation transitioned to belligerent war status.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "war_entered"
+            },
+            "nation": {
+              "description": "Nation entering war.",
+              "$ref": "#/$defs/NationId"
+            },
+            "side_id": {
+              "description": "Immutable faction side identifier.",
+              "$ref": "#/$defs/SideId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "nation",
+            "side_id"
+          ]
+        },
+        {
+          "description": "An unaligned minor nation aligned with a controlling major power.",
+          "type": "object",
+          "properties": {
+            "command_node_id": {
+              "description": "Default command node (`Some` strictly for the controlling power's side).",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommandNodeId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "controlling_major_power": {
+              "description": "Controlling major power identifier.",
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "minor_aligned"
+            },
+            "minor_nation_id": {
+              "description": "Aligned minor nation identifier.",
+              "$ref": "#/$defs/MinorNationId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "minor_nation_id",
+            "controlling_major_power"
+          ]
+        },
+        {
+          "description": "A mid-game spawnable minor nation entered the campaign.",
+          "type": "object",
+          "properties": {
+            "command_node_id": {
+              "description": "Default command node (`Some` strictly for the controlling power's side).",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommandNodeId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "controlling_major_power": {
+              "description": "Controlling major power identifier.",
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "minor_spawned"
+            },
+            "minor_nation_id": {
+              "description": "Spawned minor nation identifier.",
+              "$ref": "#/$defs/MinorNationId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "minor_nation_id",
+            "controlling_major_power"
+          ]
+        },
+        {
+          "description": "Ships and air wings at a captured facility were relocated or destroyed.",
+          "type": "object",
+          "properties": {
+            "destroyed_air_wings": {
+              "description": "Destroyed air wings.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AirWingId"
+              }
+            },
+            "destroyed_ships": {
+              "description": "Destroyed ships.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ShipId"
+              }
+            },
+            "hex": {
+              "description": "Captured facility hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "facility_reconciled"
+            },
+            "relocated_air_wings": {
+              "description": "Relocated air wings (redacted to empty for non-owning observers).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AirWingId"
+              }
+            },
+            "relocated_ships": {
+              "description": "Relocated ships (redacted to empty for non-owning observers).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ShipId"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "hex",
+            "relocated_ships",
+            "destroyed_ships",
+            "relocated_air_wings",
+            "destroyed_air_wings"
+          ]
+        },
+        {
+          "description": "Campaign victory conditions were satisfied.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "victory_triggered"
+            },
+            "winner": {
+              "description": "Winning playable side.",
+              "$ref": "#/$defs/PlayableSide"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "winner"
+          ]
+        }
+      ]
+    },
+    "FixedAttachmentView": {
+      "description": "Allowlist view of an active fixed fortification, AA, or coastal-battery attachment.",
+      "type": "object",
+      "properties": {
+        "aa_rating": {
+          "description": "Anti-aircraft defense rating.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "coastal_battery": {
+          "description": "Coastal artillery battery rating.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "fort_bonus": {
+          "description": "Additional fortification bonus.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "hex": {
+          "description": "Land hex coordinate where this attachment is installed.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "id": {
+          "description": "Unique fixed attachment identifier.",
+          "$ref": "#/$defs/AttachmentId"
+        },
+        "owner_power": {
+          "description": "Owning major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner_power",
+        "hex",
+        "fort_bonus",
+        "aa_rating",
+        "coastal_battery"
+      ]
+    },
+    "FowDiplomacyView": {
+      "description": "Allowlist diplomatic status projection excluding `fired_one_shot_events` and `decision_flags`.",
+      "type": "object",
+      "properties": {
+        "major_powers": {
+          "description": "Per-major-power public and own-side-gated statuses.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/MajorPowerPublicView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "minor_nations": {
+          "description": "Per-minor-nation public and own-side-gated statuses.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/MinorNationPublicView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "pending_decisions": {
+          "description": "Pending interactive decisions filtered strictly to own side (or all sides for observer).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/MajorPowerId"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "major_powers",
+        "minor_nations",
+        "pending_decisions"
+      ]
+    },
+    "FowEconomyView": {
+      "description": "Own-side or observer economy, hardware tech, production queues, and convoy interdiction.",
+      "type": "object",
+      "properties": {
+        "convoy_interdiction_bps": {
+          "description": "Convoy interdiction basis points filtered to routes whose sender is on `viewing_side`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "production_queue": {
+          "description": "Production queues filtered strictly to own-side major powers.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ProductionQueueItemView"
+            }
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "stockpiles": {
+          "description": "Stockpiles filtered strictly to own-side major powers (or all powers for observer).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PowerEconomyView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "tech_progress_ic": {
+          "description": "Accumulated research IC progress filtered strictly to own-side major powers.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/SafeI64"
+            },
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+            }
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "unlocked_tech_tier": {
+          "description": "Unlocked tech tiers filtered strictly to own-side major powers.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+            }
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stockpiles",
+        "unlocked_tech_tier",
+        "tech_progress_ic",
+        "production_queue",
+        "convoy_interdiction_bps"
+      ]
+    },
+    "FowErrorCode": {
+      "description": "Machine-readable error codes returned across visibility, projection, tracker, and session APIs.",
+      "oneOf": [
+        {
+          "description": "Side identifier is not declared in the scenario.",
+          "type": "string",
+          "const": "UNKNOWN_SIDE"
+        },
+        {
+          "description": "Neutral side is unspawned or vacated, or target major power has capitulated.",
+          "type": "string",
+          "const": "INACTIVE_SIDE"
+        },
+        {
+          "description": "Major power identifier does not exist in the world state.",
+          "type": "string",
+          "const": "UNKNOWN_POWER"
+        },
+        {
+          "description": "Command node identifier does not exist in the world state.",
+          "type": "string",
+          "const": "UNKNOWN_COMMAND_NODE"
+        },
+        {
+          "description": "Command node is not of the required hierarchy kind (such as `TheaterBranchCommand`).",
+          "type": "string",
+          "const": "INVALID_COMMAND_NODE_KIND"
+        },
+        {
+          "description": "Major power or command node ownership does not match the caller's side or power scope.",
+          "type": "string",
+          "const": "OWNERSHIP_MISMATCH"
+        },
+        {
+          "description": "Supplied `WorldState` does not match the tracker's bound `ScenarioBundleHash`.",
+          "type": "string",
+          "const": "SCENARIO_MISMATCH"
+        },
+        {
+          "description": "Supplied hex identifier or coordinate lies outside map bounds.",
+          "type": "string",
+          "const": "OUT_OF_BOUNDS"
+        },
+        {
+          "description": "Live observer projection was requested while `victor.is_none()`.",
+          "type": "string",
+          "const": "OBSERVER_NOT_ALLOWED"
+        },
+        {
+          "description": "Operation is illegal in the current `TurnExecutionStage` or for a non-active side during Stage 2.",
+          "type": "string",
+          "const": "STAGE_VIOLATION"
+        },
+        {
+          "description": "Operation cannot execute after a campaign victor has been declared.",
+          "type": "string",
+          "const": "MATCH_ENDED"
+        },
+        {
+          "description": "Revision or epoch counter reached its integer ceiling prior to mutation.",
+          "type": "string",
+          "const": "INTEGER_OVERFLOW"
+        },
+        {
+          "description": "Underlying `sim_core` invariant or mutator returned an error.",
+          "type": "string",
+          "const": "SIM_CORE_ERROR"
+        },
+        {
+          "description": "Untrusted wire JSON failed parsing or structural validation.",
+          "type": "string",
+          "const": "SERIALIZATION_ERROR"
+        }
+      ]
+    },
+    "FowHexView": {
+      "description": "Allowlist dynamic hex view included sparsely when visible or owned.",
+      "type": "object",
+      "properties": {
+        "air_interdiction": {
+          "description": "Air interdiction populated on own active or visible hexes.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "civilian_factories": {
+          "description": "Civilian factory count populated on own active or visible hexes.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "coord": {
+          "description": "2D flat-top `odd-q` hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "fort_level": {
+          "description": "Fortification level populated on own active or visible hexes.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "hex_id": {
+          "description": "Row-major dense hex identifier.",
+          "$ref": "#/$defs/HexId"
+        },
+        "infra_damage": {
+          "description": "Infrastructure damage populated on own active or visible hexes.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "military_factories": {
+          "description": "Military factory count populated on own active or visible hexes.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "mine_developed": {
+          "description": "Mine development status populated on own active or visible hexes.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "owner": {
+          "description": "Public controlling nation, if owned.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NationId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supply_level": {
+          "description": "Supply level populated strictly on own active nation land hexes (or observer).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "visibility": {
+          "description": "Viewing-side effective visibility state.",
+          "$ref": "#/$defs/HexVisibility"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "hex_id",
+        "coord",
+        "visibility"
+      ]
+    },
+    "FowView": {
+      "description": "Full-map allowlist Fog-of-War projection for a single valid viewing side (`CINV-2`).",
+      "type": "object",
+      "properties": {
+        "active_power": {
+          "description": "Currently active major power.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "active_side": {
+          "description": "Currently active playable side.",
+          "$ref": "#/$defs/PlayableSide"
+        },
+        "combat_support": {
+          "description": "Active combat support strictly when `attacker_side` matches `viewing_side`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CombatSupportView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diplomacy": {
+          "description": "Public and own-side-gated diplomatic state.",
+          "$ref": "#/$defs/FowDiplomacyView"
+        },
+        "economy": {
+          "description": "Own-side economy, tech, queues, and convoy interdiction state.",
+          "$ref": "#/$defs/FowEconomyView"
+        },
+        "friendly_air_wings": {
+          "description": "Friendly active air wings.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailedAirWingView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "friendly_command_nodes": {
+          "description": "Friendly active command hierarchy nodes.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CommandNodeState"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "friendly_fixed_attachments": {
+          "description": "Friendly active fixed hex attachments.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FixedAttachmentView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "friendly_ground_units": {
+          "description": "Friendly active ground units (land and embarked).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailedGroundUnitView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "friendly_port_ships": {
+          "description": "Friendly active port ships.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailedPortShipView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "friendly_task_forces": {
+          "description": "Friendly active naval task forces.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailedTaskForceView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "hexes": {
+          "description": "Sparse hex views sorted ascending by `hex_id` (visible or owned hexes only).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FowHexView"
+          }
+        },
+        "map_height": {
+          "description": "Map height in hex rows.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "map_width": {
+          "description": "Map width in hex columns.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "spotted_air_wings": {
+          "description": "Spotted non-friendly air wings (redacted).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedAirWingView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_field_hqs": {
+          "description": "Spotted non-friendly on-map Field HQs (redacted).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedFieldHqView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_fixed_attachments": {
+          "description": "Spotted non-friendly fixed hex attachments.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FixedAttachmentView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_ground_units": {
+          "description": "Spotted non-friendly land ground units (redacted; embarked excluded).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedGroundUnitView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_port_ships": {
+          "description": "Spotted non-friendly port ships (redacted).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedPortShipView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_task_forces": {
+          "description": "Spotted non-friendly naval task forces (redacted).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedTaskForceView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "state_revision": {
+          "description": "Viewing-side monotonic state revision stamp.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "turn": {
+          "description": "Current 1-based campaign turn number.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "victor": {
+          "description": "Permanent campaign victor once victory has been declared.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayableSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "viewing_side": {
+          "description": "Viewing faction side identifier.",
+          "$ref": "#/$defs/SideId"
+        },
+        "weather_zones": {
+          "description": "Public live weather state per weather zone.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/WeatherState"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "viewing_side",
+        "turn",
+        "active_side",
+        "active_power",
+        "state_revision",
+        "map_width",
+        "map_height",
+        "weather_zones",
+        "diplomacy",
+        "economy",
+        "hexes",
+        "friendly_command_nodes",
+        "friendly_ground_units",
+        "friendly_port_ships",
+        "friendly_task_forces",
+        "friendly_air_wings",
+        "friendly_fixed_attachments",
+        "spotted_ground_units",
+        "spotted_port_ships",
+        "spotted_task_forces",
+        "spotted_air_wings",
+        "spotted_field_hqs",
+        "spotted_fixed_attachments"
+      ]
+    },
+    "GroundAction": {
+      "description": "Ground-domain player/AI turn actions.",
+      "oneOf": [
+        {
+          "description": "Move a land ground unit along a sequence of adjacent hex coordinates.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "move_unit"
+            },
+            "path": {
+              "description": "Ordered destination path of hex coordinates.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HexCoord"
+              }
+            },
+            "unit_id": {
+              "description": "Ground unit being moved.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "unit_id",
+            "path"
+          ]
+        },
+        {
+          "description": "Launch a ground combat attack against an adjacent hex.",
+          "type": "object",
+          "properties": {
+            "attacker_id": {
+              "description": "Attacking ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "attack_hex"
+            },
+            "target_hex": {
+              "description": "Target hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "attacker_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Dig in and increase entrenchment for a ground unit.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "entrench_unit"
+            },
+            "unit_id": {
+              "description": "Entrenching ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "unit_id"
+          ]
+        },
+        {
+          "description": "Relocate an on-map Field HQ to a friendly land hex.",
+          "type": "object",
+          "properties": {
+            "command_node_id": {
+              "description": "Field HQ command node identifier.",
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "move_field_hq"
+            },
+            "target_hex": {
+              "description": "Destination land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "command_node_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Reassign an active combat entity to another same-power command node.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reassign_command"
+            },
+            "new_command_node_id": {
+              "description": "Destination `TheaterBranchCommand` or `FieldHq` node.",
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            "target": {
+              "description": "Active entity being reassigned.",
+              "$ref": "#/$defs/CommandableEntityRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "target",
+            "new_command_node_id"
+          ]
+        }
+      ]
+    },
+    "GroundUnitLocationView": {
+      "description": "Friendly ground unit spatial location projected into allowlist wire views.",
+      "oneOf": [
+        {
+          "description": "Deployed on an in-bounds land hex coordinate.",
+          "type": "object",
+          "properties": {
+            "coord": {
+              "description": "Occupied land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "land_hex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "coord"
+          ]
+        },
+        {
+          "description": "Embarked aboard an active friendly naval task force.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "embarked"
+            },
+            "task_force_id": {
+              "description": "Carrying naval task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id"
+          ]
+        }
+      ]
+    },
+    "HexCoord": {
+      "description": "Authored 2D flat-top `odd-q` hex coordinate (`y = 0` North).",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "0-based column index (`0..width`).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "y": {
+          "description": "0-based row index (`0..height`, increasing southward).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "HexId": {
+      "type": "integer",
+      "maximum": 4294967295,
+      "minimum": 0
+    },
+    "HexRect": {
+      "description": "Inclusive 2D hex bounding rectangle for viewport chunk queries (`min_x..=max_x`, `min_y..=max_y`).",
+      "type": "object",
+      "properties": {
+        "max_x": {
+          "description": "Inclusive maximum column index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "max_y": {
+          "description": "Inclusive maximum row index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "min_x": {
+          "description": "Inclusive minimum column index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "min_y": {
+          "description": "Inclusive minimum row index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "HexVisibility": {
+      "description": "Effective visibility state of a hex for a viewing side.",
+      "oneOf": [
+        {
+          "description": "Hex is neither persistently observed nor transiently revealed.",
+          "type": "string",
+          "const": "unseen"
+        },
+        {
+          "description": "Hex is visible solely via a turn-cleared transient reveal.",
+          "type": "string",
+          "const": "transient"
+        },
+        {
+          "description": "Hex is covered by persistent own-side territory, facility, or entity sensors.",
+          "type": "string",
+          "const": "persistent"
+        }
+      ]
+    },
+    "InitialAlignment": {
+      "description": "Diplomatic lean toward a playable side for an unaligned neutral minor nation.",
+      "type": "object",
+      "properties": {
+        "bps": {
+          "description": "Alignment magnitude in basis points (`0..=10_000`; `0` normalizes to `None`).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "side": {
+          "description": "Playable side toward which the unaligned minor leans.",
+          "$ref": "#/$defs/PlayableSide"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "side",
+        "bps"
+      ]
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MajorPowerPublicView": {
+      "description": "Public and own-side-gated diplomatic status view for a major power.",
+      "type": "object",
+      "properties": {
+        "belligerent": {
+          "description": "Public belligerent war status.",
+          "type": "boolean"
+        },
+        "capital_hex": {
+          "description": "Public land capital hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "capitulated": {
+          "description": "Public capitulation status.",
+          "type": "boolean"
+        },
+        "mobilization_bps": {
+          "description": "Industrial mobilization in basis points (populated strictly for own side or observer).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "morale_bps": {
+          "description": "National morale in basis points (populated strictly for own side or observer).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "side_id": {
+          "description": "Immutable playable side identifier.",
+          "$ref": "#/$defs/SideId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "side_id",
+        "belligerent",
+        "capitulated",
+        "capital_hex"
+      ]
+    },
+    "MinorNationId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MinorNationPublicView": {
+      "description": "Public and own-side-gated diplomatic status view for a minor nation.",
+      "type": "object",
+      "properties": {
+        "alignment": {
+          "description": "Optional diplomatic alignment lean.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InitialAlignment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "belligerent": {
+          "description": "Public belligerent war status.",
+          "type": "boolean"
+        },
+        "capital_hex": {
+          "description": "Public land capital hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "capitulated": {
+          "description": "Public capitulation status.",
+          "type": "boolean"
+        },
+        "controlling_major_power": {
+          "description": "Controlling major power once aligned, or `None`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default_command_node_id": {
+          "description": "Default command node once aligned (populated strictly for own side or observer).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mobilization_bps": {
+          "description": "Industrial mobilization in basis points (populated strictly for own side or observer).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "morale_bps": {
+          "description": "National morale in basis points (populated strictly for own side or observer).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "side_id": {
+          "description": "Current faction side identifier.",
+          "$ref": "#/$defs/SideId"
+        },
+        "spawned": {
+          "description": "Public mid-game spawn status.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "side_id",
+        "belligerent",
+        "capitulated",
+        "spawned",
+        "capital_hex"
+      ]
+    },
+    "NationId": {
+      "description": "Reference to either a `MajorPower` or a `MinorNation`.",
+      "oneOf": [
+        {
+          "description": "Reference to a playable major power.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::major_powers`.",
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "major"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Reference to a minor nation.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::minor_nations`.",
+              "$ref": "#/$defs/MinorNationId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "minor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "NavalAirAction": {
+      "description": "Naval, amphibious, convoy, and air-operations turn actions.",
+      "oneOf": [
+        {
+          "description": "Assemble one or more port ships into a naval task force on an adjacent sea hex.",
+          "type": "object",
+          "properties": {
+            "command_node_id": {
+              "description": "Assigned `TheaterBranchCommand` or `FieldHq` node.",
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "assemble_task_force"
+            },
+            "owner_nation": {
+              "description": "Nation owning the task force.",
+              "$ref": "#/$defs/NationId"
+            },
+            "port_hex": {
+              "description": "Port hex holding the ships.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "sea_hex": {
+              "description": "Adjacent sea hex where the task force deploys.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "ship_ids": {
+              "description": "Non-empty list of port ship identifiers.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ShipId"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "port_hex",
+            "ship_ids",
+            "sea_hex",
+            "command_node_id",
+            "owner_nation"
+          ]
+        },
+        {
+          "description": "Disband a task force into an adjacent friendly port.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disband_task_force"
+            },
+            "port_hex": {
+              "description": "Destination adjacent port hex.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "port_hex"
+          ]
+        },
+        {
+          "description": "Move a naval task force along a sea-hex path.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "move_task_force"
+            },
+            "path": {
+              "description": "Ordered sea-hex path.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HexCoord"
+              }
+            },
+            "task_force_id": {
+              "description": "Moving task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "path"
+          ]
+        },
+        {
+          "description": "Attack an enemy naval target from a task force.",
+          "type": "object",
+          "properties": {
+            "attacker_task_force_id": {
+              "description": "Attacking task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "naval_attack"
+            },
+            "target_hex": {
+              "description": "Target sea hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "attacker_task_force_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Embark a coastal ground unit onto an adjacent transport task force.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "embark_ground_unit"
+            },
+            "task_force_id": {
+              "description": "Carrying task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "unit_id": {
+              "description": "Ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "unit_id",
+            "task_force_id"
+          ]
+        },
+        {
+          "description": "Disembark an embarked ground unit onto an adjacent friendly land hex.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disembark_ground_unit"
+            },
+            "target_hex": {
+              "description": "Destination land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Carrying task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "unit_id": {
+              "description": "Embarked ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "unit_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Conduct an amphibious assault from a task force onto an enemy coastal hex.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "amphibious_assault"
+            },
+            "target_hex": {
+              "description": "Target hostile coastal hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Carrying task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "unit_id": {
+              "description": "Assaulting embarked ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "unit_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Assign or clear a task force's convoy escort/raid mission.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set_convoy_mission"
+            },
+            "mission": {
+              "description": "Convoy mission action (`raid`, `escort`, or `clear`).",
+              "$ref": "#/$defs/ConvoyMissionKind"
+            },
+            "route_id": {
+              "description": "Target convoy route identifier.",
+              "$ref": "#/$defs/ConvoyRouteId"
+            },
+            "task_force_id": {
+              "description": "Task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "route_id",
+            "mission"
+          ]
+        },
+        {
+          "description": "Rebase an air wing to another friendly airfield hex.",
+          "type": "object",
+          "properties": {
+            "air_wing_id": {
+              "description": "Air wing identifier.",
+              "$ref": "#/$defs/AirWingId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "rebase_air_wing"
+            },
+            "target_airfield_hex": {
+              "description": "Destination airfield hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "air_wing_id",
+            "target_airfield_hex"
+          ]
+        },
+        {
+          "description": "Assign or stand down an air wing's operational directive.",
+          "type": "object",
+          "properties": {
+            "air_wing_id": {
+              "description": "Air wing identifier.",
+              "$ref": "#/$defs/AirWingId"
+            },
+            "directive": {
+              "description": "Operational directive kind.",
+              "$ref": "#/$defs/AirDirectiveKind"
+            },
+            "kind": {
+              "type": "string",
+              "const": "set_air_directive"
+            },
+            "radius_hexes": {
+              "description": "Operational radius around `target_hex`.",
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "target_hex": {
+              "description": "Target sector center hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "air_wing_id",
+            "directive",
+            "target_hex",
+            "radius_hexes"
+          ]
+        }
+      ]
+    },
+    "PlayableSide": {
+      "description": "The two playable sides in v1 scenarios.",
+      "oneOf": [
+        {
+          "description": "Allied powers side.",
+          "type": "string",
+          "const": "allies"
+        },
+        {
+          "description": "Axis powers side.",
+          "type": "string",
+          "const": "axis"
+        }
+      ]
+    },
+    "PowerEconomyView": {
+      "description": "Own-side or observer economy stockpiles for a single major power (53-bit JSON-safe integers).",
+      "type": "object",
+      "properties": {
+        "available_ic": {
+          "description": "Available industrial capacity for the current turn wrapped in [`SafeI64`].",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "fuel": {
+          "description": "Non-negative fuel stockpile wrapped in [`SafeI64`].",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "last_ic_headroom_bps": {
+          "description": "Last turn's industrial capacity headroom in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "manpower": {
+          "description": "Non-negative manpower reserve wrapped in [`SafeI64`].",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "materials": {
+          "description": "Zero-stripped raw material stockpiles wrapped in [`SafeI64`].",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SafeI64"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "materials",
+        "fuel",
+        "manpower",
+        "available_ic",
+        "last_ic_headroom_bps"
+      ]
+    },
+    "PowerRoleTopology": {
+      "description": "Per-major-power strategic command tree and staff role binding topology.",
+      "type": "object",
+      "properties": {
+        "command_tree": {
+          "description": "Strategic command tree (excluding all on-map `FieldHq` nodes).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CommandNodeSummary"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "national_high_command": {
+          "description": "Root `NationalHighCommand` node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "roles": {
+          "description": "Canonical role bindings for this major power.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RoleBindingDef"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "side_id": {
+          "description": "Immutable playable faction side of this major power.",
+          "$ref": "#/$defs/SideId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "side_id",
+        "national_high_command",
+        "command_tree",
+        "roles"
+      ]
+    },
+    "ProductionQueueItemView": {
+      "description": "Own-side or observer queued production order using coordinates and [`SafeI64`].",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Assigned operational command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "owner_nation": {
+          "description": "Nation that will own the completed unit.",
+          "$ref": "#/$defs/NationId"
+        },
+        "remaining_ic": {
+          "description": "Remaining industrial capacity needed wrapped in [`SafeI64`].",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "target_hex": {
+          "description": "Target deployment hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "total_ic": {
+          "description": "Total industrial capacity cost wrapped in [`SafeI64`].",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "unit_type_id": {
+          "description": "Unit template being produced.",
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit_type_id",
+        "target_hex",
+        "command_node_id",
+        "owner_nation",
+        "remaining_ic",
+        "total_ic"
+      ]
+    },
+    "RefitEntityRef": {
+      "description": "Entity reference targetable by `EconomyAction::RefitEntity`.",
+      "oneOf": [
+        {
+          "description": "Ground unit eligible for hardware refit.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the ground unit.",
+              "$ref": "#/$defs/UnitId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "ground_unit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Port-stationed ship eligible for hardware refit.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the port ship.",
+              "$ref": "#/$defs/ShipId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "port_ship"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Air wing eligible for hardware refit.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the air wing.",
+              "$ref": "#/$defs/AirWingId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "air_wing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "RoleArchetype": {
+      "description": "Fixed v1 LLM staff role archetypes.",
+      "oneOf": [
+        {
+          "description": "National political/diplomatic leadership (`Strategic` phase; binds to `NationalHighCommand`).",
+          "type": "string",
+          "const": "civilian_leadership"
+        },
+        {
+          "description": "National intelligence analysis (`Strategic` phase; binds to `NationalHighCommand`).",
+          "type": "string",
+          "const": "intelligence_office"
+        },
+        {
+          "description": "National strategic military command (`Strategic` phase; binds to `NationalHighCommand`).",
+          "type": "string",
+          "const": "high_command"
+        },
+        {
+          "description": "Theater/branch operational command (`Report` & `Operational` phases; binds 1:1 to `TheaterBranchCommand`).",
+          "type": "string",
+          "const": "theater_branch_commander"
+        }
+      ]
+    },
+    "RoleBindingDef": {
+      "description": "Binding of a role to an archetype and owning `MajorPower`'s command node.",
+      "type": "object",
+      "properties": {
+        "archetype": {
+          "description": "Role archetype assigned to this staff seat.",
+          "$ref": "#/$defs/RoleArchetype"
+        },
+        "command_node_id": {
+          "description": "Command node owned by the enclosing `MajorPower` (`NationalHighCommand` or `TheaterBranchCommand`).",
+          "$ref": "#/$defs/CommandNodeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "archetype",
+        "command_node_id"
+      ]
+    },
+    "RoleCommandNodeKind": {
+      "description": "Strictly coordinate-free strategic command node kind exposed in [`RoleTopology`].",
+      "oneOf": [
+        {
+          "description": "Root national high command strategic node.",
+          "type": "string",
+          "const": "national_high_command"
+        },
+        {
+          "description": "Strategic theater or service branch command node.",
+          "type": "string",
+          "const": "theater_branch_command"
+        }
+      ]
+    },
+    "RoleTopology": {
+      "description": "Coordinate-free live command-staff topology derived from `StaticScenario` and `EntityState`.",
+      "type": "object",
+      "properties": {
+        "major_powers": {
+          "description": "Per-major-power strategic command trees and role bindings.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PowerRoleTopology"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "staff_cycle": {
+          "description": "Ordered sequential staff execution waves.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StaffStageDef"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "staff_cycle",
+        "major_powers"
+      ]
+    },
+    "SafeI64": {
+      "type": "integer",
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991
+    },
+    "ShipId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "SpottedAirWingView": {
+      "description": "Redacted allowlist view of a spotted non-friendly air wing (excludes directive and tech tier).",
+      "type": "object",
+      "properties": {
+        "air_wing_id": {
+          "description": "Unique air wing identifier.",
+          "$ref": "#/$defs/AirWingId"
+        },
+        "airfield_hex": {
+          "description": "Observed airfield hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "owner_nation": {
+          "description": "Owning nation of the air wing.",
+          "$ref": "#/$defs/NationId"
+        },
+        "strength_bps": {
+          "description": "Observed airframe strength in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "unit_type_id": {
+          "description": "Air wing template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "air_wing_id",
+        "unit_type_id",
+        "owner_nation",
+        "airfield_hex",
+        "strength_bps"
+      ]
+    },
+    "SpottedFieldHqView": {
+      "description": "Redacted allowlist view of a spotted non-friendly on-map `FieldHq` (excludes parent hierarchy).",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Field HQ command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "hex": {
+          "description": "Observed land hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "major_power_id": {
+          "description": "Owning major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "command_node_id",
+        "major_power_id",
+        "hex"
+      ]
+    },
+    "SpottedGroundUnitView": {
+      "description": "Redacted allowlist view of a spotted non-friendly land ground unit (`CINV-2`).",
+      "type": "object",
+      "properties": {
+        "entrenchment": {
+          "description": "Observed entrenchment level.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "hex": {
+          "description": "Observed land hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "owner_nation": {
+          "description": "Owning nation of the spotted unit.",
+          "$ref": "#/$defs/NationId"
+        },
+        "strength_bps": {
+          "description": "Observed combat strength in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "unit_id": {
+          "description": "Unique ground unit identifier.",
+          "$ref": "#/$defs/UnitId"
+        },
+        "unit_type_id": {
+          "description": "Ground unit template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit_id",
+        "unit_type_id",
+        "owner_nation",
+        "hex",
+        "strength_bps",
+        "entrenchment"
+      ]
+    },
+    "SpottedPortShipView": {
+      "description": "Redacted allowlist view of a spotted non-friendly ship stationed in port (`CINV-2`).",
+      "type": "object",
+      "properties": {
+        "hp_bps": {
+          "description": "Observed hull hit points in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of the ship.",
+          "$ref": "#/$defs/NationId"
+        },
+        "port_hex": {
+          "description": "Observed port hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "ship_id": {
+          "description": "Unique ship identifier.",
+          "$ref": "#/$defs/ShipId"
+        },
+        "unit_type_id": {
+          "description": "Naval ship template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ship_id",
+        "unit_type_id",
+        "owner_nation",
+        "port_hex",
+        "hp_bps"
+      ]
+    },
+    "SpottedShipSummaryView": {
+      "description": "Redacted summary of an individual non-friendly ship inside a spotted task force.",
+      "type": "object",
+      "properties": {
+        "hp_bps": {
+          "description": "Observed hull hit points in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of this ship.",
+          "$ref": "#/$defs/NationId"
+        },
+        "ship_id": {
+          "description": "Unique ship identifier.",
+          "$ref": "#/$defs/ShipId"
+        },
+        "unit_type_id": {
+          "description": "Naval ship template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ship_id",
+        "unit_type_id",
+        "owner_nation",
+        "hp_bps"
+      ]
+    },
+    "SpottedTaskForceView": {
+      "description": "Redacted allowlist view of a spotted non-friendly sea task force (excludes cargo and mission).",
+      "type": "object",
+      "properties": {
+        "owner_nation": {
+          "description": "Owning nation of the task force.",
+          "$ref": "#/$defs/NationId"
+        },
+        "sea_hex": {
+          "description": "Observed sea hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "ship_count": {
+          "description": "Total count of observed ships inside this task force.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "ships": {
+          "description": "Observed ship summaries sorted ascending by `ship_id`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpottedShipSummaryView"
+          }
+        },
+        "task_force_id": {
+          "description": "Unique task force identifier.",
+          "$ref": "#/$defs/TaskForceId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "task_force_id",
+        "owner_nation",
+        "sea_hex",
+        "ship_count",
+        "ships"
+      ]
+    },
+    "StaffStageDef": {
+      "description": "One sequential wave in `RolesSpec::staff_cycle`; roles within a stage run in parallel.",
+      "type": "object",
+      "properties": {
+        "phase": {
+          "description": "Phase governing role-archetype compatibility and monotonic ordering.",
+          "$ref": "#/$defs/StaffStagePhase"
+        },
+        "roles": {
+          "description": "Non-empty set of role archetypes executing concurrently in this wave.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoleArchetype"
+          },
+          "uniqueItems": true
+        },
+        "stage_id": {
+          "description": "Unique identifier for this staff wave across `staff_cycle`.",
+          "$ref": "#/$defs/StageId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stage_id",
+        "phase",
+        "roles"
+      ]
+    },
+    "StaffStagePhase": {
+      "description": "Monotonically ordered staff cycle phases (`Report < Strategic < Operational`).",
+      "oneOf": [
+        {
+          "description": "Initial theater reporting wave (`TheaterBranchCommander`).",
+          "type": "string",
+          "const": "report"
+        },
+        {
+          "description": "National strategic planning wave (`CivilianLeadership`, `IntelligenceOffice`, `HighCommand`).",
+          "type": "string",
+          "const": "strategic"
+        },
+        {
+          "description": "Theater operational execution wave (`TheaterBranchCommander`).",
+          "type": "string",
+          "const": "operational"
+        }
+      ]
+    },
+    "Stage2aDeltaSummary": {
+      "description": "Strictly own-side economic, research, production, belligerency, and decision delta summary\nderived across Stage 2a strategic orders (`CINV-2`, `RSK-072`, `RSK-125`).",
+      "type": "object",
+      "properties": {
+        "available_ic_delta": {
+          "description": "Net change in available industrial capacity (`after - before`).",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "belligerent_changed_to_true": {
+          "description": "Public nations transitioning from `belligerent == false` to `true`, sorted ascending.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NationId"
+          }
+        },
+        "committed_action_count": {
+          "description": "Number of Stage 2 actions committed during the current Stage 2 session.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "economy_after": {
+          "description": "Active major power's economy stockpile snapshot after Stage 2a orders.",
+          "$ref": "#/$defs/PowerEconomyView"
+        },
+        "economy_before": {
+          "description": "Active major power's economy stockpile snapshot before Stage 2a orders.",
+          "$ref": "#/$defs/PowerEconomyView"
+        },
+        "fuel_delta": {
+          "description": "Net change in fuel stockpile (`after - before`).",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "major_power_id": {
+          "description": "Active major power whose own-side Stage 2a changes are summarized.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "manpower_delta": {
+          "description": "Net change in manpower reserve (`after - before`).",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "material_deltas": {
+          "description": "Non-zero raw material stockpile deltas keyed by `MaterialId`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SafeI64"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "newly_queued_production_count": {
+          "description": "Net increase in queued production items for `major_power_id`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "resolved_pending_decisions": {
+          "description": "Pending decisions owned by `major_power_id` resolved during Stage 2, sorted ascending.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EventId"
+          }
+        },
+        "turn": {
+          "description": "1-based campaign turn number.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "unlocked_tech_tier_changes": {
+          "description": "Tech tracks whose unlocked tier increased, mapped to their new unlocked tier (`after_tier`).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "major_power_id",
+        "turn",
+        "committed_action_count",
+        "economy_before",
+        "economy_after",
+        "fuel_delta",
+        "manpower_delta",
+        "available_ic_delta",
+        "material_deltas",
+        "unlocked_tech_tier_changes",
+        "newly_queued_production_count",
+        "belligerent_changed_to_true",
+        "resolved_pending_decisions"
+      ]
+    },
+    "StageId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "TacticalDomain": {
+      "description": "Tactical domain discriminator for degraded-objective diagnostics.",
+      "oneOf": [
+        {
+          "description": "Ground operational domain.",
+          "type": "string",
+          "const": "ground"
+        },
+        {
+          "description": "Air directives domain.",
+          "type": "string",
+          "const": "air"
+        },
+        {
+          "description": "Naval missions domain.",
+          "type": "string",
+          "const": "naval"
+        }
+      ]
+    },
+    "TacticalExecuteResponse": {
+      "description": "Response payload returned by [`crate::TacticalExecutor::execute_theater_plan`].",
+      "type": "object",
+      "properties": {
+        "ai_steps_executed": {
+          "description": "Exact count of `AiRngKey` tie-breaking draws performed during execution.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "applied_actions": {
+          "description": "Committed turn actions pushed strictly after `engine.apply_action` returned `Ok`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TurnAction"
+          }
+        },
+        "combat_reports": {
+          "description": "Aggregated active-side filtered combat reports from all committed actions.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CombatReport"
+          }
+        },
+        "degraded_objectives": {
+          "description": "Deterministically ordered diagnostics for degraded objectives and rejected sub-plans.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DegradedObjectiveNote"
+          }
+        },
+        "events": {
+          "description": "Aggregated active-side filtered domain events from all committed actions.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FilteredDomainEvent"
+          }
+        },
+        "fallback_used": {
+          "description": "`true` iff any domain activated `FallbackPolicy`.",
+          "type": "boolean"
+        },
+        "final_state_hash": {
+          "description": "Canonical SHA-256 `WorldStateHash` immediately after execution completed or halted.",
+          "$ref": "#/$defs/DigestHex"
+        },
+        "halted_error": {
+          "description": "Optional mid-execution halt metadata when execution stopped early with partial commits.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TacticalHaltError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "visibility_expanded": {
+          "description": "`true` iff any committed live action expanded active-side visibility.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "applied_actions",
+        "events",
+        "combat_reports",
+        "fallback_used",
+        "degraded_objectives",
+        "visibility_expanded",
+        "ai_steps_executed",
+        "final_state_hash"
+      ]
+    },
+    "TacticalHaltCode": {
+      "description": "Machine-readable mid-execution halt code returned in [`TacticalHaltError`].",
+      "oneOf": [
+        {
+          "description": "Underlying `SimulationEngine` returned a `FowError` mid-execution.",
+          "type": "string",
+          "const": "FOW_ERROR"
+        },
+        {
+          "description": "Checked `ai_step_seq` increment or `u32` conversion overflowed mid-execution.",
+          "type": "string",
+          "const": "INTEGER_OVERFLOW"
+        },
+        {
+          "description": "`apply_action` returned `ApplyActionError::Validation` after `validate_action` succeeded.",
+          "type": "string",
+          "const": "UNEXPECTED_VALIDATION_FAILURE"
+        }
+      ]
+    },
+    "TacticalHaltError": {
+      "description": "Non-fatal mid-execution halt payload preserving all already-committed actions and state.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Machine-readable halt classification.",
+          "$ref": "#/$defs/TacticalHaltCode"
+        },
+        "fow_error_code": {
+          "description": "Underlying `FowErrorCode` when `code == TacticalHaltCode::FowError`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FowErrorCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ]
+    },
+    "TaskForceId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "TechTrackId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "TheaterFowSlice": {
+      "description": "Dynamically AO-bounded Fog-of-War projection scoped to one theater command subtree (`RSK-081`).",
+      "type": "object",
+      "properties": {
+        "active_power": {
+          "description": "Currently active major power.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "active_side": {
+          "description": "Currently active playable side.",
+          "$ref": "#/$defs/PlayableSide"
+        },
+        "allied_in_ao_ground_units": {
+          "description": "Non-subtree friendly land-deployed ground units inside the derived AO.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailedGroundUnitView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "ao_bounds": {
+          "description": "Bounding rectangle of the derived dynamic Area of Operations (`None` when zero anchors exist).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HexRect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diplomacy": {
+          "description": "Public and own-side-gated diplomatic state.",
+          "$ref": "#/$defs/FowDiplomacyView"
+        },
+        "friendly_fixed_attachments": {
+          "description": "Active friendly fixed attachments inside the derived AO.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FixedAttachmentView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "hexes": {
+          "description": "Sparse hex views inside the derived AO sorted ascending by `hex_id`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FowHexView"
+          }
+        },
+        "major_power_id": {
+          "description": "Major power owning `theater_node_id`.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "spotted_air_wings": {
+          "description": "Spotted non-friendly air wings inside the derived AO.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedAirWingView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_field_hqs": {
+          "description": "Spotted non-friendly Field HQs inside the derived AO.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedFieldHqView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_fixed_attachments": {
+          "description": "Spotted non-friendly fixed attachments inside the derived AO.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FixedAttachmentView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_ground_units": {
+          "description": "Spotted non-friendly land ground units inside the derived AO.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedGroundUnitView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_port_ships": {
+          "description": "Spotted non-friendly port ships inside the derived AO.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedPortShipView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "spotted_task_forces": {
+          "description": "Spotted non-friendly naval task forces inside the derived AO.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SpottedTaskForceView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "state_revision": {
+          "description": "Viewing-side monotonic state revision stamp.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "subtree_air_wings": {
+          "description": "Active friendly air wings attached to `subtree_command_nodes`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailedAirWingView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "subtree_command_nodes": {
+          "description": "Theater command node plus its direct active child `FieldHq`s.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CommandNodeState"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "subtree_ground_units": {
+          "description": "Active friendly ground units attached to `subtree_command_nodes`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailedGroundUnitView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "subtree_port_ships": {
+          "description": "Active friendly port ships attached to `subtree_command_nodes`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailedPortShipView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "subtree_task_forces": {
+          "description": "Active friendly naval task forces attached to `subtree_command_nodes`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DetailedTaskForceView"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "theater_node_id": {
+          "description": "Target `TheaterBranchCommand` command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "turn": {
+          "description": "Current 1-based campaign turn number.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "victor": {
+          "description": "Permanent campaign victor once victory has been declared.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayableSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "viewing_side": {
+          "description": "Viewing faction side identifier.",
+          "$ref": "#/$defs/SideId"
+        },
+        "weather_zones": {
+          "description": "Live weather state for weather zones intersecting `hexes`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/WeatherState"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "viewing_side",
+        "major_power_id",
+        "theater_node_id",
+        "turn",
+        "active_side",
+        "active_power",
+        "state_revision",
+        "weather_zones",
+        "diplomacy",
+        "subtree_command_nodes",
+        "subtree_ground_units",
+        "subtree_port_ships",
+        "subtree_task_forces",
+        "subtree_air_wings",
+        "allied_in_ao_ground_units",
+        "friendly_fixed_attachments",
+        "hexes",
+        "spotted_ground_units",
+        "spotted_port_ships",
+        "spotted_task_forces",
+        "spotted_air_wings",
+        "spotted_field_hqs",
+        "spotted_fixed_attachments"
+      ]
+    },
+    "TurnAction": {
+      "description": "Top-level 4-domain player/AI turn action (`EndTurn` is strictly excluded per `RSK-133`).",
+      "oneOf": [
+        {
+          "description": "Ground movement, combat, entrenchment, and command action.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "description": "Nested ground-domain action payload.",
+              "$ref": "#/$defs/GroundAction"
+            },
+            "domain": {
+              "type": "string",
+              "const": "ground"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "domain",
+            "action"
+          ]
+        },
+        {
+          "description": "Economy, industry, research, production, and refit action.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "description": "Nested economy-domain action payload.",
+              "$ref": "#/$defs/EconomyAction"
+            },
+            "domain": {
+              "type": "string",
+              "const": "economy"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "domain",
+            "action"
+          ]
+        },
+        {
+          "description": "Diplomacy and campaign decision action.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "description": "Nested campaign-domain action payload.",
+              "$ref": "#/$defs/CampaignAction"
+            },
+            "domain": {
+              "type": "string",
+              "const": "campaign"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "domain",
+            "action"
+          ]
+        },
+        {
+          "description": "Naval, amphibious, convoy, and air-operations action.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "description": "Nested naval/air-domain action payload.",
+              "$ref": "#/$defs/NavalAirAction"
+            },
+            "domain": {
+              "type": "string",
+              "const": "naval_air"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "domain",
+            "action"
+          ]
+        }
+      ]
+    },
+    "TurnEventEntry": {
+      "description": "Sequenced entry inside a side's filtered [`TurnEventLog`].",
+      "type": "object",
+      "properties": {
+        "event": {
+          "description": "Filtered domain event payload.",
+          "$ref": "#/$defs/FilteredDomainEvent"
+        },
+        "sequence": {
+          "description": "Per-side 0-based monotonic sequence index within the filtered turn log.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "event"
+      ]
+    },
+    "TurnEventLog": {
+      "description": "Bounded per-side filtered turn event log (`RSK-035`, `RSK-076`).",
+      "type": "object",
+      "properties": {
+        "entries": {
+          "description": "Retained filtered event entries in emission order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TurnEventEntry"
+          }
+        },
+        "truncated_count": {
+          "description": "Count of events dropped after reaching [`crate::MAX_TURN_EVENT_LOG_ENTRIES`].",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "turn": {
+          "description": "Campaign turn associated with this log snapshot.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "viewing_side": {
+          "description": "Viewing faction side identifier.",
+          "$ref": "#/$defs/SideId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "viewing_side",
+        "turn",
+        "truncated_count",
+        "entries"
+      ]
+    },
+    "TurnExecutionStage": {
+      "description": "Monotonic per-turn execution stage governing visibility freezing and action gating (`REV-004`).",
+      "oneOf": [
+        {
+          "description": "Initial Stage 1 read-only reporting state at the start of a power's turn.",
+          "type": "string",
+          "const": "turn_start"
+        },
+        {
+          "description": "Stage 2 map-frozen strategic orders phase (`Economy`, `Campaign`, `Ground::ReassignCommand`).",
+          "type": "string",
+          "const": "stage2_strategic"
+        },
+        {
+          "description": "Stage 3 forward-only live operational execution phase.",
+          "type": "string",
+          "const": "live_execution"
+        }
+      ]
+    },
+    "UnitId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "UnitTypeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "ValidationError": {
+      "description": "Strictly non-reflecting action validation error constructed solely from static templates.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ValidationErrorCode"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "ValidationErrorCode": {
+      "description": "Machine-readable error codes returned by read-only action validation (`CINV-4`).",
+      "oneOf": [
+        {
+          "description": "Campaign has already ended with a declared victor.",
+          "type": "string",
+          "const": "MATCH_ENDED"
+        },
+        {
+          "description": "Active power is missing, capitulated, or does not belong to the viewing side.",
+          "type": "string",
+          "const": "NOT_ACTIVE_POWER"
+        },
+        {
+          "description": "Action variant is disallowed during the current turn execution stage.",
+          "type": "string",
+          "const": "WRONG_TURN_PHASE"
+        },
+        {
+          "description": "No domain validator is mounted for the action's domain.",
+          "type": "string",
+          "const": "DOMAIN_NOT_SUPPORTED"
+        },
+        {
+          "description": "Referenced entity does not exist within the viewing side's visible projection.",
+          "type": "string",
+          "const": "UNKNOWN_VISIBLE_ENTITY"
+        },
+        {
+          "description": "Referenced entity is not controlled by the active major power.",
+          "type": "string",
+          "const": "NOT_OWNED_BY_ACTIVE_POWER"
+        },
+        {
+          "description": "Action requires belligerent war status.",
+          "type": "string",
+          "const": "BELLIGERENT_REQUIRED"
+        },
+        {
+          "description": "Target hex or path coordinate lies outside map bounds.",
+          "type": "string",
+          "const": "OUT_OF_BOUNDS"
+        },
+        {
+          "description": "Target hex terrain is incompatible with the requested action.",
+          "type": "string",
+          "const": "INVALID_TERRAIN"
+        },
+        {
+          "description": "Target hex is already occupied.",
+          "type": "string",
+          "const": "TARGET_OCCUPIED"
+        },
+        {
+          "description": "Unit or task force lacks sufficient movement points.",
+          "type": "string",
+          "const": "INSUFFICIENT_MOVEMENT_POINTS"
+        },
+        {
+          "description": "Entity has already acted this turn.",
+          "type": "string",
+          "const": "ALREADY_ACTED"
+        },
+        {
+          "description": "Active power lacks required IC, fuel, manpower, or material stockpiles.",
+          "type": "string",
+          "const": "INSUFFICIENT_RESOURCES"
+        },
+        {
+          "description": "Target or assigned command node is invalid for the operation.",
+          "type": "string",
+          "const": "INVALID_COMMAND_NODE"
+        },
+        {
+          "description": "Action target violates domain targeting rules.",
+          "type": "string",
+          "const": "INVALID_TARGET"
+        },
+        {
+          "description": "Action violates a general domain rule.",
+          "type": "string",
+          "const": "RULE_VIOLATION"
+        }
+      ]
+    },
+    "VeterancyTier": {
+      "description": "Discrete cumulative combat veterancy bands derived from [`VeterancyXp`].",
+      "oneOf": [
+        {
+          "description": "Experience in `0..2_000`.",
+          "type": "string",
+          "const": "green"
+        },
+        {
+          "description": "Experience in `2_000..4_000`.",
+          "type": "string",
+          "const": "regular"
+        },
+        {
+          "description": "Experience in `4_000..6_000`.",
+          "type": "string",
+          "const": "seasoned"
+        },
+        {
+          "description": "Experience in `6_000..8_000`.",
+          "type": "string",
+          "const": "veteran"
+        },
+        {
+          "description": "Experience in `8_000..=10_000`.",
+          "type": "string",
+          "const": "elite"
+        }
+      ]
+    },
+    "WeatherState": {
+      "description": "Discrete seasonal weather states.\n\nTransition array `[u16; 4]` order is `[0: Clear, 1: MudRain, 2: SnowBlizzard, 3: RoughSeasStorm]`.",
+      "oneOf": [
+        {
+          "description": "Clear skies and dry ground (transition index `0`).",
+          "type": "string",
+          "const": "clear"
+        },
+        {
+          "description": "Heavy rain and muddy ground (transition index `1`).",
+          "type": "string",
+          "const": "mud_rain"
+        },
+        {
+          "description": "Snow and blizzard conditions (transition index `2`).",
+          "type": "string",
+          "const": "snow_blizzard"
+        },
+        {
+          "description": "Rough seas and maritime storms (transition index `3`).",
+          "type": "string",
+          "const": "rough_seas_storm"
+        }
+      ]
+    }
+  }
+}

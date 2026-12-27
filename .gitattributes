@@ -1,3 +1,4 @@
 packages/protocol-types/generated/** text eol=lf
+crates/tactical_executor/src/protocol_abi.rs text eol=lf
 *.json text eol=lf
 *.toml text eol=lf

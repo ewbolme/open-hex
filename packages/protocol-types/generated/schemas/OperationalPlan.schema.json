@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OperationalPlan",
+  "description": "Ground theater operational plan submitted for a single theater command subtree.",
+  "type": "object",
+  "properties": {
+    "major_power_id": {
+      "description": "Active major power owning this theater plan.",
+      "$ref": "#/$defs/MajorPowerId"
+    },
+    "notes": {
+      "description": "Optional non-simulation planner notes (`<= MAX_PLAN_NOTES_BYTES` UTF-8 bytes).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "objectives": {
+      "description": "Ordered list of ground objectives (`<= MAX_PLAN_OBJECTIVES`).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/GroundObjective"
+      }
+    },
+    "posture": {
+      "description": "Ground operational posture.",
+      "$ref": "#/$defs/OperationalPosture"
+    },
+    "role_id": {
+      "description": "Staff role identifier submitting this plan.",
+      "$ref": "#/$defs/RoleId"
+    },
+    "theater_command_id": {
+      "description": "Target `TheaterBranchCommand` root identifier.",
+      "$ref": "#/$defs/CommandNodeId"
+    },
+    "turn": {
+      "description": "1-based campaign turn number for which this plan was authored.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "major_power_id",
+    "theater_command_id",
+    "role_id",
+    "turn",
+    "posture",
+    "objectives"
+  ],
+  "$defs": {
+    "CommandNodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "GroundObjective": {
+      "description": "Tagged ground operational objective within an [`OperationalPlan`].",
+      "oneOf": [
+        {
+          "description": "Advance to and seize a target land hex.",
+          "type": "object",
+          "properties": {
+            "assigned_units": {
+              "description": "Explicit assigned land unit identifiers (empty enables idle-unit assignment).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/UnitId"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "capture_hex"
+            },
+            "priority": {
+              "description": "Objective priority weight (higher takes precedence).",
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "target_hex": {
+              "description": "Target land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "target_hex",
+            "priority",
+            "assigned_units"
+          ]
+        },
+        {
+          "description": "Defend a target land hex with optional entrenchment.",
+          "type": "object",
+          "properties": {
+            "assigned_units": {
+              "description": "Explicit assigned land unit identifiers (empty enables idle-unit assignment).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/UnitId"
+              }
+            },
+            "entrench": {
+              "description": "Whether occupying units should entrench when eligible.",
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "hold_hex"
+            },
+            "priority": {
+              "description": "Objective priority weight (higher takes precedence).",
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "target_hex": {
+              "description": "Target land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "target_hex",
+            "priority",
+            "entrench",
+            "assigned_units"
+          ]
+        },
+        {
+          "description": "Advance sequentially along an ordered axis of land hex waypoints.",
+          "type": "object",
+          "properties": {
+            "assigned_units": {
+              "description": "Explicit assigned land unit identifiers (empty enables idle-unit assignment).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/UnitId"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "advance_axis"
+            },
+            "priority": {
+              "description": "Objective priority weight (higher takes precedence).",
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "waypoints": {
+              "description": "Ordered land hex waypoints (`1..=MAX_WAYPOINTS_PER_OBJECTIVE`).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HexCoord"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "waypoints",
+            "priority",
+            "assigned_units"
+          ]
+        },
+        {
+          "description": "Relocate a subtree `FieldHq` toward a target land hex.",
+          "type": "object",
+          "properties": {
+            "command_node_id": {
+              "description": "Subtree `FieldHq` command node identifier.",
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "relocate_field_hq"
+            },
+            "target_hex": {
+              "description": "Desired land hex coordinate for the Field HQ.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "command_node_id",
+            "target_hex"
+          ]
+        }
+      ]
+    },
+    "HexCoord": {
+      "description": "Authored 2D flat-top `odd-q` hex coordinate (`y = 0` North).",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "0-based column index (`0..width`).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "y": {
+          "description": "0-based row index (`0..height`, increasing southward).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "OperationalPosture": {
+      "description": "High-level ground operational posture governing Phase C movement, attack, and entrenchment rules.",
+      "oneOf": [
+        {
+          "description": "Aggressively advances toward targets and attacks legal adjacent hostiles.",
+          "type": "string",
+          "const": "offensive"
+        },
+        {
+          "description": "Advances toward objectives while engaging advantageous adjacent hostiles.",
+          "type": "string",
+          "const": "balanced"
+        },
+        {
+          "description": "Holds and entrenches positions, attacking only enemies occupying or blocking targets.",
+          "type": "string",
+          "const": "defensive"
+        },
+        {
+          "description": "Remains stationary and entrenches eligible ready ground units.",
+          "type": "string",
+          "const": "hold"
+        }
+      ]
+    },
+    "RoleId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "UnitId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "tactical_executor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+codegen = ["fog_of_war/codegen", "sim_core/codegen", "dep:schemars", "dep:ts-rs"]
+stdio-host = []
+
+[[bin]]
+name = "open-hex-stdio-host"
+path = "src/bin/open_hex_stdio_host.rs"
+required-features = ["stdio-host"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+scenario_schema = { path = "../scenario_schema" }
+sim_core = { path = "../sim_core" }
+fog_of_war = { path = "../fog_of_war" }
+ground_and_supply = { path = "../ground_and_supply" }
+schemars = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+fog_of_war = { path = "../fog_of_war", features = ["testkit"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-test = { workspace = true }
