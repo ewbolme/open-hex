@@ -1,26 +1,26 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 4 (`ground_and_supply`) Design Promoted (`DEC-026`); Entering `/sdd-egm-review ground_and_supply`
-- **Timestamp:** 2026-12-27T09:02:00-06:00
+- **Status:** ACTIVE — Cut 4 (`ground_and_supply`) Goldfish Review Iter 1 Remediated (`DEC-027`); Launching Goldfish Iter 2
+- **Timestamp:** 2026-12-27T09:28:00-06:00
 - **Branch:** `goal-mode` (synced with `origin/goal-mode`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 4 (`ground_and_supply`) Starting Revision:** `a83566273f542975752e1afc5417ca8a8b280cbb`
 - **Last Completed Cut:** `fog_of_war` (Cut 3 — `VERIFIED` @ `a835662`)
 - **Current Cut:** `ground_and_supply` (Cut 4; depends on `sim_core`, `fog_of_war` — earliest playable land turn via `GroundSliceEngine`)
-- **Current Phase:** Promoted `docs/openspec/specs/ground_and_supply/design.md` (`DEC-026`), proceeding to `/sdd-egm-review ground_and_supply`
+- **Current Phase:** `/sdd-egm-review ground_and_supply` — Iteration 1 remediated (`REV-001`–`REV-033`, `DEC-027`); running Iteration 2 Goldfish re-review (`InitialFindingIdSeed = 34`)
 - **Test Lock State:** UNLOCKED
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5891f3a8f5dcbb64ddf31a2ce5f1f3b3ce85ad6ea5bb58f5188d772950ee07fd` (112 files across 12 root DTOs; unchanged in Cut 4)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-026`)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-027`)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-27T08:52:51-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: `52.5%` remaining (reset `2026-12-31T22:00:39Z`)
-  - `gemini-5h`: `85.0%` remaining (reset `2026-12-27T19:01:06Z`)
-  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T14:52:50Z`)
-  - `3p-5h`: `100.0%` remaining (reset `2026-12-27T19:52:50Z`)
+- **Checked At:** `2026-12-27T09:28:00-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: `~48.5%` remaining (reset `2026-12-31T22:00:39Z`)
+  - `gemini-5h`: `~69.5%` remaining (reset `2026-12-27T19:01:06Z`)
+  - `3p-weekly`: `100.0%` remaining
+  - `3p-5h`: `100.0%` remaining
 
 ---
 
@@ -31,7 +31,7 @@
 | 1 | `scenario_schema` | None | **Completed & Verified (`VERIFIED`)** | `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (100% PASS) |
 | 2 | `sim_core` | `scenario_schema` | **Completed & Verified (`VERIFIED`)** | `crates/sim_core`, `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (100% PASS) |
 | 3 | `fog_of_war` | `sim_core` | **Completed & Verified (`VERIFIED`)** | `crates/fog_of_war`, `crates/sim_core`, `crates/xtask`, `packages/protocol-types` (100% PASS @ `a835662`) |
-| 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | **In Progress — Design Review** *(playable land turn via `GroundSliceEngine`)* | `docs/openspec/specs/ground_and_supply/design.md` |
+| 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | **In Progress — Design Review Iter 2** *(playable land turn via `GroundSliceEngine`)* | `docs/openspec/specs/ground_and_supply/{design.md,goldfish_review_report.md,review_triage_log.md}` |
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | Pending | `docs/openspec/specs/tactical_executor/` |
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | Pending | `docs/openspec/specs/agent_prompts_and_memory/` |
 | 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | Pending *(playable land-only LLM vertical slice)* | `docs/openspec/specs/llm_orchestrator/` |
@@ -50,6 +50,6 @@
 
 ## Exact Next Action
 
-1. Commit & push promoted `docs/openspec/specs/ground_and_supply/design.md`, `DEC-026`, and `goal-progress.md`.
-2. Read `sdd-egm-review/SKILL.md`, re-check Quota Guard, and execute `/sdd-egm-review ground_and_supply` (Goldfish review rounds + batched triage + remediation + concordance lint).
-3. Execute `/sdd-egm-build ground_and_supply` through Step 6 Finalization, then continue sequentially through Cuts 5–17 and final end-to-end playable MVP verification.
+1. Commit & push Cut 4 Iteration 1 remediation (`REV-001`–`REV-033`, `DEC-027`, `review_triage_log.md`).
+2. Dispatch Goldfish Design Review Iteration 2 (`InitialFindingIdSeed = 34`, `ContextDocuments` including `review_triage_log.md`), triage & remediate, and proceed to `/sdd-egm-build ground_and_supply` once clean.
+3. Continue sequentially through Cuts 5–17 and final end-to-end playable MVP verification.

@@ -12,13 +12,7 @@ sdd_impl_status: NOT_STARTED
 
 ### 1.1 Overview
 
-`crates/ground_and_supply` is the pure-Rust land warfare, seasonal weather progression, and supply logistics simulation crate for Open-Hex. Sitting directly above `crates/sim_core` (Cut 2) and `crates/fog_of_war` (Cut 3), it owns:
-
-1. **Seasonal calendar weather progression and land tick cadence:** Proleptic Gregorian date/season calculation, round-start keyed-PRNG `zone.weather` transitions, per-power-turn supply recomputation, and the canonical `SimPhaseId` schedule (including `fog_of_war`'s end-of-`Side`-half transient recon/contact reveal clear phase) reused verbatim by Cut 11 `turn_engine`.
-2. **Two-pass non-chaining multi-source Dijkstra supply propagation:** Deterministic full-map supply calculation over rail, road, port, city, capital, depot, and Field HQ networks with capacity weights, diplomatic supply-sharing isolation, weather/infrastructure/air-interdiction penalties, and hostile ZOC cutoffs.
-3. **`FowView`-only ground action validation (`GroundActionValidator`):** A `fog_of_war::DomainActionValidator` implementation validating all five `sim_core::GroundAction` variants (`MoveUnit`, `AttackHex`, `EntrenchUnit`, `MoveFieldHq`, `ReassignCommand`) strictly against `ValidationView` and `StaticScenario` with zero Fog-of-War rejection oracle.
-4. **Forward-only ground execution, FoW-blind contact resolution, and seeded ground combat:** Single-function `MoveUnit` resolution handling friendly-occupied hex transit, blind `SurpriseEncounter` ambushes (without pre-planned CAS or coastal shore bombardment), and unseen `ZocContact` halts; deliberate `AttackHex` combat consuming tech-adjusted stats, terrain, weather, supply, entrenchment, fortifications, Field HQ command bonuses, `VeterancyXp`, and optional `CombatSupportInput`; retreat, advance-after-combat, and hex capture (writing capture `hex.infra_damage`, reconciling overrun opposing `FieldHq`s and `FixedAttachmentState`s, and emitting `DomainEvent::HexCaptured`).
-5. **`GroundSliceEngine`:** A thin `fog_of_war::SimulationEngine` mounting `GroundActionValidator` over `FowSession`, executing complete playable land-only turns across Cuts 4–7 and passing `fog_of_war::testkit::run_simulation_engine_conformance_suite`.
+`crates/ground_and_supply` is the pure-Rust land warfare, seasonal weather progression, and supply logistics simulation crate for Open-Hex, sitting directly above `crates/sim_core` (Cut 2) and `crates/fog_of_war` (Cut 3). It owns proleptic Gregorian calendar/season weather progression, full-map two-pass non-chaining Dijkstra supply calculation, read-only `ValidationView` ground action validation (`GroundActionValidator`), and forward-only execution for all five `GroundAction` variants including FoW-blind contact resolution and seeded ground combat (`capture_land_hex`, `resolve_ground_combat`). It also exposes `GroundSliceEngine` (`fog_of_war::SimulationEngine`) with canonical `SimPhaseId` land tick cadence helpers reused verbatim by downstream Cut 5 (`tactical_executor`), Cut 10 (`naval_and_air_ops`), and Cut 11 (`turn_engine`).
 
 ### 1.2 Problem Statement
 
@@ -29,11 +23,11 @@ With `scenario_schema`, `sim_core`, and `fog_of_war` complete, Open-Hex can load
 | Goal ID | Measurable Target |
 | :--- | :--- |
 | **G-1** | Deterministic proleptic Gregorian calendar date/season mapping and seeded round-start `zone.weather` transitions using `sim_core::SimRngKey` produce bit-identical results across native (`x86_64`) and `wasm32-unknown-unknown` targets. |
-| **G-2** | Full-map two-pass non-chaining Dijkstra supply propagation deterministically computes `hex.supply_level` across all land hexes with canonical `(cost, prev_node_id, node_id)` tie-breaking, `MAX_SUPPLY_CAP - source_cap` capacity weights, pairwise `belligerent == true` sharing boundaries, weather/damage/interdiction penalties, ZOC cutoffs, and non-chaining Field HQ re-projection. |
-| **G-3** | `GroundActionValidator` validates all five `GroundAction` variants strictly read-only over `ValidationView` and `StaticScenario`, rejecting structurally illegal orders (including terminal friendly-occupied hexes and pair-wise non-belligerent attacks or cross-power transit) with zero state mutation while permitting friendly-occupied intermediate transit and never leaking hidden enemy presence as a validation error. |
-| **G-4** | Single-function `MoveUnit` resolves FoW-blind `SurpriseEncounter` collisions (halting in the last unoccupied legal prior hex, preserving `CINV-6`, revealing the enemy hex via `apply_recon_sweep`, and resolving surprise ambush combat without pre-planned CAS or shore bombardment) and unseen `ZocContact` entries (halting inside the empty target hex, burning MP, revealing adjacent ZOC hexes, and emitting `ZocContact` without mandatory combat). |
-| **G-5** | Deliberate `AttackHex` combat deterministically resolves seeded outcomes using `EffectiveGroundStats` (`refit_tier`), terrain, weather, supply, entrenchment, fortifications, fixed Field HQ command bonus, `VeterancyXp`, and `CombatSupportInput`, handling destruction, deterministic retreat or encirclement attrition, advance-after-combat, `VeterancyXp` gain, capture `hex.infra_damage` (capture only), opposing `FieldHq`/attachment reconciliation, and `DomainEvent::HexCaptured` / `RawCombatReport` emission. |
-| **G-6** | `GroundSliceEngine` implements `fog_of_war::SimulationEngine`, runs complete multi-power land-only turns using the canonical `ground_and_supply` tick cadence (reused identically by future `turn_engine`), passes `fog_of_war::testkit::run_simulation_engine_conformance_suite`, and compiles cleanly for `wasm32-unknown-unknown` with zero `codegen` or native-only crates. |
+| **G-2** | Full-map two-pass non-chaining Dijkstra supply propagation deterministically computes `hex.supply_level` across all land hexes with canonical `(cost, prev_node_id, node_id)` tie-breaking, `MAX_SUPPLY_CAP - source_cap` capacity weights, pairwise `belligerent == true` sharing boundaries, weather/damage/interdiction penalties, Zone of Control (ZOC) cutoffs, and non-chaining Field HQ re-projection. |
+| **G-3** | `GroundActionValidator` validates all five `GroundAction` variants strictly read-only over `ValidationView` and `StaticScenario`, rejecting structurally illegal orders (including terminal friendly-occupied hexes and pair-wise non-belligerent attacks or cross-power transit) with zero state mutation while permitting friendly-occupied intermediate transit and never leaking hidden enemy presence as a validation error or Movement Points (MP) / fuel oracle. |
+| **G-4** | Single-function `MoveUnit` resolves FoW-blind `SurpriseEncounter` collisions (halting in the last unoccupied legal prior hex, preserving `CINV-6`, revealing the enemy hex via `apply_recon_sweep`, and resolving surprise ambush combat without pre-planned Close Air Support (CAS) or shore bombardment) and unseen `ZocContact` entries (halting inside the empty target hex, burning MP, revealing adjacent ZOC hexes, and emitting `ZocContact` without mandatory combat). |
+| **G-5** | Deliberate `AttackHex` combat deterministically resolves seeded outcomes in basis points (`bps`, `10_000 = 100%`) using `EffectiveGroundStats` (`refit_tier`), terrain, weather, supply, entrenchment, fortifications, fixed Field HQ command bonus, `VeterancyXp`, and `CombatSupportInput`, handling destruction, deterministic retreat or encirclement attrition, advance-after-combat, `VeterancyXp` gain, capture `hex.infra_damage` (capture only), opposing `FieldHq`/attachment reconciliation, and `DomainEvent::HexCaptured` / `RawCombatReport` emission. |
+| **G-6** | `GroundSliceEngine` implements `fog_of_war::SimulationEngine`, runs complete multi-power land-only turns using the canonical `ground_and_supply` tick cadence (reused identically by future `turn_engine`), passes `fog_of_war::testkit::run_simulation_engine_conformance_suite`, and compiles cleanly for `wasm32-unknown-unknown`. |
 
 ---
 
@@ -73,9 +67,17 @@ flowchart TD
     CAD -. reused verbatim .-> TE
     EXE -. reused verbatim .-> TE
     VAL -. mounted in CompositeActionValidator .-> TE
+    VAL -. step cost parity .-> TAC[Cut 5: tactical_executor]
+    CMB -. capture_land_hex / resolve_ground_combat .-> NAO[Cut 10: naval_and_air_ops]
+    SUP -. supply reads .-> NAO
 ```
 
 `crates/ground_and_supply` adds **zero** new external crates, **zero** wire DTOs to `crates/xtask` / `packages/protocol-types`, and **zero** modifications to `crates/scenario_schema`, `crates/sim_core`, or `crates/fog_of_war`. It is added to root `Cargo.toml` `[workspace] members` and `default-members` (`RSK-124`) and inherits workspace panic-free lints `#![cfg_attr(not(test), deny(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::unreachable, clippy::todo, clippy::unimplemented))]` (`RSK-123`).
+
+**Imported Contracts & Terminology Key:**
+* **Core Invariants (`CINV-*`):** `CINV-1` (cross-platform bit-identical determinism), `CINV-2` (strict `ValidationView`-only FoW isolation with zero hidden-state rejection oracle), `CINV-4` (validate-before-mutate atomicity and `FowSession` epoch/stage integrity), and `CINV-6` (single-writer mutator integrity and one-primary-ground-unit-per-hex occupancy).
+* **`fog_of_war` Turn Stages:** `TurnStart` (initial stage on turn start), `Stage2Strategic` (frozen-view strategic command/reassignment window), and `LiveExecution` (sequential Fog-of-War action execution).
+* **Imported `sim_core` Contracts:** `PlayableSide` (`Allies | Axis`), `MajorPowerId`, `NationId`, `HexId`, `WorldState`, `StaticScenario`, `TurnAction`, `GroundAction`, `SimPhaseId`, `SimRngKey`, `CombatSupportInput`, `CommandableEntityRef`, `PowerEconomyState`, `FixedAttachmentState`, and `MAX_VETERANCY_XP`. Risk register items are tagged `RSK-*`.
 
 ### 2.2 Public Rust API & Constants (`crates/ground_and_supply`)
 
@@ -98,41 +100,63 @@ All gameplay constants are fixed for `RULESET_VERSION = "1.0"` and exported at c
 | `FIELD_HQ_COMBAT_BONUS_BPS` | `i32 = 1_500` | Fixed `ruleset_version` combat modifier (+15%) for units commanded by an in-range `FieldHq`. |
 | `FIELD_HQ_SUPPLY_RANGE_HEXES` | `u8 = 5` | Maximum hex distance for Pass 2 non-chaining Field HQ supply re-projection. |
 | `FIELD_HQ_SUPPLY_BONUS` | `u16 = 20` | Fixed `ruleset_version` Pass 2 supply boost added to an HQ's Pass 1 received supply (clamped to `MAX_SUPPLY_CAP`). |
-| `FIELD_HQ_MOVE_RANGE_HEXES` | `u8 = 6` | Maximum hex distance per `GroundAction::MoveFieldHq` relocation. |
+| `FIELD_HQ_MOVE_RANGE_HEXES` | `u8 = 6` | Maximum per-action hex distance for `GroundAction::MoveFieldHq` (no per-turn cap in `sim_core` v1). |
 | `CAPTURE_INFRA_DAMAGE_DELTA` | `u16 = 20` | Infrastructure damage written to a hostile infrastructure-bearing hex upon capture. |
+| `BASE_EXCHANGE_LOSS_BPS` | `u16 = 2_000` | Base combat loss exchange scale in basis points (`20%`). |
+| `MIN_COMBAT_LOSS_BPS` | `u16 = 200` | Minimum per-battle combat strength loss floor (`2%`, before strength clamp). |
+| `MAX_COMBAT_LOSS_BPS` | `u16 = 8_000` | Maximum per-battle base combat strength loss ceiling (`80%`, before encirclement). |
+| `ENCIRCLED_EXTRA_LOSS_BPS` | `u16 = 1_500` | Additional loss applied to a retreating defender with no valid retreat hex (`+15%`). |
+| `RETREAT_TRIGGER_LOSS_BPS` | `u16 = 1_500` | Defender loss threshold (`15%`) that can trigger retreat. |
+| `RETREAT_LOW_STRENGTH_BPS` | `u16 = 5_000` | Post-combat defender strength threshold (`< 50%`) that can trigger retreat. |
+| `SURPRISE_AMBUSH_ATTACKER_PENALTY_BPS` | `i32 = -3_000` | Attacker modifier (`-30%`) on adjacent `SurpriseEncounter` ambush combat. |
+| `SURPRISE_AMBUSH_DEFENDER_BONUS_BPS` | `i32 = 2_500` | Defender modifier (`+25%`) on adjacent `SurpriseEncounter` ambush combat. |
+
+*(Note: `MAX_VETERANCY_XP = 10_000` is imported directly from `sim_core`.)*
 
 #### 2.2.2 Public Types & Error Taxonomy
 
 * **`CalendarDate`**: `#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct CalendarDate { pub year: i32, pub month: u8, pub day: u8 }`.
 * **`TurnCursor`**: `#[derive(Debug, Clone, PartialEq, Eq)] pub struct TurnCursor { pub turn: u32, pub active_side: PlayableSide, pub active_power: MajorPowerId }`.
 * **`GroundActionOutcome`**: `#[derive(Debug, Clone, PartialEq, Eq, Default)] pub struct GroundActionOutcome { pub events: Vec<AnnotatedDomainEvent>, pub combat_reports: Vec<RawCombatReport> }`.
+* **`HexCaptureOutcome`**: `#[derive(Debug, Clone, PartialEq, Eq, Default)] pub struct HexCaptureOutcome { pub captured: bool, pub infra_damage_delta: u16, pub removed_attachments: Vec<FixedAttachmentState>, pub events: Vec<AnnotatedDomainEvent> }`.
+* **`GroundCombatRequest`**: `#[derive(Debug, Clone, PartialEq, Eq)]` parameterizing `domain: CombatDomain`, `phase_id: SimPhaseId`, `attacker_id: UnitId`, `defender_id: UnitId`, `attacker_hex: HexId`, `target_hex: HexId`, `allow_combat_support: bool`, `allow_retreat: bool`, `allow_advance_and_capture: bool`, `extra_attacker_bps: i32`, and `extra_defender_bps: i32` (supporting both `LandHex` and Cut 10 `Embarked` amphibious attackers).
 * **`GroundErrorCode`**: Closed non-reflecting enum (`#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]`):
   * `InvalidTurn` — `turn == 0` or calendar date arithmetic overflow/invalid `CalendarSpec`.
   * `MaxRoundsReached` — round rollover would exceed `CalendarSpec::max_rounds`.
   * `NoActivePowers` — zero non-capitulated playable `MajorPower`s remain.
   * `IntegerOverflow` — checked integer or `action_seq` / `draw_idx` arithmetic overflow.
   * `SimCoreError` — underlying `sim_core` query or mutator failure.
-  * `FowError` — underlying `fog_of_war` operation failure.
+  * `Fow(FowErrorCode)` — underlying `fog_of_war` operation failure, losslessly preserving its `FowErrorCode`.
   * `PreconditionFailed` — caller invoked an executor directly with an invalid/unvalidated ground action precondition.
 * **`GroundError`**: `#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]` exposing `pub code: GroundErrorCode` and `pub message: &'static str` (strictly static non-reflecting templates, zero untrusted payload echo).
+* **`GroundError` -> `FowError` Conversion:**
+
+| `GroundErrorCode` | Mapped `FowErrorCode` |
+| :--- | :--- |
+| `MaxRoundsReached \| NoActivePowers` | `FowErrorCode::MatchEnded` |
+| `IntegerOverflow` | `FowErrorCode::IntegerOverflow` |
+| `Fow(code)` | `code` (preserved verbatim) |
+| `InvalidTurn \| SimCoreError \| PreconditionFailed` | `FowErrorCode::SimCoreError` |
 
 #### 2.2.3 Public Entry Points
 
 * **Calendar & Weather:**
-  * `pub fn calendar_date_for_turn(calendar: &CalendarSpec, turn: u32) -> Result<CalendarDate, GroundError>`
-  * `pub fn season_for_turn(calendar: &CalendarSpec, turn: u32) -> Result<Season, GroundError>`
-  * `pub fn roll_round_weather(world: &mut WorldState) -> Result<(), GroundError>` — rolls `zone.weather` across all declared weather zones in ascending `WeatherZoneId` order using `PHASE_WEATHER_ROLL`.
+  * `pub fn calendar_date_for_turn(calendar: &CalendarSpec, turn: u32) -> Result<CalendarDate, GroundError>` — maps turn number to proleptic Gregorian date (§2.3.1).
+  * `pub fn season_for_turn(calendar: &CalendarSpec, turn: u32) -> Result<Season, GroundError>` — maps turn number to seasonal weather bucket (§2.3.1).
+  * `pub fn roll_round_weather(world: &mut WorldState) -> Result<(), GroundError>` — rolls round-start `zone.weather` at `PHASE_WEATHER_ROLL` (§2.3.1).
 * **Supply Solver:**
-  * `pub fn recompute_supply(world: &mut WorldState) -> Result<(), GroundError>` — runs full-map two-pass non-chaining Dijkstra (`PHASE_SUPPLY_RECOMPUTE`) updating `hex.supply_level` on every land hex via `WorldState::set_hex_supply_level`.
+  * `pub fn recompute_supply(world: &mut WorldState) -> Result<(), GroundError>` — executes full-map two-pass non-chaining Dijkstra at `PHASE_SUPPLY_RECOMPUTE` (§2.3.3).
 * **Shared Land Turn Lifecycle (reused verbatim by Cut 11 `turn_engine`):**
-  * `pub fn initialize_land_state(world: &mut WorldState) -> Result<(), GroundError>` — runs Turn-1 initial `recompute_supply(world)` without rolling Turn-1 weather (preserving scenario-authored `initial_weather`).
-  * `pub fn compute_next_turn_cursor(world: &WorldState) -> Result<TurnCursor, GroundError>` — computes canonical next `(turn, active_side, active_power)` across non-capitulated playable powers (`Allies` ascending `MajorPowerId`, then `Axis` ascending `MajorPowerId`, then `turn + 1` rejecting `next_turn > max_rounds` with `GroundErrorCode::MaxRoundsReached`).
-  * `pub fn run_land_turn_transition(world: &mut WorldState, next: &TurnCursor, is_round_rollover: bool) -> Result<(), GroundError>` — invokes `world.advance_turn`, `world.refresh_power_turn_readiness(&next.active_power)`, optional `roll_round_weather(world)` when `is_round_rollover` is `true`, and `recompute_supply(world)` in exact deterministic order.
-* **Validation & Execution:**
-  * `#[derive(Debug, Clone, Copy, Default)] pub struct GroundActionValidator;` implementing `fog_of_war::DomainActionValidator`.
-  * `pub fn step_movement_cost_visible(view: &ValidationView<'_>, scenario: &StaticScenario, from: HexId, to: HexId, direction: HexDir, moving_power: &MajorPowerId) -> Result<u8, ValidationError>` — shared read-only `ValidationView`-safe step MP cost helper (also reusable by Cut 5 `tactical_executor` for exact path cost parity!).
-  * `pub fn move_fuel_cost(fuel_use: u16, mp_spent: u8, max_mp: u8) -> i64` and `pub fn attack_fuel_cost(fuel_use: u16) -> i64` — deterministic fuel cost helpers.
-  * `pub fn execute_ground_action(world: &mut WorldState, action: &GroundAction, action_seq: u64) -> Result<GroundActionOutcome, GroundError>` — single forward-only entry point executing any validated `GroundAction` (`MoveUnit` stays one undivided function inside `ground_and_supply` with zero cross-cut split per `RSK-120`; engine shell owns `world.advance_action_seq()`).
+  * `pub fn initialize_land_state(world: &mut WorldState) -> Result<(), GroundError>` — computes Turn-1 initial supply without rolling Turn-1 weather (§2.3.1, §2.3.3).
+  * `pub fn compute_next_turn_cursor(world: &WorldState) -> Result<TurnCursor, GroundError>` — computes next `(turn, active_side, active_power)` or returns `MaxRoundsReached` / `NoActivePowers` (§2.3.2).
+  * `pub fn run_land_turn_transition(world: &mut WorldState, next: &TurnCursor) -> Result<(), GroundError>` — validates and executes turn advance, readiness refresh, optional round weather roll (`next.turn > current.turn`), and supply recomputation (§2.3.2).
+* **Validation, Execution & Shared Cut 5 / Cut 10 Hooks:**
+  * `#[derive(Debug, Clone, Copy, Default)] pub struct GroundActionValidator;` implementing `fog_of_war::DomainActionValidator` (§2.3.4 #3).
+  * `pub fn step_movement_cost_visible(view: &ValidationView<'_>, scenario: &StaticScenario, from: HexId, to: HexId) -> Result<u8, ValidationError>` — shared read-only `ValidationView`-safe step MP cost helper reused by Cut 5 `tactical_executor` (§2.3.4 #1).
+  * `pub fn move_fuel_cost(fuel_use: u16, mp_spent: u8, max_mp: u8) -> i64` and `pub fn attack_fuel_cost(fuel_use: u16) -> i64` — deterministic fuel cost helpers (§2.3.4 #2).
+  * `pub fn execute_ground_action(world: &mut WorldState, action: &GroundAction) -> Result<GroundActionOutcome, GroundError>` — two-phase pre-validate-then-commit entry point for any `GroundAction` reading pre-increment `world.turn_meta().action_seq` (§2.3.2, §2.3.4 #4).
+  * `pub fn capture_land_hex(world: &mut WorldState, hex: HexId, capturing_nation: &NationId) -> Result<HexCaptureOutcome, GroundError>` — shared hex capture, supply reset, capture damage, and overrun HQ/attachment reconciliation hook reused by Cut 10 `naval_and_air_ops` (§2.3.5 #4).
+  * `pub fn resolve_ground_combat(world: &mut WorldState, request: &GroundCombatRequest) -> Result<GroundActionOutcome, GroundError>` — shared seeded ground combat kernel reused by `AttackHex`, `SurpriseEncounter`, and Cut 10 `AmphibiousAssault` (§2.3.5 #1–#3).
 * **`GroundSliceEngine`:**
   * `pub struct GroundSliceEngine` wrapping `FowSession` and `CompositeActionValidator::new().with_ground(GroundActionValidator)`, implementing `fog_of_war::SimulationEngine`:
     * `pub fn new(world: WorldState) -> Result<Self, GroundError>` (runs `initialize_land_state` then wraps `FowSession::new`)
@@ -150,25 +174,28 @@ All gameplay constants are fixed for `RULESET_VERSION = "1.0"` and exported at c
 2. **Season Mapping:** `month` maps strictly as: `3 | 4 | 5 => Spring`, `6 | 7 | 8 => Summer`, `9 | 10 | 11 => Autumn`, `12 | 1 | 2 => Winter`.
 3. **Round-Start Weather Roll (`roll_round_weather`):**
    * Turn 1 retains authored `WeatherZoneDef::initial_weather` (`initialize_land_state` does NOT roll weather).
-   * On every round rollover (`next_turn > completed_turn`, i.e., `next_turn >= 2`), after `world.advance_turn` updates `turn_meta.turn = next_turn`, iterate all `(zone_id, zone_def)` in `scenario.weather().zones` in ascending `WeatherZoneId` order.
-   * Resolve `season = season_for_turn(&scenario.meta().calendar, next_turn)?` and `weights = zone_def.transitions[&season]` (`[w0, w1, w2, w3]` summing to `10_000` bps in order `[Clear, MudRain, SnowBlizzard, RoughSeasStorm]`).
-   * Construct `SimRngKey { match_seed, turn: next_turn, phase_id: PHASE_WEATHER_ROLL, domain_id: SimDomainId::Ground, entity_key: EntityRngKey::WeatherZone(zone_id.clone()), action_seq: 0 }` and draw `sample = key.draw_bps(&mut draw_idx)?` (`draw_idx` starting at `0`, result in `0..10_000`).
-   * Select the first index `i` where `sample < sum_{j <= i} weights[j]` and commit via `world.set_weather_zone_state(zone_id, state)?`.
+   * Enforces a strict two-phase pre-validate-then-commit boundary: Phase 1 validates `turn >= 1`, resolves `season = season_for_turn(&scenario.meta().calendar, turn)?`, verifies every zone in `scenario.weather().zones` (ascending `WeatherZoneId`) has a transition entry for `season` (`[w0, w1, w2, w3]` summing to `10_000` bps in order `[Clear, MudRain, SnowBlizzard, RoughSeasStorm]`), and pre-draws `sample = key.draw_bps(&mut draw_idx)?` (`draw_idx` starting at `0`, `SimRngKey { match_seed, turn, phase_id: PHASE_WEATHER_ROLL, domain_id: SimDomainId::Ground, entity_key: EntityRngKey::WeatherZone(zone_id.clone()), action_seq: 0 }`) into a local target-weather buffer before Phase 2 commits every `world.set_weather_zone_state(zone_id, state)?`.
    * Fixing `action_seq: 0` guarantees round weather is immune to prior-turn action-count drift and identical between `GroundSliceEngine` and `turn_engine`.
 
-#### 2.3.2 Land Turn Cadence & End-of-Side-Half Transient Reveal Clearing (`RSK-073`)
+#### 2.3.2 Land Turn Cadence, `action_seq` Convention & End-of-Side-Half Transient Reveal Clearing (`RSK-073`)
 
 1. **Sequential Major Power Order:** Active (non-capitulated) playable Major Powers execute in ascending `MajorPowerId` order on `PlayableSide::Allies`, followed by ascending `MajorPowerId` order on `PlayableSide::Axis`, followed by round rollover (`turn + 1`).
-2. **`GroundSliceEngine::end_turn()` Execution Sequence:** Delegates to `FowSession::complete_turn`, which executes:
+2. **Engine-Shell `apply_action` & `action_seq` Convention (Reused Verbatim by Cut 11 `turn_engine`):**
+   * Every committed `TurnAction` across `TurnStart`, `Stage2Strategic`, and `LiveExecution` pre-checks `world.turn_meta().action_seq.checked_add(1)` (failing closed with `FowErrorCode::IntegerOverflow` on `u64::MAX` before any mutation).
+   * Inside `FowSession::execute_action`, the engine shell invokes `execute_ground_action(world, action)` reading the pre-increment `world.turn_meta().action_seq` (`0` for the 1st action, `1` for the 2nd, etc.) for action-scoped `SimRngKey` streams, and commits `world.advance_action_seq()?` strictly after `Ok(...)`. Rejected actions never mutate `WorldState` or advance `action_seq`.
+3. **Two-Phase `run_land_turn_transition(world, next)`:**
+   * **Phase 1 (Read-Only Pre-Validate & Pre-Compute):** Verify `next.turn >= 1`, `next.turn <= calendar.max_rounds`, valid active playable `next.active_power`, and compute `is_round_rollover = next.turn > world.turn_meta().turn`. If `is_round_rollover`, validate `season_for_turn(..., next.turn)` and all weather zone transition tables and pre-draw the rolled `WeatherState` map using `turn: next.turn`. Pre-compute full-map `final_supply` read-only over the target turn's weather map (`rolled_weather` when `is_round_rollover`, else current weather).
+   * **Phase 2 (Infallible Forward-Only Commit):** Commit `world.advance_turn`, `world.refresh_power_turn_readiness(&next.active_power)`, rolled `set_weather_zone_state` entries (if `is_round_rollover`), and `set_hex_supply_level` writes.
+4. **`GroundSliceEngine::end_turn()` Execution Sequence & Cut 11 `MaxRoundsReached` Handoff:** Delegates to `FowSession::complete_turn`, which executes:
    * Pre-check `MatchEnded` (`victor.is_some()`), `StageViolation` (`Stage2Strategic`), and epoch/revision overflow.
-   * Inside `advance_turn`: compute `next = compute_next_turn_cursor(world)?` (failing with `FowErrorCode::MatchEnded` on `MaxRoundsReached` or `NoActivePowers` with zero mutation); run `run_land_turn_transition(world, &next, next.turn > completed_turn)?` (`advance_turn` -> `refresh_power_turn_readiness` -> if round rollover `roll_round_weather` at `PHASE_WEATHER_ROLL` -> `recompute_supply` at `PHASE_SUPPLY_RECOMPUTE`).
+   * Inside `advance_turn`: compute `next = compute_next_turn_cursor(world)?` and run `run_land_turn_transition(world, &next)?`. `GroundSliceEngine` maps `GroundErrorCode::MaxRoundsReached` and `NoActivePowers` directly to `FowErrorCode::MatchEnded` with zero mutation. By contrast, Cut 11 `turn_engine` intercepts `GroundErrorCode::MaxRoundsReached` inside `FowSession::complete_turn`'s closure to run Cut 9 round-limit victory resolution (`world.set_victor(...)` + `VictoryTriggered` event) and return `Ok((victory_events, Vec::new()))` so final-turn logs and transient reveal clears complete cleanly.
    * Eagerly snapshot `completed_side_id`'s filtered `TurnEventLog` and `CombatReportLog` while `completed_side_id`'s transient reveals are still intact.
    * Execute `PHASE_SIDE_HALF_TRANSIENT_CLEAR`: whenever `fog_of_war::is_last_active_power_on_side(world, &completed_power)?` is `true` (accounting for capitulated later powers on the same side), `FowSession::complete_turn` clears `completed_side_id`'s `transient_reveals` and resets `completed_side_id`'s turn log buffers (`transient_reveals_cleared == true`).
-3. **Cut 11 `turn_engine` Reuse Contract:** `turn_engine` MUST invoke `initialize_land_state`, `compute_next_turn_cursor`, `roll_round_weather`, `recompute_supply`, and `FowSession::complete_turn`'s end-of-`Side`-half clear at these exact phase points so land-only scenarios produce bit-identical per-turn `WorldStateHash` across `GroundSliceEngine` and `turn_engine`.
+5. **Cut 11 `turn_engine` Reuse Contract:** `turn_engine` MUST invoke `initialize_land_state`, `compute_next_turn_cursor`, `run_land_turn_transition` (or `roll_round_weather` / `recompute_supply`), the `apply_action` `action_seq` convention, and `FowSession::complete_turn`'s end-of-`Side`-half clear at these exact phase points so land-only scenarios produce bit-identical per-turn `WorldStateHash` across `GroundSliceEngine` and `turn_engine`.
 
 #### 2.3.3 Two-Pass Non-Chaining Multi-Source Dijkstra Supply Solver (`RSK-044`)
 
-Optional partial-radius dirty-region supply propagation is explicitly removed; every supply tick runs exact full-map two-pass non-chaining Dijkstra over flat dense `Vec` buffers:
+Every supply tick runs exact full-map two-pass non-chaining Dijkstra over flat dense `Vec` buffers in two phases (computing `final_supply` read-only in Phase 1 before committing `world.set_hex_supply_level` in Phase 2):
 
 1. **Disjoint Diplomatic `SupplyGroup` Partition (`RSK-121`):** Every land hex `h` maps to `Option<SupplyGroup>` from its `HexDynamicState::owner`:
    * Unowned (`None`), unspawned minor, or capitulated nation -> `None` (receives `supply_level = 0`, never hosts sources or transits supply).
@@ -177,7 +204,7 @@ Optional partial-radius dirty-region supply propagation is explicitly removed; e
    * Spawned non-capitulated unaligned `MinorNation M` -> `Some(SupplyGroup::UnalignedMinor(M))`.
    * Two nations share a `SupplyGroup` if and only if `sim_core::can_share_friendly_access` is mutually `true`. Supply traversal across an adjacent land edge `(u, v)` requires `group(u) == group(v) && group(u).is_some()`.
 2. **Hostile ZOC Cutoffs:** A land hex `h` in group `G` is in hostile ZOC iff `scenario.is_in_enemy_zoc(h, |neighbor| hostile_ground_unit_at(neighbor, G))` is `true`, where a ground unit at `neighbor` is hostile to `G` iff `G` is `BelligerentSide(S)` and the occupant belongs to a spawned, non-capitulated, belligerent nation on a distinct `SideId` (consistent with `can_attack_or_raid`; non-belligerent pre-war or neutral groups have no hostile ZOC).
-   * A hex `h` in hostile ZOC that is **not** occupied by a ground unit belonging to group `G` blocks incoming supply edges and blocks outgoing supply propagation (a besieged primary source hex in hostile ZOC retains its own local source supply only, without propagating outward across empty ZOC hexes).
+   * An unoccupied hex `h` in hostile ZOC blocks **all incoming and all outgoing** supply edges unconditionally (including besieged unoccupied primary sources and unoccupied Pass 2 `FieldHq`s, which retain only their own local Pass 1 / Pass 2 source supply and cannot propagate outward into any neighbor).
    * A hex `h` in hostile ZOC that **is** occupied by a ground unit belonging to group `G` can receive supply from adjacent group `G` hexes and propagate supply normally (holding the supply corridor open).
 3. **Pass 1 — Primary Supply Sources & Capacity Weights:**
    * For every land hex `h` with `group(h).is_some()`, compute raw base capacity `base_cap(h)` as the maximum of:
@@ -207,22 +234,25 @@ Optional partial-radius dirty-region supply propagation is explicitly removed; e
 #### 2.3.4 Ground Movement, Validation & FoW-Blind Contact (`RSK-042`)
 
 1. **Movement Step Cost (`step_movement_cost_visible` and Live Equivalent):**
-   * Base terrain MP cost: `Plains | Desert | Urban = 1`, `Forest | Hills | Tundra = 2`, `Marsh | Mountain = 3`.
+   * Resolves `direction` internally from `(from, to)` via `odd_q_neighbors`.
+   * Error mappings (`step_movement_cost_visible`): `OutOfBounds` when either hex is out of scenario bounds; `InvalidTarget` when `from` and `to` are not adjacent (`hex_distance != 1`); `InvalidTerrain` when either hex is sea; `RuleViolation` when the weather zone for `to` is missing.
+   * Base terrain MP cost reads **`to`'s terrain**: `Plains | Desert | Urban = 1`, `Forest | Hills | Tundra = 2`, `Marsh | Mountain = 3`.
    * Infrastructure discount: if both `from` and `to` have `rail` OR both have `road` (or rail-to-road), reduce base terrain cost by `1` (minimum `1`).
    * River or strait edge on `(from, dir)`: `+1` MP.
    * Destination `zone.weather`: `Clear | RoughSeasStorm = +0`, `MudRain = +1`, `SnowBlizzard = +1`.
    * Destination `hex.air_interdiction` (clamped to `MAX_AIR_INTERDICTION = 100`): `+1` MP when `air_interdiction >= 50` (`0` otherwise). In `ValidationView` (`step_movement_cost_visible`), `air_interdiction: None` (unseen hex) is treated as `0` so validation never leaks unseen air interdiction.
    * Every valid land step costs `>= 1` MP (`u8`, saturating arithmetic).
 2. **Fuel Cost Formulas:**
-   * `move_fuel_cost(fuel_use, mp_spent, max_mp)`: `0` when `fuel_use == 0 || mp_spent == 0`, else `((i64::from(fuel_use) * i64::from(mp_spent) + i64::from(max_mp) - 1) / i64::from(max_mp)).max(1)` (integer ceiling; full `max_mp` move costs exactly `fuel_use`).
+   * `move_fuel_cost(fuel_use, mp_spent, max_mp)`: returns `0` when `fuel_use == 0 || mp_spent == 0`, returns `i64::from(fuel_use)` when `max_mp == 0`, else ceiling `((i64::from(fuel_use) * i64::from(mp_spent) + i64::from(max_mp) - 1) / i64::from(max_mp)).max(1)` (total and panic-free on `wasm32`; full `max_mp` move costs exactly `fuel_use`).
    * `attack_fuel_cost(fuel_use)`: `0` when `fuel_use == 0`, else `(i64::from(fuel_use) + 1) / 2`.
 3. **`GroundActionValidator` Rules (Strictly `ValidationView`-Only):**
    * Non-`TurnAction::Ground` actions return `ValidationErrorCode::DomainNotSupported`.
    * Common actor check: entity must exist in `view` (`UnknownVisibleEntity`), be controlled by `view.active_power()` (`NotOwnedByActivePower`), and for `MoveUnit`/`AttackHex`/`EntrenchUnit` satisfy `!has_acted` (`AlreadyActed`) and `LandHex` location (`RuleViolation` if `Embarked`).
+   * **Uniform Friendly-Occupant Definition (`RSK-121`):** Both `GroundActionValidator` and live execution define a "friendly occupant" strictly as an active ground unit satisfying `sim_core::can_share_friendly_access(..., active_power, &occupant.owner_nation) == Ok(true)`.
    * **`MoveUnit { unit_id, path }`:**
      * Non-empty simple path (reject empty, revisiting `start_coord`, or duplicate hexes with `InvalidTarget`); each step in bounds (`OutOfBounds`), adjacent (`hex_distance == 1`, `InvalidTarget`), and land (`InvalidTerrain`).
      * Diplomatic territory check on each step's public `view.hex_owner`: allowed iff `owner == None`, `can_share_friendly_access == true`, or `can_attack_or_raid == true`; otherwise reject with `BelligerentRequired` (when either actor or target is non-belligerent and active) or `RuleViolation` (capitulated/unspawned owner).
-     * Occupancy check: reject terminal friendly-occupied hex or any spotted non-friendly-occupied hex with `TargetOccupied`; permit friendly-occupied intermediate transit steps (`index < path.len() - 1`).
+     * Occupancy check: reject same-side non-belligerent (`!can_share_friendly_access && !can_attack_or_raid`) intermediate or terminal occupants with `BelligerentRequired`; reject terminal friendly-occupied hexes or any spotted non-friendly-occupied hex with `TargetOccupied`; permit friendly-occupied intermediate transit steps (`index < path.len() - 1`).
      * Spotted enemy ZOC check: reject any intermediate step (`index < path.len() - 1`) where `view.is_hex_in_spotted_enemy_zoc` is `true` with `InsufficientMovementPoints` (entering enemy ZOC ends movement).
      * Cumulative visible MP cost across `path` must be `<= unit.movement_points_remaining` (`InsufficientMovementPoints`).
      * Mechanized fuel check: `view.fuel(active_power) >= move_fuel_cost(stats.fuel_use, total_visible_mp, stats.movement_points)` (`InsufficientResources`).
@@ -231,89 +261,120 @@ Optional partial-radius dirty-region supply propagation is explicitly removed; e
    * **`EntrenchUnit { unit_id }`:**
      * Requires `unit.entrenchment < MAX_ENTRENCHMENT` (`RuleViolation`) and `unit.movement_points_remaining > 0` (`InsufficientMovementPoints`).
    * **`MoveFieldHq { command_node_id, target_hex }`:**
-     * `command_node_id` must be an active `FieldHq` owned by `view.active_power()` (`UnknownVisibleEntity` / `InvalidCommandNode` / `NotOwnedByActivePower`), `target_hex` in bounds (`OutOfBounds`), land (`InvalidTerrain`), `target_hex != current_hex` (`InvalidTarget`), `hex_distance(current_hex, target_hex) <= FIELD_HQ_MOVE_RANGE_HEXES` (`InsufficientMovementPoints`), owned by a nation with `can_share_friendly_access == true` (`InvalidTarget` if unowned, `BelligerentRequired`/`RuleViolation` otherwise), unoccupied by a spotted non-friendly unit (`TargetOccupied`), and not in spotted enemy ZOC (`RuleViolation`).
+     * `command_node_id` must be an active `FieldHq` owned by `view.active_power()` (`UnknownVisibleEntity` / `InvalidCommandNode` / `NotOwnedByActivePower`), `target_hex` in bounds (`OutOfBounds`), land (`InvalidTerrain`), `target_hex != current_hex` (`InvalidTarget`), `hex_distance(current_hex, target_hex) <= FIELD_HQ_MOVE_RANGE_HEXES` (`InsufficientMovementPoints`; note `sim_core::CommandNodeState` carries no `has_acted` flag in v1, so `FIELD_HQ_MOVE_RANGE_HEXES` bounds per-action relocation distance only, with Cut 5/13 AI planners relocating each HQ at most once per turn), owned by a nation with `can_share_friendly_access == true` (`InvalidTarget` if unowned, `BelligerentRequired`/`RuleViolation` otherwise), unoccupied by a spotted non-friendly unit (`TargetOccupied`), and not in spotted enemy ZOC (`RuleViolation`).
    * **`ReassignCommand { target, new_command_node_id }`:**
-     * Permitted in both `Stage2Strategic` and `LiveExecution`. Target entity must be friendly and controlled by `view.active_power()` (`UnknownVisibleEntity` / `NotOwnedByActivePower`); `new_command_node_id` must be an operational (`TheaterBranchCommand | FieldHq`) node owned by `view.active_power()` (`InvalidCommandNode`).
-4. **Live `MoveUnit` Execution (Single Undivided Function):**
-   * Precompute `active_side_visibility = fog_of_war::derive_side_visibility(world, &active_side_id)?` BEFORE stepping (used solely to distinguish already-spotted vs. unseen ZOC contacts).
-   * Track `last_unoccupied_hex = start_hex`, `remaining_mp = unit.movement_points_remaining`, `mp_spent_total = 0`, `mp_spent_at_last_unoccupied = 0`, and `entered_unoccupied_steps`.
-   * Step through `path` one hex at a time:
-     1. **Unseen occupant check:** Inspect `world.ground_unit_at(step_hex_id)`:
-        * If occupied by a **hostile** unit `E` (`can_attack_or_raid == true`): **Surprise Encounter!**
-          * Halt unit at `halting_hex = last_unoccupied_hex` (`remaining_mp = 0`, `has_acted = true`, resetting `entrenchment = 0` if `halting_hex != start_hex`), deduct `move_fuel_cost(stats.fuel_use, mp_spent_at_last_unoccupied, stats.movement_points)` (always `<= planned_fuel`), and commit hex captures for any unoccupied hostile/unowned steps strictly up through `halting_hex`.
-          * Call `fog_of_war::apply_recon_sweep(world, &active_side_id, &[step_hex_id])?` to transiently reveal the ambushing enemy hex (`RSK-057`).
-          * Emit `AnnotatedDomainEvent` (`DomainEvent::SurpriseEncounter { moving_unit_id, halting_hex, spotted_enemy_hex: step_coord, spotted_enemy_unit_id: E }`, attributing `moving_entity_side` and `contacted_entity_side`).
-          * Resolve surprise ambush combat directly inside `MoveUnit` at `PHASE_SURPRISE_AMBUSH` (`CombatDomain::SurpriseAmbush`) **without** pre-planned CAS or coastal shore bombardment (`CombatSupportInput` strictly ignored; zero retreat or advance-after-combat on ambush; surviving units earn `VeterancyXp`; destroyed units removed via `world.destroy_ground_unit`), emitting `RawCombatReport`. Stop stepping.
-        * If occupied by a **non-hostile non-friendly** unit (defensive non-belligerent guard): halt at `last_unoccupied_hex` (`remaining_mp = 0`, `has_acted = true`), reveal `step_hex_id` via `apply_recon_sweep`, deduct fuel spent up to `last_unoccupied_hex`, zero combat. Stop stepping.
-        * If occupied by a **friendly** unit: intermediate friendly transit! Compute live step MP cost (including live `air_interdiction`); if `live_cost > remaining_mp` (possible only from unseen `air_interdiction`), halt at `last_unoccupied_hex` with `remaining_mp = 0` and stop stepping; otherwise deduct `live_cost` from `remaining_mp`, add to `mp_spent_total`, and continue WITHOUT updating `last_unoccupied_hex`.
-     2. **Unoccupied step entry:** Compute live step MP cost (including live `air_interdiction`). If `live_cost > remaining_mp` (unseen `air_interdiction` surge), consume all `remaining_mp` (setting `remaining_mp = 0`), update `last_unoccupied_hex = step_hex_id`, capture if hostile/unowned, and halt cleanly (`has_acted = false`) without erroring. Otherwise deduct `live_cost`, update `last_unoccupied_hex = step_hex_id` and `mp_spent_at_last_unoccupied = mp_spent_total`, and capture if hostile/unowned.
-     3. **Hostile ZOC check on empty entered `step_hex_id`:** Find all adjacent (non-strait, land) hexes holding a hostile ground unit (`can_attack_or_raid == true`) in ascending `HexId` order:
-        * If non-empty: burn remaining MP (`remaining_mp = 0`). Check whether ANY adjacent hostile ZOC hex was `Unseen` in `active_side_visibility` OR `step_index < path.len() - 1`:
-          * If **unseen ZOC contact**: call `fog_of_war::apply_recon_sweep(world, &active_side_id, &contact_hex_ids)?`, set `has_acted = true`, emit `DomainEvent::ZocContact { moving_unit_id, halted_hex: step_coord, contact_hexes }` (attributing `moving_entity_side`), and stop stepping without mandatory combat.
-          * If **already-spotted terminal ZOC**: halt cleanly at `step_hex_id` with `remaining_mp = 0`, `has_acted = false` (permitting a deliberate `AttackHex` after moving adjacent to a spotted enemy!).
-   * On normal completion (no ambush / unseen ZOC), move unit to `last_unoccupied_hex` with updated `remaining_mp` and `has_acted = false`, reset `entrenchment = 0` (since `last_unoccupied_hex != start_hex`), deduct `move_fuel_cost(stats.fuel_use, mp_spent_at_last_unoccupied, stats.movement_points)`, and commit all captured unoccupied hostile/unowned hexes along the traversed path.
+     * Permitted across `TurnStart`, `Stage2Strategic`, and `LiveExecution`. Target entity must be friendly and controlled by `view.active_power()` (`UnknownVisibleEntity` / `NotOwnedByActivePower`); `new_command_node_id` must be an operational (`TheaterBranchCommand | FieldHq`) node owned by `view.active_power()` (`InvalidCommandNode`).
+4. **Live Execution Contracts (Two-Phase Pre-Validate-Then-Commit, All Five Variants):**
+   * **Phase 1 / Phase 2 Boundary (`CINV-4`):** Every invocation of `execute_ground_action` (and `GroundSliceEngine::apply_action`) runs Phase 1 read-only precondition checks (`victor.is_none()`, `world.turn_meta().action_seq < u64::MAX`, active-power ownership, `!has_acted` where applicable, `LandHex`, bounds/terrain/adjacency, diplomatic access/belligerency, visible fuel sufficiency, non-terminal-friendly target, and target validity) plus read-only step simulation and all fallible `SimRngKey` PRNG draws (`PHASE_SURPRISE_AMBUSH` / `PHASE_GROUND_COMBAT`), returning `PreconditionFailed` / `IntegerOverflow` with zero mutation before entering Phase 2 infallible forward-only `WorldState` commits. Hidden-state outcomes (unseen enemies, unseen ZOC, unseen `air_interdiction`) never return errors.
+   * **`PowerEconomyState` Frame-Condition:** Every mechanized movement or attack fuel deduction clones `world.economy().stockpiles[&active_power]`, subtracts strictly `fuel` via checked non-negative arithmetic, and preserves `materials`, `manpower`, `available_ic`, and `last_ic_headroom_bps` verbatim.
+   * **`MoveUnit` (Unified Two-Phase Read-Then-Commit Contract, One Undivided Function):**
+     * **Phase 1 (Read-Only Simulation):** Precompute `active_side_visibility = fog_of_war::derive_side_visibility(world, &active_side_id)?`. Track `last_unoccupied_hex = start_hex`, `remaining_mp = unit.movement_points_remaining`, `mp_spent_total = 0`, `mp_spent_at_halting_hex = 0`, `capturable_steps = []`, and exit disposition. Step through `path` (`step_index`, `step_hex_id`):
+       * Terminate stepping immediately whenever `remaining_mp == 0` after any step (never advance onto a subsequent step at `0` MP).
+       * **Occupant check (`world.ground_unit_at(step_hex_id)`):**
+         * **Hostile (`can_attack_or_raid == true`) — `SurpriseEncounter`:** Set `halting_hex = last_unoccupied_hex`, `mp_spent_at_halting_hex` to total MP spent up to `last_unoccupied_hex`, `final_remaining_mp = 0`, `final_has_acted = true`, `recon_hexes = [step_hex_id]`, `spotted_enemy_hex = step_coord`, `spotted_enemy_unit_id = E`. If `hex_distance(halting_hex, step_coord) == 1`, pre-draw `PHASE_SURPRISE_AMBUSH` combat rolls in Phase 1. Stop stepping.
+         * **Non-hostile, non-friendly (`!can_share_friendly_access && !can_attack_or_raid`) — Defensive Non-Hostile Halt:** Set `halting_hex = last_unoccupied_hex`, `mp_spent_at_halting_hex` to MP spent up to `last_unoccupied_hex`, `final_remaining_mp = 0`, `final_has_acted = true`, `recon_hexes = [step_hex_id]`, zero combat. Stop stepping.
+         * **Friendly (`can_share_friendly_access == true`):** Compute live step MP cost (including live `air_interdiction`). If `live_cost > remaining_mp` (friendly-transit exhaustion), set `halting_hex = last_unoccupied_hex`, `mp_spent_at_halting_hex` to MP spent up to `last_unoccupied_hex`, `final_remaining_mp = 0`, `final_has_acted = false`, and stop stepping. Otherwise deduct `live_cost` from `remaining_mp`, add `live_cost` to `mp_spent_total` WITHOUT updating `last_unoccupied_hex` or recording `step_hex_id` for capture, and run the **Step 3 Hostile-ZOC check** on `step_hex_id` identically to unoccupied steps: if in live hostile ZOC, set `remaining_mp = 0` and record unseen `ZocContact` halting at `halting_hex = last_unoccupied_hex` (`mp_spent_at_halting_hex` = MP spent up to `last_unoccupied_hex`, `final_remaining_mp = 0`, `final_has_acted = true`, `recon_hexes = contact_hex_ids`, `halted_hex = last_unoccupied_coord`), and stop stepping.
+       * **Unoccupied step entry:** Compute live step MP cost (including live `air_interdiction`).
+         * If `0 < remaining_mp < live_cost` (unseen `air_interdiction` surge): enter `step_hex_id` consuming `remaining_mp` (`mp_spent_total += remaining_mp`, `mp_spent_at_halting_hex = mp_spent_total`, `remaining_mp = 0`, `last_unoccupied_hex = step_hex_id`, record `step_hex_id` in `capturable_steps`).
+         * Else (`live_cost <= remaining_mp`): `remaining_mp -= live_cost`, `mp_spent_total += live_cost`, `mp_spent_at_halting_hex = mp_spent_total`, `last_unoccupied_hex = step_hex_id`, record `step_hex_id` in `capturable_steps`.
+       * **Step 3 Hostile-ZOC check (on entered `step_hex_id`):** Collect all adjacent non-strait land hexes holding a hostile ground unit (`can_attack_or_raid == true`) in ascending `HexId` order, matching `scenario.is_in_enemy_zoc`'s exact adjacency rules (`contact_hex_ids`). If non-empty: set `remaining_mp = 0`; if ANY contact hex was `Unseen` in `active_side_visibility` OR `step_index < path.len() - 1`, record unseen `ZocContact` (`halting_hex = step_hex_id`, `final_remaining_mp = 0`, `final_has_acted = true`, `recon_hexes = contact_hex_ids`, `halted_hex = step_coord`) and stop stepping; else (all spotted AND terminal step), record already-spotted terminal ZOC (`halting_hex = step_hex_id`, `final_remaining_mp = 0`, `final_has_acted = false`) and stop stepping.
+       * If `remaining_mp == 0` after the step, stop stepping (`halting_hex = step_hex_id`, `final_remaining_mp = 0`, `final_has_acted = false`).
+       * On normal completion (loop finishes without early halt): `halting_hex = last_unoccupied_hex`, `final_remaining_mp = remaining_mp`, `final_has_acted = false`.
+     * **Phase 2 (Unified 5-Step Commit Order across EVERY Exit Path):**
+       1. If `halting_hex != start_hex`, invoke `capture_land_hex(world, step_hex, &unit.owner_nation)?` (§2.3.5 #4) for every recorded unoccupied non-friendly step in `capturable_steps` strictly up through `halting_hex` in path order.
+       2. Move unit to `halting_hex` with `final_remaining_mp` and `final_has_acted`, resetting `entrenchment = 0` iff `halting_hex != start_hex`.
+       3. Deduct clamped fuel: `actual_fuel = move_fuel_cost(stats.fuel_use, mp_spent_at_halting_hex, stats.movement_points).min(current_fuel)` (guaranteeing `new_fuel >= 0` with zero `CINV-2` rejection oracle under unseen `air_interdiction`, preserving non-fuel `PowerEconomyState` fields).
+       4. When `recon_hexes` is non-empty, call `fog_of_war::apply_recon_sweep(world, &active_side_id, &recon_hexes)?` (`RSK-057`, revealing `contact_hex_ids` on `ZocContact` or `[step_hex_id]` on `SurpriseEncounter`/non-hostile halt).
+       5. On `ZocContact`, emit `DomainEvent::ZocContact { moving_unit_id, halted_hex, contact_hexes }` without combat. On `SurpriseEncounter`, emit `DomainEvent::SurpriseEncounter { moving_unit_id, halting_hex, spotted_enemy_hex, spotted_enemy_unit_id }`: iff `hex_distance(halting_hex, spotted_enemy_hex) == 1`, resolve surprise ambush combat via `resolve_ground_combat` (`PHASE_SURPRISE_AMBUSH`, `CombatDomain::SurpriseAmbush`, `allow_combat_support = false`, `allow_retreat = false`, `allow_advance_and_capture = false`) using pre-drawn rolls after Step 1 captures/evacuations; if `hex_distance(halting_hex, spotted_enemy_hex) > 1` (forced back behind friendly transit hexes), halt non-combatively at `halting_hex` with zero `RawCombatReport`.
+   * **`AttackHex` Live Execution:** Pre-draws `PHASE_GROUND_COMBAT` PRNG rolls in Phase 1; executes combat via `resolve_ground_combat` (`CombatDomain::Ground`, `allow_combat_support = true`, `allow_retreat = true`, `allow_advance_and_capture = true`); unconditionally deducts `attack_fuel_cost(stats.fuel_use)` (even if attacker is destroyed or fails to advance, preserving non-fuel `PowerEconomyState` fields); sets `has_acted = true` and `movement_points_remaining = 0` on every surviving attacker; preserves attacker `entrenchment` on non-advancing attacks; and resets `entrenchment = 0` only when advancing into `target_hex`.
+   * **`EntrenchUnit` Live Execution:** Increments `entrenchment` by `+1` (up to `MAX_ENTRENCHMENT = 4`) via `world.entrench_ground_unit` and sets `movement_points_remaining = 0` and `has_acted = true` via `world.set_ground_unit_mp_and_acted` with zero fuel deduction and empty events/reports.
+   * **`MoveFieldHq` Live Execution:** Does **not** trigger mid-turn `recompute_supply` and **never** re-checks hidden `world.is_in_enemy_zoc` (preventing any `CINV-2` rejection oracle). On an unoccupied or friendly-occupied (`can_share_friendly_access == true`) `target_hex`, commits `world.move_field_hq(command_node_id, target_hex_id)` forward-only so post-action FoW refresh reveals adjacent enemies via `FIELD_HQ_SENSOR_RANGE = 1`. Defensively, if an unseen non-friendly ground unit occupies `target_hex` in an edge state, halts as a legal no-move without error and reveals `target_hex` via `fog_of_war::apply_recon_sweep` with empty combat reports.
+   * **`ReassignCommand` Live Execution:** Legal across `TurnStart`, `Stage2Strategic`, and `LiveExecution`; delegates directly to `world.reassign_command` with zero MP, fuel, entrenchment, or `has_acted` mutation and empty events/reports.
 
-#### 2.3.5 Seeded Ground Combat, Retreat, `VeterancyXp` & Hex Capture
+#### 2.3.5 Seeded Ground Combat, Retreat, `VeterancyXp`, Reporting & Hex Capture
+
+Shared combat kernel `resolve_ground_combat(world, request: &GroundCombatRequest)` executes two-phase read-then-commit resolution for deliberate `AttackHex`, `SurpriseEncounter` ambushes, and Cut 10 `AmphibiousAssault` (supporting both `LandHex` and `Embarked` attackers):
 
 1. **Deterministic Combat Modifiers (Fixed `RULESET_VERSION = "1.0"` Basis Points):**
-   * **Base Attack Power (`attacker`):** `EffectiveGroundStats` at `attacker.refit_tier`; blend against defender hardness: `base_atk = (u128::from(atk.soft_attack) * u128::from(10_000 - def.hardness_bps) + u128::from(atk.hard_attack) * u128::from(def.hardness_bps)) / 10_000`, floor `>= 1`.
-   * **Base Defense Power (`defender`):** `u128::from(def.defense).max(1)`.
-   * **Strength Scaling:** Scale both by `strength_bps / 10_000`.
-   * **Additive Attacker Modifiers (summed in `i32`, final multiplier `max(1_000, 10_000 + sum_bps)`):**
+   * **Non-Truncating `u128` Effective Ratings:**
+     * `h = def.hardness_bps.min(10_000)`
+     * `base_atk_x10k = (u128::from(atk.soft_attack) * u128::from(10_000 - h) + u128::from(atk.hard_attack) * u128::from(h)).max(10_000)` (`atk` from `EffectiveGroundStats` at `attacker.refit_tier`)
+     * `base_def_x10k = u128::from(def.defense).max(1) * 10_000`
+     * `eff_atk = (base_atk_x10k * u128::from(attacker.strength_bps) * u128::from(atk_mult_bps) * atk_var_bps).max(1)`
+     * `eff_def = (base_def_x10k * u128::from(defender.strength_bps) * u128::from(def_mult_bps) * def_var_bps).max(1)`
+     * All factors multiply as one un-divided `u128` product prior to exchange division.
+   * **Direct `FieldHq` Definition:** A unit receives `FIELD_HQ_COMBAT_BONUS_BPS` (`+1_500`) iff `unit.command_node_id` resolves directly to an active on-map `CommandNodeKind::FieldHq { hex: hq_coord }` owned by the unit's controlling `MajorPower` with `hex_distance(unit_coord, hq_coord) <= u32::from(FIELD_HQ_COMMAND_RANGE_HEXES)`.
+   * **`SurpriseEncounter` Role Mapping:** `attacker = moving_unit` at `halting_hex` taking `SURPRISE_AMBUSH_ATTACKER_PENALTY_BPS` (`-3_000`); `defender = stationary_enemy_unit` at `spotted_enemy_hex` taking `SURPRISE_AMBUSH_DEFENDER_BONUS_BPS` (`+2_500`) plus terrain, entrenchment, fortifications, Direct `FieldHq`, and `VeterancyXp`.
+   * **Additive Attacker Modifiers (summed in `i32`, final `atk_mult_bps = max(1_000, 10_000 + sum_bps)`):**
      * Supply penalty (`attacker_hex.supply_level`): `0` if `>= 50`; `-50 * i32::from(50 - supply)` for `1..=49`; `-5_000` if `0`.
      * Weather (`target_hex` weather zone): `Clear = 0`, `RoughSeasStorm = -1_000`, `MudRain = -2_000`, `SnowBlizzard = -2_500`.
-     * River/strait crossing (deliberate adjacent `AttackHex` only): river `-2_000`, strait `-3_500`.
+     * River/strait crossing (adjacent `AttackHex` only): river `-2_000`, strait `-3_500`.
      * Direct `FieldHq` within `FIELD_HQ_COMMAND_RANGE_HEXES = 5`: `+1_500`.
      * `VeterancyXp::tier()`: `Green = 0`, `Regular = +500`, `Seasoned = +1_000`, `Veteran = +1_500`, `Elite = +2_000`.
-     * Deliberate `AttackHex` `CombatSupportInput` (matching `target_hex` & `active_side`; strictly `0` on `SurpriseEncounter`): `+cas_attack_bonus_bps.clamp(-5_000, 10_000) + shore_bombardment_attack_bonus_bps.clamp(-5_000, 10_000)`.
-     * Surprise Ambush (`SurpriseEncounter` only): `-3_000`.
-   * **Additive Defender Modifiers (summed in `i32`, final multiplier `max(1_000, 10_000 + sum_bps)`):**
+     * When `allow_combat_support == true` (`CombatSupportInput` matching `target_hex` & `active_side`; strictly `0` on `SurpriseEncounter`): `+cas_attack_bonus_bps.clamp(-5_000, 10_000) + shore_bombardment_attack_bonus_bps.clamp(-5_000, 10_000)`.
+     * Request `extra_attacker_bps` (`SURPRISE_AMBUSH_ATTACKER_PENALTY_BPS = -3_000` on `SurpriseEncounter`, amphibious penalty from Cut 10, or `0` on `AttackHex`).
+   * **Additive Defender Modifiers (summed in `i32`, final `def_mult_bps = max(1_000, 10_000 + sum_bps)`):**
      * Terrain (`target_hex`): `Plains | Desert = 0`, `Tundra = +1_000`, `Forest = +2_000`, `Hills = +2_500`, `Marsh = +3_000`, `Urban = +4_000`, `Mountain = +5_000`.
      * Supply penalty (`target_hex.supply_level`): same curve as attacker (`0` at `>= 50`, `-50 * (50 - supply)` for `1..=49`, `-5_000` at `0`).
      * Weather (`target_hex` weather zone): `SnowBlizzard = +1_000`, others `0`.
      * Entrenchment: `+1_000 * i32::from(defender.entrenchment)`.
-     * Fortifications (`target_hex.fort_level` + sum of defending-side `FixedAttachmentState::fort_bonus` on `target_hex`): `min(6_000, 1_000 * total_fort)`.
+     * Fortifications (`target_hex.fort_level` + sum of `FixedAttachmentState::fort_bonus` over active attachments on `target_hex` whose `NationId::Major { id: attachment.owner_power }` satisfies `can_share_friendly_access(world, defender_controller, ...) == Ok(true)`): `min(6_000, 1_000 * total_fort)`.
      * Direct `FieldHq` within `FIELD_HQ_COMMAND_RANGE_HEXES = 5`: `+1_500`.
      * `VeterancyXp::tier()`: same `0 / +500 / +1_000 / +1_500 / +2_000` curve.
-     * Deliberate `AttackHex` `CombatSupportInput` (strictly `0` on `SurpriseEncounter`): `-cas_defense_penalty_bps.clamp(0, 8_000) - shore_bombardment_defense_penalty_bps.clamp(0, 8_000)`.
-     * Surprise Ambush (`SurpriseEncounter` only): `+2_500`.
+     * When `allow_combat_support == true` (strictly `0` on `SurpriseEncounter`): `-cas_defense_penalty_bps.clamp(0, 8_000) - shore_bombardment_defense_penalty_bps.clamp(0, 8_000)`.
+     * Request `extra_defender_bps` (`SURPRISE_AMBUSH_DEFENDER_BONUS_BPS = +2_500` on `SurpriseEncounter`, or `0` on `AttackHex`).
 2. **Seeded PRNG Variance & Casualty Exchange (`RSK-122`):**
-   * Key: `SimRngKey { match_seed, turn, phase_id: PHASE_GROUND_COMBAT | PHASE_SURPRISE_AMBUSH, domain_id: SimDomainId::Ground, entity_key: EntityRngKey::GroundCombat { attacker, defender }, action_seq }`.
-   * Draw `atk_roll = key.draw_bps(&mut draw_idx)?` (`draw_idx = 0`) and `def_roll = key.draw_bps(&mut draw_idx)?` (`draw_idx = 1`), producing variance multipliers `var_bps(roll) = 8_500 + (u128::from(roll) * 3_000) / 10_000` in `[8_500, 11_500]`.
-   * Compute widened `u128` effective ratings `eff_atk` and `eff_def` (each `>= 1`), and exchange losses (`BASE_EXCHANGE_LOSS_BPS = 2_000`, clamped per battle to `[200, 8_000]` before clamping to unit `strength_bps`):
-     * `raw_def_loss = clamp((2_000 * eff_atk) / eff_def, 200, 8_000)`
-     * `raw_atk_loss = clamp((2_000 * eff_def) / eff_atk, 200, 8_000)`
+   * Key: `SimRngKey { match_seed, turn, phase_id: request.phase_id, domain_id: SimDomainId::Ground, entity_key: EntityRngKey::GroundCombat { attacker, defender }, action_seq }` (reading pre-increment `world.turn_meta().action_seq`).
+   * `draw_idx` starts at `0` and advances via rejection sampling in `key.draw_bps(&mut draw_idx)?`: `atk_roll` draws starting at `draw_idx = 0` and `def_roll` draws at `draw_idx >= 1`. Each `roll` in `0..=9_999` produces `var_bps(roll) = 8_500 + (u128::from(roll) * 3_000) / 10_000` in exact integer range `[8_500, 11_499]`.
+   * Exchange losses (`BASE_EXCHANGE_LOSS_BPS = 2_000`, clamped per battle to `[MIN_COMBAT_LOSS_BPS, MAX_COMBAT_LOSS_BPS]` = `[200, 8_000]` before clamping to unit `strength_bps`):
+     * `raw_def_loss = clamp((BASE_EXCHANGE_LOSS_BPS * eff_atk) / eff_def, MIN_COMBAT_LOSS_BPS, MAX_COMBAT_LOSS_BPS)`
+     * `raw_atk_loss = clamp((BASE_EXCHANGE_LOSS_BPS * eff_def) / eff_atk, MIN_COMBAT_LOSS_BPS, MAX_COMBAT_LOSS_BPS)`
      * Final losses clamp to each unit's pre-combat `strength_bps`.
 3. **Retreat, Encirclement, Advance-After-Combat & `VeterancyXp` (`RSK-024`):**
-   * On deliberate `AttackHex` when defender survives (`defender.strength_bps > def_loss`) AND `def_loss > atk_loss` AND (`def_loss >= 1_500 || (defender.strength_bps - def_loss) < 5_000`):
-     * Candidate retreat hexes: adjacent land hexes of `target_hex` (excluding `attacker_hex`), unoccupied by any ground unit, whose `owner` is `None` or satisfies `can_share_friendly_access(world, defender_controller, owner)`.
-     * Choose the best candidate maximizing `(not_in_hostile_zoc: bool, supply_level: u16)` with lowest `HexId` tie-breaker.
-     * If a retreat hex exists: move defender there (`remaining_mp = 0`, keep `has_acted`), reset defender `entrenchment = 0`.
-     * If no retreat hex exists (encircled): apply `+1_500` additional `ENCIRCLED_EXTRA_LOSS_BPS` to defender (clamped to pre-combat `strength_bps`, destroying defender if remaining strength hits `0`).
-   * Surviving units gain `VeterancyXp`: `xp_delta = 250 + (enemy_loss_bps / 20)` applied via `VeterancyXp::gain` (saturating at `MAX_VETERANCY_XP = 10_000`).
+   * Retreat triggers only when `allow_retreat == true`, attacker survives (`attacker.strength_bps > atk_loss`), defender survives (`defender.strength_bps > def_loss`), `def_loss > atk_loss`, and (`def_loss >= RETREAT_TRIGGER_LOSS_BPS || (defender.strength_bps - def_loss) < RETREAT_LOW_STRENGTH_BPS`). (Because attacker survives, `attacker_hex` remains occupied and excluded from retreat candidates.)
+   * Candidate retreat hexes: adjacent land hexes of `target_hex` (excluding `attacker_hex`), unoccupied by any ground unit, whose `owner` is `None` or satisfies `can_share_friendly_access(world, defender_controller, owner)`.
+   * Choose the best candidate maximizing `(not_in_hostile_zoc: bool, supply_level: u16)` with lowest `HexId` tie-breaker.
+   * If a retreat hex exists: move defender there (`remaining_mp = 0`, keep `has_acted`), reset defender `entrenchment = 0`; if the retreat hex is unowned (`owner == None`), invoke `capture_land_hex(world, retreat_hex, &defender.owner_nation)?` (claiming ownership, emitting `HexCaptured`, `supply_level = 0`, `infra_damage_delta = 0`).
+   * If no retreat hex exists (encircled): add `ENCIRCLED_EXTRA_LOSS_BPS = 1_500` to defender loss (clamped to pre-combat `strength_bps`, destroying defender if remaining strength hits `0`).
    * Destroyed units (`remaining_strength == 0`) are removed via `world.destroy_ground_unit`.
-   * On deliberate `AttackHex`, if attacker survives and `target_hex` is now unoccupied (defender destroyed or retreated), attacker advances into `target_hex` (`remaining_mp = 0`, `has_acted = true`, `entrenchment = 0`) and triggers hex capture.
-4. **Hex Capture & Overrun Reconciliation (`RSK-011`, `RSK-048`):**
-   * Transfers ownership via `world.set_hex_owner(hex, Some(capturing_nation))?` and emits `DomainEvent::HexCaptured { hex, old_owner, new_owner, has_port, has_airfield }`.
-   * If `old_owner.is_some()` and hex has infrastructure (`rail || road || port_level > 0 || airfield_level > 0 || depot_level > 0 || civilian_factories > 0 || military_factories > 0 || mine_developed`), increases `hex.infra_damage` by `CAPTURE_INFRA_DAMAGE_DELTA = 20` up to `MAX_INFRA_DAMAGE = 100` (preserving any pre-existing damage already `>= 100`, reporting exact `infra_damage_delta` in `RawCombatReport`; repair remains strictly in Cut 8 `economy_and_production`).
-   * Removes any opposing-side `FixedAttachmentState` on the captured hex in ascending `AttachmentId` order via `world.remove_fixed_attachment`.
-   * Displaces any opposing-side `FieldHq` on the captured hex (in ascending `CommandNodeId` order) to the nearest friendly-access land hex for `hq.major_power_id` (minimizing `(in_hostile_zoc: bool, hex_distance, hex_id)`, preferring unoccupied hexes); if zero friendly-access land hexes exist, reparents all direct subordinates to its parent `TheaterBranchCommand` via `world.reassign_command` (in canonical entity order) and removes the `FieldHq` via `world.remove_field_hq`.
+   * Surviving units gain `VeterancyXp`: `xp_delta = 250 + (enemy_loss_bps / 20)` applied via `VeterancyXp::gain` (saturating at `MAX_VETERANCY_XP`; defender's `enemy_loss_bps` for attacker XP includes `ENCIRCLED_EXTRA_LOSS_BPS`).
+   * When `allow_advance_and_capture == true`, if attacker survives and `target_hex` is now unoccupied (defender destroyed or retreated), attacker advances into `target_hex` (`remaining_mp = 0`, `has_acted = true`, `entrenchment = 0`) and invokes `capture_land_hex(world, target_hex, &attacker.owner_nation)?`.
+4. **Hex Capture & Overrun Reconciliation (`capture_land_hex`, `RSK-011`, `RSK-048`):**
+   * `capturing_nation` is defined unambiguously as the advancing/occupying ground unit's `unit.owner_nation`.
+   * Guard capture strictly on `old_owner.is_none() || !can_share_friendly_access(world, capturing_controller, old_owner)?`. If `old_owner` already shares friendly access, return `HexCaptureOutcome { captured: false, ..Default }` with zero mutations.
+   * Transfers ownership via `world.set_hex_owner(hex, Some(capturing_nation))?` and immediately resets `world.set_hex_supply_level(hex, 0)?` (explicitly NOT running mid-turn enemy-ZOC Dijkstra so no hidden enemy supply leaks via `FowView` under `CINV-2` and no mid-turn ZOC radar is introduced).
+   * Emits `DomainEvent::HexCaptured { hex, old_owner, new_owner, has_port, has_airfield }`.
+   * If `old_owner.is_some()` and hex has infrastructure (`rail || road || port_level > 0 || airfield_level > 0 || depot_level > 0 || civilian_factories > 0 || military_factories > 0 || mine_developed`), increases `hex.infra_damage` by `CAPTURE_INFRA_DAMAGE_DELTA = 20` up to `MAX_INFRA_DAMAGE = 100` (preserving any pre-existing damage already `>= 100`, reporting exact `infra_damage_delta` in `HexCaptureOutcome` and `RawCombatReport`; repair remains strictly in Cut 8 `economy_and_production`).
+   * Removes any opposing-side `FixedAttachmentState` on the captured hex in ascending `AttachmentId` order via `world.remove_fixed_attachment` (recorded in `HexCaptureOutcome::removed_attachments`).
+   * Displaces any opposing-side `FieldHq` on the captured hex (in ascending `CommandNodeId` order) to the best friendly-access land hex for `hq.major_power_id`, **excluding** any hex occupied by a non-friendly ground unit (`!can_share_friendly_access(world, &hq.major_power_id, &occupant.owner_nation)`), minimizing the single total-order tuple `(in_hostile_zoc: bool, is_occupied_by_ground_unit: bool, hex_distance: u32, hex_id: HexId)`. If zero candidates exist, reparents all direct subordinates onto `hq.parent` (`TheaterBranchCommand`) via `world.reassign_command` in canonical entity order across all four `CommandableEntityRef` classes (`GroundUnit` including `Embarked` ascending `UnitId`, `PortShip` ascending `ShipId`, `TaskForce` ascending `TaskForceId`, `AirWing` ascending `AirWingId`) before removing the `FieldHq` via `world.remove_field_hq`.
+5. **`RawCombatReport` & `EventAttribution` Population Contract:**
+
+| Field / Event | Population & `CINV-2` Redaction Rule |
+| :--- | :--- |
+| `RawCombatReport::hex` | `target_coord` (`target_hex` on deliberate `AttackHex` / amphibious assault; `spotted_enemy_hex` on `SurpriseEncounter`). |
+| `attacker_participants` | Ground attacker at pre-advance `attacker_hex` (or `halting_hex` on `SurpriseEncounter`, redacting ambushed units halted `>= 2` hexes away outside defender vision); plus, when `allow_combat_support == true` with matching active `CombatSupportInput`, each supporting `AirWingId` at its live `airfield_hex` and each supporting `TaskForceId` at its live `sea_hex` (never `target_hex`, preserving `CINV-2` redaction). |
+| `defender_participants` & `defender_destroyed` | `defender_participants` includes the defending ground unit at `target_coord` plus every active friendly-access `FixedAttachmentState` on `target_hex` with `fort_bonus > 0` at `target_coord`; `defender_destroyed` includes the destroyed defending unit plus any opposing `FixedAttachmentState`s removed upon hex capture. |
+| `cas_applied`, `shore_bombardment_applied`, `own_combat_support_summary` | Strictly `(false, false, None)` when `allow_combat_support == false` (`SurpriseEncounter`), and derived from matching `CombatSupportInput` when `allow_combat_support == true` (`AttackHex`). |
+| `defender_losses_bps` | Total defender loss including `ENCIRCLED_EXTRA_LOSS_BPS` (matching attacker `VeterancyXp` gain). |
+| `DomainEvent::HexCaptured` attribution | Attributes `previous_owner_side` (if `old_owner` had an active side) and `new_owner_side` (capturing unit's side) so both sides see capture events on owned/previously owned hexes. |
+| `DomainEvent::SurpriseEncounter` attribution | Attributes `moving_entity_side` (active side) and `contacted_entity_side` (ambushing defender's side), with `halting_hex` and `spotted_enemy_hex`. |
+| `DomainEvent::ZocContact` attribution | Attributes `moving_entity_side` (active side only, preventing `CINV-2` leak to contacted side), with `halted_hex` and `contact_hexes`. |
 
 ### 2.4 System Invariants
 
 | Invariant ID | Upholds | Rule & Enforcement |
 | :--- | :--- | :--- |
-| **INV-1** | `CINV-1` | **Cross-Platform Determinism:** Zero floating-point arithmetic, zero `HashMap`/`HashSet`, zero `usize`-width-dependent math, and strictly keyed `SimRngKey` streams (`PHASE_WEATHER_ROLL`, `PHASE_GROUND_COMBAT`, `PHASE_SURPRISE_AMBUSH`) with `u128`/`i128`/checked/saturating math yield bit-identical `WorldStateHash`, weather, supply, combat, and `VeterancyXp` outputs across native (`x86_64`) and `wasm32-unknown-unknown` (`RSK-070`, `RSK-078`). |
-| **INV-2** | `CINV-2` | **Fog-of-War & Zero Rejection Oracle:** `GroundActionValidator` inspects strictly `ValidationView` and `StaticScenario` (never `WorldState`); structurally legal moves into unseen enemies, unseen enemy ZOC, or unseen `air_interdiction` never fail validation or live execution with hidden-state errors, instead resolving forward-only as `SurpriseEncounter`, `ZocContact`, or capped MP exhaustion with transient `apply_recon_sweep` reveals cleared at `PHASE_SIDE_HALF_TRANSIENT_CLEAR`. |
-| **INV-3** | `CINV-4` | **Strict Validation Gate & Forward-Only Execution:** All structurally illegal ground actions (including terminal friendly-occupied targets, out-of-range/unowned/ZOC `FieldHq` moves, non-belligerent attacks/cross-power transit, and insufficient MP/fuel) fail closed in `validate_action` / `apply_action` with typed non-reflecting `ValidationError` and unchanged `WorldStateHash`; valid Stage 2 `ReassignCommand` preserves frozen Stage 2 views while Stage 3 executes forward-only with zero rollback. |
-| **INV-4** | `CINV-6` | **State & Occupancy Integrity:** Every land mutation flows exclusively through `sim_core` `CINV-6` mutators; `SurpriseEncounter` always halts in the last unoccupied legal prior hex preserving one-primary-ground-unit-per-hex even after friendly-occupied hex transit, and overrun opposing `FieldHq`s and `FixedAttachmentState`s are cleanly evacuated/removed so `WorldState::verify_cinv6()` holds after every action and turn transition. |
-| **INV-5** | `CINV-1`, `CINV-2` | **Non-Chaining Capacity-Weighted Supply & Single-Writer Boundaries:** Full-map Dijkstra supply uses `MAX_SUPPLY_CAP - source_cap` weights, canonical `(cost, prev_node_id, node_id)` tie-breaking, disjoint `SupplyGroup` diplomatic boundaries, and strict Pass 1 -> Pass 2 Field HQ isolation (zero HQ-to-HQ chaining); `ground_and_supply` writes `zone.weather`, `hex.supply_level`, and capture `hex.infra_damage` only, strictly reading (never clearing) `CombatSupportInput` on deliberate `AttackHex` only (`RSK-069`). |
-| **INV-6** | `CINV-1`, `CINV-4` | **Unified Land Engine Conformance & Workspace Isolation:** `GroundSliceEngine` implements `fog_of_war::SimulationEngine`, passes `fog_of_war::testkit::run_simulation_engine_conformance_suite`, shares its exact `SimPhaseId` land tick cadence with future Cut 11 `turn_engine`, and pulls zero `codegen` (`schemars`/`ts-rs`) or native-only crates into `wasm32-unknown-unknown` builds (`RSK-071`, `RSK-079`). |
-| **INV-7** | Brownfield | **Upstream Crate Preservation:** Existing Cut 1–3 crates (`scenario_schema`, `sim_core`, `fog_of_war`, `xtask`) and `packages/protocol-types` undergo zero behavioral regressions; `cargo run -p xtask -- check` and all prior test suites remain green. |
+| **INV-1** | `CINV-1` | **Cross-Platform Determinism:** All calendar, weather, supply, movement, combat, and `VeterancyXp` calculations use strictly deterministic integer/checked/saturating math, `BTreeMap`/`BTreeSet` ordering, and keyed `SimRngKey` streams to produce bit-identical `WorldStateHash` outputs across `x86_64` and `wasm32-unknown-unknown` (`RSK-070`, `RSK-078`). |
+| **INV-2** | `CINV-2` | **Fog-of-War & Zero Rejection Oracle:** `GroundActionValidator` inspects strictly `ValidationView` and `StaticScenario`, and Phase 2 execution never rejects or leaks unseen enemies, unseen ZOC, unseen `air_interdiction`, or pre-capture enemy `hex.supply_level` (`RSK-057`, `RSK-069`). |
+| **INV-3** | `CINV-4` | **Two-Phase Validate-Then-Commit Atomicity:** Every mutating entry point completes all read-only validation, simulation, and PRNG draws in Phase 1 before Phase 2 commits, ensuring zero partial `WorldState` mutation or `FowSession` split-brain state on any error. |
+| **INV-4** | `CINV-6` | **State & Occupancy Integrity:** All mutations flow exclusively through `sim_core` `CINV-6` mutators, keeping one primary ground unit per hex and evacuating/reparenting overrun `FieldHq`s and attachments so `WorldState::verify_cinv6()` holds after every action and turn transition. |
+| **INV-5** | `CINV-1`, `CINV-2` | **Non-Chaining Supply & Single-Writer Boundaries:** Full-map two-pass supply enforces strict Pass 1 -> Pass 2 isolation and `SupplyGroup` boundaries; `ground_and_supply` writes strictly `zone.weather`, `hex.supply_level`, `economy.stockpiles[*].fuel`, and capture-only `hex.infra_damage`, while reading (never clearing) `CombatSupportInput` (`RSK-069`). |
+| **INV-6** | `CINV-1`, `CINV-4` | **Unified Land Engine Conformance:** `GroundSliceEngine` implements `fog_of_war::SimulationEngine`, passes `fog_of_war::testkit::run_simulation_engine_conformance_suite`, and shares its exact `SimPhaseId` land tick cadence and `action_seq` convention with Cut 11 `turn_engine` (`RSK-071`, `RSK-079`). |
+| **INV-7** | Brownfield | **Upstream Crate Preservation:** Existing Cut 1–3 crates (`scenario_schema`, `sim_core`, `fog_of_war`, `xtask`) and `packages/protocol-types` undergo zero regressions (`cargo run -p xtask -- check` remains green). |
 
 ### 2.5 External Versions
 
-No external HTTP/RPC APIs, third-party model SDKs, or net-new Cargo dependencies are introduced in Cut 4. `crates/ground_and_supply` reuses strictly existing workspace-pinned crates from root `Cargo.toml` (`serde = 1.0.229`, `serde_json = 1.0.154`, `thiserror = 2.0.21`; `wasm32` dev-dependencies `wasm-bindgen = "=0.2.130"`, `wasm-bindgen-test = "0.3.80"`, plus workspace path crates `sim_core`, `fog_of_war`, and dev-only `scenario_schema` + `fog_of_war` with `features = ["testkit"]`).
+No external HTTP/RPC APIs, third-party model SDKs, or net-new Cargo dependencies are introduced in Cut 4. `crates/ground_and_supply` `[dependencies]` uses strictly workspace-pinned `thiserror = "2.0.21"`, `sim_core`, and `fog_of_war` (omitting unused `serde` and `serde_json` from production dependencies); `[dev-dependencies]` uses workspace-pinned `serde_json = "1.0.154"` (for JSON test fixtures if needed), `scenario_schema`, `fog_of_war` (`features = ["testkit"]`), `wasm-bindgen = "=0.2.130"`, and `wasm-bindgen-test = "0.3.80"`.
 
 ---
 
@@ -321,21 +382,20 @@ No external HTTP/RPC APIs, third-party model SDKs, or net-new Cargo dependencies
 
 ### 3.1 In Scope
 
-* `crates/ground_and_supply` library crate added to root workspace `members` and `default-members`.
-* Calendar/season calculation, round-start weather roll, full-map two-pass non-chaining Dijkstra supply solver, `GroundActionValidator`, single-function `MoveUnit` with `SurpriseEncounter`/`ZocContact`, deliberate `AttackHex` combat/retreat/advance/capture/`VeterancyXp`/capture `infra_damage`/HQ-and-attachment capture reconciliation, `EntrenchUnit`, `MoveFieldHq`, `ReassignCommand`, shared land turn transition helpers, and `GroundSliceEngine`.
+* `crates/ground_and_supply` library crate added to root workspace `members` and `default-members` (`RSK-124`), implementing the APIs and contracts specified in §§2.2–2.3.
 
 ### 3.2 Explicit Non-Goals
 
 * **No economy/production/repair/refit (`RSK-032`):** Unit production, reinforcement (`VeterancyXp` dilution), paid in-supply hardware refits, and `hex.infra_damage` repair live strictly in Cut 8 `economy_and_production`.
 * **No diplomacy/events/victory/capitulation (`RSK-040`, `RSK-075`):** War declarations, minor alignment/spawning, morale/capitulation triggers, and campaign victory rules live strictly in Cut 9 `campaign_and_events`.
 * **No naval/air ops or facility ship/wing reconciliation (`RSK-074`):** Setting/clearing `CombatSupportInput`, air interdiction decay, amphibious landings, and `reconcile_captured_facility` for port ships/air wings live strictly in Cut 10 `naval_and_air_ops` orchestrated by Cut 11 `turn_engine`.
-* **No `xtask` / `packages/protocol-types` wire DTO additions:** `ground_and_supply` introduces zero new cross-language wire DTOs.
 * **No partial-radius supply toggle:** Dropped permanently in favor of fast exact full-map two-pass Dijkstra.
 
 ### 3.3 Deferred Options
 
 | Option | Decision | Rationale / Revisit Path |
 | :--- | :--- | :--- |
+| Per-turn `FieldHq` move cooldown (`CommandNodeState::has_acted` or `WorldState::moved_field_hqs`) | Deferred post-v1 | Preserves zero modifications to `sim_core`, `fog_of_war`, and `packages/protocol-types` in v1 (`FIELD_HQ_MOVE_RANGE_HEXES = 6` bounds per-action relocation distance only, with Cut 5/13 AI planners relocating each HQ at most once per turn); additive `sim_core`/`fog_of_war` tracking can enforce `AlreadyActed` in a future schema bump. |
 | Exact dynamic shortest-path-tree invalidation for mid-turn supply updates | Deferred post-v1 | Full-map two-pass Dijkstra over flat `Vec` arrays executes once per power turn in single-digit milliseconds with zero stale-tree drift; can optimize transparently behind `recompute_supply` if benchmarks on 1M-hex maps demand it. |
 | Sea-lane / overseas port-to-port supply bridging | Deferred to Cut 10/11 | Coastal ports act as local primary supply sources (`40 + 15 * port_level`) in v1 land supply; naval blockade / convoy interdiction gating of overseas ports layers cleanly on top in `naval_and_air_ops` / `turn_engine`. |
 | Pre-planned CAS / shore bombardment on `SurpriseEncounter` ambushes | Rejected in v1 | Deliberate `AttackHex` consumes `CombatSupportInput`; ambushes intentionally resolve without pre-planned air/naval fire support so `MoveUnit` stays one undivided function. |
@@ -353,7 +413,7 @@ No external HTTP/RPC APIs, third-party model SDKs, or net-new Cargo dependencies
 | [ ] | `crates/ground_and_supply` two-pass non-chaining multi-source Dijkstra supply solver | unit, linter |
 | [ ] | `crates/ground_and_supply` `GroundActionValidator` (`DomainActionValidator`) & visible movement/fuel cost helpers | unit, linter |
 | [ ] | `crates/ground_and_supply` forward-only `execute_ground_action` (`MoveUnit`, `SurpriseEncounter`, `ZocContact`, `AttackHex`, `EntrenchUnit`, `MoveFieldHq`, `ReassignCommand`) | unit, linter |
-| [ ] | `crates/ground_and_supply` seeded ground combat, retreat, `VeterancyXp` gain, capture damage & overrun HQ/attachment reconciliation | unit, linter |
+| [ ] | `crates/ground_and_supply` seeded ground combat (`resolve_ground_combat`), retreat, `VeterancyXp` gain, `capture_land_hex` supply reset/damage & overrun HQ/attachment reconciliation | unit, linter |
 | [ ] | `crates/ground_and_supply` `GroundSliceEngine` (`SimulationEngine` + `testkit` conformance) | unit, linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
@@ -379,11 +439,11 @@ No external HTTP/RPC APIs, third-party model SDKs, or net-new Cargo dependencies
 #### 4.3.1 Offline Verification Plan
 
 1. **Native Unit & Integration Tests (`ground_and_supply`):**
-   * `cargo test -p ground_and_supply` — covers calendar/leap-year/season mapping, round-start weather roll determinism & Turn-1 preservation, full-map two-pass non-chaining Dijkstra supply (capacity weights, tie-breaking, non-chaining HQ loop immunity, pairwise `belligerent == true` supply isolation, weather/damage/interdiction/ZOC cutoffs), all five `GroundAction` validator & executor rules (terminal friendly rejection vs. friendly transit, pairwise belligerency gating, `SurpriseEncounter` prior-unoccupied halt across friendly transit without CAS/shore bombardment, unseen `ZocContact` halt/reveal vs. spotted terminal ZOC move-then-attack, unseen `air_interdiction` cap, deliberate `AttackHex` combat with tech tiers/terrain/weather/supply/entrenchment/forts/Field HQ/`CombatSupportInput`/retreat/encirclement/advance/capture `infra_damage`/overrun HQ & attachment reconciliation/`VeterancyXp`, `WorldState::verify_cinv6()`), and `GroundSliceEngine` passing `fog_of_war::testkit::run_simulation_engine_conformance_suite` plus full multi-power multi-round land-only playthroughs and end-of-`Side`-half transient reveal clearing.
+   * `cargo test -p ground_and_supply` — covers calendar/leap-year/season mapping, round-start weather roll determinism & Turn-1 preservation, full-map two-pass non-chaining Dijkstra supply (capacity weights, tie-breaking, non-chaining HQ loop immunity, pairwise `belligerent == true` supply isolation, weather/damage/interdiction/ZOC cutoffs), all five `GroundAction` validator & executor rules (terminal friendly rejection vs. friendly transit, pairwise belligerency gating, `SurpriseEncounter` prior-unoccupied halt across friendly transit without CAS/shore bombardment, unseen `ZocContact` halt/reveal vs. spotted terminal ZOC move-then-attack, tight-fuel mechanized movement through unseen interdicted hexes across normal completion and `SurpriseEncounter` asserting zero errors and non-negative fuel, deliberate `AttackHex` combat with tech tiers/terrain/weather/supply/entrenchment/forts/Field HQ/`CombatSupportInput`/retreat/encirclement/advance/capture `infra_damage`/overrun HQ & attachment reconciliation/`VeterancyXp`, `WorldState::verify_cinv6()`), and `GroundSliceEngine` passing `fog_of_war::testkit::run_simulation_engine_conformance_suite` plus full multi-power multi-round land-only playthroughs and end-of-`Side`-half transient reveal clearing.
 2. **WebAssembly Parity & Dependency Isolation:**
    * `cargo check --target wasm32-unknown-unknown -p ground_and_supply`
    * `cargo test --target wasm32-unknown-unknown -p ground_and_supply --test wasm_parity` — asserts bit-identical `WorldStateHash`, weather rolls, supply maps, combat outcomes, and multi-turn `GroundSliceEngine` playthrough hashes between native and `wasm32-unknown-unknown` on Node 22 LTS.
-   * `cargo tree --target wasm32-unknown-unknown -p ground_and_supply` — asserts zero `schemars`, `ts-rs`, `clap`, or `fog_of_war/testkit` leakage into `wasm32` production dependencies.
+   * `cargo tree --target wasm32-unknown-unknown -e normal -f "{p} {f}" -p ground_and_supply` — asserts zero `schemars`, `ts-rs`, `clap`, or `fog_of_war/testkit` leakage into `wasm32` production dependencies.
 3. **Formatting, Lint & Upstream Preservation:**
    * `cargo fmt --all -- --check`
    * `cargo clippy -p ground_and_supply --all-targets -- -D warnings`
