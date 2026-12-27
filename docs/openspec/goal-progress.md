@@ -1,12 +1,13 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 2 (`sim_core`) `VERIFIED`; Advancing to Cut 3 (`fog_of_war`)
-- **Timestamp:** 2026-12-26T22:57:00-06:00
+- **Status:** ACTIVE — Cut 3 (`fog_of_war`) Design Promoted; Starting `/sdd-egm-review fog_of_war`
+- **Timestamp:** 2026-12-26T23:07:00-06:00
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Last Completed Cut:** `sim_core` (Cut 2 — `VERIFIED`, 100% native/junction/`wasm32`/`clippy`/`fmt`/`xtask`/TS/ESM + Code Critic Iter 2 `APPROVED` with 0 findings)
+- **Cut 3 (`fog_of_war`) Starting Revision:** `8e2b4f1bf7c8950461f9b9729f9365d8437b30fe`
+- **Last Completed Cut:** `sim_core` (Cut 2 — `VERIFIED`, 100% native/junction/`wasm32`/`clippy`/`fmt`/`xtask`/TS/ESM + Code Critic Iter 2 `APPROVED`)
 - **Current Cut:** `fog_of_war` (Cut 3; depends on `sim_core`)
-- **Current Phase:** Starting `/sdd-egm-draft-and-discuss fog_of_war`
+- **Current Phase:** Promoted `docs/openspec/specs/fog_of_war/design.md` (`DEC-018`); next: `/sdd-egm-review fog_of_war`
 - **Test Lock State:** UNLOCKED (removed cleanly upon `sim_core` finalization)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = bc1613adaa11df5e9cea48d4955a06a7ca5d0b653e5292bd53224ed5a9fc181d` (51 files verified clean)
 - **Decision Ledger:** `docs/openspec/elephant-decisions.md`
@@ -29,7 +30,7 @@
 | :-: | :--- | :--- | :--- | :--- |
 | 1 | `scenario_schema` | None | **Completed & Verified (`VERIFIED`)** | `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (100% PASS) |
 | 2 | `sim_core` | `scenario_schema` | **Completed & Verified (`VERIFIED`)** | `crates/sim_core`, `crates/scenario_schema`, `crates/xtask`, `packages/protocol-types` (51/51 native, 3/3 `wasm32`, 8/8 junction, 5x `clippy`, `xtask check`, TS/ESM, Code Critic Iter 2 `APPROVED`) |
-| 3 | `fog_of_war` | `sim_core` | **In Progress — Draft & Discuss** | `docs/openspec/specs/fog_of_war/` |
+| 3 | `fog_of_war` | `sim_core` | **In Progress — Design Review** | `docs/openspec/specs/fog_of_war/design.md` (`DEC-018`) |
 | 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | Pending *(playable land turn via `GroundSliceEngine`)* | `docs/openspec/specs/ground_and_supply/` |
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | Pending | `docs/openspec/specs/tactical_executor/` |
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | Pending | `docs/openspec/specs/agent_prompts_and_memory/` |
@@ -49,6 +50,6 @@
 
 ## Exact Next Action
 
-1. Verify `sdd_egm_concordance_lint.py --structure` on `sim_core/design.md` and `sdd_egm_workspace_status.py`, then commit Cut 2 finalization (`DEC-017`).
-2. Read `sdd-egm-draft-and-discuss/SKILL.md` and execute `/sdd-egm-draft-and-discuss fog_of_war` (Cut 3) at design altitude.
-3. Follow with `/sdd-egm-review fog_of_war` and `/sdd-egm-build fog_of_war`.
+1. Commit Cut 3 (`fog_of_war`) initial design specification (`DEC-018`).
+2. Check Quota Guard, read `sdd-egm-review/SKILL.md`, and run `/sdd-egm-review fog_of_war` via `sdd_egm_synthesizer_review`.
+3. Triage and remediate findings, re-run Goldfish, and proceed to `/sdd-egm-build fog_of_war`.
