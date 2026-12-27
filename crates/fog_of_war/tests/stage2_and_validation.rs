@@ -1379,3 +1379,196 @@ fn live_stage3_visibility_expanded_tracks_reveals_newly_spotted_enemies_and_acti
         .expect("scouting live move");
     assert!(reveal_result.visibility_expanded);
 }
+
+/// Regression test (`CODE-007`): verifies `ValidationView::from_live` (via `FowSession::validate_action`)
+/// matches `ValidationView::from_fow_view` across enemy/neutral private-field redactions, non-own
+/// `convoy_interdiction_bps`, unseen/spotted/unowned/OOB `hex_view`, embarked enemy and cross-side
+/// entity redactions/counts, and negative `is_hex_in_spotted_enemy_zoc` controls (`INV-2`, `INV-3`).
+#[test]
+fn validation_view_live_and_fow_view_match_across_redaction_and_negative_paths() {
+    /// Closure-backed validator executing redaction parity checks against live `ValidationView`.
+    struct RedactionParityValidator<F: Fn(&ValidationView<'_>)>(F);
+
+    impl<F: Fn(&ValidationView<'_>)> DomainActionValidator for RedactionParityValidator<F> {
+        fn validate(
+            &self,
+            view: &ValidationView<'_>,
+            _scenario: &StaticScenario,
+            _action: &TurnAction,
+        ) -> Result<(), ValidationError> {
+            (self.0)(view);
+            Ok(())
+        }
+    }
+
+    let mut allies_world = baseline_world(209);
+    let allies: SideId = slug("allies");
+    let axis: SideId = slug("axis");
+    allies_world
+        .set_hex_supply_level(hex_id(7, 0), 75)
+        .expect("seed unseen Berlin supply");
+    allies_world
+        .set_hex_infra_damage(hex_id(7, 0), 11)
+        .expect("seed unseen Berlin infra damage");
+    allies_world
+        .set_hex_supply_level(hex_id(4, 1), 65)
+        .expect("seed spotted enemy front supply");
+    allies_world
+        .set_hex_infra_damage(hex_id(4, 1), 8)
+        .expect("seed spotted enemy front infra damage");
+    let embarked_enemy_id = allies_world
+        .allocate_unit_id()
+        .expect("allocate German unit to embark");
+    allies_world
+        .spawn_ground_unit(
+            embarked_enemy_id.clone(),
+            GroundUnitState {
+                unit_type_id: slug("infantry_div"),
+                owner_nation: major_nation("germany"),
+                command_node_id: slug("germany_theater_west"),
+                location: GroundUnitLocation::LandHex { hex: hex_id(5, 3) },
+                strength_bps: 10_000,
+                veterancy: VeterancyXp::ZERO,
+                entrenchment: 0,
+                movement_points_remaining: 3,
+                has_acted: false,
+                refit_tier: 0,
+            },
+        )
+        .expect("spawn extra German unit at (5, 3)");
+    allies_world
+        .embark_ground_unit(&embarked_enemy_id, &slug("germany_task_force_1"))
+        .expect("embark extra German unit aboard spotted task force");
+    apply_recon_sweep(&mut allies_world, &allies, &[hex_id(4, 1)])
+        .expect("spot Germany front hex (4, 1)");
+
+    let mut allies_tracker = FowTracker::new(allies_world.static_scenario().bundle_hash());
+    let allies_fow = allies_tracker
+        .project_fow_view(&allies_world, &allies)
+        .expect("project Allies FowView");
+    let scenario = allies_world.static_scenario().clone();
+
+    let assert_allies_redactions = |view: &ValidationView<'_>| {
+        // Enemy major power & neutral minor private-field redactions.
+        let enemy_power = view
+            .major_power_view(&slug("germany"))
+            .expect("Germany public view exists");
+        assert_eq!(enemy_power.morale_bps, None);
+        assert_eq!(enemy_power.mobilization_bps, None);
+        assert_eq!(
+            Some(enemy_power),
+            allies_fow.diplomacy.major_powers.get("germany").cloned()
+        );
+        let neutral_minor = view
+            .minor_nation_view(&slug("norway"))
+            .expect("Norway public view exists");
+        assert_eq!(neutral_minor.morale_bps, None);
+        assert_eq!(neutral_minor.mobilization_bps, None);
+        assert_eq!(neutral_minor.default_command_node_id, None);
+        assert_eq!(
+            Some(neutral_minor),
+            allies_fow.diplomacy.minor_nations.get("norway").cloned()
+        );
+
+        // hex_view across unseen enemy (7, 0), unseen unowned (7, 4), spotted enemy (4, 1), and OOB.
+        let unseen_enemy_hex = view
+            .hex_view(hex_id(7, 0))
+            .expect("unseen owned Berlin retains public owner");
+        assert_eq!(unseen_enemy_hex.visibility, HexVisibility::Unseen);
+        assert_eq!(unseen_enemy_hex.owner, Some(major_nation("germany")));
+        assert_eq!(unseen_enemy_hex.supply_level, None);
+        assert_eq!(unseen_enemy_hex.infra_damage, None);
+        assert_eq!(unseen_enemy_hex.fort_level, None);
+        assert_eq!(
+            Some(unseen_enemy_hex),
+            allies_fow.hex_view(hex_id(7, 0)).cloned()
+        );
+        assert_eq!(view.hex_view(hex_id(7, 4)), None);
+        assert_eq!(allies_fow.hex_view(hex_id(7, 4)), None);
+
+        let spotted_enemy_hex = view
+            .hex_view(hex_id(4, 1))
+            .expect("spotted enemy front hex present");
+        assert_eq!(spotted_enemy_hex.visibility, HexVisibility::Transient);
+        assert_eq!(spotted_enemy_hex.supply_level, None);
+        assert_eq!(spotted_enemy_hex.infra_damage, Some(8));
+        assert_eq!(
+            Some(spotted_enemy_hex),
+            allies_fow.hex_view(hex_id(4, 1)).cloned()
+        );
+        assert_eq!(view.hex_view(HexId(9_999)), None);
+
+        // Embarked enemy redaction, cross-side lookups, and enemy/OOB counts.
+        assert_eq!(view.spotted_ground_unit(&embarked_enemy_id), None);
+        assert_eq!(view.friendly_ground_unit_at(hex_id(4, 1)), None);
+        assert_eq!(view.spotted_ground_unit_at(hex_id(1, 1)), None);
+        assert_eq!(view.friendly_port_ship_count(hex_id(4, 0)), 0);
+        assert_eq!(view.friendly_port_ship_count(HexId(9_999)), 0);
+        assert_eq!(view.friendly_air_wing_count(hex_id(7, 0)), 0);
+        assert_eq!(view.friendly_air_wing_count(HexId(9_999)), 0);
+
+        // Negative ZOC controls: unspotted enemy neighbor (6, 2) and non-belligerent USA at (5, 1).
+        assert_eq!(
+            view.is_hex_in_spotted_enemy_zoc(&scenario, hex_id(6, 2), &slug("uk")),
+            Ok(false)
+        );
+        assert_eq!(
+            view.is_hex_in_spotted_enemy_zoc(&scenario, hex_id(5, 1), &slug("usa")),
+            Ok(false)
+        );
+    };
+
+    assert_allies_redactions(&ValidationView::from_fow_view(&allies_fow));
+    let allies_session = FowSession::new(allies_world);
+    let probe_action = TurnAction::Ground {
+        action: GroundAction::EntrenchUnit {
+            unit_id: slug("uk_infantry_1"),
+        },
+    };
+    allies_session
+        .validate_action(
+            &RedactionParityValidator(assert_allies_redactions),
+            &probe_action,
+        )
+        .expect("live ValidationView matches FowView across Allies redactions");
+
+    // Non-own convoy_interdiction_bps returns None for Axis querying Allies' atlantic_lend_lease.
+    let mut axis_world = baseline_world(210);
+    axis_world
+        .set_convoy_interdiction_bps(&slug("atlantic_lend_lease"), 1_500)
+        .expect("seed Allies convoy interdiction");
+    axis_world
+        .advance_turn(1, PlayableSide::Axis, slug("germany"))
+        .expect("switch active turn to Axis Germany");
+    let mut axis_tracker = FowTracker::new(axis_world.static_scenario().bundle_hash());
+    let axis_fow = axis_tracker
+        .project_fow_view(&axis_world, &axis)
+        .expect("project Axis FowView");
+
+    let assert_axis_convoy_redaction = |view: &ValidationView<'_>| {
+        assert_eq!(
+            view.convoy_interdiction_bps(&slug("atlantic_lend_lease")),
+            None
+        );
+        assert_eq!(
+            axis_fow
+                .economy
+                .convoy_interdiction_bps
+                .get("atlantic_lend_lease"),
+            None
+        );
+    };
+    assert_axis_convoy_redaction(&ValidationView::from_fow_view(&axis_fow));
+    let axis_session = FowSession::new(axis_world);
+    let axis_probe = TurnAction::Ground {
+        action: GroundAction::EntrenchUnit {
+            unit_id: slug("germany_armor_1"),
+        },
+    };
+    axis_session
+        .validate_action(
+            &RedactionParityValidator(assert_axis_convoy_redaction),
+            &axis_probe,
+        )
+        .expect("live Axis ValidationView redacts Allies convoy_interdiction_bps");
+}

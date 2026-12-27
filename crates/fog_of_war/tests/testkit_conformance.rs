@@ -9,7 +9,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::{baseline_bundle, baseline_world, hex_id, major_nation, slug};
+use common::{baseline_bundle, baseline_world, hex_id, major_nation, minor_nation, slug};
 use fog_of_war::testkit::{
     ConformanceFixture, EngineCapabilities, ReferenceEngine,
     run_simulation_engine_conformance_suite,
@@ -1175,4 +1175,360 @@ fn conformance_suite_rejects_engines_injecting_single_contract_faults() {
             "conformance suite must reject injected fault `{label}`"
         );
     }
+}
+
+/// Regression test (`CODE-001`): verifies `DeclareWar` from a non-belligerent major power rejects
+/// unaligned neutrals and minors controlled by a non-belligerent opposing major power with
+/// `ValidationError` (zero state-hash drift or partial `belligerent` mutation), while declaring war
+/// on an opposing belligerent major power succeeds cleanly (`INV-3`).
+#[test]
+fn reference_engine_declare_war_rejects_non_belligerent_minor_targets_atomically() {
+    let declare_norway = TurnAction::Campaign {
+        action: CampaignAction::DeclareWar {
+            target: minor_nation("norway"),
+        },
+    };
+
+    // (a) Non-belligerent USA declaring war on unaligned neutral minor Norway fails validation atomically.
+    let mut neutral_engine = ReferenceEngine::new(baseline_world(610));
+    neutral_engine.end_turn().expect("advance UK -> USA");
+    assert_eq!(neutral_engine.active_power(), &slug("usa"));
+    assert!(
+        !neutral_engine
+            .active_fow_view()
+            .expect("prime USA active_fow_view")
+            .diplomacy
+            .major_powers["usa"]
+            .belligerent
+    );
+    neutral_engine.begin_stage2().expect("enter USA Stage 2");
+    let neutral_hash_before = neutral_engine.state_hash();
+    assert!(
+        neutral_engine.validate_action(&declare_norway).is_err(),
+        "DeclareWar on unaligned neutral minor must fail validate_action"
+    );
+    assert!(
+        matches!(
+            neutral_engine.apply_action(&declare_norway),
+            Err(ApplyActionError::Validation(_))
+        ),
+        "DeclareWar on unaligned neutral minor must fail apply_action with ValidationError"
+    );
+    assert_eq!(
+        neutral_engine.state_hash(),
+        neutral_hash_before,
+        "rejected DeclareWar on unaligned minor must preserve state_hash"
+    );
+    assert!(
+        !neutral_engine
+            .active_fow_view()
+            .expect("active_fow_view after neutral rejection")
+            .diplomacy
+            .major_powers["usa"]
+            .belligerent
+    );
+    assert!(!neutral_engine.world().diplomacy_weather().major_powers["usa"].belligerent);
+
+    // (b) Non-belligerent USA declaring war on a minor controlled by non-belligerent Germany fails atomically.
+    let mut peaceful_axis_bundle = baseline_bundle();
+    peaceful_axis_bundle
+        .factions
+        .major_powers
+        .get_mut("germany")
+        .expect("germany exists")
+        .initial_belligerent = false;
+    let mut aligned_world =
+        WorldState::from_scenario(peaceful_axis_bundle, 611).expect("build peaceful axis world");
+    aligned_world
+        .align_or_spawn_minor_nation(
+            &slug("norway"),
+            &slug("germany"),
+            Some(slug("germany_theater_west")),
+        )
+        .expect("align Norway to non-belligerent Germany");
+    let mut aligned_engine = ReferenceEngine::new(aligned_world);
+    aligned_engine.end_turn().expect("advance UK -> USA");
+    assert!(
+        !aligned_engine
+            .active_fow_view()
+            .expect("prime aligned USA active_fow_view")
+            .diplomacy
+            .major_powers["usa"]
+            .belligerent
+    );
+    aligned_engine.begin_stage2().expect("enter USA Stage 2");
+    let aligned_hash_before = aligned_engine.state_hash();
+    assert!(
+        aligned_engine.validate_action(&declare_norway).is_err(),
+        "DeclareWar on minor with non-belligerent controller must fail validate_action"
+    );
+    assert!(
+        matches!(
+            aligned_engine.apply_action(&declare_norway),
+            Err(ApplyActionError::Validation(_))
+        ),
+        "DeclareWar on minor with non-belligerent controller must fail apply_action with ValidationError"
+    );
+    assert_eq!(
+        aligned_engine.state_hash(),
+        aligned_hash_before,
+        "rejected DeclareWar on non-belligerent controller minor must preserve state_hash"
+    );
+    assert!(
+        !aligned_engine
+            .active_fow_view()
+            .expect("active_fow_view after aligned rejection")
+            .diplomacy
+            .major_powers["usa"]
+            .belligerent
+    );
+    assert!(!aligned_engine.world().diplomacy_weather().major_powers["usa"].belligerent);
+
+    // (c) Valid neighbor: USA declaring war on opposing belligerent major power Germany succeeds.
+    let declare_germany = TurnAction::Campaign {
+        action: CampaignAction::DeclareWar {
+            target: major_nation("germany"),
+        },
+    };
+    neutral_engine
+        .validate_action(&declare_germany)
+        .expect("valid DeclareWar against opposing belligerent major power must validate");
+    neutral_engine
+        .apply_action(&declare_germany)
+        .expect("valid DeclareWar against opposing belligerent major power must apply");
+    assert!(neutral_engine.world().diplomacy_weather().major_powers["usa"].belligerent);
+    let post_stage2 = neutral_engine.finish_stage2().expect("finish USA Stage 2");
+    assert!(post_stage2.diplomacy.major_powers["usa"].belligerent);
+}
+
+/// Regression test (`CODE-002`): verifies `QueueProduction` and `AssembleTaskForce` reject a
+/// capitulated aligned minor (`canada`) with `ValidationError` and zero state-hash mutation, while
+/// a non-capitulated aligned minor neighbor succeeds cleanly (`INV-3`).
+#[test]
+fn reference_engine_rejects_capitulated_aligned_minor_as_owner_nation() {
+    let queue_canada = TurnAction::Economy {
+        action: EconomyAction::QueueProduction {
+            unit_type_id: slug("infantry_div"),
+            target_hex: HexCoord::new(0, 1),
+            command_node_id: slug("uk_theater_west"),
+            owner_nation: minor_nation("canada"),
+        },
+    };
+    let assemble_canada = TurnAction::NavalAir {
+        action: NavalAirAction::AssembleTaskForce {
+            port_hex: HexCoord::new(1, 2),
+            ship_ids: vec![slug("uk_destroyer_1")],
+            sea_hex: HexCoord::new(2, 2),
+            command_node_id: slug("uk_theater_west"),
+            owner_nation: minor_nation("canada"),
+        },
+    };
+
+    // Valid neighbor: active non-capitulated aligned minor Canada succeeds in Stage 2 and live ops.
+    let mut active_engine = ReferenceEngine::new(baseline_world(612));
+    active_engine.begin_stage2().expect("enter Stage 2");
+    active_engine
+        .validate_action(&queue_canada)
+        .expect("active Canada QueueProduction must validate");
+    active_engine
+        .apply_action(&queue_canada)
+        .expect("active Canada QueueProduction must apply");
+    assert_eq!(
+        active_engine.world().economy().production_queue["uk"].len(),
+        1
+    );
+    active_engine.finish_stage2().expect("finish Stage 2");
+    active_engine
+        .validate_action(&assemble_canada)
+        .expect("active Canada AssembleTaskForce must validate");
+    active_engine
+        .apply_action(&assemble_canada)
+        .expect("active Canada AssembleTaskForce must apply");
+    assert!(
+        active_engine
+            .world()
+            .entities()
+            .task_forces
+            .values()
+            .any(|task_force| task_force.owner_nation == minor_nation("canada"))
+    );
+
+    // Capitulated aligned minor Canada must be rejected with ValidationError and zero hash drift.
+    let mut capitulated_world = baseline_world(613);
+    capitulated_world
+        .capitulate_nation(&minor_nation("canada"))
+        .expect("capitulate Canada");
+
+    let mut stage2_engine = ReferenceEngine::new(capitulated_world.clone());
+    stage2_engine.begin_stage2().expect("enter Stage 2");
+    let stage2_hash_before = stage2_engine.state_hash();
+    assert!(
+        stage2_engine.validate_action(&queue_canada).is_err(),
+        "QueueProduction for capitulated aligned minor must fail validate_action"
+    );
+    assert!(
+        matches!(
+            stage2_engine.apply_action(&queue_canada),
+            Err(ApplyActionError::Validation(_))
+        ),
+        "QueueProduction for capitulated aligned minor must fail apply_action with ValidationError"
+    );
+    assert_eq!(
+        stage2_engine.state_hash(),
+        stage2_hash_before,
+        "rejected QueueProduction must leave state_hash unchanged"
+    );
+
+    let mut live_engine = ReferenceEngine::new(capitulated_world);
+    let live_hash_before = live_engine.state_hash();
+    assert!(
+        live_engine.validate_action(&assemble_canada).is_err(),
+        "AssembleTaskForce for capitulated aligned minor must fail validate_action"
+    );
+    assert!(
+        matches!(
+            live_engine.apply_action(&assemble_canada),
+            Err(ApplyActionError::Validation(_))
+        ),
+        "AssembleTaskForce for capitulated aligned minor must fail apply_action with ValidationError"
+    );
+    assert_eq!(
+        live_engine.state_hash(),
+        live_hash_before,
+        "rejected AssembleTaskForce must leave state_hash unchanged"
+    );
+}
+
+/// Regression test (`CODE-003`): verifies `run_simulation_engine_conformance_suite` enforces
+/// `DomainNotSupported` on disabled domains even when optional disabled fixture actions are `None`,
+/// passing a compliant ground-only engine and rejecting `AcceptDisabledEconomyDomain` (`INV-3`).
+#[test]
+fn conformance_suite_enforces_domain_not_supported_even_when_disabled_fixture_actions_are_none() {
+    let mut ground_only_none_fixture = build_conformance_fixture(EngineCapabilities {
+        supports_economy: false,
+        supports_campaign: false,
+        supports_naval_air: false,
+    });
+    ground_only_none_fixture.stage2_economy_action = None;
+    ground_only_none_fixture.stage2_campaign_action = None;
+    ground_only_none_fixture.live_naval_air_action = None;
+
+    run_simulation_engine_conformance_suite(
+        |fixture| {
+            ReferenceEngine::with_validator(
+                fixture.initial_world.clone(),
+                CompositeActionValidator::new().with_ground(GroundReferenceValidator),
+            )
+        },
+        &ground_only_none_fixture,
+    )
+    .expect("compliant ground-only engine with None optional fixture actions must pass");
+
+    let faulty_outcome = run_simulation_engine_conformance_suite(
+        |fixture| {
+            let inner = ReferenceEngine::with_validator(
+                fixture.initial_world.clone(),
+                CompositeActionValidator::new().with_ground(GroundReferenceValidator),
+            );
+            FaultyEngine::new(inner, InjectedFault::AcceptDisabledEconomyDomain)
+        },
+        &ground_only_none_fixture,
+    );
+    assert!(
+        faulty_outcome.is_err(),
+        "conformance suite must reject AcceptDisabledEconomyDomain even when disabled fixture actions are None"
+    );
+}
+
+/// Regression test (`CODE-004`): verifies failed `ReferenceEngine::{spawn_ground_unit,
+/// add_port_ship, add_air_wing}` placements return `FowErrorCode::SimCoreError` with bit-identical
+/// `state_hash()` (zero `next_entity_seq` leak), while a valid neighbor spawn allocates normally
+/// (`INV-3`).
+#[test]
+fn reference_engine_failed_staging_spawns_do_not_leak_entity_sequence() {
+    let mut engine = ReferenceEngine::new(baseline_world(614));
+    let initial_hash = engine.state_hash();
+
+    let invalid_ground_error = engine
+        .spawn_ground_unit(GroundUnitState {
+            unit_type_id: slug("infantry_div"),
+            owner_nation: major_nation("uk"),
+            command_node_id: slug("uk_theater_west"),
+            location: GroundUnitLocation::LandHex { hex: hex_id(2, 2) },
+            strength_bps: 10_000,
+            veterancy: VeterancyXp::ZERO,
+            entrenchment: 0,
+            movement_points_remaining: 3,
+            has_acted: false,
+            refit_tier: 0,
+        })
+        .expect_err("spawning ground unit on sea hex must fail");
+    assert_eq!(invalid_ground_error.code, FowErrorCode::SimCoreError);
+    assert_eq!(
+        engine.state_hash(),
+        initial_hash,
+        "failed spawn_ground_unit must preserve world state_hash without leaking next_entity_seq"
+    );
+
+    let invalid_ship_error = engine
+        .add_port_ship(PortShipState {
+            unit_type_id: slug("destroyer"),
+            owner_nation: major_nation("uk"),
+            command_node_id: slug("uk_theater_west"),
+            port_hex: hex_id(0, 3),
+            hp_bps: 10_000,
+            veterancy: VeterancyXp::ZERO,
+            refit_tier: 0,
+        })
+        .expect_err("adding port ship on non-port hex must fail");
+    assert_eq!(invalid_ship_error.code, FowErrorCode::SimCoreError);
+    assert_eq!(
+        engine.state_hash(),
+        initial_hash,
+        "failed add_port_ship must preserve world state_hash without leaking next_entity_seq"
+    );
+
+    let invalid_air_error = engine
+        .add_air_wing(AirWingState {
+            unit_type_id: slug("fighter_wing"),
+            owner_nation: major_nation("uk"),
+            command_node_id: slug("uk_theater_west"),
+            airfield_hex: hex_id(0, 3),
+            strength_bps: 10_000,
+            veterancy: VeterancyXp::ZERO,
+            refit_tier: 0,
+            directive: None,
+            has_acted: false,
+        })
+        .expect_err("adding air wing on non-airfield hex must fail");
+    assert_eq!(invalid_air_error.code, FowErrorCode::SimCoreError);
+    assert_eq!(
+        engine.state_hash(),
+        initial_hash,
+        "failed add_air_wing must preserve world state_hash without leaking next_entity_seq"
+    );
+
+    // Valid neighbor: spawning on an unoccupied UK land hex succeeds normally.
+    let valid_unit_id = engine
+        .spawn_ground_unit(GroundUnitState {
+            unit_type_id: slug("infantry_div"),
+            owner_nation: major_nation("uk"),
+            command_node_id: slug("uk_theater_west"),
+            location: GroundUnitLocation::LandHex { hex: hex_id(0, 3) },
+            strength_bps: 10_000,
+            veterancy: VeterancyXp::ZERO,
+            entrenchment: 0,
+            movement_points_remaining: 3,
+            has_acted: false,
+            refit_tier: 0,
+        })
+        .expect("valid neighbor ground unit spawn must succeed");
+    assert!(
+        engine
+            .world()
+            .entities()
+            .ground_units
+            .contains_key(&valid_unit_id)
+    );
+    assert_ne!(engine.state_hash(), initial_hash);
 }
