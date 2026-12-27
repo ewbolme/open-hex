@@ -3,6 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-scenario_schema
 sdd_level: COMPONENT
 sdd_implements: scenario_schema
+sdd_impl_status: VERIFIED
 ---
 
 # Design Specification: `scenario_schema`
@@ -466,65 +467,45 @@ pub struct SpriteRef {
 
 ## 4. Implementation Plan & Verification Strategy
 
-### 4.1 Target Files Delta Table
+### 4.1 Deliverable Status
 
-All target files listed below are **`NEW`** in this cut. Feature flags and pinned crate versions follow §2.6; CLI flags, `.openhex` packing parameters, and `xtask` Step 2 codegen rules follow §2.2.
+Legacy Section 4.1 adapted to SDD-EGM v1.3.1 Deliverable Status schema after full verification of Cut 1 (settled requirements unchanged).
 
-| Target File | Scope / Architectural Delta |
-| :--- | :--- |
-| `Cargo.toml` | Root virtual Cargo workspace (`default-members`) and pinned `[workspace.dependencies]`. |
-| `Cargo.lock` | Committed offline Cargo dependency lockfile. |
-| `rust-toolchain.toml` | Toolchain and `wasm32` target pin. |
-| `.cargo/config.toml` | WASM test runner and `TS_RS_IMPORT_EXTENSION` configuration. |
-| `crates/scenario_schema/Cargo.toml` | Crate manifest with `default`, `codegen`, and `cli` feature isolation and explicit targets. |
-| `crates/scenario_schema/src/lib.rs` | Public library API, §2.2 constants, non-test panic lints, and `pack` module export. |
-| `crates/scenario_schema/src/error.rs` | `ScenarioError`, `ErrorCode`, and `ScenarioWarning` non-reflecting diagnostics. |
-| `crates/scenario_schema/src/types/mod.rs` | Root manifest, metadata, bundle, core ID/coord, `ScenarioBundleHash`, and `LoadedScenario` types. |
-| `crates/scenario_schema/src/types/map.rs` | `RawMapSpec`, sparse `MapBundle` (`HexDef`, `HexOverride`, `hex_at`), `odd-q` helpers, and `WeatherSpec`. |
-| `crates/scenario_schema/src/types/factions.rs` | 3-tier `FactionsSpec` and `RolesSpec` (`StaffStagePhase`) types. |
-| `crates/scenario_schema/src/types/oob.rs` | `UnitTypesSpec` and `OobSpec` command-tree, placement, and mobilization types. |
-| `crates/scenario_schema/src/types/economy_events.rs` | `RawEconomySpec`, `EconomySpec`, `TechSpec`, and `EventsSpec` types. |
-| `crates/scenario_schema/src/types/assets.rs` | `AssetManifest`, `AssetVersion`, `AtlasDef`, and `SpriteRef` with opt-in `codegen` derives. |
-| `crates/scenario_schema/src/source.rs` | `PackSource` directory/ZIP ingestion and relative-path containment. |
-| `crates/scenario_schema/src/loader.rs` | `load_from_zip_bytes` and `load_from_dir` orchestration, version gates, and §2.3 normalization. |
-| `crates/scenario_schema/src/validate.rs` | Static structural, graph, topology-ceiling, event-depth, and PNG `IHDR` validator. |
-| `crates/scenario_schema/src/hash.rs` | Streaming compact JSON SHA-256 `compute_bundle_hash`. |
-| `crates/scenario_schema/src/pack.rs` | Native `cli`-gated `pack_dir_to_openhex` archive builder. |
-| `crates/scenario_schema/src/bin/open_hex_scenario.rs` | Native `cli`-gated `open-hex-scenario` binary (`validate`, `pack`) with `wasm32` compile guard. |
-| `package.json` | Root pnpm workspace manifest. |
-| `pnpm-workspace.yaml` | Declares `packages/*` workspace topology for offline lockfile resolution. |
-| `pnpm-lock.yaml` | Pinned offline lockfile for root TypeScript and `packages/protocol-types`. |
-| `crates/xtask/Cargo.toml` | Standalone codegen/check crate excluded from `default-members`. |
-| `crates/xtask/src/main.rs` | Implements `codegen` and `check` outputs in `packages/protocol-types/generated/`. |
-| `crates/xtask/tests/codegen_and_drift.rs` | Integration tests for `PROTOCOL_ABI_VERSION`, `.js` ESM imports, and drift exit codes. |
-| `packages/protocol-types/package.json` | ESM package exposing compiled `./dist/index.js` and `./generated/schemas/*`. |
-| `packages/protocol-types/tsconfig.json` | TypeScript ESM config compiling `generated/ts/*.ts` to `./dist`. |
-| `packages/protocol-types/generated/schemas/AssetManifest.schema.json` | Generated JSON Schema Draft 2020-12 for `AssetManifest`. |
-| `packages/protocol-types/generated/ts/AssetManifest.ts` | Generated ESM TypeScript DTO for `AssetManifest`. |
-| `packages/protocol-types/generated/ts/AssetVersion.ts` | Generated ESM TypeScript DTO for `AssetVersion`. |
-| `packages/protocol-types/generated/ts/AtlasDef.ts` | Generated ESM TypeScript DTO for `AtlasDef`. |
-| `packages/protocol-types/generated/ts/SpriteRef.ts` | Generated ESM TypeScript DTO for `SpriteRef`. |
-| `packages/protocol-types/generated/ts/protocol_abi.ts` | Generated deterministic `PROTOCOL_ABI_VERSION` constant. |
-| `packages/protocol-types/generated/ts/index.ts` | Generated ESM barrel re-exporting DTOs and `PROTOCOL_ABI_VERSION`. |
-| `crates/scenario_schema/tests/common/mod.rs` | Synthetic valid/mutated fixture builders (target-agnostic `.openhex` and native directory helpers). |
-| `crates/scenario_schema/tests/hash_and_determinism.rs` | Native (`not(wasm32)`) determinism, canonical hash, and exact version-equality tests. |
-| `crates/scenario_schema/tests/validation_and_containment.rs` | Native (`not(wasm32)`) non-reflection, containment, and static graph rejection tests. |
-| `crates/scenario_schema/tests/cli_integration.rs` | Native `cli`-gated CLI `validate` and `pack` integration tests. |
-| `crates/scenario_schema/tests/wasm_parity.rs` | `wasm32` `wasm-bindgen-test` hash-parity and panic-free rejection tests. |
+| Done | Deliverable | Test Tier |
+| :---: | :--- | :--- |
+| [x] | `Cargo.toml` | `linter, probe` |
+| [x] | `Cargo.lock` | `probe` |
+| [x] | `rust-toolchain.toml` | `probe` |
+| [x] | `.cargo/config.toml` | `probe` |
+| [x] | `crates/scenario_schema/Cargo.toml` | `linter, probe` |
+| [x] | `crates/scenario_schema/src/lib.rs` | `unit, linter` |
+| [x] | `crates/scenario_schema/src/bin/open_hex_scenario.rs` | `unit, linter` |
+| [x] | `package.json` | `probe` |
+| [x] | `pnpm-workspace.yaml` | `probe` |
+| [x] | `pnpm-lock.yaml` | `probe` |
+| [x] | `crates/xtask/Cargo.toml` | `linter, probe` |
+| [x] | `crates/xtask/src/main.rs` | `unit, linter` |
+| [x] | `packages/protocol-types/package.json` | `probe` |
+| [x] | `packages/protocol-types/tsconfig.json` | `probe` |
+| [x] | `packages/protocol-types/generated/schemas/AssetManifest.schema.json` | `unit, probe` |
+| [x] | `packages/protocol-types/generated/ts/index.ts` | `unit, probe` |
+| [x] | `packages/protocol-types/generated/ts/protocol_abi.ts` | `unit, probe` |
 
 ### 4.2 Invariant & Requirement Coverage Table
 
 All verification checks in this cut use **Deterministic Assertion** policy (§4.3.2).
 
-| Requirement / Invariant | Primary Verification Tier | Target Verification File |
+| Requirement / Invariant | Primary Verification Tier | Grading / Verification Policy |
 | :--- | :--- | :--- |
-| **INV-1 / G-1** (§1.3, §2.5) | `unit` | `crates/scenario_schema/tests/hash_and_determinism.rs`, `crates/scenario_schema/tests/wasm_parity.rs` |
-| **INV-2 / G-2** (§1.3, §2.5) | `unit` | `crates/scenario_schema/tests/validation_and_containment.rs` |
-| **INV-3 / G-2** (§1.3, §2.5) | `unit` | `crates/scenario_schema/tests/validation_and_containment.rs`, `crates/scenario_schema/tests/wasm_parity.rs` |
-| **INV-4 / G-3** (§1.3, §2.5) | `unit` | `crates/scenario_schema/tests/validation_and_containment.rs` |
-| **INV-5 / G-4** (§1.3, §2.5) | `linter`, `probe` | `crates/scenario_schema/Cargo.toml`, `crates/scenario_schema/src/lib.rs`, `crates/scenario_schema/src/bin/open_hex_scenario.rs`, `crates/scenario_schema/tests/wasm_parity.rs` |
-| **INV-6 / G-6** (§1.3, §2.5) | `unit`, `probe` | `crates/scenario_schema/tests/hash_and_determinism.rs`, `crates/xtask/tests/codegen_and_drift.rs` |
-| **G-5** (§1.3, §2.2) | `unit` | `crates/scenario_schema/tests/cli_integration.rs` |
+| **INV-1 / G-1** (§1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-2 / G-2** (§1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-3 / G-2** (§1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-4 / G-3** (§1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-5 / G-4 (Linter)** (§1.3, §2.5) | `linter` | `Deterministic Assertion` |
+| **INV-5 / G-4 (WASM / Dep Probe)** (§1.3, §2.5) | `probe` | `Deterministic Assertion` |
+| **INV-6 / G-6 (Codegen / Drift)** (§1.3, §2.5) | `unit` | `Deterministic Assertion` |
+| **INV-6 / G-6 (ESM / Workspace Probe)** (§1.3, §2.5) | `probe` | `Deterministic Assertion` |
+| **G-5** (§1.3, §2.2) | `unit` | `Deterministic Assertion` |
 
 ### 4.3 Verification Plan & Evaluation Harness Architecture
 
