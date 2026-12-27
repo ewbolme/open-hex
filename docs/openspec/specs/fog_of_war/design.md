@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-fog_of_war
 sdd_level: COMPONENT
 sdd_implements: fog_of_war
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # Design Specification: `fog_of_war`
@@ -783,24 +783,24 @@ Newtype `pub struct Stage2ValidationView(FowView)` wrapping a single composite `
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `Cargo.toml` | `probe` |
-| [ ] | `Cargo.lock` | `probe` |
-| [ ] | `crates/fog_of_war/Cargo.toml` | `linter, probe` |
-| [ ] | `crates/fog_of_war/src/lib.rs` | `unit, linter` |
-| [ ] | `crates/scenario_schema/src/types/mod.rs` | `unit, linter` |
-| [ ] | `crates/scenario_schema/src/types/factions.rs` | `unit, linter` |
-| [ ] | `crates/scenario_schema/src/types/map.rs` | `unit, linter` |
-| [ ] | `crates/scenario_schema/src/types/oob.rs` | `unit, linter` |
-| [ ] | `crates/sim_core/src/lib.rs` | `unit, linter` |
-| [ ] | `crates/sim_core/src/math.rs` | `unit, linter` |
-| [ ] | `crates/sim_core/src/spatial.rs` | `unit, linter` |
-| [ ] | `crates/sim_core/src/state.rs` | `unit, linter` |
-| [ ] | `crates/sim_core/src/static_scenario.rs` | `unit, linter` |
-| [ ] | `crates/sim_core/src/types.rs` | `unit, linter` |
-| [ ] | `crates/xtask/Cargo.toml` | `linter, probe` |
-| [ ] | `crates/xtask/src/lib.rs` | `unit, linter` |
-| [ ] | `packages/protocol-types/generated/schemas/*` | `unit, probe` |
-| [ ] | `packages/protocol-types/generated/ts/*` | `unit, probe` |
+| [x] | `Cargo.toml` | `probe` |
+| [x] | `Cargo.lock` | `probe` |
+| [x] | `crates/fog_of_war/Cargo.toml` | `linter, probe` |
+| [x] | `crates/fog_of_war/src/lib.rs` | `unit, linter` |
+| [x] | `crates/scenario_schema/src/types/mod.rs` | `unit, linter` |
+| [x] | `crates/scenario_schema/src/types/factions.rs` | `unit, linter` |
+| [x] | `crates/scenario_schema/src/types/map.rs` | `unit, linter` |
+| [x] | `crates/scenario_schema/src/types/oob.rs` | `unit, linter` |
+| [x] | `crates/sim_core/src/lib.rs` | `unit, linter` |
+| [x] | `crates/sim_core/src/math.rs` | `unit, linter` |
+| [x] | `crates/sim_core/src/spatial.rs` | `unit, linter` |
+| [x] | `crates/sim_core/src/state.rs` | `unit, linter` |
+| [x] | `crates/sim_core/src/static_scenario.rs` | `unit, linter` |
+| [x] | `crates/sim_core/src/types.rs` | `unit, linter` |
+| [x] | `crates/xtask/Cargo.toml` | `linter, probe` |
+| [x] | `crates/xtask/src/lib.rs` | `unit, linter` |
+| [x] | `packages/protocol-types/generated/schemas/*` | `unit, probe` |
+| [x] | `packages/protocol-types/generated/ts/*` | `unit, probe` |
 
 ### 4.2 Invariant & Requirement Coverage Table
 
