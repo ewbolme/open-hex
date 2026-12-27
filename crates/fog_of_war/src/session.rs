@@ -137,6 +137,39 @@ fn collect_own_active_hexes(world: &WorldState, side: &SideId) -> BTreeSet<HexId
     owned_hexes
 }
 
+/// Projects a hex that left own-active ownership during Stage 2, returning `None` when it must be
+/// elided (`owner.is_none() && Unseen`).
+fn project_exited_own_active_hex(
+    world: &WorldState,
+    active_side: &SideId,
+    frozen_fow: &FowView,
+    hex_id: HexId,
+) -> Result<Option<FowHexView>, FowError> {
+    let frozen_visibility = frozen_fow.hex_visibility(hex_id);
+    let live_owner = world
+        .hex_dynamic(hex_id)
+        .ok()
+        .and_then(|dynamic_hex| dynamic_hex.owner)
+        .and_then(|slot| world.static_scenario().nation_for_slot(slot).ok())
+        .cloned();
+
+    if frozen_visibility == HexVisibility::Unseen {
+        if live_owner.is_none() {
+            return Ok(None);
+        }
+        return project_fow_hex(world, hex_id, HexVisibility::Unseen, Some(active_side)).map(Some);
+    }
+
+    if let Some(existing_frozen) = frozen_fow.hex_view(hex_id) {
+        let mut updated_hex = existing_frozen.clone();
+        updated_hex.owner = live_owner;
+        updated_hex.supply_level = None;
+        return Ok(Some(updated_hex));
+    }
+
+    project_fow_hex(world, hex_id, frozen_visibility, Some(active_side)).map(Some)
+}
+
 /// Refreshes [`Stage2ValidationView`] after a committed Stage 2 strategic action while keeping
 /// visibility and spotted entities strictly frozen to `stage2.frozen_fow` (`§2.4 #8`).
 fn refresh_stage2_validation_view(
@@ -161,8 +194,7 @@ fn refresh_stage2_validation_view(
         .map(|entry| (entry.hex_id, entry))
         .collect();
 
-    // Case 1: ALL currently own-active hexes (continuing or newly acquired) sync owner + all
-    // own-active dynamic hex fields while keeping visibility strictly frozen to `frozen_fow`.
+    // Case 1: ALL currently own-active hexes sync owner + own-active dynamic fields with frozen visibility.
     for &hex_id in &current_own_active {
         let frozen_visibility = stage2.frozen_fow.hex_visibility(hex_id);
         let refreshed_hex = project_fow_hex(world, hex_id, frozen_visibility, Some(active_side))?;
@@ -170,35 +202,18 @@ fn refresh_stage2_validation_view(
     }
 
     // Case 2: ALL hexes that left own-active ownership sync owner, clear `supply_level`, redact
-    // dynamic fields when `frozen_fow.visibility == Unseen`, and elide if `owner.is_none() && Unseen`.
+    // dynamic fields when `Unseen`, and elide if `owner.is_none() && Unseen`.
     for &hex_id in &stage2.ever_own_active_hexes {
         if current_own_active.contains(&hex_id) {
             continue;
         }
-        let frozen_visibility = stage2.frozen_fow.hex_visibility(hex_id);
-        let live_owner = world
-            .hex_dynamic(hex_id)
-            .ok()
-            .and_then(|dynamic_hex| dynamic_hex.owner)
-            .and_then(|slot| world.static_scenario().nation_for_slot(slot).ok())
-            .cloned();
-
-        if frozen_visibility == HexVisibility::Unseen {
-            if live_owner.is_none() {
-                hex_map.remove(&hex_id);
-            } else {
-                let redacted_hex =
-                    project_fow_hex(world, hex_id, HexVisibility::Unseen, Some(active_side))?;
-                hex_map.insert(hex_id, redacted_hex);
+        match project_exited_own_active_hex(world, active_side, &stage2.frozen_fow, hex_id)? {
+            Some(updated_hex) => {
+                hex_map.insert(hex_id, updated_hex);
             }
-        } else if let Some(existing_frozen) = stage2.frozen_fow.hex_view(hex_id) {
-            let mut updated_hex = existing_frozen.clone();
-            updated_hex.owner = live_owner;
-            updated_hex.supply_level = None;
-            hex_map.insert(hex_id, updated_hex);
-        } else {
-            let updated_hex = project_fow_hex(world, hex_id, frozen_visibility, Some(active_side))?;
-            hex_map.insert(hex_id, updated_hex);
+            None => {
+                hex_map.remove(&hex_id);
+            }
         }
     }
 
@@ -355,6 +370,105 @@ impl FowSession {
             tracker.check_revision_headroom()?;
         }
         Ok(next_epoch)
+    }
+
+    /// Snapshots `side`'s buffered [`TurnEventLog`] stamped with `turn`, defaulting to empty.
+    fn snapshot_turn_event_log_for(&self, side: &SideId, turn: u32) -> TurnEventLog {
+        self.side_logs.get(side).map_or_else(
+            || TurnEventLog {
+                viewing_side: side.clone(),
+                turn,
+                truncated_count: 0,
+                entries: Vec::new(),
+            },
+            |buffer| buffer.snapshot_turn_event_log(side, turn),
+        )
+    }
+
+    /// Snapshots `side`'s buffered [`CombatReportLog`] stamped with `turn`, defaulting to empty.
+    fn snapshot_combat_report_log_for(&self, side: &SideId, turn: u32) -> CombatReportLog {
+        self.side_logs.get(side).map_or_else(
+            || CombatReportLog {
+                viewing_side: side.clone(),
+                turn,
+                truncated_count: 0,
+                reports: Vec::new(),
+            },
+            |buffer| buffer.snapshot_combat_report_log(side, turn),
+        )
+    }
+
+    /// Captures pre-mutation active visibility and spotted non-friendly entities for live actions.
+    fn capture_pre_live_snapshot(
+        &self,
+    ) -> Result<(SideVisibility, SpottedEntitySnapshot), FowError> {
+        let pre_visibility = self.active_visibility()?.clone();
+        let pre_spotted = SpottedEntitySnapshot::capture(&self.world, &pre_visibility);
+        Ok((pre_visibility, pre_spotted))
+    }
+
+    /// Updates Stage 2 composite state after a committed Stage 2 action, auto-exiting on victory.
+    fn finalize_stage2_action(&mut self, active_side_id: &SideId) -> Result<(), FowError> {
+        if self.world.turn_meta().victor.is_some() {
+            self.stage2 = None;
+            self.stage = TurnExecutionStage::LiveExecution;
+            self.invalidate_active_caches();
+            let synced_view = {
+                let mut tracker =
+                    lock_tracker(&self.tracker, self.world.static_scenario().bundle_hash());
+                tracker.project_fow_view_at_epoch(&self.world, active_side_id, self.world_epoch)?
+            };
+            let _ = self.active_fow_view_cache.set(synced_view);
+        } else if let Some(stage2) = self.stage2.as_mut() {
+            refresh_stage2_validation_view(&self.world, active_side_id, stage2)?;
+        }
+        Ok(())
+    }
+
+    /// Advances stage to `LiveExecution`, caches post-action visibility, and computes
+    /// `visibility_expanded`.
+    fn finalize_live_action(
+        &mut self,
+        active_side_id: &SideId,
+        pre_live_snapshot: Option<(SideVisibility, SpottedEntitySnapshot)>,
+        has_active_outputs: bool,
+    ) -> Result<bool, FowError> {
+        self.stage = TurnExecutionStage::LiveExecution;
+        let post_visibility = derive_side_visibility(&self.world, active_side_id)?;
+        let post_spotted = SpottedEntitySnapshot::capture(&self.world, &post_visibility);
+        let visibility_expanded = if let Some((pre_visibility, pre_spotted)) = pre_live_snapshot {
+            post_visibility.has_new_visible_hex_over(&pre_visibility)
+                || post_spotted.has_new_spotted_over(&pre_spotted)
+                || has_active_outputs
+        } else {
+            has_active_outputs
+        };
+        let _ = self.active_visibility_cache.set(post_visibility);
+        Ok(visibility_expanded)
+    }
+
+    /// Prunes vacated or inactive neutral log buffers and clears active neutral buffers on round
+    /// rollover (`next_turn > completed_turn`).
+    fn prune_and_rollover_side_logs(&mut self, completed_turn: u32, next_turn: u32) {
+        let inactive_sides: Vec<SideId> = self
+            .side_logs
+            .keys()
+            .filter(|side_id| validate_viewing_side(&self.world, side_id).is_err())
+            .cloned()
+            .collect();
+        for side_id in inactive_sides {
+            self.side_logs.remove(&side_id);
+        }
+        if next_turn > completed_turn {
+            for (side_id, buffer) in &mut self.side_logs {
+                if matches!(
+                    self.world.static_scenario().sides().get(side_id),
+                    Some(SideDef::Neutral)
+                ) {
+                    buffer.clear();
+                }
+            }
+        }
     }
 
     /// Invalidates lazy active-side view and visibility caches after world mutation.
@@ -574,16 +688,7 @@ impl FowSession {
     /// [`crate::FowErrorCode::StageViolation`] (non-active side during Stage 2).
     pub fn turn_event_log(&self, side: &SideId) -> Result<TurnEventLog, FowError> {
         self.validate_side_query(side)?;
-        let turn = self.world.turn_meta().turn;
-        Ok(self.side_logs.get(side).map_or_else(
-            || TurnEventLog {
-                viewing_side: side.clone(),
-                turn,
-                truncated_count: 0,
-                entries: Vec::new(),
-            },
-            |buffer| buffer.snapshot_turn_event_log(side, turn),
-        ))
+        Ok(self.snapshot_turn_event_log_for(side, self.world.turn_meta().turn))
     }
 
     /// Returns `side`'s eagerly filtered [`CombatReportLog`] snapshot for the current turn.
@@ -594,16 +699,7 @@ impl FowSession {
     /// [`crate::FowErrorCode::StageViolation`] (non-active side during Stage 2).
     pub fn combat_reports(&self, side: &SideId) -> Result<CombatReportLog, FowError> {
         self.validate_side_query(side)?;
-        let turn = self.world.turn_meta().turn;
-        Ok(self.side_logs.get(side).map_or_else(
-            || CombatReportLog {
-                viewing_side: side.clone(),
-                turn,
-                truncated_count: 0,
-                reports: Vec::new(),
-            },
-            |buffer| buffer.snapshot_combat_report_log(side, turn),
-        ))
+        Ok(self.snapshot_combat_report_log_for(side, self.world.turn_meta().turn))
     }
 
     /// Validates `action` read-only with zero `WorldState` clone or mutation (`CINV-4`).
@@ -759,12 +855,10 @@ impl FowSession {
         let pre_live_snapshot = if in_stage2 {
             None
         } else {
-            let pre_visibility = self
-                .active_visibility()
-                .map_err(ApplyActionError::Engine)?
-                .clone();
-            let pre_spotted = SpottedEntitySnapshot::capture(&self.world, &pre_visibility);
-            Some((pre_visibility, pre_spotted))
+            Some(
+                self.capture_pre_live_snapshot()
+                    .map_err(ApplyActionError::Engine)?,
+            )
         };
 
         let (raw_events, raw_combat_reports) =
@@ -791,43 +885,16 @@ impl FowSession {
             self.max_sensor_range,
         );
 
-        if in_stage2 {
-            if self.world.turn_meta().victor.is_some() {
-                self.stage2 = None;
-                self.stage = TurnExecutionStage::LiveExecution;
-                self.invalidate_active_caches();
-                let synced_view = {
-                    let mut tracker =
-                        lock_tracker(&self.tracker, self.world.static_scenario().bundle_hash());
-                    tracker
-                        .project_fow_view_at_epoch(&self.world, &active_side_id, self.world_epoch)
-                        .map_err(ApplyActionError::Engine)?
-                };
-                let _ = self.active_fow_view_cache.set(synced_view);
-            } else if let Some(stage2) = self.stage2.as_mut() {
-                refresh_stage2_validation_view(&self.world, &active_side_id, stage2)
-                    .map_err(ApplyActionError::Engine)?;
-            }
-            return Ok(ApplyActionResult {
-                events: filtered_events,
-                combat_reports: filtered_combat_reports,
-                visibility_expanded: false,
-            });
-        }
-
-        self.stage = TurnExecutionStage::LiveExecution;
-        let post_visibility = derive_side_visibility(&self.world, &active_side_id)
-            .map_err(ApplyActionError::Engine)?;
-        let post_spotted = SpottedEntitySnapshot::capture(&self.world, &post_visibility);
-        let visibility_expanded = if let Some((pre_visibility, pre_spotted)) = pre_live_snapshot {
-            post_visibility.has_new_visible_hex_over(&pre_visibility)
-                || post_spotted.has_new_spotted_over(&pre_spotted)
-                || !filtered_events.is_empty()
-                || !filtered_combat_reports.is_empty()
+        let visibility_expanded = if in_stage2 {
+            self.finalize_stage2_action(&active_side_id)
+                .map_err(ApplyActionError::Engine)?;
+            false
         } else {
-            !filtered_events.is_empty() || !filtered_combat_reports.is_empty()
+            let has_active_outputs =
+                !filtered_events.is_empty() || !filtered_combat_reports.is_empty();
+            self.finalize_live_action(&active_side_id, pre_live_snapshot, has_active_outputs)
+                .map_err(ApplyActionError::Engine)?
         };
-        let _ = self.active_visibility_cache.set(post_visibility);
 
         Ok(ApplyActionResult {
             events: filtered_events,
@@ -979,8 +1046,14 @@ impl FowSession {
         let completed_power = self.world.turn_meta().active_power.clone();
         let completed_side_id = self.active_side_id().clone();
 
-        // Step 3: Advance turn in WorldState without clearing transient reveals.
+        // Step 3: Advance turn in WorldState without clearing transient reveals, and immediately
+        // reset stage, advance world_epoch, and invalidate active caches so later errors cannot
+        // leave stale cached views or stage behind.
         let (raw_events, raw_combat_reports) = advance_turn(&mut self.world)?;
+        self.stage = TurnExecutionStage::TurnStart;
+        self.stage2 = None;
+        self.world_epoch = next_epoch;
+        self.invalidate_active_caches();
 
         // Step 4: Eagerly filter turn-end events while completed_side_id's transient reveals remain.
         let _ = ingest_events_and_combat_reports(
@@ -994,24 +1067,9 @@ impl FowSession {
         );
 
         // Step 5: Snapshot completed_side_id's turn logs stamped with completed_turn.
-        let turn_event_log = self.side_logs.get(&completed_side_id).map_or_else(
-            || TurnEventLog {
-                viewing_side: completed_side_id.clone(),
-                turn: completed_turn,
-                truncated_count: 0,
-                entries: Vec::new(),
-            },
-            |buffer| buffer.snapshot_turn_event_log(&completed_side_id, completed_turn),
-        );
-        let combat_reports = self.side_logs.get(&completed_side_id).map_or_else(
-            || CombatReportLog {
-                viewing_side: completed_side_id.clone(),
-                turn: completed_turn,
-                truncated_count: 0,
-                reports: Vec::new(),
-            },
-            |buffer| buffer.snapshot_combat_report_log(&completed_side_id, completed_turn),
-        );
+        let turn_event_log = self.snapshot_turn_event_log_for(&completed_side_id, completed_turn);
+        let combat_reports =
+            self.snapshot_combat_report_log_for(&completed_side_id, completed_turn);
 
         // Step 6: End-of-side-half clearing when no later non-capitulated power remains on side.
         let transient_reveals_cleared =
@@ -1025,37 +1083,11 @@ impl FowSession {
                 false
             };
 
-        // Step 7: Prune vacated/inactive neutral buffers and clear active neutral buffers on
-        // round rollover (`next_turn > completed_turn`).
+        // Step 7: Prune vacated/inactive neutral buffers and roll over active neutral buffers.
         let next_turn = self.world.turn_meta().turn;
         let next_active_side = self.world.turn_meta().active_side;
         let next_active_power = self.world.turn_meta().active_power.clone();
-
-        let inactive_sides: Vec<SideId> = self
-            .side_logs
-            .keys()
-            .filter(|side_id| validate_viewing_side(&self.world, side_id).is_err())
-            .cloned()
-            .collect();
-        for side_id in inactive_sides {
-            self.side_logs.remove(&side_id);
-        }
-        if next_turn > completed_turn {
-            for (side_id, buffer) in &mut self.side_logs {
-                if matches!(
-                    self.world.static_scenario().sides().get(side_id),
-                    Some(SideDef::Neutral)
-                ) {
-                    buffer.clear();
-                }
-            }
-        }
-
-        // Step 8: Reset stage to TurnStart, bump world_epoch, and invalidate lazy caches.
-        self.stage = TurnExecutionStage::TurnStart;
-        self.stage2 = None;
-        self.world_epoch = next_epoch;
-        self.invalidate_active_caches();
+        self.prune_and_rollover_side_logs(completed_turn, next_turn);
 
         Ok(EndTurnResult {
             completed_turn,
@@ -1120,11 +1152,35 @@ pub trait SimulationEngine {
     /// Computes the canonical [`WorldStateHash`] of the authoritative world state.
     fn state_hash(&self) -> WorldStateHash;
 
-    /// Returns the cached active-side [`FowView`] (map-frozen during Stage 2).
+    /// Returns the cached [`FowView`] for `active_side_id` (map-frozen during `Stage2Strategic`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::FowErrorCode::StageViolation`] if Stage 2 frozen state is absent, or
+    /// [`crate::FowErrorCode::IntegerOverflow`] if tracker revisions or safe wire integers overflow.
     fn active_fow_view(&self) -> Result<&FowView, FowError>;
-    /// Projects a full-map [`FowView`] for `side`.
+
+    /// Projects a full-map allowlist [`FowView`] for `side` (map-frozen for `active_side_id`
+    /// during `Stage2Strategic`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::FowErrorCode::UnknownSide`], [`crate::FowErrorCode::InactiveSide`],
+    /// [`crate::FowErrorCode::StageViolation`] (for non-active sides during `Stage2Strategic`), or
+    /// [`crate::FowErrorCode::IntegerOverflow`].
     fn fow_view(&self, side: &SideId) -> Result<FowView, FowError>;
-    /// Projects a dynamically AO-bounded [`TheaterFowSlice`] for `theater_node_id`.
+
+    /// Projects a dynamically AO-bounded [`TheaterFowSlice`] scoped to `major_power_id` and
+    /// `theater_node_id` for `side`, expanding subtree anchors by `ao_margin_hexes` (or the crate
+    /// default when `None`).
+    ///
+    /// # Errors
+    ///
+    /// Enforces §2.4 #5 validation precedence, returning [`crate::FowErrorCode::UnknownSide`],
+    /// [`crate::FowErrorCode::InactiveSide`], [`crate::FowErrorCode::StageViolation`],
+    /// [`crate::FowErrorCode::UnknownPower`], [`crate::FowErrorCode::OwnershipMismatch`],
+    /// [`crate::FowErrorCode::UnknownCommandNode`],
+    /// [`crate::FowErrorCode::InvalidCommandNodeKind`], or [`crate::FowErrorCode::IntegerOverflow`].
     fn theater_fow_slice(
         &self,
         side: &SideId,
@@ -1132,27 +1188,97 @@ pub trait SimulationEngine {
         theater_node_id: &CommandNodeId,
         ao_margin_hexes: Option<u8>,
     ) -> Result<TheaterFowSlice, FowError>;
-    /// Projects a viewport-bounded faction [`RenderSlice`] for `side`.
+
+    /// Projects a viewport-bounded faction [`RenderSlice`] intersecting `viewport` for `side`
+    /// (`O(viewport_chunks)` when synced or during `Stage2Strategic`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::FowErrorCode::UnknownSide`], [`crate::FowErrorCode::InactiveSide`],
+    /// [`crate::FowErrorCode::StageViolation`], or [`crate::FowErrorCode::IntegerOverflow`].
     fn render_slice(&self, side: &SideId, viewport: HexRect) -> Result<RenderSlice, FowError>;
-    /// Returns the composite [`Stage2ValidationView`] during `Stage2Strategic`.
+
+    /// Returns the Stage 2 map-frozen composite [`Stage2ValidationView`] for active strategic
+    /// orders.
+    ///
+    /// # Errors
+    ///
+    /// Checks [`crate::FowErrorCode::MatchEnded`] ahead of [`crate::FowErrorCode::StageViolation`].
     fn stage2_validation_view(&self) -> Result<&Stage2ValidationView, FowError>;
-    /// Projects a live unmasked [`ObserverView`] strictly when `victor.is_some()`.
+
+    /// Projects a live unmasked full-map [`ObserverView`] strictly after `victor().is_some()`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::FowErrorCode::ObserverNotAllowed`] while `victor().is_none()`, or
+    /// [`crate::FowErrorCode::IntegerOverflow`].
     fn observer_view(&self) -> Result<ObserverView, FowError>;
-    /// Projects a live unmasked viewport [`RenderSlice`] strictly when `victor.is_some()`.
+
+    /// Projects a live unmasked viewport [`RenderSlice`] intersecting `viewport` strictly after
+    /// `victor().is_some()`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::FowErrorCode::ObserverNotAllowed`] while `victor().is_none()`, or
+    /// [`crate::FowErrorCode::IntegerOverflow`].
     fn observer_render_slice(&self, viewport: HexRect) -> Result<RenderSlice, FowError>;
+
     /// Returns `side`'s eagerly filtered [`TurnEventLog`] snapshot for the current turn.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::FowErrorCode::UnknownSide`], [`crate::FowErrorCode::InactiveSide`], or
+    /// [`crate::FowErrorCode::StageViolation`] (for non-active sides during `Stage2Strategic`).
     fn turn_event_log(&self, side: &SideId) -> Result<TurnEventLog, FowError>;
+
     /// Returns `side`'s eagerly filtered [`CombatReportLog`] snapshot for the current turn.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::FowErrorCode::UnknownSide`], [`crate::FowErrorCode::InactiveSide`], or
+    /// [`crate::FowErrorCode::StageViolation`] (for non-active sides during `Stage2Strategic`).
     fn combat_reports(&self, side: &SideId) -> Result<CombatReportLog, FowError>;
 
-    /// Enters `Stage2Strategic` from `TurnStart`, freezing map visibility.
+    /// Enters `Stage2Strategic` from `TurnStart`, freezing active-side map visibility and chunks.
+    ///
+    /// # Errors
+    ///
+    /// Checks [`crate::FowErrorCode::MatchEnded`] ahead of [`crate::FowErrorCode::StageViolation`],
+    /// and returns [`crate::FowErrorCode::IntegerOverflow`] on revision ceiling exhaustion.
     fn begin_stage2(&mut self) -> Result<(), FowError>;
-    /// Exits `Stage2Strategic`, refreshes once, transitions to `LiveExecution`, and returns [`FowView`].
+
+    /// Exits `Stage2Strategic`, refreshes `FowTracker` once for `active_side_id`, transitions to
+    /// `LiveExecution`, and returns the refreshed [`FowView`].
+    ///
+    /// # Errors
+    ///
+    /// Checks [`crate::FowErrorCode::MatchEnded`] ahead of [`crate::FowErrorCode::StageViolation`],
+    /// and returns [`crate::FowErrorCode::IntegerOverflow`] on revision ceiling exhaustion.
     fn finish_stage2(&mut self) -> Result<FowView, FowError>;
-    /// Validates `action` read-only with zero `WorldState` clone or mutation.
+
+    /// Validates `action` read-only with zero `WorldState` clone or mutation (`CINV-4`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError`] enforcing §2.4 #8 centralized guard precedence and mounted
+    /// domain rules.
     fn validate_action(&self, action: &TurnAction) -> Result<(), ValidationError>;
-    /// Validates and executes `action`, returning active-side filtered outputs.
+
+    /// Validates and executes `action`, returning active-side filtered events, combat reports, and
+    /// live visibility expansion tracking.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyActionError::Validation`] on guard or domain validation failures, or
+    /// [`ApplyActionError::Engine`] on overflow or engine execution errors.
     fn apply_action(&mut self, action: &TurnAction) -> Result<ApplyActionResult, ApplyActionError>;
-    /// Completes the active major power's turn and advances canonical turn order.
+
+    /// Completes the active major power's turn, advances canonical turn order, manages end-of-side
+    /// reveal/log clearing, and resets stage to `TurnStart`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::FowErrorCode::MatchEnded`], [`crate::FowErrorCode::StageViolation`],
+    /// [`crate::FowErrorCode::IntegerOverflow`], or underlying simulation advancement errors.
     fn end_turn(&mut self) -> Result<EndTurnResult, FowError>;
 }

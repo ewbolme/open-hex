@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use sim_core::{
     ActiveAirDirective, ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirDirectiveKind,
-    AirWingId, AirWingState, CampaignAction, CommandNodeId, CommandNodeKind, CommandableEntityRef,
-    ConvoyMissionAssignment, ConvoyMissionKind, DiplomaticStatusView, DomainEvent, EconomyAction,
-    GroundAction, GroundUnitState, HexCoord, HexId, HexRect, MajorPowerId, NationId,
-    NavalAirAction, PlayableSide, PortShipState, ProductionQueueItem, RoleTopology, ShipId, SideId,
-    StaticScenario, TurnAction, UnitId, WorldState, WorldStateHash, can_share_friendly_access,
-    hex_distance,
+    AirWingId, AirWingState, BPS_SCALE, CampaignAction, CommandNodeId, CommandNodeKind,
+    CommandableEntityRef, ConvoyMissionAssignment, ConvoyMissionKind, ConvoyRouteId,
+    DiplomaticStatusView, DomainEvent, EconomyAction, GroundAction, GroundUnitLocation,
+    GroundUnitState, HexCoord, HexId, HexRect, MajorPowerId, NationId, NavalAirAction,
+    PlayableSide, PortShipState, ProductionQueueItem, RoleTopology, ShipId, SideId, StaticHex,
+    StaticScenario, TaskForceId, TurnAction, UnitId, UnitTypeId, WorldState, WorldStateHash,
+    can_share_friendly_access, hex_distance,
 };
 
 use crate::dto::{
@@ -74,15 +75,128 @@ fn map_sim_core_error(error: sim_core::SimError) -> FowError {
     FowError::new(code, "underlying sim_core mutation failed")
 }
 
-/// Returns `true` iff `owner_nation` is controlled by `view.active_power()`.
+/// Returns `true` iff `owner_nation` is active (spawned, non-capitulated) and controlled by
+/// `view.active_power()`.
 fn is_controlled_by_active_power(view: &ValidationView<'_>, owner_nation: &NationId) -> bool {
     match owner_nation {
         NationId::Major { id } => id == view.active_power(),
-        NationId::Minor { .. } => view
-            .nation_diplomatic_status(owner_nation)
-            .and_then(|status| status.controlling_major_power)
-            .is_some_and(|controller| &controller == view.active_power()),
+        NationId::Minor { .. } => {
+            view.nation_diplomatic_status(owner_nation)
+                .is_some_and(|status| {
+                    status.spawned
+                        && !status.capitulated
+                        && status.controlling_major_power.as_ref() == Some(view.active_power())
+                })
+        }
     }
+}
+
+/// Resolves an in-bounds coordinate to `(HexId, &StaticHex)`, mapping bounds errors to
+/// [`ValidationErrorCode::OutOfBounds`].
+fn resolve_static_hex<'a>(
+    scenario: &'a StaticScenario,
+    coord: HexCoord,
+    out_of_bounds_message: &'static str,
+) -> Result<(HexId, &'a StaticHex), ValidationError> {
+    let hex_id = scenario.hex_id(coord).map_err(|_| {
+        ValidationError::new(ValidationErrorCode::OutOfBounds, out_of_bounds_message)
+    })?;
+    let static_hex = scenario.static_hex(hex_id).map_err(|_| {
+        ValidationError::new(ValidationErrorCode::OutOfBounds, out_of_bounds_message)
+    })?;
+    Ok((hex_id, static_hex))
+}
+
+/// Validates a non-empty adjacent movement `path` within `movement_points_remaining`, delegating
+/// terrain and occupancy checks to `validate_step` for each resolved step.
+fn validate_movement_path(
+    scenario: &StaticScenario,
+    start_coord: HexCoord,
+    movement_points_remaining: u8,
+    path: &[HexCoord],
+    mut validate_step: impl FnMut(HexId, &StaticHex) -> Result<(), ValidationError>,
+) -> Result<(), ValidationError> {
+    if path.is_empty() {
+        return Err(ValidationError::new(
+            ValidationErrorCode::InvalidTarget,
+            "movement path must not be empty",
+        ));
+    }
+    if path.len() > usize::from(movement_points_remaining) {
+        return Err(ValidationError::new(
+            ValidationErrorCode::InsufficientMovementPoints,
+            "movement path exceeds remaining movement points",
+        ));
+    }
+    let mut cursor_coord = start_coord;
+    for &step_coord in path {
+        let (step_hex_id, step_static) =
+            resolve_static_hex(scenario, step_coord, "movement path step is out of bounds")?;
+        if hex_distance(cursor_coord, step_coord) != 1 {
+            return Err(ValidationError::new(
+                ValidationErrorCode::InvalidTarget,
+                "movement path steps must be adjacent",
+            ));
+        }
+        validate_step(step_hex_id, step_static)?;
+        cursor_coord = step_coord;
+    }
+    Ok(())
+}
+
+/// Required land facility kind checked by [`validate_friendly_facility_access`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FacilityRequirement {
+    Port,
+    Airfield,
+}
+
+/// Validates that `destination_coord` is an owned land hex with the required facility and friendly
+/// diplomatic access for `view.active_power()`.
+fn validate_friendly_facility_access(
+    view: &ValidationView<'_>,
+    scenario: &StaticScenario,
+    destination_coord: HexCoord,
+    requirement: FacilityRequirement,
+) -> Result<(), ValidationError> {
+    let (destination_hex_id, destination_static) = resolve_static_hex(
+        scenario,
+        destination_coord,
+        "destination facility hex is out of bounds",
+    )?;
+    let has_required_facility = match requirement {
+        FacilityRequirement::Port => {
+            destination_static.terrain.is_land() && destination_static.port_level > 0
+        }
+        FacilityRequirement::Airfield => {
+            destination_static.terrain.is_land() && destination_static.airfield_level > 0
+        }
+    };
+    if !has_required_facility {
+        let message = match requirement {
+            FacilityRequirement::Port => "destination hex must be a land port hex",
+            FacilityRequirement::Airfield => "destination hex must be a land airfield hex",
+        };
+        return Err(ValidationError::new(
+            ValidationErrorCode::InvalidTerrain,
+            message,
+        ));
+    }
+    let destination_owner = view.hex_owner(destination_hex_id).ok_or_else(|| {
+        ValidationError::new(
+            ValidationErrorCode::InvalidTarget,
+            "destination facility hex must be owned",
+        )
+    })?;
+    let has_access =
+        can_share_friendly_access(view, view.active_power(), destination_owner).unwrap_or(false);
+    if !has_access {
+        return Err(ValidationError::new(
+            ValidationErrorCode::RuleViolation,
+            "active power lacks friendly access to destination facility",
+        ));
+    }
+    Ok(())
 }
 
 /// Validates that `node_id` is an operational (`TheaterBranchCommand` or `FieldHq`) node owned by
@@ -139,7 +253,7 @@ impl ReferenceGroundValidator {
                 "ground unit has already acted this turn",
             ));
         }
-        let mut cursor_coord = match unit.location {
+        let start_coord = match unit.location {
             GroundUnitLocationView::LandHex { coord } => coord,
             GroundUnitLocationView::Embarked { .. } => {
                 return Err(ValidationError::new(
@@ -148,54 +262,29 @@ impl ReferenceGroundValidator {
                 ));
             }
         };
-        if path.is_empty() {
-            return Err(ValidationError::new(
-                ValidationErrorCode::InvalidTarget,
-                "ground movement path must not be empty",
-            ));
-        }
-        if path.len() > usize::from(unit.movement_points_remaining) {
-            return Err(ValidationError::new(
-                ValidationErrorCode::InsufficientMovementPoints,
-                "ground movement path exceeds remaining movement points",
-            ));
-        }
-        for &step_coord in path {
-            let step_hex = scenario.hex_id(step_coord).map_err(|_| {
-                ValidationError::new(
-                    ValidationErrorCode::OutOfBounds,
-                    "ground movement path step is out of bounds",
-                )
-            })?;
-            if hex_distance(cursor_coord, step_coord) != 1 {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::InvalidTarget,
-                    "ground movement path steps must be adjacent",
-                ));
-            }
-            let static_hex = scenario.static_hex(step_hex).map_err(|_| {
-                ValidationError::new(
-                    ValidationErrorCode::OutOfBounds,
-                    "ground movement path step is out of bounds",
-                )
-            })?;
-            if !static_hex.terrain.is_land() {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::InvalidTerrain,
-                    "ground unit cannot enter non-land terrain",
-                ));
-            }
-            if view.friendly_ground_unit_at(step_hex).is_some()
-                || view.spotted_ground_unit_at(step_hex).is_some()
-            {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::TargetOccupied,
-                    "ground movement destination hex is occupied",
-                ));
-            }
-            cursor_coord = step_coord;
-        }
-        Ok(())
+        validate_movement_path(
+            scenario,
+            start_coord,
+            unit.movement_points_remaining,
+            path,
+            |step_hex_id, step_static| {
+                if !step_static.terrain.is_land() {
+                    return Err(ValidationError::new(
+                        ValidationErrorCode::InvalidTerrain,
+                        "ground unit cannot enter non-land terrain",
+                    ));
+                }
+                if view.friendly_ground_unit_at(step_hex_id).is_some()
+                    || view.spotted_ground_unit_at(step_hex_id).is_some()
+                {
+                    return Err(ValidationError::new(
+                        ValidationErrorCode::TargetOccupied,
+                        "ground movement destination hex is occupied",
+                    ));
+                }
+                Ok(())
+            },
+        )
     }
 
     /// Validates `MoveFieldHq` ownership and owned-land destination rules.
@@ -223,18 +312,8 @@ impl ReferenceGroundValidator {
                 "FieldHq is not owned by active power",
             ));
         }
-        let target_hex_id = scenario.hex_id(target_hex).map_err(|_| {
-            ValidationError::new(
-                ValidationErrorCode::OutOfBounds,
-                "FieldHq target hex is out of bounds",
-            )
-        })?;
-        let static_hex = scenario.static_hex(target_hex_id).map_err(|_| {
-            ValidationError::new(
-                ValidationErrorCode::OutOfBounds,
-                "FieldHq target hex is out of bounds",
-            )
-        })?;
+        let (target_hex_id, static_hex) =
+            resolve_static_hex(scenario, target_hex, "FieldHq target hex is out of bounds")?;
         if !static_hex.terrain.is_land() {
             return Err(ValidationError::new(
                 ValidationErrorCode::InvalidTerrain,
@@ -380,18 +459,11 @@ impl DomainActionValidator for ReferenceEconomyValidator {
                     ));
                 }
                 validate_active_operational_node(view, command_node_id)?;
-                let target_hex_id = scenario.hex_id(*target_hex).map_err(|_| {
-                    ValidationError::new(
-                        ValidationErrorCode::OutOfBounds,
-                        "production target_hex is out of bounds",
-                    )
-                })?;
-                let static_hex = scenario.static_hex(target_hex_id).map_err(|_| {
-                    ValidationError::new(
-                        ValidationErrorCode::OutOfBounds,
-                        "production target_hex is out of bounds",
-                    )
-                })?;
+                let (_, static_hex) = resolve_static_hex(
+                    scenario,
+                    *target_hex,
+                    "production target_hex is out of bounds",
+                )?;
                 let unit_types = scenario.unit_types();
                 if unit_types.ground.contains_key(unit_type_id) {
                     if !static_hex.terrain.is_land() {
@@ -469,6 +541,23 @@ impl DomainActionValidator for ReferenceCampaignValidator {
                         "cannot declare war on an unspawned or capitulated nation",
                     ));
                 }
+                if matches!(target, NationId::Minor { .. }) && !target_status.belligerent {
+                    let Some(controller) = target_status.controlling_major_power else {
+                        return Err(ValidationError::new(
+                            ValidationErrorCode::RuleViolation,
+                            "cannot declare war on an unaligned minor nation",
+                        ));
+                    };
+                    let controller_belligerent = view
+                        .major_power_view(&controller)
+                        .is_some_and(|power| power.belligerent && !power.capitulated);
+                    if !controller_belligerent {
+                        return Err(ValidationError::new(
+                            ValidationErrorCode::BelligerentRequired,
+                            "minor nation controlling major power must be active and belligerent",
+                        ));
+                    }
+                }
                 Ok(())
             }
             _ => Err(ValidationError::new(
@@ -506,36 +595,16 @@ impl ReferenceNavalAirValidator {
             ));
         }
         validate_active_operational_node(view, command_node_id)?;
-        let port_hex_id = scenario.hex_id(port_hex).map_err(|_| {
-            ValidationError::new(
-                ValidationErrorCode::OutOfBounds,
-                "assembly port_hex is out of bounds",
-            )
-        })?;
-        let sea_hex_id = scenario.hex_id(sea_hex).map_err(|_| {
-            ValidationError::new(
-                ValidationErrorCode::OutOfBounds,
-                "assembly sea_hex is out of bounds",
-            )
-        })?;
+        let (_, port_static) =
+            resolve_static_hex(scenario, port_hex, "assembly port_hex is out of bounds")?;
+        let (_, sea_static) =
+            resolve_static_hex(scenario, sea_hex, "assembly sea_hex is out of bounds")?;
         if hex_distance(port_hex, sea_hex) != 1 {
             return Err(ValidationError::new(
                 ValidationErrorCode::InvalidTarget,
                 "assembly sea_hex must be adjacent to port_hex",
             ));
         }
-        let port_static = scenario.static_hex(port_hex_id).map_err(|_| {
-            ValidationError::new(
-                ValidationErrorCode::OutOfBounds,
-                "assembly port_hex is out of bounds",
-            )
-        })?;
-        let sea_static = scenario.static_hex(sea_hex_id).map_err(|_| {
-            ValidationError::new(
-                ValidationErrorCode::OutOfBounds,
-                "assembly sea_hex is out of bounds",
-            )
-        })?;
         if !port_static.terrain.is_land()
             || port_static.port_level == 0
             || !sea_static.terrain.is_sea()
@@ -579,7 +648,7 @@ impl ReferenceNavalAirValidator {
     fn validate_disband(
         view: &ValidationView<'_>,
         scenario: &StaticScenario,
-        task_force_id: &sim_core::TaskForceId,
+        task_force_id: &TaskForceId,
         port_hex: HexCoord,
     ) -> Result<(), ValidationError> {
         let task_force = view.friendly_task_force(task_force_id).ok_or_else(|| {
@@ -600,7 +669,7 @@ impl ReferenceNavalAirValidator {
                 "cannot disband task force with embarked ground units",
             ));
         }
-        let port_hex_id = scenario.hex_id(port_hex).map_err(|_| {
+        let _ = scenario.hex_id(port_hex).map_err(|_| {
             ValidationError::new(
                 ValidationErrorCode::OutOfBounds,
                 "disband port_hex is out of bounds",
@@ -612,40 +681,14 @@ impl ReferenceNavalAirValidator {
                 "disband port_hex must be adjacent to task force",
             ));
         }
-        let port_static = scenario.static_hex(port_hex_id).map_err(|_| {
-            ValidationError::new(
-                ValidationErrorCode::OutOfBounds,
-                "disband port_hex is out of bounds",
-            )
-        })?;
-        if !port_static.terrain.is_land() || port_static.port_level == 0 {
-            return Err(ValidationError::new(
-                ValidationErrorCode::InvalidTerrain,
-                "disband destination must be a land port hex",
-            ));
-        }
-        let port_owner = view.hex_owner(port_hex_id).ok_or_else(|| {
-            ValidationError::new(
-                ValidationErrorCode::InvalidTarget,
-                "disband port hex must be owned",
-            )
-        })?;
-        let has_access =
-            can_share_friendly_access(view, view.active_power(), port_owner).unwrap_or(false);
-        if !has_access {
-            return Err(ValidationError::new(
-                ValidationErrorCode::RuleViolation,
-                "active power lacks friendly access to disband port",
-            ));
-        }
-        Ok(())
+        validate_friendly_facility_access(view, scenario, port_hex, FacilityRequirement::Port)
     }
 
     /// Validates `MoveTaskForce` ownership, readiness, sea terrain, adjacency, and MP.
     fn validate_move_task_force(
         view: &ValidationView<'_>,
         scenario: &StaticScenario,
-        task_force_id: &sim_core::TaskForceId,
+        task_force_id: &TaskForceId,
         path: &[HexCoord],
     ) -> Result<(), ValidationError> {
         let task_force = view.friendly_task_force(task_force_id).ok_or_else(|| {
@@ -666,55 +709,29 @@ impl ReferenceNavalAirValidator {
                 "task force has already acted this turn",
             ));
         }
-        if path.is_empty() {
-            return Err(ValidationError::new(
-                ValidationErrorCode::InvalidTarget,
-                "task force movement path must not be empty",
-            ));
-        }
-        if path.len() > usize::from(task_force.movement_points_remaining) {
-            return Err(ValidationError::new(
-                ValidationErrorCode::InsufficientMovementPoints,
-                "task force movement path exceeds remaining movement points",
-            ));
-        }
-        let mut cursor = task_force.sea_hex;
-        for &step_coord in path {
-            let step_hex = scenario.hex_id(step_coord).map_err(|_| {
-                ValidationError::new(
-                    ValidationErrorCode::OutOfBounds,
-                    "task force path step is out of bounds",
-                )
-            })?;
-            if hex_distance(cursor, step_coord) != 1 {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::InvalidTarget,
-                    "task force movement steps must be adjacent",
-                ));
-            }
-            let static_hex = scenario.static_hex(step_hex).map_err(|_| {
-                ValidationError::new(
-                    ValidationErrorCode::OutOfBounds,
-                    "task force path step is out of bounds",
-                )
-            })?;
-            if !static_hex.terrain.is_sea() {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::InvalidTerrain,
-                    "task force cannot enter non-sea terrain",
-                ));
-            }
-            cursor = step_coord;
-        }
-        Ok(())
+        validate_movement_path(
+            scenario,
+            task_force.sea_hex,
+            task_force.movement_points_remaining,
+            path,
+            |_, step_static| {
+                if !step_static.terrain.is_sea() {
+                    return Err(ValidationError::new(
+                        ValidationErrorCode::InvalidTerrain,
+                        "task force cannot enter non-sea terrain",
+                    ));
+                }
+                Ok(())
+            },
+        )
     }
 
     /// Validates `SetConvoyMission` ownership, route existence, and sea-zone coverage.
     fn validate_convoy_mission(
         view: &ValidationView<'_>,
         scenario: &StaticScenario,
-        task_force_id: &sim_core::TaskForceId,
-        route_id: &sim_core::ConvoyRouteId,
+        task_force_id: &TaskForceId,
+        route_id: &ConvoyRouteId,
         mission: ConvoyMissionKind,
     ) -> Result<(), ValidationError> {
         let task_force = view.friendly_task_force(task_force_id).ok_or_else(|| {
@@ -736,18 +753,11 @@ impl ReferenceNavalAirValidator {
             )
         })?;
         if mission != ConvoyMissionKind::Clear {
-            let sea_hex_id = scenario.hex_id(task_force.sea_hex).map_err(|_| {
-                ValidationError::new(
-                    ValidationErrorCode::OutOfBounds,
-                    "task force sea hex is out of bounds",
-                )
-            })?;
-            let static_hex = scenario.static_hex(sea_hex_id).map_err(|_| {
-                ValidationError::new(
-                    ValidationErrorCode::OutOfBounds,
-                    "task force sea hex is out of bounds",
-                )
-            })?;
+            let (_, static_hex) = resolve_static_hex(
+                scenario,
+                task_force.sea_hex,
+                "task force sea hex is out of bounds",
+            )?;
             let sea_zone_id = static_hex
                 .sea_zone
                 .and_then(|slot| scenario.sea_zone_for_slot(slot).ok())
@@ -792,39 +802,12 @@ impl ReferenceNavalAirValidator {
                 "air wing has already acted this turn",
             ));
         }
-        let dest_hex_id = scenario.hex_id(target_airfield_hex).map_err(|_| {
-            ValidationError::new(
-                ValidationErrorCode::OutOfBounds,
-                "target airfield hex is out of bounds",
-            )
-        })?;
-        let dest_static = scenario.static_hex(dest_hex_id).map_err(|_| {
-            ValidationError::new(
-                ValidationErrorCode::OutOfBounds,
-                "target airfield hex is out of bounds",
-            )
-        })?;
-        if !dest_static.terrain.is_land() || dest_static.airfield_level == 0 {
-            return Err(ValidationError::new(
-                ValidationErrorCode::InvalidTerrain,
-                "rebase destination must be a land airfield hex",
-            ));
-        }
-        let dest_owner = view.hex_owner(dest_hex_id).ok_or_else(|| {
-            ValidationError::new(
-                ValidationErrorCode::InvalidTarget,
-                "rebase destination airfield must be owned",
-            )
-        })?;
-        let has_access =
-            can_share_friendly_access(view, view.active_power(), dest_owner).unwrap_or(false);
-        if !has_access {
-            return Err(ValidationError::new(
-                ValidationErrorCode::RuleViolation,
-                "active power lacks friendly access to destination airfield",
-            ));
-        }
-        Ok(())
+        validate_friendly_facility_access(
+            view,
+            scenario,
+            target_airfield_hex,
+            FacilityRequirement::Airfield,
+        )
     }
 
     /// Validates `SetAirDirective` ownership, readiness, target bounds, and airfield range.
@@ -965,17 +948,17 @@ fn default_reference_validator() -> CompositeActionValidator {
 /// Resolves the unit IC cost for `QueueProduction` across ground, naval, and air unit types.
 fn resolve_unit_ic_cost(
     scenario: &StaticScenario,
-    unit_type_id: &sim_core::UnitTypeId,
+    unit_type_id: &UnitTypeId,
 ) -> Result<i64, FowError> {
     let unit_types = scenario.unit_types();
-    if let Some(unit_def) = unit_types.ground.get(unit_type_id) {
-        return Ok(unit_def.ic_cost);
+    if let Some(unit_definition) = unit_types.ground.get(unit_type_id) {
+        return Ok(unit_definition.ic_cost);
     }
-    if let Some(unit_def) = unit_types.naval.get(unit_type_id) {
-        return Ok(unit_def.ic_cost);
+    if let Some(unit_definition) = unit_types.naval.get(unit_type_id) {
+        return Ok(unit_definition.ic_cost);
     }
-    if let Some(unit_def) = unit_types.air.get(unit_type_id) {
-        return Ok(unit_def.ic_cost);
+    if let Some(unit_definition) = unit_types.air.get(unit_type_id) {
+        return Ok(unit_definition.ic_cost);
     }
     Err(FowError::new(
         FowErrorCode::SimCoreError,
@@ -983,313 +966,403 @@ fn resolve_unit_ic_cost(
     ))
 }
 
+/// Constructs a public `WarEntered` [`AnnotatedDomainEvent`] with empty pre-mutation attribution.
+fn war_entered_event(nation: NationId, side_id: SideId) -> AnnotatedDomainEvent {
+    AnnotatedDomainEvent {
+        event: DomainEvent::WarEntered { nation, side_id },
+        attribution: EventAttribution {
+            former_facility_owner_side: None,
+            moving_entity_side: None,
+            contacted_entity_side: None,
+        },
+    }
+}
+
+/// Validates read-only whether `nation` may transition to `belligerent = true`, returning
+/// `Ok(Some(side_id))` when a transition is required or `Ok(None)` when already belligerent.
+fn precheck_belligerency_transition(
+    world: &WorldState,
+    nation: &NationId,
+) -> Result<Option<SideId>, FowError> {
+    let diplomacy = world.diplomacy_weather();
+    match nation {
+        NationId::Major { id } => {
+            let power = diplomacy.major_powers.get(id).ok_or_else(|| {
+                FowError::new(FowErrorCode::SimCoreError, "major power does not exist")
+            })?;
+            if power.belligerent {
+                return Ok(None);
+            }
+            if power.capitulated {
+                return Err(FowError::new(
+                    FowErrorCode::SimCoreError,
+                    "capitulated major power cannot become belligerent",
+                ));
+            }
+            Ok(Some(power.side_id.clone()))
+        }
+        NationId::Minor { id } => {
+            let minor = diplomacy.minor_nations.get(id).ok_or_else(|| {
+                FowError::new(FowErrorCode::SimCoreError, "minor nation does not exist")
+            })?;
+            if minor.belligerent {
+                return Ok(None);
+            }
+            if !minor.spawned || minor.capitulated {
+                return Err(FowError::new(
+                    FowErrorCode::SimCoreError,
+                    "unspawned or capitulated minor nation cannot become belligerent",
+                ));
+            }
+            let controller_id = minor.controlling_major_power.as_ref().ok_or_else(|| {
+                FowError::new(
+                    FowErrorCode::SimCoreError,
+                    "unaligned minor nation cannot enter war directly",
+                )
+            })?;
+            let controller = diplomacy.major_powers.get(controller_id).ok_or_else(|| {
+                FowError::new(
+                    FowErrorCode::SimCoreError,
+                    "controlling major power does not exist",
+                )
+            })?;
+            if !controller.belligerent || controller.capitulated {
+                return Err(FowError::new(
+                    FowErrorCode::SimCoreError,
+                    "minor nation controlling major power must be active and belligerent",
+                ));
+            }
+            Ok(Some(minor.side_id.clone()))
+        }
+    }
+}
+
+/// Converts a wire [`AirDirectiveKind`] into an optional [`ActiveAirDirective`].
+fn to_active_air_directive(
+    directive: AirDirectiveKind,
+    target_hex: HexId,
+    radius_hexes: u8,
+) -> Option<ActiveAirDirective> {
+    let active_kind = match directive {
+        AirDirectiveKind::AirSuperiority => ActiveAirDirectiveKind::AirSuperiority,
+        AirDirectiveKind::CloseAirSupport => ActiveAirDirectiveKind::CloseAirSupport,
+        AirDirectiveKind::Interdiction => ActiveAirDirectiveKind::Interdiction,
+        AirDirectiveKind::StrategicBombing => ActiveAirDirectiveKind::StrategicBombing,
+        AirDirectiveKind::ReconNavalPatrol => ActiveAirDirectiveKind::ReconNavalPatrol,
+        AirDirectiveKind::StandDown => return None,
+    };
+    Some(ActiveAirDirective {
+        directive: active_kind,
+        target_hex,
+        radius_hexes,
+    })
+}
+
+/// Executes a validated reference ground action against `world`.
+fn execute_ground_action(
+    world: &mut WorldState,
+    ground_action: &GroundAction,
+) -> Result<(), FowError> {
+    match ground_action {
+        GroundAction::MoveUnit { unit_id, path } => {
+            let final_coord = *path
+                .last()
+                .ok_or_else(|| FowError::new(FowErrorCode::SimCoreError, "empty movement path"))?;
+            let destination_hex = world.hex_id(final_coord).map_err(map_sim_core_error)?;
+            let current_movement_points = world
+                .entities()
+                .ground_units
+                .get(unit_id)
+                .map(|unit| unit.movement_points_remaining)
+                .ok_or_else(|| FowError::new(FowErrorCode::SimCoreError, "ground unit missing"))?;
+            let step_cost = u8::try_from(path.len()).unwrap_or(u8::MAX);
+            let remaining_movement_points = current_movement_points.saturating_sub(step_cost);
+            world
+                .move_ground_unit(unit_id, destination_hex, remaining_movement_points, true)
+                .map_err(map_sim_core_error)
+        }
+        GroundAction::MoveFieldHq {
+            command_node_id,
+            target_hex,
+        } => {
+            let target_hex_id = world.hex_id(*target_hex).map_err(map_sim_core_error)?;
+            world
+                .move_field_hq(command_node_id, target_hex_id)
+                .map_err(map_sim_core_error)
+        }
+        GroundAction::ReassignCommand {
+            target,
+            new_command_node_id,
+        } => world
+            .reassign_command(target.clone(), new_command_node_id.clone())
+            .map_err(map_sim_core_error),
+        _ => Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "unsupported ground action in ReferenceEngine",
+        )),
+    }
+}
+
+/// Executes a validated reference economy action against `world`.
+fn execute_economy_action(
+    world: &mut WorldState,
+    economy_action: &EconomyAction,
+) -> Result<(), FowError> {
+    match economy_action {
+        EconomyAction::InvestResearch {
+            tech_track_id,
+            ic_spend,
+        } => {
+            let active_power = world.active_power().clone();
+            let mut economy = world
+                .economy()
+                .stockpiles
+                .get(&active_power)
+                .cloned()
+                .ok_or_else(|| {
+                    FowError::new(FowErrorCode::UnknownPower, "active power stockpile missing")
+                })?;
+            let spend = ic_spend.get();
+            economy.available_ic = economy.available_ic.checked_sub(spend).ok_or_else(|| {
+                FowError::new(FowErrorCode::IntegerOverflow, "available_ic underflow")
+            })?;
+            let current_progress = world
+                .economy()
+                .tech_progress_ic
+                .get(&active_power)
+                .and_then(|tracks| tracks.get(tech_track_id).copied())
+                .unwrap_or(0);
+            let next_progress = current_progress.checked_add(spend).ok_or_else(|| {
+                FowError::new(FowErrorCode::IntegerOverflow, "tech_progress_ic overflow")
+            })?;
+            world
+                .set_power_economy(&active_power, economy)
+                .map_err(map_sim_core_error)?;
+            world
+                .set_tech_progress_ic(&active_power, tech_track_id, next_progress)
+                .map_err(map_sim_core_error)
+        }
+        EconomyAction::QueueProduction {
+            unit_type_id,
+            target_hex,
+            command_node_id,
+            owner_nation,
+        } => {
+            let active_power = world.active_power().clone();
+            let target_hex_id = world.hex_id(*target_hex).map_err(map_sim_core_error)?;
+            let ic_cost = resolve_unit_ic_cost(world.static_scenario(), unit_type_id)?;
+            let mut queue = world
+                .economy()
+                .production_queue
+                .get(&active_power)
+                .cloned()
+                .unwrap_or_default();
+            queue.push(ProductionQueueItem {
+                unit_type_id: unit_type_id.clone(),
+                target_hex: target_hex_id,
+                command_node_id: command_node_id.clone(),
+                owner_nation: owner_nation.clone(),
+                remaining_ic: ic_cost,
+                total_ic: ic_cost,
+            });
+            world
+                .set_production_queue(&active_power, queue)
+                .map_err(map_sim_core_error)
+        }
+        _ => Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "unsupported economy action in ReferenceEngine",
+        )),
+    }
+}
+
+/// Executes a validated reference campaign action atomically against `world`.
+fn execute_campaign_action(
+    world: &mut WorldState,
+    campaign_action: &CampaignAction,
+) -> Result<Vec<AnnotatedDomainEvent>, FowError> {
+    let CampaignAction::DeclareWar { target } = campaign_action else {
+        return Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "unsupported campaign action in ReferenceEngine",
+        ));
+    };
+
+    let actor_nation = NationId::Major {
+        id: world.active_power().clone(),
+    };
+    let actor_transition_side = precheck_belligerency_transition(world, &actor_nation)?;
+    let target_transition_side = precheck_belligerency_transition(world, target)?;
+
+    let mut events = Vec::new();
+    if let Some(side_id) = actor_transition_side {
+        world
+            .set_nation_belligerent_true(&actor_nation)
+            .map_err(map_sim_core_error)?;
+        events.push(war_entered_event(actor_nation.clone(), side_id));
+    }
+    if let Some(side_id) = target_transition_side
+        && target != &actor_nation
+    {
+        world
+            .set_nation_belligerent_true(target)
+            .map_err(map_sim_core_error)?;
+        events.push(war_entered_event(target.clone(), side_id));
+    }
+    Ok(events)
+}
+
+/// Converts a wire [`ConvoyMissionKind`] into an optional [`ConvoyMissionAssignment`].
+fn to_convoy_mission_assignment(
+    route_id: &ConvoyRouteId,
+    mission: ConvoyMissionKind,
+) -> Option<ConvoyMissionAssignment> {
+    let active_mission = match mission {
+        ConvoyMissionKind::Raid => ActiveConvoyMissionKind::Raid,
+        ConvoyMissionKind::Escort => ActiveConvoyMissionKind::Escort,
+        ConvoyMissionKind::Clear => return None,
+    };
+    Some(ConvoyMissionAssignment {
+        route_id: route_id.clone(),
+        mission: active_mission,
+    })
+}
+
+/// Moves `task_force_id` along a validated sea `path`, decrementing its remaining movement points.
+fn move_task_force_along_path(
+    world: &mut WorldState,
+    task_force_id: &TaskForceId,
+    path: &[HexCoord],
+) -> Result<(), FowError> {
+    let final_coord = *path
+        .last()
+        .ok_or_else(|| FowError::new(FowErrorCode::SimCoreError, "empty task force path"))?;
+    let destination_hex = world.hex_id(final_coord).map_err(map_sim_core_error)?;
+    let current_movement_points = world
+        .entities()
+        .task_forces
+        .get(task_force_id)
+        .map(|task_force| task_force.movement_points_remaining)
+        .ok_or_else(|| FowError::new(FowErrorCode::SimCoreError, "task force missing"))?;
+    let step_cost = u8::try_from(path.len()).unwrap_or(u8::MAX);
+    let remaining_movement_points = current_movement_points.saturating_sub(step_cost);
+    world
+        .move_task_force(
+            task_force_id,
+            destination_hex,
+            remaining_movement_points,
+            true,
+        )
+        .map_err(map_sim_core_error)
+}
+
+/// Executes a validated reference naval/air action against `world`.
+fn execute_naval_air_action(
+    world: &mut WorldState,
+    naval_air_action: &NavalAirAction,
+) -> Result<(), FowError> {
+    match naval_air_action {
+        NavalAirAction::AssembleTaskForce {
+            ship_ids,
+            sea_hex,
+            command_node_id,
+            owner_nation,
+            ..
+        } => {
+            let sea_hex_id = world.hex_id(*sea_hex).map_err(map_sim_core_error)?;
+            let task_force_id = world.allocate_task_force_id().map_err(map_sim_core_error)?;
+            world
+                .assemble_task_force(
+                    task_force_id,
+                    owner_nation.clone(),
+                    command_node_id.clone(),
+                    sea_hex_id,
+                    ship_ids,
+                )
+                .map_err(map_sim_core_error)
+        }
+        NavalAirAction::DisbandTaskForce {
+            task_force_id,
+            port_hex,
+        } => {
+            let port_hex_id = world.hex_id(*port_hex).map_err(map_sim_core_error)?;
+            world
+                .disband_task_force(task_force_id, port_hex_id)
+                .map_err(map_sim_core_error)
+        }
+        NavalAirAction::MoveTaskForce {
+            task_force_id,
+            path,
+        } => move_task_force_along_path(world, task_force_id, path),
+        NavalAirAction::SetConvoyMission {
+            task_force_id,
+            route_id,
+            mission,
+        } => {
+            let assignment = to_convoy_mission_assignment(route_id, *mission);
+            world
+                .set_task_force_convoy_mission(task_force_id, assignment)
+                .map_err(map_sim_core_error)
+        }
+        NavalAirAction::RebaseAirWing {
+            air_wing_id,
+            target_airfield_hex,
+        } => {
+            let destination_hex = world
+                .hex_id(*target_airfield_hex)
+                .map_err(map_sim_core_error)?;
+            world
+                .rebase_air_wing(air_wing_id, destination_hex, true)
+                .map_err(map_sim_core_error)
+        }
+        NavalAirAction::SetAirDirective {
+            air_wing_id,
+            directive,
+            target_hex,
+            radius_hexes,
+        } => {
+            let target_hex_id = world.hex_id(*target_hex).map_err(map_sim_core_error)?;
+            let active_directive =
+                to_active_air_directive(*directive, target_hex_id, *radius_hexes);
+            world
+                .set_air_wing_directive(air_wing_id, active_directive, true)
+                .map_err(map_sim_core_error)
+        }
+        _ => Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "unsupported naval/air action in ReferenceEngine",
+        )),
+    }
+}
+
 /// Executes a validated reference [`TurnAction`] against `world`.
 fn execute_reference_action(
     world: &mut WorldState,
     action: &TurnAction,
 ) -> Result<(Vec<AnnotatedDomainEvent>, Vec<crate::dto::RawCombatReport>), FowError> {
-    let mut events = Vec::new();
-    match action {
+    let events = match action {
         TurnAction::Ground {
             action: ground_action,
-        } => match ground_action {
-            GroundAction::MoveUnit { unit_id, path } => {
-                let final_coord = *path.last().ok_or_else(|| {
-                    FowError::new(FowErrorCode::SimCoreError, "empty movement path")
-                })?;
-                let dest_hex = world.hex_id(final_coord).map_err(map_sim_core_error)?;
-                let current_mp = world
-                    .entities()
-                    .ground_units
-                    .get(unit_id)
-                    .map(|unit| unit.movement_points_remaining)
-                    .ok_or_else(|| {
-                        FowError::new(FowErrorCode::SimCoreError, "ground unit missing")
-                    })?;
-                let cost = u8::try_from(path.len()).unwrap_or(u8::MAX);
-                let remaining_mp = current_mp.saturating_sub(cost);
-                world
-                    .move_ground_unit(unit_id, dest_hex, remaining_mp, true)
-                    .map_err(map_sim_core_error)?;
-            }
-            GroundAction::MoveFieldHq {
-                command_node_id,
-                target_hex,
-            } => {
-                let target_hex_id = world.hex_id(*target_hex).map_err(map_sim_core_error)?;
-                world
-                    .move_field_hq(command_node_id, target_hex_id)
-                    .map_err(map_sim_core_error)?;
-            }
-            GroundAction::ReassignCommand {
-                target,
-                new_command_node_id,
-            } => {
-                world
-                    .reassign_command(target.clone(), new_command_node_id.clone())
-                    .map_err(map_sim_core_error)?;
-            }
-            _ => {
-                return Err(FowError::new(
-                    FowErrorCode::SimCoreError,
-                    "unsupported ground action in ReferenceEngine",
-                ));
-            }
-        },
+        } => {
+            execute_ground_action(world, ground_action)?;
+            Vec::new()
+        }
         TurnAction::Economy {
             action: economy_action,
-        } => match economy_action {
-            EconomyAction::InvestResearch {
-                tech_track_id,
-                ic_spend,
-            } => {
-                let active_power = world.active_power().clone();
-                let mut economy = world
-                    .economy()
-                    .stockpiles
-                    .get(&active_power)
-                    .cloned()
-                    .ok_or_else(|| {
-                        FowError::new(FowErrorCode::UnknownPower, "active power stockpile missing")
-                    })?;
-                let spend = ic_spend.get();
-                economy.available_ic =
-                    economy.available_ic.checked_sub(spend).ok_or_else(|| {
-                        FowError::new(FowErrorCode::IntegerOverflow, "available_ic underflow")
-                    })?;
-                let current_progress = world
-                    .economy()
-                    .tech_progress_ic
-                    .get(&active_power)
-                    .and_then(|tracks| tracks.get(tech_track_id).copied())
-                    .unwrap_or(0);
-                let next_progress = current_progress.checked_add(spend).ok_or_else(|| {
-                    FowError::new(FowErrorCode::IntegerOverflow, "tech_progress_ic overflow")
-                })?;
-                world
-                    .set_power_economy(&active_power, economy)
-                    .map_err(map_sim_core_error)?;
-                world
-                    .set_tech_progress_ic(&active_power, tech_track_id, next_progress)
-                    .map_err(map_sim_core_error)?;
-            }
-            EconomyAction::QueueProduction {
-                unit_type_id,
-                target_hex,
-                command_node_id,
-                owner_nation,
-            } => {
-                let active_power = world.active_power().clone();
-                let target_hex_id = world.hex_id(*target_hex).map_err(map_sim_core_error)?;
-                let ic_cost = resolve_unit_ic_cost(world.static_scenario(), unit_type_id)?;
-                let mut queue = world
-                    .economy()
-                    .production_queue
-                    .get(&active_power)
-                    .cloned()
-                    .unwrap_or_default();
-                queue.push(ProductionQueueItem {
-                    unit_type_id: unit_type_id.clone(),
-                    target_hex: target_hex_id,
-                    command_node_id: command_node_id.clone(),
-                    owner_nation: owner_nation.clone(),
-                    remaining_ic: ic_cost,
-                    total_ic: ic_cost,
-                });
-                world
-                    .set_production_queue(&active_power, queue)
-                    .map_err(map_sim_core_error)?;
-            }
-            _ => {
-                return Err(FowError::new(
-                    FowErrorCode::SimCoreError,
-                    "unsupported economy action in ReferenceEngine",
-                ));
-            }
-        },
+        } => {
+            execute_economy_action(world, economy_action)?;
+            Vec::new()
+        }
         TurnAction::Campaign {
             action: campaign_action,
-        } => match campaign_action {
-            CampaignAction::DeclareWar { target } => {
-                let active_power = world.active_power().clone();
-                let actor_nation = NationId::Major {
-                    id: active_power.clone(),
-                };
-                if let Some(actor_status) = world.nation_diplomatic_status(&actor_nation)
-                    && !actor_status.belligerent
-                {
-                    world
-                        .set_nation_belligerent_true(&actor_nation)
-                        .map_err(map_sim_core_error)?;
-                    events.push(AnnotatedDomainEvent {
-                        event: DomainEvent::WarEntered {
-                            nation: actor_nation,
-                            side_id: actor_status.side_id,
-                        },
-                        attribution: EventAttribution {
-                            former_facility_owner_side: None,
-                            moving_entity_side: None,
-                            contacted_entity_side: None,
-                        },
-                    });
-                }
-                if let Some(target_status) = world.nation_diplomatic_status(target)
-                    && !target_status.belligerent
-                {
-                    world
-                        .set_nation_belligerent_true(target)
-                        .map_err(map_sim_core_error)?;
-                    events.push(AnnotatedDomainEvent {
-                        event: DomainEvent::WarEntered {
-                            nation: target.clone(),
-                            side_id: target_status.side_id,
-                        },
-                        attribution: EventAttribution {
-                            former_facility_owner_side: None,
-                            moving_entity_side: None,
-                            contacted_entity_side: None,
-                        },
-                    });
-                }
-            }
-            _ => {
-                return Err(FowError::new(
-                    FowErrorCode::SimCoreError,
-                    "unsupported campaign action in ReferenceEngine",
-                ));
-            }
-        },
+        } => execute_campaign_action(world, campaign_action)?,
         TurnAction::NavalAir {
             action: naval_air_action,
-        } => match naval_air_action {
-            NavalAirAction::AssembleTaskForce {
-                ship_ids,
-                sea_hex,
-                command_node_id,
-                owner_nation,
-                ..
-            } => {
-                let sea_hex_id = world.hex_id(*sea_hex).map_err(map_sim_core_error)?;
-                let task_force_id = world.allocate_task_force_id().map_err(map_sim_core_error)?;
-                world
-                    .assemble_task_force(
-                        task_force_id,
-                        owner_nation.clone(),
-                        command_node_id.clone(),
-                        sea_hex_id,
-                        ship_ids,
-                    )
-                    .map_err(map_sim_core_error)?;
-            }
-            NavalAirAction::DisbandTaskForce {
-                task_force_id,
-                port_hex,
-            } => {
-                let port_hex_id = world.hex_id(*port_hex).map_err(map_sim_core_error)?;
-                world
-                    .disband_task_force(task_force_id, port_hex_id)
-                    .map_err(map_sim_core_error)?;
-            }
-            NavalAirAction::MoveTaskForce {
-                task_force_id,
-                path,
-            } => {
-                let final_coord = *path.last().ok_or_else(|| {
-                    FowError::new(FowErrorCode::SimCoreError, "empty task force path")
-                })?;
-                let dest_hex = world.hex_id(final_coord).map_err(map_sim_core_error)?;
-                let current_mp = world
-                    .entities()
-                    .task_forces
-                    .get(task_force_id)
-                    .map(|task_force| task_force.movement_points_remaining)
-                    .ok_or_else(|| {
-                        FowError::new(FowErrorCode::SimCoreError, "task force missing")
-                    })?;
-                let cost = u8::try_from(path.len()).unwrap_or(u8::MAX);
-                let remaining_mp = current_mp.saturating_sub(cost);
-                world
-                    .move_task_force(task_force_id, dest_hex, remaining_mp, true)
-                    .map_err(map_sim_core_error)?;
-            }
-            NavalAirAction::SetConvoyMission {
-                task_force_id,
-                route_id,
-                mission,
-            } => {
-                let assignment = match mission {
-                    ConvoyMissionKind::Raid => Some(ConvoyMissionAssignment {
-                        route_id: route_id.clone(),
-                        mission: ActiveConvoyMissionKind::Raid,
-                    }),
-                    ConvoyMissionKind::Escort => Some(ConvoyMissionAssignment {
-                        route_id: route_id.clone(),
-                        mission: ActiveConvoyMissionKind::Escort,
-                    }),
-                    ConvoyMissionKind::Clear => None,
-                };
-                world
-                    .set_task_force_convoy_mission(task_force_id, assignment)
-                    .map_err(map_sim_core_error)?;
-            }
-            NavalAirAction::RebaseAirWing {
-                air_wing_id,
-                target_airfield_hex,
-            } => {
-                let dest_hex = world
-                    .hex_id(*target_airfield_hex)
-                    .map_err(map_sim_core_error)?;
-                world
-                    .rebase_air_wing(air_wing_id, dest_hex, true)
-                    .map_err(map_sim_core_error)?;
-            }
-            NavalAirAction::SetAirDirective {
-                air_wing_id,
-                directive,
-                target_hex,
-                radius_hexes,
-            } => {
-                let target_hex_id = world.hex_id(*target_hex).map_err(map_sim_core_error)?;
-                let active_directive = match directive {
-                    AirDirectiveKind::AirSuperiority => Some(ActiveAirDirective {
-                        directive: ActiveAirDirectiveKind::AirSuperiority,
-                        target_hex: target_hex_id,
-                        radius_hexes: *radius_hexes,
-                    }),
-                    AirDirectiveKind::CloseAirSupport => Some(ActiveAirDirective {
-                        directive: ActiveAirDirectiveKind::CloseAirSupport,
-                        target_hex: target_hex_id,
-                        radius_hexes: *radius_hexes,
-                    }),
-                    AirDirectiveKind::Interdiction => Some(ActiveAirDirective {
-                        directive: ActiveAirDirectiveKind::Interdiction,
-                        target_hex: target_hex_id,
-                        radius_hexes: *radius_hexes,
-                    }),
-                    AirDirectiveKind::StrategicBombing => Some(ActiveAirDirective {
-                        directive: ActiveAirDirectiveKind::StrategicBombing,
-                        target_hex: target_hex_id,
-                        radius_hexes: *radius_hexes,
-                    }),
-                    AirDirectiveKind::ReconNavalPatrol => Some(ActiveAirDirective {
-                        directive: ActiveAirDirectiveKind::ReconNavalPatrol,
-                        target_hex: target_hex_id,
-                        radius_hexes: *radius_hexes,
-                    }),
-                    AirDirectiveKind::StandDown => None,
-                };
-                world
-                    .set_air_wing_directive(air_wing_id, active_directive, true)
-                    .map_err(map_sim_core_error)?;
-            }
-            _ => {
-                return Err(FowError::new(
-                    FowErrorCode::SimCoreError,
-                    "unsupported naval/air action in ReferenceEngine",
-                ));
-            }
-        },
-    }
+        } => {
+            execute_naval_air_action(world, naval_air_action)?;
+            Vec::new()
+        }
+    };
     Ok((events, Vec::new()))
 }
 
@@ -1356,6 +1429,152 @@ fn compute_next_turn_cursor(
     ))
 }
 
+/// Pre-validates that `owner_nation` has an active controlling major power owning an operational
+/// `command_node_id` (`TheaterBranchCommand` or `FieldHq`) before allocating any dynamic entity ID.
+fn precheck_active_entity_command_node(
+    world: &WorldState,
+    owner_nation: &NationId,
+    command_node_id: &CommandNodeId,
+) -> Result<(), FowError> {
+    let status = world
+        .nation_diplomatic_status(owner_nation)
+        .ok_or_else(|| {
+            FowError::new(
+                FowErrorCode::SimCoreError,
+                "entity owner nation does not exist",
+            )
+        })?;
+    if !status.spawned {
+        return Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "unspawned minor nation cannot own active entities",
+        ));
+    }
+    let controller = world
+        .controlling_major_power(owner_nation)
+        .map_err(map_sim_core_error)?
+        .ok_or_else(|| {
+            FowError::new(
+                FowErrorCode::SimCoreError,
+                "unaligned minor nation cannot own active entities",
+            )
+        })?;
+    let command_node = world
+        .entities()
+        .command_nodes
+        .get(command_node_id)
+        .ok_or_else(|| {
+            FowError::new(
+                FowErrorCode::SimCoreError,
+                "referenced command node does not exist",
+            )
+        })?;
+    if command_node.major_power_id != controller
+        || matches!(command_node.kind, CommandNodeKind::NationalHighCommand)
+    {
+        return Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "command node must be an operational node owned by the controlling major power",
+        ));
+    }
+    Ok(())
+}
+
+/// Pre-validates all `sim_core::WorldState::spawn_ground_unit` preconditions read-only before
+/// consuming `next_entity_seq`.
+fn precheck_ground_unit_spawn(world: &WorldState, unit: &GroundUnitState) -> Result<(), FowError> {
+    let scenario = world.static_scenario();
+    let _ = scenario
+        .effective_ground_stats(&unit.unit_type_id, unit.refit_tier)
+        .map_err(map_sim_core_error)?;
+    precheck_active_entity_command_node(world, &unit.owner_nation, &unit.command_node_id)?;
+    if unit.strength_bps == 0 || unit.strength_bps > BPS_SCALE {
+        return Err(FowError::new(
+            FowErrorCode::OutOfBounds,
+            "active ground unit strength_bps must be in 1..=BPS_SCALE",
+        ));
+    }
+    let GroundUnitLocation::LandHex { hex: target_hex } = unit.location else {
+        return Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "spawn_ground_unit requires GroundUnitLocation::LandHex",
+        ));
+    };
+    let target_static = scenario
+        .static_hex(target_hex)
+        .map_err(map_sim_core_error)?;
+    if !target_static.terrain.is_land() {
+        return Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "ground unit must spawn on a land hex",
+        ));
+    }
+    if world.ground_unit_at(target_hex).is_some() {
+        return Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "destination land hex is already occupied",
+        ));
+    }
+    Ok(())
+}
+
+/// Pre-validates all `sim_core::WorldState::add_port_ship` preconditions read-only before
+/// consuming `next_entity_seq`.
+fn precheck_port_ship_addition(world: &WorldState, ship: &PortShipState) -> Result<(), FowError> {
+    let scenario = world.static_scenario();
+    let _ = scenario
+        .effective_naval_stats(&ship.unit_type_id, ship.refit_tier)
+        .map_err(map_sim_core_error)?;
+    precheck_active_entity_command_node(world, &ship.owner_nation, &ship.command_node_id)?;
+    let port_static = scenario
+        .static_hex(ship.port_hex)
+        .map_err(map_sim_core_error)?;
+    if !port_static.terrain.is_land() || port_static.port_level == 0 {
+        return Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "port ship requires a land hex with port_level > 0",
+        ));
+    }
+    if ship.hp_bps == 0 || ship.hp_bps > BPS_SCALE {
+        return Err(FowError::new(
+            FowErrorCode::OutOfBounds,
+            "active port ship hp_bps must be in 1..=BPS_SCALE",
+        ));
+    }
+    Ok(())
+}
+
+/// Pre-validates all `sim_core::WorldState::add_air_wing` preconditions read-only before consuming
+/// `next_entity_seq`.
+fn precheck_air_wing_addition(world: &WorldState, air_wing: &AirWingState) -> Result<(), FowError> {
+    let scenario = world.static_scenario();
+    let _ = scenario
+        .effective_air_stats(&air_wing.unit_type_id, air_wing.refit_tier)
+        .map_err(map_sim_core_error)?;
+    precheck_active_entity_command_node(world, &air_wing.owner_nation, &air_wing.command_node_id)?;
+    let airfield_static = scenario
+        .static_hex(air_wing.airfield_hex)
+        .map_err(map_sim_core_error)?;
+    if !airfield_static.terrain.is_land() || airfield_static.airfield_level == 0 {
+        return Err(FowError::new(
+            FowErrorCode::SimCoreError,
+            "air wing requires a land hex with airfield_level > 0",
+        ));
+    }
+    if air_wing.strength_bps == 0 || air_wing.strength_bps > BPS_SCALE {
+        return Err(FowError::new(
+            FowErrorCode::OutOfBounds,
+            "active air wing strength_bps must be in 1..=BPS_SCALE",
+        ));
+    }
+    if let Some(directive) = &air_wing.directive {
+        let _ = scenario
+            .static_hex(directive.target_hex)
+            .map_err(map_sim_core_error)?;
+    }
+    Ok(())
+}
+
 /// Feature-gated reference [`SimulationEngine`] wrapping [`FowSession`] and
 /// [`CompositeActionValidator`] for minimal deterministic testing (`RSK-070`, `RSK-088`).
 pub struct ReferenceEngine {
@@ -1391,9 +1610,11 @@ impl ReferenceEngine {
     ///
     /// # Errors
     ///
-    /// Returns [`FowError`] on stage/match guard violations or `sim_core` spawn failures.
+    /// Returns [`FowError`] on stage/match guard violations or `sim_core` spawn failures without
+    /// consuming `next_entity_seq` on failed placement checks.
     pub fn spawn_ground_unit(&mut self, unit: GroundUnitState) -> Result<UnitId, FowError> {
         self.session.mutate_world(|world| {
+            precheck_ground_unit_spawn(world, &unit)?;
             let unit_id = world.allocate_unit_id().map_err(map_sim_core_error)?;
             world
                 .spawn_ground_unit(unit_id.clone(), unit)
@@ -1420,9 +1641,11 @@ impl ReferenceEngine {
     ///
     /// # Errors
     ///
-    /// Returns [`FowError`] on stage/match guard violations or `sim_core` port-ship failures.
+    /// Returns [`FowError`] on stage/match guard violations or `sim_core` port-ship failures without
+    /// consuming `next_entity_seq` on failed placement checks.
     pub fn add_port_ship(&mut self, ship: PortShipState) -> Result<ShipId, FowError> {
         self.session.mutate_world(|world| {
+            precheck_port_ship_addition(world, &ship)?;
             let ship_id = world.allocate_ship_id().map_err(map_sim_core_error)?;
             world
                 .add_port_ship(ship_id.clone(), ship)
@@ -1435,9 +1658,11 @@ impl ReferenceEngine {
     ///
     /// # Errors
     ///
-    /// Returns [`FowError`] on stage/match guard violations or `sim_core` air-wing failures.
+    /// Returns [`FowError`] on stage/match guard violations or `sim_core` air-wing failures without
+    /// consuming `next_entity_seq` on failed placement checks.
     pub fn add_air_wing(&mut self, air_wing: AirWingState) -> Result<AirWingId, FowError> {
         self.session.mutate_world(|world| {
+            precheck_air_wing_addition(world, &air_wing)?;
             let air_wing_id = world.allocate_air_wing_id().map_err(map_sim_core_error)?;
             world
                 .add_air_wing(air_wing_id.clone(), air_wing)
@@ -1617,39 +1842,76 @@ fn verify_fixture_completeness(fixture: &ConformanceFixture) -> Result<(), Strin
     Ok(())
 }
 
+/// Frozen Stage 2 turn-start view baselines compared across strategic actions.
+struct Stage2FrozenBaseline {
+    active_side_id: SideId,
+    viewport: HexRect,
+    frozen_active: FowView,
+    frozen_fow: FowView,
+    frozen_slice_json: String,
+}
+
+/// Synthesizes a deterministic economy-domain probe action for disabled-domain verification.
+fn synthesize_economy_probe() -> TurnAction {
+    TurnAction::Economy {
+        action: EconomyAction::DevelopMine {
+            hex: HexCoord::new(0, 0),
+        },
+    }
+}
+
+/// Synthesizes a deterministic campaign-domain probe action for disabled-domain verification.
+fn synthesize_campaign_probe(active_power: &MajorPowerId) -> TurnAction {
+    TurnAction::Campaign {
+        action: CampaignAction::DeclareWar {
+            target: NationId::Major {
+                id: active_power.clone(),
+            },
+        },
+    }
+}
+
+/// Synthesizes a deterministic naval/air-domain probe action for disabled-domain and Stage 2 checks.
+fn synthesize_naval_air_probe() -> Result<TurnAction, String> {
+    let probe_task_force_id = TaskForceId::new("conformance_probe_tf")
+        .map_err(|error| format!("failed to synthesize naval/air probe TaskForceId: {error}"))?;
+    Ok(TurnAction::NavalAir {
+        action: NavalAirAction::MoveTaskForce {
+            task_force_id: probe_task_force_id,
+            path: vec![HexCoord::new(0, 0)],
+        },
+    })
+}
+
 /// Asserts that `active_fow_view`, `fow_view`, and `render_slice` remain byte-identical to their
 /// frozen Stage 2 turn-start snapshots.
 fn assert_stage2_frozen_views<E: SimulationEngine>(
     engine: &E,
-    active_side_id: &SideId,
-    viewport: HexRect,
-    frozen_active: &FowView,
-    frozen_fow: &FowView,
-    frozen_slice_json: &str,
+    baseline: &Stage2FrozenBaseline,
     step_label: &str,
 ) -> Result<(), String> {
     let current_active = engine
         .active_fow_view()
         .map_err(|error| format!("{step_label}: active_fow_view failed: {error}"))?;
-    if current_active != frozen_active {
+    if current_active != &baseline.frozen_active {
         return Err(format!(
             "{step_label}: active_fow_view mutated during Stage 2 freeze"
         ));
     }
     let current_fow = engine
-        .fow_view(active_side_id)
+        .fow_view(&baseline.active_side_id)
         .map_err(|error| format!("{step_label}: fow_view failed: {error}"))?;
-    if &current_fow != frozen_fow {
+    if current_fow != baseline.frozen_fow {
         return Err(format!(
             "{step_label}: fow_view mutated during Stage 2 freeze"
         ));
     }
     let current_slice = engine
-        .render_slice(active_side_id, viewport)
+        .render_slice(&baseline.active_side_id, baseline.viewport)
         .map_err(|error| format!("{step_label}: render_slice failed: {error}"))?;
     let current_slice_json = serde_json::to_string(&current_slice)
         .map_err(|error| format!("{step_label}: failed to serialize render_slice: {error}"))?;
-    if current_slice_json != frozen_slice_json {
+    if current_slice_json != baseline.frozen_slice_json {
         return Err(format!(
             "{step_label}: render_slice mutated during Stage 2 freeze"
         ));
@@ -1690,28 +1952,33 @@ fn assert_action_rejected<E: SimulationEngine>(
     }
 }
 
-/// Runs the shared capability-gated [`SimulationEngine`] conformance suite against an engine
-/// constructed via `build_engine` over `fixture`.
-///
-/// # Errors
-///
-/// Returns `Err(String)` describing the first missing fixture action or conformance violation.
-pub fn run_simulation_engine_conformance_suite<E, F>(
-    build_engine: F,
-    fixture: &ConformanceFixture,
-) -> Result<(), String>
-where
-    E: SimulationEngine,
-    F: Fn(&ConformanceFixture) -> E,
-{
-    verify_fixture_completeness(fixture)?;
+/// Applies one Stage 2 action, asserting `visibility_expanded == false` and frozen Stage 2 views.
+fn apply_stage2_action_and_verify_freeze<E: SimulationEngine>(
+    engine: &mut E,
+    action: &TurnAction,
+    baseline: &Stage2FrozenBaseline,
+    step_label: &str,
+) -> Result<(), String> {
+    let action_result = engine
+        .apply_action(action)
+        .map_err(|error| format!("{step_label}: apply_action failed: {error}"))?;
+    if action_result.visibility_expanded {
+        return Err(format!(
+            "{step_label}: Stage 2 action must return visibility_expanded == false"
+        ));
+    }
+    assert_stage2_frozen_views(engine, baseline, step_label)
+}
 
-    // Sub-check A: Full TurnStart -> Stage2Strategic -> LiveExecution -> end_turn lifecycle.
-    let mut engine = build_engine(fixture);
+/// Verifies `TurnStart` initial stage, pre-victory observer gating, Stage 2 view gating, and
+/// zero-mutation read-only `validate_action`.
+fn verify_turn_start_phase<E: SimulationEngine>(
+    engine: &E,
+    fixture: &ConformanceFixture,
+) -> Result<(), String> {
     if engine.stage() != TurnExecutionStage::TurnStart {
         return Err("engine must start in TurnExecutionStage::TurnStart".to_owned());
     }
-
     if engine.victor().is_none() {
         match engine.observer_view() {
             Err(error) if error.code == FowErrorCode::ObserverNotAllowed => {}
@@ -1739,7 +2006,6 @@ where
         }
     }
 
-    // Zero-mutation read-only validate_action check in TurnStart.
     let initial_hash = engine.state_hash();
     engine
         .validate_action(&fixture.live_move_action)
@@ -1747,18 +2013,14 @@ where
     if engine.state_hash() != initial_hash || engine.stage() != TurnExecutionStage::TurnStart {
         return Err("validate_action mutated world state or turn stage".to_owned());
     }
+    Ok(())
+}
 
-    // Enter Stage 2 and capture frozen baselines.
-    engine
-        .begin_stage2()
-        .map_err(|error| format!("begin_stage2 failed: {error}"))?;
-    if engine.stage() != TurnExecutionStage::Stage2Strategic {
-        return Err("begin_stage2 must transition stage to Stage2Strategic".to_owned());
-    }
-    let _ = engine
-        .stage2_validation_view()
-        .map_err(|error| format!("stage2_validation_view failed during Stage 2: {error}"))?;
-
+/// Captures frozen Stage 2 baseline views immediately after entering `Stage2Strategic`.
+fn capture_stage2_baseline<E: SimulationEngine>(
+    engine: &E,
+    viewport: HexRect,
+) -> Result<Stage2FrozenBaseline, String> {
     let active_side_id = engine.active_side_id().clone();
     let frozen_active = engine
         .active_fow_view()
@@ -1771,28 +2033,83 @@ where
         return Err("Stage 2 active_fow_view and fow_view(active_side) diverged".to_owned());
     }
     let frozen_slice = engine
-        .render_slice(&active_side_id, fixture.viewport)
+        .render_slice(&active_side_id, viewport)
         .map_err(|error| format!("Stage 2 render_slice failed: {error}"))?;
     let frozen_slice_json = serde_json::to_string(&frozen_slice)
         .map_err(|error| format!("failed to serialize frozen Stage 2 render_slice: {error}"))?;
+    Ok(Stage2FrozenBaseline {
+        active_side_id,
+        viewport,
+        frozen_active,
+        frozen_fow,
+        frozen_slice_json,
+    })
+}
 
-    // Reject live actions with WrongTurnPhase during Stage 2.
+/// Verifies one capability-gated Stage 2 domain, executing its fixture action when supported or
+/// asserting `DomainNotSupported` using the fixture action or a synthesized probe when disabled.
+fn verify_stage2_domain_capability<E: SimulationEngine>(
+    engine: &mut E,
+    supported: bool,
+    fixture_action: Option<&TurnAction>,
+    synthesize_probe: impl FnOnce() -> TurnAction,
+    baseline: &Stage2FrozenBaseline,
+    domain_label: &str,
+) -> Result<(), String> {
+    if supported {
+        if let Some(action) = fixture_action {
+            apply_stage2_action_and_verify_freeze(
+                engine,
+                action,
+                baseline,
+                &format!("after Stage 2 {domain_label}"),
+            )?;
+        }
+    } else {
+        let probe_action = fixture_action.cloned().unwrap_or_else(synthesize_probe);
+        assert_action_rejected(
+            engine,
+            &probe_action,
+            ValidationErrorCode::DomainNotSupported,
+            &format!("disabled {domain_label} domain"),
+        )?;
+    }
+    Ok(())
+}
+
+/// Verifies `Stage2Strategic` map freezing, live-action `WrongTurnPhase` gating, `end_turn` gating,
+/// and capability-gated economy/campaign execution or `DomainNotSupported` enforcement.
+fn verify_stage2_freeze_phase<E: SimulationEngine>(
+    engine: &mut E,
+    fixture: &ConformanceFixture,
+) -> Result<(), String> {
+    engine
+        .begin_stage2()
+        .map_err(|error| format!("begin_stage2 failed: {error}"))?;
+    if engine.stage() != TurnExecutionStage::Stage2Strategic {
+        return Err("begin_stage2 must transition stage to Stage2Strategic".to_owned());
+    }
+    let _ = engine
+        .stage2_validation_view()
+        .map_err(|error| format!("stage2_validation_view failed during Stage 2: {error}"))?;
+    let baseline = capture_stage2_baseline(engine, fixture.viewport)?;
+
     assert_action_rejected(
-        &mut engine,
+        engine,
         &fixture.live_move_action,
         ValidationErrorCode::WrongTurnPhase,
         "Stage 2 live_move_action",
     )?;
-    if let Some(naval_air_action) = &fixture.live_naval_air_action {
-        assert_action_rejected(
-            &mut engine,
-            naval_air_action,
-            ValidationErrorCode::WrongTurnPhase,
-            "Stage 2 live_naval_air_action",
-        )?;
-    }
-
-    // Reject end_turn during Stage 2.
+    let naval_air_probe = match &fixture.live_naval_air_action {
+        Some(action) => action.clone(),
+        None => synthesize_naval_air_probe()?,
+    };
+    assert_action_rejected(
+        engine,
+        &naval_air_probe,
+        ValidationErrorCode::WrongTurnPhase,
+        "Stage 2 live_naval_air_action",
+    )?;
     match engine.end_turn() {
         Err(error) if error.code == FowErrorCode::StageViolation => {}
         other => {
@@ -1802,84 +2119,37 @@ where
         }
     }
 
-    // Execute universal Stage 2 ReassignCommand and verify Stage 2 freeze.
-    let reassign_result = engine
-        .apply_action(&fixture.stage2_reassign_action)
-        .map_err(|error| format!("Stage 2 reassign action failed: {error}"))?;
-    if reassign_result.visibility_expanded {
-        return Err("Stage 2 reassign action must return visibility_expanded == false".to_owned());
-    }
-    assert_stage2_frozen_views(
-        &engine,
-        &active_side_id,
-        fixture.viewport,
-        &frozen_active,
-        &frozen_fow,
-        &frozen_slice_json,
+    apply_stage2_action_and_verify_freeze(
+        engine,
+        &fixture.stage2_reassign_action,
+        &baseline,
         "after Stage 2 reassign",
     )?;
+    verify_stage2_domain_capability(
+        engine,
+        fixture.capabilities.supports_economy,
+        fixture.stage2_economy_action.as_ref(),
+        synthesize_economy_probe,
+        &baseline,
+        "economy",
+    )?;
+    let active_power = engine.active_power().clone();
+    verify_stage2_domain_capability(
+        engine,
+        fixture.capabilities.supports_campaign,
+        fixture.stage2_campaign_action.as_ref(),
+        || synthesize_campaign_probe(&active_power),
+        &baseline,
+        "campaign",
+    )
+}
 
-    // Capability-gated Economy check in Stage 2.
-    if fixture.capabilities.supports_economy {
-        if let Some(economy_action) = &fixture.stage2_economy_action {
-            let economy_result = engine
-                .apply_action(economy_action)
-                .map_err(|error| format!("Stage 2 economy action failed: {error}"))?;
-            if economy_result.visibility_expanded {
-                return Err(
-                    "Stage 2 economy action must return visibility_expanded == false".to_owned(),
-                );
-            }
-            assert_stage2_frozen_views(
-                &engine,
-                &active_side_id,
-                fixture.viewport,
-                &frozen_active,
-                &frozen_fow,
-                &frozen_slice_json,
-                "after Stage 2 economy",
-            )?;
-        }
-    } else if let Some(economy_action) = &fixture.stage2_economy_action {
-        assert_action_rejected(
-            &mut engine,
-            economy_action,
-            ValidationErrorCode::DomainNotSupported,
-            "disabled economy domain",
-        )?;
-    }
-
-    // Capability-gated Campaign check in Stage 2.
-    if fixture.capabilities.supports_campaign {
-        if let Some(campaign_action) = &fixture.stage2_campaign_action {
-            let campaign_result = engine
-                .apply_action(campaign_action)
-                .map_err(|error| format!("Stage 2 campaign action failed: {error}"))?;
-            if campaign_result.visibility_expanded {
-                return Err(
-                    "Stage 2 campaign action must return visibility_expanded == false".to_owned(),
-                );
-            }
-            assert_stage2_frozen_views(
-                &engine,
-                &active_side_id,
-                fixture.viewport,
-                &frozen_active,
-                &frozen_fow,
-                &frozen_slice_json,
-                "after Stage 2 campaign",
-            )?;
-        }
-    } else if let Some(campaign_action) = &fixture.stage2_campaign_action {
-        assert_action_rejected(
-            &mut engine,
-            campaign_action,
-            ValidationErrorCode::DomainNotSupported,
-            "disabled campaign domain",
-        )?;
-    }
-
-    // Finish Stage 2 -> LiveExecution.
+/// Verifies `finish_stage2`, live ground and capability-gated naval/air execution, and `end_turn`
+/// cursor and stage reset.
+fn verify_live_execution_and_end_turn<E: SimulationEngine>(
+    engine: &mut E,
+    fixture: &ConformanceFixture,
+) -> Result<(), String> {
     let post_stage2_view = engine
         .finish_stage2()
         .map_err(|error| format!("finish_stage2 failed: {error}"))?;
@@ -1901,7 +2171,6 @@ where
         }
     }
 
-    // Execute live Stage 3 ground action and capability-gated naval/air action.
     let _ = engine
         .apply_action(&fixture.live_move_action)
         .map_err(|error| format!("LiveExecution live_move_action failed: {error}"))?;
@@ -1911,16 +2180,19 @@ where
                 .apply_action(naval_air_action)
                 .map_err(|error| format!("LiveExecution live_naval_air_action failed: {error}"))?;
         }
-    } else if let Some(naval_air_action) = &fixture.live_naval_air_action {
+    } else {
+        let naval_air_probe = match &fixture.live_naval_air_action {
+            Some(action) => action.clone(),
+            None => synthesize_naval_air_probe()?,
+        };
         assert_action_rejected(
-            &mut engine,
-            naval_air_action,
+            engine,
+            &naval_air_probe,
             ValidationErrorCode::DomainNotSupported,
             "disabled naval/air domain",
         )?;
     }
 
-    // Complete turn and assert reset to TurnStart.
     let end_turn_result = engine
         .end_turn()
         .map_err(|error| format!("end_turn failed: {error}"))?;
@@ -1932,9 +2204,14 @@ where
     {
         return Err("end_turn result cursor diverged from post-end_turn engine cursor".to_owned());
     }
+    Ok(())
+}
 
-    // Sub-check B: Direct TurnStart -> LiveExecution bypass without entering Stage 2.
-    let mut direct_engine = build_engine(fixture);
+/// Verifies direct `TurnStart -> LiveExecution` bypass without entering Stage 2.
+fn verify_direct_live_bypass<E: SimulationEngine>(
+    direct_engine: &mut E,
+    fixture: &ConformanceFixture,
+) -> Result<(), String> {
     if direct_engine.stage() != TurnExecutionStage::TurnStart {
         return Err("direct engine must start in TurnStart".to_owned());
     }
@@ -1958,6 +2235,30 @@ where
     if direct_engine.stage() != TurnExecutionStage::TurnStart {
         return Err("direct engine end_turn must reset stage to TurnStart".to_owned());
     }
-
     Ok(())
+}
+
+/// Runs the shared capability-gated [`SimulationEngine`] conformance suite against an engine
+/// constructed via `build_engine` over `fixture`.
+///
+/// # Errors
+///
+/// Returns `Err(String)` describing the first missing fixture action or conformance violation.
+pub fn run_simulation_engine_conformance_suite<E, F>(
+    build_engine: F,
+    fixture: &ConformanceFixture,
+) -> Result<(), String>
+where
+    E: SimulationEngine,
+    F: Fn(&ConformanceFixture) -> E,
+{
+    verify_fixture_completeness(fixture)?;
+
+    let mut engine = build_engine(fixture);
+    verify_turn_start_phase(&engine, fixture)?;
+    verify_stage2_freeze_phase(&mut engine, fixture)?;
+    verify_live_execution_and_end_turn(&mut engine, fixture)?;
+
+    let mut direct_engine = build_engine(fixture);
+    verify_direct_live_bypass(&mut direct_engine, fixture)
 }

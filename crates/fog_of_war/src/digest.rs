@@ -2,19 +2,26 @@
 //! streaming strictly dynamic fields over `sim_core::DynamicChunkRef` and `StaticChunkRef` with
 //! zero `BTreeSet` clones or unspotted-entity leakage (`CINV-1`, `CINV-2`, `RSK-100`).
 
+use std::collections::BTreeSet;
+
 use sha2::{Digest, Sha256};
 use sim_core::{
-    ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirWingState, CHUNK_SIZE, ChunkId,
-    CombatSupportInput, CommandNodeKind, CommandNodeState, CommandableEntityRef,
-    ConvoyMissionAssignment, FixedAttachmentState, GroundUnitLocation, GroundUnitState, HexCoord,
-    HexId, InitialAlignment, NationId, PlayableSide, PortShipState, PowerEconomyState,
-    ProductionQueueItem, SideId, TaskForceState, WeatherState, WorldState,
+    ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirWingId, AirWingState, AttachmentId,
+    ChunkId, CombatSupportInput, CommandLinkRef, CommandNodeId, CommandNodeKind, CommandNodeState,
+    CommandableEntityRef, ConvoyMissionAssignment, FixedAttachmentState, GroundUnitLocation,
+    GroundUnitState, HexCoord, HexId, InitialAlignment, MajorPowerId, MajorPowerState,
+    MinorNationState, NationId, PlayableSide, PortShipState, PowerEconomyState,
+    ProductionQueueItem, ShipId, SideId, TaskForceId, TaskForceState, UnitId, WeatherState,
+    WorldState,
 };
 
-use crate::projection::project_command_link;
+use crate::projection::{
+    EntityOwner, EntityVisibilityClass, chunk_hex_bounds, classify_entity_visibility,
+    project_command_link,
+};
 use crate::visibility::{
-    HexVisibility, SideVisibility, is_nation_active_on_side, is_non_friendly_active_nation,
-    is_non_friendly_active_power, is_power_active_on_side, is_power_on_side, playable_side_for_id,
+    HexVisibility, SideVisibility, is_nation_active_on_side, is_power_active_on_side,
+    is_power_on_side, playable_side_for_id,
 };
 
 /// Domain separator for per-chunk faction visibility/state digests.
@@ -27,19 +34,19 @@ const OBSERVER_CHUNK_DOMAIN: &[u8] = b"open-hex:observer-chunk:v1\0";
 const OBSERVER_HEADER_DOMAIN: &[u8] = b"open-hex:observer-header:v1\0";
 
 /// Feeds a length-framed UTF-8 string into `hasher` using architecture-independent `u64` framing.
-fn hash_str(hasher: &mut Sha256, value: &str) {
-    let byte_len = u64::try_from(value.len()).unwrap_or(u64::MAX);
-    hasher.update(byte_len.to_be_bytes());
-    hasher.update(value.as_bytes());
+fn hash_str(hasher: &mut Sha256, text: &str) {
+    let byte_length = u64::try_from(text.len()).unwrap_or(u64::MAX);
+    hasher.update(byte_length.to_be_bytes());
+    hasher.update(text.as_bytes());
 }
 
 /// Feeds a boolean byte into `hasher`.
-fn hash_bool(hasher: &mut Sha256, value: bool) {
-    hasher.update([u8::from(value)]);
+fn hash_bool(hasher: &mut Sha256, flag: bool) {
+    hasher.update([u8::from(flag)]);
 }
 
 /// Feeds a 2D [`HexCoord`] into `hasher`.
-fn hash_coord(hasher: &mut Sha256, coord: HexCoord) {
+fn hash_hex_coord(hasher: &mut Sha256, coord: HexCoord) {
     hasher.update(coord.x.to_be_bytes());
     hasher.update(coord.y.to_be_bytes());
 }
@@ -54,8 +61,8 @@ fn hash_playable_side(hasher: &mut Sha256, side: PlayableSide) {
 }
 
 /// Feeds a [`WeatherState`] tag byte into `hasher`.
-fn hash_weather_state(hasher: &mut Sha256, state: WeatherState) {
-    let tag = match state {
+fn hash_weather_state(hasher: &mut Sha256, weather_state: WeatherState) {
+    let tag = match weather_state {
         WeatherState::Clear => 0_u8,
         WeatherState::MudRain => 1_u8,
         WeatherState::SnowBlizzard => 2_u8,
@@ -65,8 +72,8 @@ fn hash_weather_state(hasher: &mut Sha256, state: WeatherState) {
 }
 
 /// Feeds a [`HexVisibility`] tag byte into `hasher`.
-fn hash_hex_visibility(hasher: &mut Sha256, visibility: HexVisibility) {
-    let tag = match visibility {
+fn hash_hex_visibility(hasher: &mut Sha256, hex_visibility: HexVisibility) {
+    let tag = match hex_visibility {
         HexVisibility::Unseen => 0_u8,
         HexVisibility::Transient => 1_u8,
         HexVisibility::Persistent => 2_u8,
@@ -92,17 +99,17 @@ fn hash_nation_id(hasher: &mut Sha256, nation: &NationId) {
 fn hash_alignment(hasher: &mut Sha256, alignment: Option<InitialAlignment>) {
     match alignment {
         None => hasher.update([0_u8]),
-        Some(value) => {
+        Some(initial_alignment) => {
             hasher.update([1_u8]);
-            hash_playable_side(hasher, value.side);
-            hasher.update(value.bps.to_be_bytes());
+            hash_playable_side(hasher, initial_alignment.side);
+            hasher.update(initial_alignment.bps.to_be_bytes());
         }
     }
 }
 
 /// Feeds a [`CommandableEntityRef`] into `hasher`.
-fn hash_commandable_ref(hasher: &mut Sha256, entity_ref: &CommandableEntityRef) {
-    match entity_ref {
+fn hash_commandable_entity_reference(hasher: &mut Sha256, entity_reference: &CommandableEntityRef) {
+    match entity_reference {
         CommandableEntityRef::GroundUnit { id } => {
             hasher.update([0_u8]);
             hash_str(hasher, id.as_str());
@@ -138,7 +145,7 @@ fn hash_command_node_state(hasher: &mut Sha256, node_id: &str, node: &CommandNod
         CommandNodeKind::TheaterBranchCommand => hasher.update([1_u8]),
         CommandNodeKind::FieldHq { hex } => {
             hasher.update([2_u8]);
-            hash_coord(hasher, hex);
+            hash_hex_coord(hasher, hex);
         }
     }
 }
@@ -259,7 +266,7 @@ fn hash_detailed_task_force(hasher: &mut Sha256, task_force_id: &str, task_force
     hash_bool(hasher, task_force.has_acted);
 }
 
-/// Feeds strictly allowlisted spotted task force fields into `hasher` (excludes cargo & mission).
+/// Feeds strictly allowlisted spotted task force fields into `hasher` (excludes cargo and mission).
 fn hash_spotted_task_force(hasher: &mut Sha256, task_force_id: &str, task_force: &TaskForceState) {
     hash_str(hasher, task_force_id);
     hash_nation_id(hasher, &task_force.owner_nation);
@@ -275,8 +282,8 @@ fn hash_spotted_task_force(hasher: &mut Sha256, task_force_id: &str, task_force:
 }
 
 /// Feeds detailed air wing fields into `hasher`.
-fn hash_detailed_air_wing(hasher: &mut Sha256, wing_id: &str, air_wing: &AirWingState) {
-    hash_str(hasher, wing_id);
+fn hash_detailed_air_wing(hasher: &mut Sha256, air_wing_id: &str, air_wing: &AirWingState) {
+    hash_str(hasher, air_wing_id);
     hash_str(hasher, air_wing.unit_type_id.as_str());
     hash_nation_id(hasher, &air_wing.owner_nation);
     hash_str(hasher, air_wing.command_node_id.as_str());
@@ -286,19 +293,19 @@ fn hash_detailed_air_wing(hasher: &mut Sha256, wing_id: &str, air_wing: &AirWing
     hasher.update([air_wing.refit_tier]);
     match &air_wing.directive {
         None => hasher.update([0_u8]),
-        Some(active) => {
+        Some(active_directive) => {
             hasher.update([1_u8]);
-            hash_air_directive_kind(hasher, active.directive);
-            hasher.update(active.target_hex.0.to_be_bytes());
-            hasher.update([active.radius_hexes]);
+            hash_air_directive_kind(hasher, active_directive.directive);
+            hasher.update(active_directive.target_hex.0.to_be_bytes());
+            hasher.update([active_directive.radius_hexes]);
         }
     }
     hash_bool(hasher, air_wing.has_acted);
 }
 
 /// Feeds strictly allowlisted spotted air wing fields into `hasher`.
-fn hash_spotted_air_wing(hasher: &mut Sha256, wing_id: &str, air_wing: &AirWingState) {
-    hash_str(hasher, wing_id);
+fn hash_spotted_air_wing(hasher: &mut Sha256, air_wing_id: &str, air_wing: &AirWingState) {
+    hash_str(hasher, air_wing_id);
     hash_str(hasher, air_wing.unit_type_id.as_str());
     hash_nation_id(hasher, &air_wing.owner_nation);
     hasher.update(air_wing.airfield_hex.0.to_be_bytes());
@@ -323,30 +330,30 @@ fn hash_combat_support(hasher: &mut Sha256, support: &CombatSupportInput) {
     hasher.update(support.cas_defense_penalty_bps.to_be_bytes());
     hasher.update(support.shore_bombardment_attack_bonus_bps.to_be_bytes());
     hasher.update(support.shore_bombardment_defense_penalty_bps.to_be_bytes());
-    let air_count = u64::try_from(support.supporting_air_wings.len()).unwrap_or(u64::MAX);
-    hasher.update(air_count.to_be_bytes());
+    let air_wing_count = u64::try_from(support.supporting_air_wings.len()).unwrap_or(u64::MAX);
+    hasher.update(air_wing_count.to_be_bytes());
     for air_wing_id in &support.supporting_air_wings {
         hash_str(hasher, air_wing_id.as_str());
     }
-    let tf_count = u64::try_from(support.supporting_task_forces.len()).unwrap_or(u64::MAX);
-    hasher.update(tf_count.to_be_bytes());
+    let task_force_count = u64::try_from(support.supporting_task_forces.len()).unwrap_or(u64::MAX);
+    hasher.update(task_force_count.to_be_bytes());
     for task_force_id in &support.supporting_task_forces {
         hash_str(hasher, task_force_id.as_str());
     }
 }
 
 /// Feeds a [`PowerEconomyState`] into `hasher`.
-fn hash_power_economy(hasher: &mut Sha256, state: &PowerEconomyState) {
-    let material_count = u64::try_from(state.materials.len()).unwrap_or(u64::MAX);
+fn hash_power_economy(hasher: &mut Sha256, economy_state: &PowerEconomyState) {
+    let material_count = u64::try_from(economy_state.materials.len()).unwrap_or(u64::MAX);
     hasher.update(material_count.to_be_bytes());
-    for (material_id, &amount) in &state.materials {
+    for (material_id, &amount) in &economy_state.materials {
         hash_str(hasher, material_id.as_str());
         hasher.update(amount.to_be_bytes());
     }
-    hasher.update(state.fuel.to_be_bytes());
-    hasher.update(state.manpower.to_be_bytes());
-    hasher.update(state.available_ic.to_be_bytes());
-    hasher.update(state.last_ic_headroom_bps.to_be_bytes());
+    hasher.update(economy_state.fuel.to_be_bytes());
+    hasher.update(economy_state.manpower.to_be_bytes());
+    hasher.update(economy_state.available_ic.to_be_bytes());
+    hasher.update(economy_state.last_ic_headroom_bps.to_be_bytes());
 }
 
 /// Feeds a [`ProductionQueueItem`] into `hasher`.
@@ -359,19 +366,352 @@ fn hash_production_item(hasher: &mut Sha256, item: &ProductionQueueItem) {
     hasher.update(item.total_ic.to_be_bytes());
 }
 
+/// Hashes one in-bounds dynamic hex's allowlisted fields into `hasher`.
+fn hash_single_chunk_hex(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    hex_id: HexId,
+    side_visibility: Option<&SideVisibility>,
+) {
+    let scenario = world.static_scenario();
+    let Ok(dynamic_hex) = world.hex_dynamic(hex_id) else {
+        return;
+    };
+    let viewing_side = side_visibility.map(SideVisibility::side_id);
+
+    hasher.update(hex_id.0.to_be_bytes());
+    let hex_visibility = side_visibility.map_or(HexVisibility::Persistent, |visibility_mask| {
+        visibility_mask.visibility_of(hex_id)
+    });
+    hash_hex_visibility(hasher, hex_visibility);
+
+    let owner_nation = dynamic_hex
+        .owner
+        .and_then(|slot| scenario.nation_for_slot(slot).ok());
+    match owner_nation {
+        None => hasher.update([0_u8]),
+        Some(nation) => {
+            hasher.update([1_u8]);
+            hash_nation_id(hasher, nation);
+        }
+    }
+
+    let is_observer = viewing_side.is_none();
+    let is_own_active = viewing_side.is_some_and(|side| {
+        owner_nation.is_some_and(|nation| is_nation_active_on_side(world, nation, side))
+    });
+    let show_supply = is_observer || is_own_active;
+    let show_visible = is_observer || is_own_active || hex_visibility.is_visible();
+
+    if show_supply {
+        hasher.update([1_u8]);
+        hasher.update(dynamic_hex.supply_level.to_be_bytes());
+    } else {
+        hasher.update([0_u8]);
+    }
+
+    if show_visible {
+        hasher.update([1_u8]);
+        hasher.update(dynamic_hex.infra_damage.to_be_bytes());
+        hasher.update(dynamic_hex.air_interdiction.to_be_bytes());
+        hasher.update([dynamic_hex.fort_level]);
+        hasher.update(dynamic_hex.civilian_factories.to_be_bytes());
+        hasher.update(dynamic_hex.military_factories.to_be_bytes());
+        hash_bool(hasher, dynamic_hex.mine_developed);
+    } else {
+        hasher.update([0_u8]);
+    }
+}
+
+/// Hashes all allowlisted dynamic hex states strictly inside `16x16` chunk `(chunk_x, chunk_y)`.
+fn hash_chunk_hexes(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    chunk_x: u16,
+    chunk_y: u16,
+    side_visibility: Option<&SideVisibility>,
+) {
+    let scenario = world.static_scenario();
+    let bounds = chunk_hex_bounds(scenario, chunk_x, chunk_y);
+
+    for row in bounds.rows {
+        for column in bounds.columns.clone() {
+            let coord = HexCoord::new(column, row);
+            if let Some(hex_id) =
+                coord.checked_to_hex_id(scenario.map_width(), scenario.map_height())
+            {
+                hash_single_chunk_hex(hasher, world, hex_id, side_visibility);
+            }
+        }
+    }
+}
+
+/// Hashes live weather zone states and allowlisted convoy route interdiction intersecting `chunk_id`.
+fn hash_chunk_static_overlays(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    chunk_id: ChunkId,
+    viewing_side: Option<&SideId>,
+) {
+    let scenario = world.static_scenario();
+    let Some(static_chunk) = scenario.static_chunk_ref(chunk_id) else {
+        return;
+    };
+    hasher.update(b"W");
+    for zone_id in static_chunk.weather_zones {
+        if let Some(&weather_state) = world.diplomacy_weather().weather_zones.get(zone_id) {
+            hash_str(hasher, zone_id.as_str());
+            hash_weather_state(hasher, weather_state);
+        }
+    }
+    hasher.update(b"C");
+    for route_id in static_chunk.convoy_routes {
+        if let Some(route_definition) = scenario.convoy_routes().get(route_id) {
+            let include = viewing_side
+                .is_none_or(|side| is_power_on_side(world, &route_definition.sender, side));
+            if include {
+                let interdiction_bps = world
+                    .economy()
+                    .convoy_interdiction_bps
+                    .get(route_id)
+                    .copied()
+                    .unwrap_or(0);
+                hash_str(hasher, route_id.as_str());
+                hasher.update(interdiction_bps.to_be_bytes());
+            }
+        }
+    }
+}
+
+/// Hashes allowlisted detailed and spotted land-deployed ground units inside one chunk.
+fn hash_chunk_ground_units(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    unit_ids: &BTreeSet<UnitId>,
+    side_visibility: Option<&SideVisibility>,
+) {
+    let entities = world.entities();
+    hasher.update(b"G");
+    for unit_id in unit_ids {
+        let Some(unit) = entities.ground_units.get(unit_id) else {
+            continue;
+        };
+        let GroundUnitLocation::LandHex { hex } = unit.location else {
+            continue;
+        };
+        match classify_entity_visibility(
+            world,
+            EntityOwner::Nation(&unit.owner_nation),
+            Some(hex),
+            side_visibility,
+        ) {
+            EntityVisibilityClass::Detailed => {
+                hasher.update([1_u8]);
+                hash_detailed_ground_unit(hasher, unit_id.as_str(), unit);
+            }
+            EntityVisibilityClass::Spotted => {
+                hasher.update([2_u8]);
+                hash_spotted_ground_unit(hasher, unit_id.as_str(), unit, hex);
+            }
+            EntityVisibilityClass::Hidden => {}
+        }
+    }
+}
+
+/// Hashes allowlisted detailed and spotted port ships inside one chunk.
+fn hash_chunk_port_ships(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    ship_ids: &BTreeSet<ShipId>,
+    side_visibility: Option<&SideVisibility>,
+) {
+    let entities = world.entities();
+    hasher.update(b"P");
+    for ship_id in ship_ids {
+        let Some(ship) = entities.port_ships.get(ship_id) else {
+            continue;
+        };
+        match classify_entity_visibility(
+            world,
+            EntityOwner::Nation(&ship.owner_nation),
+            Some(ship.port_hex),
+            side_visibility,
+        ) {
+            EntityVisibilityClass::Detailed => {
+                hasher.update([1_u8]);
+                hash_detailed_port_ship(hasher, ship_id.as_str(), ship);
+            }
+            EntityVisibilityClass::Spotted => {
+                hasher.update([2_u8]);
+                hash_spotted_port_ship(hasher, ship_id.as_str(), ship);
+            }
+            EntityVisibilityClass::Hidden => {}
+        }
+    }
+}
+
+/// Hashes allowlisted detailed and spotted sea task forces inside one chunk.
+fn hash_chunk_task_forces(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    task_force_ids: &BTreeSet<TaskForceId>,
+    side_visibility: Option<&SideVisibility>,
+) {
+    let entities = world.entities();
+    hasher.update(b"T");
+    for task_force_id in task_force_ids {
+        let Some(task_force) = entities.task_forces.get(task_force_id) else {
+            continue;
+        };
+        match classify_entity_visibility(
+            world,
+            EntityOwner::Nation(&task_force.owner_nation),
+            Some(task_force.sea_hex),
+            side_visibility,
+        ) {
+            EntityVisibilityClass::Detailed => {
+                hasher.update([1_u8]);
+                hash_detailed_task_force(hasher, task_force_id.as_str(), task_force);
+            }
+            EntityVisibilityClass::Spotted => {
+                hasher.update([2_u8]);
+                hash_spotted_task_force(hasher, task_force_id.as_str(), task_force);
+            }
+            EntityVisibilityClass::Hidden => {}
+        }
+    }
+}
+
+/// Hashes allowlisted detailed and spotted air wings inside one chunk.
+fn hash_chunk_air_wings(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    air_wing_ids: &BTreeSet<AirWingId>,
+    side_visibility: Option<&SideVisibility>,
+) {
+    let entities = world.entities();
+    hasher.update(b"A");
+    for air_wing_id in air_wing_ids {
+        let Some(air_wing) = entities.air_wings.get(air_wing_id) else {
+            continue;
+        };
+        match classify_entity_visibility(
+            world,
+            EntityOwner::Nation(&air_wing.owner_nation),
+            Some(air_wing.airfield_hex),
+            side_visibility,
+        ) {
+            EntityVisibilityClass::Detailed => {
+                hasher.update([1_u8]);
+                hash_detailed_air_wing(hasher, air_wing_id.as_str(), air_wing);
+            }
+            EntityVisibilityClass::Spotted => {
+                hasher.update([2_u8]);
+                hash_spotted_air_wing(hasher, air_wing_id.as_str(), air_wing);
+            }
+            EntityVisibilityClass::Hidden => {}
+        }
+    }
+}
+
+/// Hashes allowlisted detailed and spotted on-map Field HQs inside one chunk.
+fn hash_chunk_field_hqs(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    node_ids: &BTreeSet<CommandNodeId>,
+    side_visibility: Option<&SideVisibility>,
+) {
+    let scenario = world.static_scenario();
+    let entities = world.entities();
+    hasher.update(b"H");
+    for node_id in node_ids {
+        let Some(node) = entities.command_nodes.get(node_id) else {
+            continue;
+        };
+        let CommandNodeKind::FieldHq { hex } = node.kind else {
+            continue;
+        };
+        match classify_entity_visibility(
+            world,
+            EntityOwner::MajorPower(&node.major_power_id),
+            scenario.hex_id(hex).ok(),
+            side_visibility,
+        ) {
+            EntityVisibilityClass::Detailed => {
+                hasher.update([1_u8]);
+                hash_command_node_state(hasher, node_id.as_str(), node);
+            }
+            EntityVisibilityClass::Spotted => {
+                hasher.update([2_u8]);
+                hash_str(hasher, node_id.as_str());
+                hash_str(hasher, node.major_power_id.as_str());
+                hash_hex_coord(hasher, hex);
+            }
+            EntityVisibilityClass::Hidden => {}
+        }
+    }
+}
+
+/// Hashes allowlisted detailed and spotted fixed attachments inside one chunk.
+fn hash_chunk_fixed_attachments(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    attachment_ids: &BTreeSet<AttachmentId>,
+    side_visibility: Option<&SideVisibility>,
+) {
+    let entities = world.entities();
+    hasher.update(b"F");
+    for attachment_id in attachment_ids {
+        let Some(attachment) = entities.fixed_attachments.get(attachment_id) else {
+            continue;
+        };
+        match classify_entity_visibility(
+            world,
+            EntityOwner::MajorPower(&attachment.owner_power),
+            Some(attachment.hex),
+            side_visibility,
+        ) {
+            EntityVisibilityClass::Detailed => {
+                hasher.update([1_u8]);
+                hash_fixed_attachment(hasher, attachment);
+            }
+            EntityVisibilityClass::Spotted => {
+                hasher.update([2_u8]);
+                hash_fixed_attachment(hasher, attachment);
+            }
+            EntityVisibilityClass::Hidden => {}
+        }
+    }
+}
+
+/// Hashes allowlisted on-map command links inside one chunk.
+fn hash_chunk_command_links(
+    hasher: &mut Sha256,
+    world: &WorldState,
+    links: &BTreeSet<CommandLinkRef>,
+    viewing_side: Option<&SideId>,
+) {
+    hasher.update(b"L");
+    for link in links {
+        if let Ok(Some(projected)) = project_command_link(world, link, viewing_side) {
+            hash_str(hasher, projected.hq_id.as_str());
+            hash_hex_coord(hasher, projected.hq_hex);
+            hash_commandable_entity_reference(hasher, &projected.subordinate);
+            hash_hex_coord(hasher, projected.subordinate_hex);
+        }
+    }
+}
+
 /// Computes the canonical per-chunk dynamic SHA-256 digest for either faction mode
-/// (`Some(visibility)`) or observer mode (`None`).
+/// (`Some(side_visibility)`) or observer mode (`None`).
 fn compute_chunk_digest(
     world: &WorldState,
     chunk_id: ChunkId,
     chunk_x: u16,
     chunk_y: u16,
-    visibility: Option<&SideVisibility>,
+    side_visibility: Option<&SideVisibility>,
 ) -> [u8; 32] {
-    let scenario = world.static_scenario();
-    let entities = world.entities();
-    let viewing_side = visibility.map(SideVisibility::side_id);
-
+    let viewing_side = side_visibility.map(SideVisibility::side_id);
     let mut hasher = Sha256::new();
     if viewing_side.is_some() {
         hasher.update(FACTION_CHUNK_DOMAIN);
@@ -380,265 +720,42 @@ fn compute_chunk_digest(
     }
     hasher.update(chunk_id.0.to_be_bytes());
 
-    // 1. Dynamic hex states strictly inside this 16x16 chunk.
-    let x_start = chunk_x.saturating_mul(CHUNK_SIZE);
-    let x_end = x_start.saturating_add(CHUNK_SIZE).min(scenario.map_width());
-    let y_start = chunk_y.saturating_mul(CHUNK_SIZE);
-    let y_end = y_start
-        .saturating_add(CHUNK_SIZE)
-        .min(scenario.map_height());
-    for row in y_start..y_end {
-        for column in x_start..x_end {
-            let coord = HexCoord::new(column, row);
-            let Some(hex_id) = coord.checked_to_hex_id(scenario.map_width(), scenario.map_height())
-            else {
-                continue;
-            };
-            let Ok(dynamic_hex) = world.hex_dynamic(hex_id) else {
-                continue;
-            };
-            hasher.update(hex_id.0.to_be_bytes());
-            let hex_visibility =
-                visibility.map_or(HexVisibility::Persistent, |vis| vis.visibility_of(hex_id));
-            hash_hex_visibility(&mut hasher, hex_visibility);
+    hash_chunk_hexes(&mut hasher, world, chunk_x, chunk_y, side_visibility);
+    hash_chunk_static_overlays(&mut hasher, world, chunk_id, viewing_side);
 
-            let owner_nation = dynamic_hex
-                .owner
-                .and_then(|slot| scenario.nation_for_slot(slot).ok());
-            match owner_nation {
-                None => hasher.update([0_u8]),
-                Some(nation) => {
-                    hasher.update([1_u8]);
-                    hash_nation_id(&mut hasher, nation);
-                }
-            }
-
-            let is_observer = viewing_side.is_none();
-            let is_own_active = viewing_side.is_some_and(|side| {
-                owner_nation.is_some_and(|nation| is_nation_active_on_side(world, nation, side))
-            });
-            let show_supply = is_observer || is_own_active;
-            let show_visible = is_observer || is_own_active || hex_visibility.is_visible();
-
-            if show_supply {
-                hasher.update([1_u8]);
-                hasher.update(dynamic_hex.supply_level.to_be_bytes());
-            } else {
-                hasher.update([0_u8]);
-            }
-
-            if show_visible {
-                hasher.update([1_u8]);
-                hasher.update(dynamic_hex.infra_damage.to_be_bytes());
-                hasher.update(dynamic_hex.air_interdiction.to_be_bytes());
-                hasher.update([dynamic_hex.fort_level]);
-                hasher.update(dynamic_hex.civilian_factories.to_be_bytes());
-                hasher.update(dynamic_hex.military_factories.to_be_bytes());
-                hash_bool(&mut hasher, dynamic_hex.mine_developed);
-            } else {
-                hasher.update([0_u8]);
-            }
-        }
-    }
-
-    // 2. Intersecting weather states and allowlisted convoy route interdiction.
-    if let Some(static_chunk) = scenario.static_chunk_ref(chunk_id) {
-        hasher.update(b"W");
-        for zone_id in static_chunk.weather_zones {
-            if let Some(&weather_state) = world.diplomacy_weather().weather_zones.get(zone_id) {
-                hash_str(&mut hasher, zone_id.as_str());
-                hash_weather_state(&mut hasher, weather_state);
-            }
-        }
-        hasher.update(b"C");
-        for route_id in static_chunk.convoy_routes {
-            if let Some(route_def) = scenario.convoy_routes().get(route_id) {
-                let include = viewing_side
-                    .is_none_or(|side| is_power_on_side(world, &route_def.sender, side));
-                if include {
-                    let interdiction = world
-                        .economy()
-                        .convoy_interdiction_bps
-                        .get(route_id)
-                        .copied()
-                        .unwrap_or(0);
-                    hash_str(&mut hasher, route_id.as_str());
-                    hasher.update(interdiction.to_be_bytes());
-                }
-            }
-        }
-    }
-
-    // 3. Dynamic entities & command links streamed directly from `DynamicChunkRef`.
     if let Some(dynamic_chunk) = world.dynamic_chunk(chunk_id) {
-        hasher.update(b"G");
-        for unit_id in dynamic_chunk.ground_units {
-            let Some(unit) = entities.ground_units.get(unit_id) else {
-                continue;
-            };
-            let GroundUnitLocation::LandHex { hex } = unit.location else {
-                continue;
-            };
-            match (viewing_side, visibility) {
-                (None, _) => {
-                    hasher.update([1_u8]);
-                    hash_detailed_ground_unit(&mut hasher, unit_id.as_str(), unit);
-                }
-                (Some(side), Some(vis)) => {
-                    if is_nation_active_on_side(world, &unit.owner_nation, side) {
-                        hasher.update([1_u8]);
-                        hash_detailed_ground_unit(&mut hasher, unit_id.as_str(), unit);
-                    } else if is_non_friendly_active_nation(world, &unit.owner_nation, side)
-                        && vis.is_visible(hex)
-                    {
-                        hasher.update([2_u8]);
-                        hash_spotted_ground_unit(&mut hasher, unit_id.as_str(), unit, hex);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        hasher.update(b"P");
-        for ship_id in dynamic_chunk.port_ships {
-            let Some(ship) = entities.port_ships.get(ship_id) else {
-                continue;
-            };
-            match (viewing_side, visibility) {
-                (None, _) => {
-                    hasher.update([1_u8]);
-                    hash_detailed_port_ship(&mut hasher, ship_id.as_str(), ship);
-                }
-                (Some(side), Some(vis)) => {
-                    if is_nation_active_on_side(world, &ship.owner_nation, side) {
-                        hasher.update([1_u8]);
-                        hash_detailed_port_ship(&mut hasher, ship_id.as_str(), ship);
-                    } else if is_non_friendly_active_nation(world, &ship.owner_nation, side)
-                        && vis.is_visible(ship.port_hex)
-                    {
-                        hasher.update([2_u8]);
-                        hash_spotted_port_ship(&mut hasher, ship_id.as_str(), ship);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        hasher.update(b"T");
-        for task_force_id in dynamic_chunk.task_forces {
-            let Some(task_force) = entities.task_forces.get(task_force_id) else {
-                continue;
-            };
-            match (viewing_side, visibility) {
-                (None, _) => {
-                    hasher.update([1_u8]);
-                    hash_detailed_task_force(&mut hasher, task_force_id.as_str(), task_force);
-                }
-                (Some(side), Some(vis)) => {
-                    if is_nation_active_on_side(world, &task_force.owner_nation, side) {
-                        hasher.update([1_u8]);
-                        hash_detailed_task_force(&mut hasher, task_force_id.as_str(), task_force);
-                    } else if is_non_friendly_active_nation(world, &task_force.owner_nation, side)
-                        && vis.is_visible(task_force.sea_hex)
-                    {
-                        hasher.update([2_u8]);
-                        hash_spotted_task_force(&mut hasher, task_force_id.as_str(), task_force);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        hasher.update(b"A");
-        for air_wing_id in dynamic_chunk.air_wings {
-            let Some(air_wing) = entities.air_wings.get(air_wing_id) else {
-                continue;
-            };
-            match (viewing_side, visibility) {
-                (None, _) => {
-                    hasher.update([1_u8]);
-                    hash_detailed_air_wing(&mut hasher, air_wing_id.as_str(), air_wing);
-                }
-                (Some(side), Some(vis)) => {
-                    if is_nation_active_on_side(world, &air_wing.owner_nation, side) {
-                        hasher.update([1_u8]);
-                        hash_detailed_air_wing(&mut hasher, air_wing_id.as_str(), air_wing);
-                    } else if is_non_friendly_active_nation(world, &air_wing.owner_nation, side)
-                        && vis.is_visible(air_wing.airfield_hex)
-                    {
-                        hasher.update([2_u8]);
-                        hash_spotted_air_wing(&mut hasher, air_wing_id.as_str(), air_wing);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        hasher.update(b"H");
-        for node_id in dynamic_chunk.field_hqs {
-            let Some(node) = entities.command_nodes.get(node_id) else {
-                continue;
-            };
-            let CommandNodeKind::FieldHq { hex } = node.kind else {
-                continue;
-            };
-            match (viewing_side, visibility) {
-                (None, _) => {
-                    hasher.update([1_u8]);
-                    hash_command_node_state(&mut hasher, node_id.as_str(), node);
-                }
-                (Some(side), Some(vis)) => {
-                    if is_power_active_on_side(world, &node.major_power_id, side) {
-                        hasher.update([1_u8]);
-                        hash_command_node_state(&mut hasher, node_id.as_str(), node);
-                    } else if is_non_friendly_active_power(world, &node.major_power_id, side)
-                        && let Ok(hex_id) = scenario.hex_id(hex)
-                        && vis.is_visible(hex_id)
-                    {
-                        hasher.update([2_u8]);
-                        hash_str(&mut hasher, node_id.as_str());
-                        hash_str(&mut hasher, node.major_power_id.as_str());
-                        hash_coord(&mut hasher, hex);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        hasher.update(b"F");
-        for attachment_id in dynamic_chunk.fixed_attachments {
-            let Some(attachment) = entities.fixed_attachments.get(attachment_id) else {
-                continue;
-            };
-            match (viewing_side, visibility) {
-                (None, _) => {
-                    hasher.update([1_u8]);
-                    hash_fixed_attachment(&mut hasher, attachment);
-                }
-                (Some(side), Some(vis)) => {
-                    if is_power_active_on_side(world, &attachment.owner_power, side) {
-                        hasher.update([1_u8]);
-                        hash_fixed_attachment(&mut hasher, attachment);
-                    } else if is_non_friendly_active_power(world, &attachment.owner_power, side)
-                        && vis.is_visible(attachment.hex)
-                    {
-                        hasher.update([2_u8]);
-                        hash_fixed_attachment(&mut hasher, attachment);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        hasher.update(b"L");
-        for link in dynamic_chunk.command_links {
-            if let Ok(Some(projected)) = project_command_link(world, link, viewing_side) {
-                hash_str(&mut hasher, projected.hq_id.as_str());
-                hash_coord(&mut hasher, projected.hq_hex);
-                hash_commandable_ref(&mut hasher, &projected.subordinate);
-                hash_coord(&mut hasher, projected.subordinate_hex);
-            }
-        }
+        hash_chunk_ground_units(
+            &mut hasher,
+            world,
+            dynamic_chunk.ground_units,
+            side_visibility,
+        );
+        hash_chunk_port_ships(
+            &mut hasher,
+            world,
+            dynamic_chunk.port_ships,
+            side_visibility,
+        );
+        hash_chunk_task_forces(
+            &mut hasher,
+            world,
+            dynamic_chunk.task_forces,
+            side_visibility,
+        );
+        hash_chunk_air_wings(&mut hasher, world, dynamic_chunk.air_wings, side_visibility);
+        hash_chunk_field_hqs(&mut hasher, world, dynamic_chunk.field_hqs, side_visibility);
+        hash_chunk_fixed_attachments(
+            &mut hasher,
+            world,
+            dynamic_chunk.fixed_attachments,
+            side_visibility,
+        );
+        hash_chunk_command_links(
+            &mut hasher,
+            world,
+            dynamic_chunk.command_links,
+            viewing_side,
+        );
     }
 
     hasher.finalize().into()
@@ -648,19 +765,24 @@ fn compute_chunk_digest(
 /// observer (`None`) mode.
 pub(crate) fn compute_all_chunk_digests(
     world: &WorldState,
-    visibility: Option<&SideVisibility>,
+    side_visibility: Option<&SideVisibility>,
 ) -> Vec<[u8; 32]> {
     let scenario = world.static_scenario();
-    let chunk_cols = scenario.chunk_cols();
+    let chunk_columns = scenario.chunk_cols();
     let chunk_rows = scenario.chunk_rows();
-    let total_chunks = usize::from(chunk_cols) * usize::from(chunk_rows);
+    let total_chunks = usize::from(chunk_columns) * usize::from(chunk_rows);
     let mut digests = Vec::with_capacity(total_chunks);
 
     for chunk_y in 0..chunk_rows {
-        for chunk_x in 0..chunk_cols {
-            let chunk_id = ChunkId(u32::from(chunk_y) * u32::from(chunk_cols) + u32::from(chunk_x));
+        for chunk_x in 0..chunk_columns {
+            let chunk_id =
+                ChunkId(u32::from(chunk_y) * u32::from(chunk_columns) + u32::from(chunk_x));
             digests.push(compute_chunk_digest(
-                world, chunk_id, chunk_x, chunk_y, visibility,
+                world,
+                chunk_id,
+                chunk_x,
+                chunk_y,
+                side_visibility,
             ));
         }
     }
@@ -668,126 +790,138 @@ pub(crate) fn compute_all_chunk_digests(
     digests
 }
 
-/// Computes the canonical non-chunk header/economy/diplomacy/embarked SHA-256 digest for faction
-/// (`Some(side)`) or unmasked observer (`None`) mode.
-pub(crate) fn compute_header_digest(world: &WorldState, viewing_side: Option<&SideId>) -> [u8; 32] {
-    let scenario = world.static_scenario();
-    let turn_meta = world.turn_meta();
-    let diplomacy = world.diplomacy_weather();
-    let economy = world.economy();
-    let entities = world.entities();
-
-    let mut hasher = Sha256::new();
-    if viewing_side.is_some() {
-        hasher.update(FACTION_HEADER_DOMAIN);
-    } else {
-        hasher.update(OBSERVER_HEADER_DOMAIN);
-    }
-
-    // 1. Public turn header (excluding action_seq, next_entity_seq, match_seed).
-    hasher.update(turn_meta.turn.to_be_bytes());
-    hash_playable_side(&mut hasher, turn_meta.active_side);
-    hash_str(&mut hasher, turn_meta.active_power.as_str());
-    match turn_meta.victor {
+/// Hashes the public turn metadata (excluding internal sequence counters and seed) and weather
+/// zones into `hasher`.
+fn hash_turn_header(hasher: &mut Sha256, world: &WorldState) {
+    let turn_metadata = world.turn_meta();
+    hasher.update(turn_metadata.turn.to_be_bytes());
+    hash_playable_side(hasher, turn_metadata.active_side);
+    hash_str(hasher, turn_metadata.active_power.as_str());
+    match turn_metadata.victor {
         None => hasher.update([0_u8]),
         Some(victor) => {
             hasher.update([1_u8]);
-            hash_playable_side(&mut hasher, victor);
+            hash_playable_side(hasher, victor);
         }
     }
 
-    // 2. Public weather zones.
     hasher.update(b"W");
-    for (zone_id, &state) in &diplomacy.weather_zones {
-        hash_str(&mut hasher, zone_id.as_str());
-        hash_weather_state(&mut hasher, state);
+    for (zone_id, &weather_state) in &world.diplomacy_weather().weather_zones {
+        hash_str(hasher, zone_id.as_str());
+        hash_weather_state(hasher, weather_state);
     }
+}
 
-    // 3. Diplomacy (public + own-side private fields).
+/// Hashes one major power's public and side-gated private diplomatic fields into `hasher`.
+fn hash_major_power_diplomacy(
+    hasher: &mut Sha256,
+    power_id: &str,
+    power: &MajorPowerState,
+    viewing_side: Option<&SideId>,
+) {
+    hash_str(hasher, power_id);
+    hash_str(hasher, power.side_id.as_str());
+    hash_bool(hasher, power.belligerent);
+    hash_bool(hasher, power.capitulated);
+    hasher.update(power.capital_hex.0.to_be_bytes());
+    let include_private = viewing_side.is_none_or(|side| &power.side_id == side);
+    if include_private {
+        hasher.update([1_u8]);
+        hasher.update(power.morale_bps.to_be_bytes());
+        hasher.update(power.mobilization_bps.to_be_bytes());
+    } else {
+        hasher.update([0_u8]);
+    }
+}
+
+/// Hashes one minor nation's public and side-gated private diplomatic fields into `hasher`.
+fn hash_minor_nation_diplomacy(
+    hasher: &mut Sha256,
+    minor_id: &str,
+    minor: &MinorNationState,
+    viewing_side: Option<&SideId>,
+) {
+    hash_str(hasher, minor_id);
+    hash_str(hasher, minor.side_id.as_str());
+    match &minor.controlling_major_power {
+        None => hasher.update([0_u8]),
+        Some(controller) => {
+            hasher.update([1_u8]);
+            hash_str(hasher, controller.as_str());
+        }
+    }
+    hash_bool(hasher, minor.belligerent);
+    hash_bool(hasher, minor.capitulated);
+    hash_bool(hasher, minor.spawned);
+    hash_alignment(hasher, minor.alignment);
+    hasher.update(minor.capital_hex.0.to_be_bytes());
+    let include_private = viewing_side.is_none_or(|side| &minor.side_id == side);
+    if include_private {
+        hasher.update([1_u8]);
+        match &minor.default_command_node_id {
+            None => hasher.update([0_u8]),
+            Some(node_id) => {
+                hasher.update([1_u8]);
+                hash_str(hasher, node_id.as_str());
+            }
+        }
+        hasher.update(minor.morale_bps.to_be_bytes());
+        hasher.update(minor.mobilization_bps.to_be_bytes());
+    } else {
+        hasher.update([0_u8]);
+    }
+}
+
+/// Hashes allowlisted diplomacy, pending decisions, and observer-only event/decision tracking.
+fn hash_diplomacy_section(hasher: &mut Sha256, world: &WorldState, viewing_side: Option<&SideId>) {
+    let diplomacy = world.diplomacy_weather();
     hasher.update(b"D");
     for (power_id, power) in &diplomacy.major_powers {
-        hash_str(&mut hasher, power_id.as_str());
-        hash_str(&mut hasher, power.side_id.as_str());
-        hash_bool(&mut hasher, power.belligerent);
-        hash_bool(&mut hasher, power.capitulated);
-        hasher.update(power.capital_hex.0.to_be_bytes());
-        let include_private = viewing_side.is_none_or(|side| &power.side_id == side);
-        if include_private {
-            hasher.update([1_u8]);
-            hasher.update(power.morale_bps.to_be_bytes());
-            hasher.update(power.mobilization_bps.to_be_bytes());
-        } else {
-            hasher.update([0_u8]);
-        }
+        hash_major_power_diplomacy(hasher, power_id.as_str(), power, viewing_side);
     }
     for (minor_id, minor) in &diplomacy.minor_nations {
-        hash_str(&mut hasher, minor_id.as_str());
-        hash_str(&mut hasher, minor.side_id.as_str());
-        match &minor.controlling_major_power {
-            None => hasher.update([0_u8]),
-            Some(controller) => {
-                hasher.update([1_u8]);
-                hash_str(&mut hasher, controller.as_str());
-            }
-        }
-        hash_bool(&mut hasher, minor.belligerent);
-        hash_bool(&mut hasher, minor.capitulated);
-        hash_bool(&mut hasher, minor.spawned);
-        hash_alignment(&mut hasher, minor.alignment);
-        hasher.update(minor.capital_hex.0.to_be_bytes());
-        let include_private = viewing_side.is_none_or(|side| &minor.side_id == side);
-        if include_private {
-            hasher.update([1_u8]);
-            match &minor.default_command_node_id {
-                None => hasher.update([0_u8]),
-                Some(node_id) => {
-                    hasher.update([1_u8]);
-                    hash_str(&mut hasher, node_id.as_str());
-                }
-            }
-            hasher.update(minor.morale_bps.to_be_bytes());
-            hasher.update(minor.mobilization_bps.to_be_bytes());
-        } else {
-            hasher.update([0_u8]);
-        }
+        hash_minor_nation_diplomacy(hasher, minor_id.as_str(), minor, viewing_side);
     }
     hasher.update(b"P");
     for (event_id, power_id) in &diplomacy.pending_decisions {
         if viewing_side.is_none_or(|side| is_power_on_side(world, power_id, side)) {
-            hash_str(&mut hasher, event_id.as_str());
-            hash_str(&mut hasher, power_id.as_str());
+            hash_str(hasher, event_id.as_str());
+            hash_str(hasher, power_id.as_str());
         }
     }
-
-    // Observer-only event/decision-flag tracking.
     if viewing_side.is_none() {
         hasher.update(b"O");
         for event_id in &diplomacy.fired_one_shot_events {
-            hash_str(&mut hasher, event_id.as_str());
+            hash_str(hasher, event_id.as_str());
         }
-        for (flag, &value) in &diplomacy.decision_flags {
-            hash_str(&mut hasher, flag);
-            hash_bool(&mut hasher, value);
+        for (flag, &flag_value) in &diplomacy.decision_flags {
+            hash_str(hasher, flag);
+            hash_bool(hasher, flag_value);
         }
     }
+}
 
-    // 4. Economy (own side or all sides in observer mode).
-    hasher.update(b"E");
-    let include_power = |power_id: &sim_core::MajorPowerId| {
+/// Hashes allowlisted stockpiles, technology, production queues, and convoy interdiction.
+fn hash_economy_section(hasher: &mut Sha256, world: &WorldState, viewing_side: Option<&SideId>) {
+    let scenario = world.static_scenario();
+    let economy = world.economy();
+    let include_power = |power_id: &MajorPowerId| {
         viewing_side.is_none_or(|side| is_power_on_side(world, power_id, side))
     };
+
+    hasher.update(b"E");
     for (power_id, stockpile) in &economy.stockpiles {
         if include_power(power_id) {
-            hash_str(&mut hasher, power_id.as_str());
-            hash_power_economy(&mut hasher, stockpile);
+            hash_str(hasher, power_id.as_str());
+            hash_power_economy(hasher, stockpile);
         }
     }
     hasher.update(b"U");
     for (power_id, tracks) in &economy.unlocked_tech_tier {
         if include_power(power_id) {
-            hash_str(&mut hasher, power_id.as_str());
+            hash_str(hasher, power_id.as_str());
             for (track_id, &tier) in tracks {
-                hash_str(&mut hasher, track_id.as_str());
+                hash_str(hasher, track_id.as_str());
                 hasher.update([tier]);
             }
         }
@@ -795,9 +929,9 @@ pub(crate) fn compute_header_digest(world: &WorldState, viewing_side: Option<&Si
     hasher.update(b"R");
     for (power_id, tracks) in &economy.tech_progress_ic {
         if include_power(power_id) {
-            hash_str(&mut hasher, power_id.as_str());
+            hash_str(hasher, power_id.as_str());
             for (track_id, &progress) in tracks {
-                hash_str(&mut hasher, track_id.as_str());
+                hash_str(hasher, track_id.as_str());
                 hasher.update(progress.to_be_bytes());
             }
         }
@@ -805,11 +939,11 @@ pub(crate) fn compute_header_digest(world: &WorldState, viewing_side: Option<&Si
     hasher.update(b"Q");
     for (power_id, queue) in &economy.production_queue {
         if include_power(power_id) {
-            hash_str(&mut hasher, power_id.as_str());
-            let queue_len = u64::try_from(queue.len()).unwrap_or(u64::MAX);
-            hasher.update(queue_len.to_be_bytes());
+            hash_str(hasher, power_id.as_str());
+            let queue_length = u64::try_from(queue.len()).unwrap_or(u64::MAX);
+            hasher.update(queue_length.to_be_bytes());
             for item in queue {
-                hash_production_item(&mut hasher, item);
+                hash_production_item(hasher, item);
             }
         }
     }
@@ -822,19 +956,23 @@ pub(crate) fn compute_header_digest(world: &WorldState, viewing_side: Option<&Si
                 .is_some_and(|route| is_power_on_side(world, &route.sender, side))
         });
         if include_route {
-            hash_str(&mut hasher, route_id.as_str());
+            hash_str(hasher, route_id.as_str());
             hasher.update(interdiction_bps.to_be_bytes());
         }
     }
+}
 
-    // 5. Combat support (own attacker_side in faction mode, always in observer mode).
+/// Hashes allowlisted combat support, non-hex command nodes, and embarked ground units.
+fn hash_non_hex_entities(hasher: &mut Sha256, world: &WorldState, viewing_side: Option<&SideId>) {
+    let entities = world.entities();
+
     hasher.update(b"S");
-    if let Some(support) = turn_meta.combat_support.as_ref() {
+    if let Some(support) = world.turn_meta().combat_support.as_ref() {
         let include_support = viewing_side
             .is_none_or(|side| playable_side_for_id(world, side) == Some(support.attacker_side));
         if include_support {
             hasher.update([1_u8]);
-            hash_combat_support(&mut hasher, support);
+            hash_combat_support(hasher, support);
         } else {
             hasher.update([0_u8]);
         }
@@ -842,22 +980,20 @@ pub(crate) fn compute_header_digest(world: &WorldState, viewing_side: Option<&Si
         hasher.update([0_u8]);
     }
 
-    // 6. Non-hex command nodes (or all command nodes in observer mode).
     hasher.update(b"N");
     for (node_id, node) in &entities.command_nodes {
         match viewing_side {
-            None => hash_command_node_state(&mut hasher, node_id.as_str(), node),
+            None => hash_command_node_state(hasher, node_id.as_str(), node),
             Some(side) => {
                 if !matches!(node.kind, CommandNodeKind::FieldHq { .. })
                     && is_power_active_on_side(world, &node.major_power_id, side)
                 {
-                    hash_command_node_state(&mut hasher, node_id.as_str(), node);
+                    hash_command_node_state(hasher, node_id.as_str(), node);
                 }
             }
         }
     }
 
-    // 7. Embarked ground units (own active in faction mode, all embarked in observer mode).
     hasher.update(b"M");
     for (unit_id, unit) in &entities.ground_units {
         if !matches!(unit.location, GroundUnitLocation::Embarked { .. }) {
@@ -866,9 +1002,25 @@ pub(crate) fn compute_header_digest(world: &WorldState, viewing_side: Option<&Si
         let include = viewing_side
             .is_none_or(|side| is_nation_active_on_side(world, &unit.owner_nation, side));
         if include {
-            hash_detailed_ground_unit(&mut hasher, unit_id.as_str(), unit);
+            hash_detailed_ground_unit(hasher, unit_id.as_str(), unit);
         }
     }
+}
+
+/// Computes the canonical non-chunk header/economy/diplomacy/embarked SHA-256 digest for faction
+/// (`Some(side)`) or unmasked observer (`None`) mode.
+pub(crate) fn compute_header_digest(world: &WorldState, viewing_side: Option<&SideId>) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    if viewing_side.is_some() {
+        hasher.update(FACTION_HEADER_DOMAIN);
+    } else {
+        hasher.update(OBSERVER_HEADER_DOMAIN);
+    }
+
+    hash_turn_header(&mut hasher, world);
+    hash_diplomacy_section(&mut hasher, world, viewing_side);
+    hash_economy_section(&mut hasher, world, viewing_side);
+    hash_non_hex_entities(&mut hasher, world, viewing_side);
 
     hasher.finalize().into()
 }

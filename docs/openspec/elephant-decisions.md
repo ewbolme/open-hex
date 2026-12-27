@@ -302,3 +302,18 @@
 - **Main Alternative & Trade-off:** None (required workflow transition into Step 5 independent 7-lens Code Critic Swarm).
 - **Affected Contracts / Cuts:** `fog_of_war`, `sim_core`, `xtask`, `packages/protocol-types`.
 - **How to Revisit:** Any behavioral or maintainability defect surfaced by Step 5 Code Critic will be triaged and repaired with additive regression tests before Step 6 Finalization.
+
+### DEC-024 — `fog_of_war` Code Critic Iteration 1 Triage Dispositions (`CODE-001`–`CODE-021`)
+- **Authority:** Elephant decision (delegated upfront by user — Code Review Policy batched triage)
+- **Cut:** `fog_of_war`
+- **Impact:** Medium (closes the sole `testkit` Blocker and all 3 `testkit` behavioral Majors atomically, eliminates `digest`/`projection`/`testkit`/`session`/`events`/`visibility`/`overflow_tests` `AGENTS.md` maintainability findings, and preserves hermetic offline lockfile parity)
+- **Related Findings:** `fog_of_war` Code Critic Iteration 1 `CODE-001`–`CODE-021` (`19` ACCEPTED, `1` ACCEPTED (MODIFIED) [`CODE-008`], `1` DEFERRED [`CODE-005`])
+- **Decision:**
+  1. **Accept Behavioral Fixes + Focused Additive Regression Tests (`CODE-001`–`CODE-004`, `CODE-006`, `CODE-007`):** Fixed `ReferenceCampaignValidator` & `execute_campaign_action` minor-target belligerency atomicity (`CODE-001`), `is_controlled_by_active_power` `spawned && !capitulated` gating (`CODE-002`), deterministic disabled-domain conformance probes when optional fixture actions are `None` (`CODE-003`), read-only spawn prechecks preventing `next_entity_seq` leaks (`CODE-004`), multi-chunk 32x32 `probe_hex_visible_for_side` parity unit test (`CODE-006`), and live `ValidationView` negative/redaction parity test (`CODE-007`).
+  2. **Accept `CODE-008` (MODIFIED — Focused Regression Coverage, Rejecting Excessive Test Expansion):** Added focused boundary unit test for `wrap_safe_i64` `MAX_JS_SAFE_INT + 1` overflow on `FowView` & `ObserverView`; declined exhaustive negative-permutation test expansion across every helper branch of the test-double `ReferenceEngine` beyond `CODE-001`–`CODE-004` per Code Review Policy.
+  3. **Accept All Readability, Documentation & Resilience Refactors (`CODE-009`–`CODE-021`):** Added `# Errors`/parameter docs across all 14 fallible `SimulationEngine` methods, eliminated all non-design abbreviations, extracted shared `classify_entity_visibility` / `chunk_hex_bounds` / `validate_theater_scope_fields` / `RenderSliceChunkSource` helpers, split oversized functions across `digest.rs`/`projection.rs`/`testkit.rs`/`session.rs`/`events.rs`/`visibility.rs`/`overflow_tests.rs`, and moved `complete_turn` cache invalidation immediately after `advance_turn` Step 3 (`CODE-017`).
+  4. **Defer `CODE-005` (`serde_json 1.0.154` -> `>= 1.0.157`):** Same hermetic offline lockfile deferral as Cut 2 `DEC-016`; `raw_value` is disabled and zero `bool`-keyed maps exist in `fog_of_war` or `xtask`. Tracked for coordinated online workspace dependency refresh.
+- **Rationale:** Every behavioral, atomicity, security, and `AGENTS.md` maintainability finding in Cut 3 code is fixed cleanly with focused additive regression tests while honoring the hermetic offline build and avoiding disproportionate test-double expansion.
+- **Main Alternative & Trade-off:** Run an online `cargo update -p serde_json` mid-cut to resolve `CODE-005` immediately (breaks `--offline --locked` hermetic scope and mutates `Cargo.lock` across Cuts 1–3). Deferred to a single coordinated workspace dependency refresh.
+- **Affected Contracts / Cuts:** `fog_of_war` (plus future online dependency refresh across all Rust crates).
+- **How to Revisit:** Re-verified by fresh `sdd_egm_synthesizer_code_critic` Iteration 2 immediately after full §4.3.1 re-verification.
