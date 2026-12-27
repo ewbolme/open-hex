@@ -96,6 +96,22 @@ fn require_controlled_by_active_power(
     Ok(())
 }
 
+/// Returns `true` iff `nation` is spawned, non-capitulated, and has an active, non-capitulated
+/// controlling major power in `view`.
+fn has_active_controller(view: &ValidationView<'_>, nation: &NationId) -> bool {
+    let Some(status) = view.nation_diplomatic_status(nation) else {
+        return false;
+    };
+    if !status.spawned || status.capitulated {
+        return false;
+    }
+    let Some(controller_id) = status.controlling_major_power else {
+        return false;
+    };
+    view.major_power_view(&controller_id)
+        .is_some_and(|controller| !controller.capitulated)
+}
+
 /// Validates common actor preconditions for `MoveUnit`, `AttackHex`, and `EntrenchUnit`.
 fn validate_actor_land_unit(
     view: &ValidationView<'_>,
@@ -345,6 +361,12 @@ fn validate_attack_hex(
         return Err(ValidationError::new(
             ValidationErrorCode::BelligerentRequired,
             "attacking this target requires pair-wise belligerent war status",
+        ));
+    }
+    if !has_active_controller(view, &spotted_defender.owner_nation) {
+        return Err(ValidationError::new(
+            ValidationErrorCode::RuleViolation,
+            "attack target lacks an active non-capitulated controlling major power",
         ));
     }
 

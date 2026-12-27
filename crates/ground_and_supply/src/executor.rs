@@ -11,8 +11,8 @@ use fog_of_war::{
 };
 use sim_core::{
     CommandNodeId, CommandNodeKind, CommandableEntityRef, DomainEvent, GroundAction,
-    GroundUnitLocation, HexCoord, HexId, MajorPowerId, NationId, SideId, UnitId, WorldState,
-    hex_distance,
+    GroundUnitLocation, HexCoord, HexDynamicState, HexId, MajorPowerId, NationId,
+    PowerEconomyState, SideId, UnitId, WorldState, hex_distance,
 };
 
 use crate::capture::{apply_capture_subpass_a, reconcile_overrun_field_hqs};
@@ -163,6 +163,24 @@ fn verify_land_actor(
     })
 }
 
+/// Returns a reference to `power`'s economy stockpile, failing closed when absent.
+fn power_economy_stockpile<'a>(
+    world: &'a WorldState,
+    power: &MajorPowerId,
+) -> Result<&'a PowerEconomyState, GroundError> {
+    world.economy().stockpiles.get(power).ok_or_else(|| {
+        GroundError::new(
+            GroundErrorCode::PreconditionFailed,
+            "active power economy stockpile is missing",
+        )
+    })
+}
+
+/// Returns the current fuel stockpile of `power`, failing closed if its economy entry is missing.
+fn power_fuel_stockpile(world: &WorldState, power: &MajorPowerId) -> Result<i64, GroundError> {
+    Ok(power_economy_stockpile(world, power)?.fuel)
+}
+
 /// Deducts `fuel_cost` strictly from `power`'s fuel stockpile while preserving `materials`,
 /// `manpower`, `available_ic`, and `last_ic_headroom_bps` verbatim.
 fn deduct_power_fuel(
@@ -173,32 +191,20 @@ fn deduct_power_fuel(
     if fuel_cost == 0 {
         return Ok(());
     }
-    let mut updated_stockpile = world
-        .economy()
-        .stockpiles
-        .get(power)
-        .ok_or_else(|| {
-            GroundError::new(
-                GroundErrorCode::PreconditionFailed,
-                "active power economy stockpile is missing",
-            )
-        })?
-        .clone();
-    let updated_fuel = updated_stockpile
-        .fuel
-        .checked_sub(fuel_cost)
-        .ok_or_else(|| {
-            GroundError::new(
-                GroundErrorCode::IntegerOverflow,
-                "fuel deduction underflowed i64",
-            )
-        })?;
+    let current_fuel = power_fuel_stockpile(world, power)?;
+    let updated_fuel = current_fuel.checked_sub(fuel_cost).ok_or_else(|| {
+        GroundError::new(
+            GroundErrorCode::IntegerOverflow,
+            "fuel deduction underflowed i64",
+        )
+    })?;
     if updated_fuel < 0 {
         return Err(GroundError::new(
             GroundErrorCode::PreconditionFailed,
             "insufficient fuel stockpile for deduction",
         ));
     }
+    let mut updated_stockpile = power_economy_stockpile(world, power)?.clone();
     updated_stockpile.fuel = updated_fuel;
     world
         .set_power_economy(power, updated_stockpile)
@@ -221,6 +227,73 @@ fn ensure_side_visibility<'a>(
             "side visibility cache could not be populated",
         )
     })
+}
+
+/// Validates diplomatic territory access and active same-side occupancy on one `MoveUnit` step.
+fn validate_move_step_territory_and_occupancy(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    active_side_id: &SideId,
+    step_hex: HexId,
+    dynamic_hex: &HexDynamicState,
+    is_terminal: bool,
+) -> Result<(), GroundError> {
+    if let Some(owner_slot) = dynamic_hex.owner {
+        let owner_nation = world.nation_for_slot(owner_slot).map_err(map_sim_error)?;
+        let friendly_access = world
+            .can_share_friendly_access(active_power, owner_nation)
+            .map_err(map_sim_error)?;
+        let hostile_access = world
+            .can_attack_or_raid(active_power, owner_nation)
+            .map_err(map_sim_error)?;
+        if !friendly_access && !hostile_access {
+            return Err(GroundError::new(
+                GroundErrorCode::PreconditionFailed,
+                "movement path enters territory without friendly or belligerent access",
+            ));
+        }
+    }
+
+    // Reject active same-side non-belligerent occupancy and terminal friendly-access occupancy.
+    if let Some(occupant_id) = world.ground_unit_at(step_hex)
+        && let Some(occupant) = world.entities().ground_units.get(occupant_id)
+        && is_nation_active(world, &occupant.owner_nation)
+        && side_id_for_nation(world, &occupant.owner_nation) == Some(active_side_id)
+    {
+        let shares_friendly = world
+            .can_share_friendly_access(active_power, &occupant.owner_nation)
+            .map_err(map_sim_error)?;
+        if !shares_friendly || is_terminal {
+            return Err(GroundError::new(
+                GroundErrorCode::PreconditionFailed,
+                "movement path violates same-side occupancy constraints",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Resolves the `ValidationView`-visible air interdiction value for `step_hex`, lazily deriving
+/// `SideVisibility` only when a non-owned step has interdiction `>= 50`.
+fn visible_step_air_interdiction(
+    world: &WorldState,
+    active_side_id: &SideId,
+    step_hex: HexId,
+    dynamic_hex: &HexDynamicState,
+    cached_visibility: &mut Option<SideVisibility>,
+) -> Result<u16, GroundError> {
+    if dynamic_hex.air_interdiction < 50 {
+        return Ok(0);
+    }
+    if is_hex_owned_by_active_side(world, step_hex, active_side_id) {
+        return Ok(dynamic_hex.air_interdiction);
+    }
+    let side_visibility = ensure_side_visibility(world, active_side_id, cached_visibility)?;
+    if side_visibility.is_visible(step_hex) {
+        Ok(dynamic_hex.air_interdiction)
+    } else {
+        Ok(0)
+    }
 }
 
 /// Validates Phase 1 non-hidden structural, diplomatic, and visible MP/fuel preconditions for
@@ -261,52 +334,21 @@ fn validate_move_unit_path(
         }
 
         let dynamic_hex = world.hex_dynamic(step_hex).map_err(map_sim_error)?;
-        if let Some(owner_slot) = dynamic_hex.owner {
-            let owner_nation = world.nation_for_slot(owner_slot).map_err(map_sim_error)?;
-            let friendly_access = world
-                .can_share_friendly_access(active_power, owner_nation)
-                .map_err(map_sim_error)?;
-            let hostile_access = world
-                .can_attack_or_raid(active_power, owner_nation)
-                .map_err(map_sim_error)?;
-            if !friendly_access && !hostile_access {
-                return Err(GroundError::new(
-                    GroundErrorCode::PreconditionFailed,
-                    "movement path enters territory without friendly or belligerent access",
-                ));
-            }
-        }
-
-        // Reject active same-side non-belligerent occupancy and terminal friendly-access occupancy.
-        if let Some(occupant_id) = world.ground_unit_at(step_hex)
-            && let Some(occupant) = world.entities().ground_units.get(occupant_id)
-            && is_nation_active(world, &occupant.owner_nation)
-            && side_id_for_nation(world, &occupant.owner_nation) == Some(active_side_id)
-        {
-            let shares_friendly = world
-                .can_share_friendly_access(active_power, &occupant.owner_nation)
-                .map_err(map_sim_error)?;
-            if !shares_friendly || is_terminal {
-                return Err(GroundError::new(
-                    GroundErrorCode::PreconditionFailed,
-                    "movement path violates same-side occupancy constraints",
-                ));
-            }
-        }
-
-        let visible_interdiction = if dynamic_hex.air_interdiction < 50 {
-            0
-        } else if is_hex_owned_by_active_side(world, step_hex, active_side_id) {
-            dynamic_hex.air_interdiction
-        } else {
-            let side_visibility = ensure_side_visibility(world, active_side_id, cached_visibility)?;
-            if side_visibility.is_visible(step_hex) {
-                dynamic_hex.air_interdiction
-            } else {
-                0
-            }
-        };
-
+        validate_move_step_territory_and_occupancy(
+            world,
+            active_power,
+            active_side_id,
+            step_hex,
+            dynamic_hex,
+            is_terminal,
+        )?;
+        let visible_interdiction = visible_step_air_interdiction(
+            world,
+            active_side_id,
+            step_hex,
+            dynamic_hex,
+            cached_visibility,
+        )?;
         let visible_step_cost =
             step_movement_cost_world(world, previous_hex, step_hex, Some(visible_interdiction))?;
         total_visible_mp = total_visible_mp.saturating_add(u16::from(visible_step_cost));
@@ -328,18 +370,7 @@ fn validate_move_unit_path(
         total_visible_mp_u8,
         actor.max_movement_points,
     );
-    let current_fuel = world
-        .economy()
-        .stockpiles
-        .get(active_power)
-        .ok_or_else(|| {
-            GroundError::new(
-                GroundErrorCode::PreconditionFailed,
-                "active power economy stockpile is missing",
-            )
-        })?
-        .fuel;
-    if current_fuel < required_visible_fuel {
+    if power_fuel_stockpile(world, active_power)? < required_visible_fuel {
         return Err(GroundError::new(
             GroundErrorCode::PreconditionFailed,
             "insufficient fuel stockpile for visible movement cost",
@@ -403,6 +434,43 @@ fn plan_hostile_surprise_encounter(
     })
 }
 
+/// Evaluates friendly-access intermediate transit across `step_hex`, returning `true` when MP
+/// exhaustion or hostile ZOC halts movement at `tracker.last_unoccupied_hex`.
+fn evaluate_friendly_transit_step(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    step_hex: HexId,
+    tracker: &mut MoveStepTracker,
+) -> Result<bool, GroundError> {
+    let live_cost = step_movement_cost_world(world, tracker.previous_hex, step_hex, None)?;
+    if live_cost >= tracker.remaining_mp {
+        tracker.halting_hex = tracker.last_unoccupied_hex;
+        tracker.final_remaining_mp = 0;
+        tracker.disposition = MoveUnitDisposition::Halted {
+            final_has_acted: false,
+        };
+        return Ok(true);
+    }
+    tracker.remaining_mp = tracker.remaining_mp.saturating_sub(live_cost);
+    tracker.mp_spent_total = tracker.mp_spent_total.saturating_add(live_cost);
+
+    let contact_hexes = adjacent_hostile_zoc_hexes(world, step_hex, active_power)?;
+    if !contact_hexes.is_empty() {
+        tracker.halting_hex = tracker.last_unoccupied_hex;
+        tracker.final_remaining_mp = 0;
+        let halted_coordinate = world
+            .hex_coord(tracker.halting_hex)
+            .map_err(map_sim_error)?;
+        tracker.disposition = MoveUnitDisposition::ZocContact {
+            halted_coordinate,
+            contact_hexes,
+        };
+        return Ok(true);
+    }
+    tracker.previous_hex = step_hex;
+    Ok(false)
+}
+
 /// Evaluates an occupied step during `MoveUnit` Phase 1 simulation, returning `true` when movement
 /// halts and the path loop should terminate.
 #[allow(clippy::too_many_arguments)]
@@ -430,6 +498,7 @@ fn evaluate_occupied_move_step(
     if world
         .can_attack_or_raid(active_power, &occupant.owner_nation)
         .map_err(map_sim_error)?
+        && resolve_active_controller(world, &occupant.owner_nation).is_ok()
     {
         tracker.halting_hex = tracker.last_unoccupied_hex;
         tracker.final_remaining_mp = 0;
@@ -450,33 +519,7 @@ fn evaluate_occupied_move_step(
         .can_share_friendly_access(active_power, &occupant.owner_nation)
         .map_err(map_sim_error)?
     {
-        let live_cost = step_movement_cost_world(world, tracker.previous_hex, step_hex, None)?;
-        if live_cost >= tracker.remaining_mp {
-            tracker.halting_hex = tracker.last_unoccupied_hex;
-            tracker.final_remaining_mp = 0;
-            tracker.disposition = MoveUnitDisposition::Halted {
-                final_has_acted: false,
-            };
-            return Ok(true);
-        }
-        tracker.remaining_mp = tracker.remaining_mp.saturating_sub(live_cost);
-        tracker.mp_spent_total = tracker.mp_spent_total.saturating_add(live_cost);
-
-        let contact_hexes = adjacent_hostile_zoc_hexes(world, step_hex, active_power)?;
-        if !contact_hexes.is_empty() {
-            tracker.halting_hex = tracker.last_unoccupied_hex;
-            tracker.final_remaining_mp = 0;
-            let halted_coordinate = world
-                .hex_coord(tracker.halting_hex)
-                .map_err(map_sim_error)?;
-            tracker.disposition = MoveUnitDisposition::ZocContact {
-                halted_coordinate,
-                contact_hexes,
-            };
-            return Ok(true);
-        }
-        tracker.previous_hex = step_hex;
-        return Ok(false);
+        return evaluate_friendly_transit_step(world, active_power, step_hex, tracker);
     }
 
     tracker.halting_hex = tracker.last_unoccupied_hex;
@@ -546,6 +589,80 @@ fn evaluate_unoccupied_move_step(
     Ok(false)
 }
 
+/// Simulates validated `MoveUnit` steps read-only and returns the final [`MoveStepTracker`].
+fn simulate_move_unit_steps(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    active_side_id: &SideId,
+    unit_id: &UnitId,
+    actor: &VerifiedLandActor,
+    step_hexes: &[HexId],
+    cached_visibility: &mut Option<SideVisibility>,
+) -> Result<MoveStepTracker, GroundError> {
+    let mut tracker = MoveStepTracker {
+        previous_hex: actor.start_hex,
+        last_unoccupied_hex: actor.start_hex,
+        remaining_mp: actor.movement_points_remaining,
+        mp_spent_total: 0,
+        mp_spent_at_halting_hex: 0,
+        capturable_steps: Vec::new(),
+        halting_hex: actor.start_hex,
+        final_remaining_mp: actor.movement_points_remaining,
+        disposition: MoveUnitDisposition::Normal,
+    };
+
+    for (step_index, &step_hex) in step_hexes.iter().enumerate() {
+        let is_terminal = step_index + 1 == step_hexes.len();
+        let step_coordinate = world.hex_coord(step_hex).map_err(map_sim_error)?;
+        let should_stop = if let Some(occupant_id) = world.ground_unit_at(step_hex) {
+            evaluate_occupied_move_step(
+                world,
+                active_power,
+                unit_id,
+                actor.strength_bps,
+                step_hex,
+                step_coordinate,
+                occupant_id,
+                &mut tracker,
+            )?
+        } else {
+            evaluate_unoccupied_move_step(
+                world,
+                active_power,
+                active_side_id,
+                step_hex,
+                step_coordinate,
+                is_terminal,
+                cached_visibility,
+                &mut tracker,
+            )?
+        };
+        if should_stop {
+            break;
+        }
+    }
+
+    if matches!(tracker.disposition, MoveUnitDisposition::Normal) {
+        tracker.halting_hex = tracker.last_unoccupied_hex;
+        tracker.final_remaining_mp = tracker.remaining_mp;
+    }
+
+    Ok(tracker)
+}
+
+/// Maps a simulated [`MoveUnitDisposition`] into `(final_has_acted, recon_hexes)` for Phase 2.
+fn disposition_readiness_and_recon(disposition: &MoveUnitDisposition) -> (bool, Vec<HexId>) {
+    match disposition {
+        MoveUnitDisposition::Normal => (false, Vec::new()),
+        MoveUnitDisposition::Halted { final_has_acted } => (*final_has_acted, Vec::new()),
+        MoveUnitDisposition::ZocContact { contact_hexes, .. } => (true, contact_hexes.clone()),
+        MoveUnitDisposition::SurpriseEncounter {
+            spotted_enemy_hex, ..
+        } => (true, vec![*spotted_enemy_hex]),
+        MoveUnitDisposition::NonHostileHalt { occupant_hex } => (true, vec![*occupant_hex]),
+    }
+}
+
 /// Phase 1 read-only simulation of `GroundAction::MoveUnit`, including lazy `SideVisibility`
 /// derivation and Phase 1 `PHASE_SURPRISE_AMBUSH` PRNG pre-draws (`§2.3.4 #4`).
 fn plan_move_unit(
@@ -565,76 +682,18 @@ fn plan_move_unit(
         path,
         &mut cached_visibility,
     )?;
+    let tracker = simulate_move_unit_steps(
+        world,
+        &active_power,
+        &active_side_id,
+        unit_id,
+        &actor,
+        &step_hexes,
+        &mut cached_visibility,
+    )?;
 
-    let mut tracker = MoveStepTracker {
-        previous_hex: actor.start_hex,
-        last_unoccupied_hex: actor.start_hex,
-        remaining_mp: actor.movement_points_remaining,
-        mp_spent_total: 0,
-        mp_spent_at_halting_hex: 0,
-        capturable_steps: Vec::new(),
-        halting_hex: actor.start_hex,
-        final_remaining_mp: actor.movement_points_remaining,
-        disposition: MoveUnitDisposition::Normal,
-    };
-
-    for (step_index, &step_hex) in step_hexes.iter().enumerate() {
-        let is_terminal = step_index + 1 == step_hexes.len();
-        let step_coordinate = world.hex_coord(step_hex).map_err(map_sim_error)?;
-        let should_stop = if let Some(occupant_id) = world.ground_unit_at(step_hex) {
-            evaluate_occupied_move_step(
-                world,
-                &active_power,
-                unit_id,
-                actor.strength_bps,
-                step_hex,
-                step_coordinate,
-                occupant_id,
-                &mut tracker,
-            )?
-        } else {
-            evaluate_unoccupied_move_step(
-                world,
-                &active_power,
-                &active_side_id,
-                step_hex,
-                step_coordinate,
-                is_terminal,
-                &mut cached_visibility,
-                &mut tracker,
-            )?
-        };
-        if should_stop {
-            break;
-        }
-    }
-
-    if matches!(tracker.disposition, MoveUnitDisposition::Normal) {
-        tracker.halting_hex = tracker.last_unoccupied_hex;
-        tracker.final_remaining_mp = tracker.remaining_mp;
-    }
-
-    let (final_has_acted, recon_hexes) = match &tracker.disposition {
-        MoveUnitDisposition::Normal => (false, Vec::new()),
-        MoveUnitDisposition::Halted { final_has_acted } => (*final_has_acted, Vec::new()),
-        MoveUnitDisposition::ZocContact { contact_hexes, .. } => (true, contact_hexes.clone()),
-        MoveUnitDisposition::SurpriseEncounter {
-            spotted_enemy_hex, ..
-        } => (true, vec![*spotted_enemy_hex]),
-        MoveUnitDisposition::NonHostileHalt { occupant_hex } => (true, vec![*occupant_hex]),
-    };
-
-    let current_fuel = world
-        .economy()
-        .stockpiles
-        .get(&active_power)
-        .ok_or_else(|| {
-            GroundError::new(
-                GroundErrorCode::PreconditionFailed,
-                "active power economy stockpile is missing",
-            )
-        })?
-        .fuel;
+    let (final_has_acted, recon_hexes) = disposition_readiness_and_recon(&tracker.disposition);
+    let current_fuel = power_fuel_stockpile(world, &active_power)?;
     let raw_fuel_cost = move_fuel_cost(
         actor.fuel_use,
         tracker.mp_spent_at_halting_hex,
@@ -850,18 +909,7 @@ fn execute_attack_hex(
         .clone();
 
     let fuel_cost = attack_fuel_cost(actor.fuel_use);
-    let current_fuel = world
-        .economy()
-        .stockpiles
-        .get(&active_power)
-        .ok_or_else(|| {
-            GroundError::new(
-                GroundErrorCode::PreconditionFailed,
-                "active power economy stockpile is missing",
-            )
-        })?
-        .fuel;
-    if current_fuel < fuel_cost {
+    if power_fuel_stockpile(world, &active_power)? < fuel_cost {
         return Err(GroundError::new(
             GroundErrorCode::PreconditionFailed,
             "insufficient fuel stockpile for mechanized ground attack",
@@ -918,14 +966,13 @@ fn execute_entrench_unit(
     Ok(GroundActionOutcome::default())
 }
 
-/// Validates Phase 1 preconditions for `GroundAction::MoveFieldHq`, returning `(target_hex,
-/// blocked_by_non_friendly_occupant)` without checking hidden enemy ZOC.
-fn validate_move_field_hq_target(
+/// Validates `command_node_id` is an active `FieldHq` owned by `active_power` and returns its
+/// current hex coordinate.
+fn verify_active_field_hq_origin(
     world: &WorldState,
     active_power: &MajorPowerId,
     command_node_id: &CommandNodeId,
-    target_coordinate: HexCoord,
-) -> Result<(HexId, bool), GroundError> {
+) -> Result<HexCoord, GroundError> {
     let command_node = world
         .entities()
         .command_nodes
@@ -951,7 +998,16 @@ fn validate_move_field_hq_target(
             "MoveFieldHq targets only FieldHq command nodes",
         ));
     };
+    Ok(current_coordinate)
+}
 
+/// Validates `MoveFieldHq` destination geometry, relocation range, and friendly territory access.
+fn verify_field_hq_target_hex(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    current_coordinate: HexCoord,
+    target_coordinate: HexCoord,
+) -> Result<HexId, GroundError> {
     let target_hex = world.hex_id(target_coordinate).map_err(|_| {
         GroundError::new(
             GroundErrorCode::PreconditionFailed,
@@ -982,7 +1038,6 @@ fn validate_move_field_hq_target(
             "Field HQ target exceeds maximum relocation range",
         ));
     }
-
     let owner_slot = world
         .hex_dynamic(target_hex)
         .map_err(map_sim_error)?
@@ -1003,26 +1058,61 @@ fn validate_move_field_hq_target(
             "Field HQ destination lacks friendly diplomatic access",
         ));
     }
+    Ok(target_hex)
+}
 
+/// Rejects active same-side non-belligerent occupants on `target_hex` and returns `true` iff an
+/// unseen non-friendly occupant requires a defensive no-move halt.
+fn classify_field_hq_target_occupant(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    active_side_id: &SideId,
+    target_hex: HexId,
+) -> Result<bool, GroundError> {
+    let Some(occupant_id) = world.ground_unit_at(target_hex) else {
+        return Ok(false);
+    };
+    let occupant = world
+        .entities()
+        .ground_units
+        .get(occupant_id)
+        .ok_or_else(|| {
+            GroundError::new(
+                GroundErrorCode::SimCoreError,
+                "indexed occupying ground unit is missing from entity table",
+            )
+        })?;
+    let shares_friendly = world
+        .can_share_friendly_access(active_power, &occupant.owner_nation)
+        .map_err(map_sim_error)?;
+    if shares_friendly {
+        return Ok(false);
+    }
+    if is_nation_active(world, &occupant.owner_nation)
+        && side_id_for_nation(world, &occupant.owner_nation) == Some(active_side_id)
+    {
+        return Err(GroundError::new(
+            GroundErrorCode::PreconditionFailed,
+            "Field HQ destination is occupied by an active same-side non-belligerent unit",
+        ));
+    }
+    Ok(true)
+}
+
+/// Validates Phase 1 preconditions for `GroundAction::MoveFieldHq`, returning `(target_hex,
+/// blocked_by_non_friendly_occupant)` without checking hidden enemy ZOC.
+fn validate_move_field_hq_target(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    active_side_id: &SideId,
+    command_node_id: &CommandNodeId,
+    target_coordinate: HexCoord,
+) -> Result<(HexId, bool), GroundError> {
+    let current_coordinate = verify_active_field_hq_origin(world, active_power, command_node_id)?;
+    let target_hex =
+        verify_field_hq_target_hex(world, active_power, current_coordinate, target_coordinate)?;
     let blocked_by_non_friendly_occupant =
-        if let Some(occupant_id) = world.ground_unit_at(target_hex) {
-            let occupant = world
-                .entities()
-                .ground_units
-                .get(occupant_id)
-                .ok_or_else(|| {
-                    GroundError::new(
-                        GroundErrorCode::SimCoreError,
-                        "indexed occupying ground unit is missing from entity table",
-                    )
-                })?;
-            !world
-                .can_share_friendly_access(active_power, &occupant.owner_nation)
-                .map_err(map_sim_error)?
-        } else {
-            false
-        };
-
+        classify_field_hq_target_occupant(world, active_power, active_side_id, target_hex)?;
     Ok((target_hex, blocked_by_non_friendly_occupant))
 }
 
@@ -1035,8 +1125,13 @@ fn execute_move_field_hq(
     command_node_id: &CommandNodeId,
     target_coordinate: HexCoord,
 ) -> Result<GroundActionOutcome, GroundError> {
-    let (target_hex, blocked_by_non_friendly_occupant) =
-        validate_move_field_hq_target(world, active_power, command_node_id, target_coordinate)?;
+    let (target_hex, blocked_by_non_friendly_occupant) = validate_move_field_hq_target(
+        world,
+        active_power,
+        active_side_id,
+        command_node_id,
+        target_coordinate,
+    )?;
 
     if blocked_by_non_friendly_occupant {
         let _ = apply_recon_sweep(world, active_side_id, &[target_hex]).map_err(map_fow_error)?;

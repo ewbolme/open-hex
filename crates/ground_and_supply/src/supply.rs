@@ -229,8 +229,8 @@ fn build_supply_context<'a>(
             .get(usize::from(owner_slot.0))
             .copied()
             .flatten();
-        if let Some(slot_ref) = hex_groups.get_mut(hex_index) {
-            *slot_ref = group_id;
+        if let Some(group_slot) = hex_groups.get_mut(hex_index) {
+            *group_slot = group_id;
         }
 
         if let Some(assigned_group) = group_id

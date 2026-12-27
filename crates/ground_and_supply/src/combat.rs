@@ -19,7 +19,7 @@ use sim_core::{
 use crate::capture::capture_land_hex;
 use crate::diplomacy::{playable_side_for_side_id, resolve_active_controller, side_id_for_nation};
 use crate::error::{GroundError, GroundErrorCode, map_sim_error};
-use crate::movement::direction_between_coords;
+use crate::movement::direction_between_coordinates;
 use crate::types::{GroundActionOutcome, GroundCombatRequest};
 use crate::{
     BASE_EXCHANGE_LOSS_BPS, ENCIRCLED_EXTRA_LOSS_BPS, FIELD_HQ_COMBAT_BONUS_BPS,
@@ -772,7 +772,7 @@ fn compute_combat_modifiers(
             let attacker_static = scenario
                 .static_hex(request.attacker_hex)
                 .map_err(map_sim_error)?;
-            match direction_between_coords(scenario, request.attacker_hex, request.target_hex)
+            match direction_between_coordinates(scenario, request.attacker_hex, request.target_hex)
                 .map_err(map_sim_error)?
             {
                 Some(direction) if attacker_static.has_strait(direction) => -3_500,
@@ -1180,10 +1180,35 @@ pub(crate) fn resolve_ground_combat_with_rolls(
 /// Shared seeded ground combat kernel resolving deliberate `AttackHex`, `SurpriseEncounter`
 /// ambushes, and Cut 10 `AmphibiousAssault` with two-phase read-then-commit atomicity.
 ///
+/// # Inputs & Preconditions
+///
+/// - `world`: Validated read-only during Phase 1 (reading pre-increment
+///   `world.turn_meta().action_seq` without advancing it and reading `turn_meta.combat_support`
+///   without clearing it). Mutated only in Phase 2 to apply defender casualties, XP gain,
+///   destruction, or retreat (including unowned retreat hex capture), followed by attacker
+///   casualties, XP gain, destruction, readiness pinning (`movement_points_remaining = 0`,
+///   `has_acted = true`), and optional advance or disembarkation with `target_hex` capture. Fuel
+///   deduction is left to the caller.
+/// - `request`: [`GroundCombatRequest`] specifying distinct positive-strength combatants with
+///   active non-capitulated controlling major powers, pair-wise belligerent war status, adjacent
+///   `attacker_hex` and land `target_hex`, a land-deployed defender on `target_hex`, and an
+///   attacker location compatible with `request.domain` (`LandHex` for [`CombatDomain::Ground`]
+///   and [`CombatDomain::SurpriseAmbush`], or `Embarked` on a task force at `attacker_hex` for
+///   [`CombatDomain::Amphibious`]). Honors `phase_id`, `allow_combat_support`, `allow_retreat`,
+///   `allow_advance_and_capture`, `extra_attacker_bps`, and `extra_defender_bps`.
+///
+/// # Returns
+///
+/// Returns a [`GroundActionOutcome`] containing any `DomainEvent::HexCaptured` events emitted by
+/// an unowned defender retreat or advancing attacker capture, plus a single unfiltered
+/// [`RawCombatReport`] summarizing participants, losses, destroyed units and fixed attachments,
+/// capture status, combat support flags, and `infra_damage_delta`.
+///
 /// # Errors
 ///
 /// Returns [`GroundErrorCode::PreconditionFailed`], [`GroundErrorCode::IntegerOverflow`], or
-/// [`GroundErrorCode::SimCoreError`] with zero `WorldState` mutation on invalid preconditions.
+/// [`GroundErrorCode::SimCoreError`] with zero `WorldState` mutation when campaign victory is
+/// declared or any combatant, geometry, diplomatic, weather, or PRNG precondition fails.
 pub fn resolve_ground_combat(
     world: &mut WorldState,
     request: &GroundCombatRequest,

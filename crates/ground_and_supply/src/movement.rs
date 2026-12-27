@@ -29,7 +29,7 @@ const fn weather_movement_penalty(weather: WeatherState) -> u8 {
 }
 
 /// Resolves the [`HexDir`] from `from` to adjacent `to`, returning `None` if not adjacent.
-pub(crate) fn direction_between_coords(
+pub(crate) fn direction_between_coordinates(
     scenario: &StaticScenario,
     from: HexId,
     to: HexId,
@@ -112,7 +112,7 @@ pub fn step_movement_cost_visible(
             "destination hex lies outside scenario bounds",
         )
     })?;
-    let direction = direction_between_coords(scenario, from, to)
+    let direction = direction_between_coordinates(scenario, from, to)
         .map_err(|_| {
             ValidationError::new(
                 ValidationErrorCode::OutOfBounds,
@@ -172,7 +172,7 @@ pub(crate) fn step_movement_cost_world(
     let scenario = world.static_scenario();
     let from_static = scenario.static_hex(from).map_err(map_sim_error)?;
     let to_static = scenario.static_hex(to).map_err(map_sim_error)?;
-    let direction = direction_between_coords(scenario, from, to)
+    let direction = direction_between_coordinates(scenario, from, to)
         .map_err(map_sim_error)?
         .ok_or_else(|| {
             GroundError::new(
@@ -220,7 +220,17 @@ pub(crate) fn step_movement_cost_world(
     ))
 }
 
-/// Computes deterministic mechanized fuel consumption for spending `mp_spent` out of `max_mp`.
+/// Computes deterministic mechanized fuel consumption for moving a ground unit across a path.
+///
+/// Takes the unit's full-move `fuel_use` from effective ground stats, the movement points
+/// actually spent (`mp_spent`), and the unit's per-turn maximum movement allowance (`max_mp`).
+///
+/// Returns a non-negative `i64` fuel cost computed via total, panic-free integer arithmetic:
+/// - Returns `0` when `fuel_use == 0` (non-mechanized unit) or `mp_spent == 0`.
+/// - Returns `i64::from(fuel_use)` when `fuel_use > 0`, `mp_spent > 0`, and `max_mp == 0`.
+/// - Otherwise applies ceiling proportional rounding
+///   `((fuel_use * mp_spent + max_mp - 1) / max_mp).max(1)` so spending a full `max_mp` move
+///   consumes exactly `fuel_use` and any positive mechanized movement consumes at least `1` fuel.
 pub fn move_fuel_cost(fuel_use: u16, mp_spent: u8, max_mp: u8) -> i64 {
     if fuel_use == 0 || mp_spent == 0 {
         return 0;
@@ -232,7 +242,14 @@ pub fn move_fuel_cost(fuel_use: u16, mp_spent: u8, max_mp: u8) -> i64 {
     (scaled_numerator / i64::from(max_mp)).max(1)
 }
 
-/// Computes deterministic mechanized fuel consumption for a ground combat attack.
+/// Computes deterministic mechanized fuel consumption for executing a deliberate ground attack.
+///
+/// Takes the attacking unit's full-move `fuel_use` from effective ground stats.
+///
+/// Returns a non-negative `i64` fuel cost computed via total, panic-free integer arithmetic:
+/// - Returns `0` when `fuel_use == 0` (non-mechanized unit).
+/// - Otherwise applies ceiling half-rounding `(i64::from(fuel_use) + 1) / 2` so every positive
+///   `fuel_use` incurs at least `1` fuel.
 pub fn attack_fuel_cost(fuel_use: u16) -> i64 {
     if fuel_use == 0 {
         0
