@@ -105,6 +105,7 @@ pub fn odd_q_neighbors(
 
 /// Closed v1 hex terrain vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TerrainType {
     /// Deep water hex (requires `sea_zone_id`, forbids land infrastructure/ownership).
@@ -482,6 +483,7 @@ impl Season {
 ///
 /// Transition array `[u16; 4]` order is `[0: Clear, 1: MudRain, 2: SnowBlizzard, 3: RoughSeasStorm]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum WeatherState {
     /// Clear skies and dry ground (transition index `0`).

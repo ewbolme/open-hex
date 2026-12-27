@@ -16,10 +16,21 @@ use scenario_schema::{
 
 use crate::error::{SimError, SimErrorCode};
 use crate::types::{
-    EffectiveAirStats, EffectiveGroundStats, EffectiveNavalStats, NationSlot, SeaZoneSlot,
+    ChunkId, EffectiveAirStats, EffectiveGroundStats, EffectiveNavalStats, NationSlot, SeaZoneSlot,
     StaticHex, WeatherZoneSlot, hex_dir_bit,
 };
 use crate::{BPS_SCALE, CHUNK_SIZE};
+
+/// Read-only borrowed view of a single `16x16` chunk's immutable map metadata (`CINV-8`).
+#[derive(Debug, Clone, Copy)]
+pub struct StaticChunkRef<'a> {
+    /// Weather zones intersecting this chunk.
+    pub weather_zones: &'a BTreeSet<WeatherZoneId>,
+    /// Sea zones intersecting this chunk.
+    pub sea_zones: &'a BTreeSet<SeaZoneId>,
+    /// Convoy routes whose ports or sea zones intersect this chunk.
+    pub convoy_routes: &'a BTreeSet<ConvoyRouteId>,
+}
 
 /// Per-`16x16`-chunk immutable map metadata used by `query_viewport_chunks`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -748,6 +759,18 @@ impl StaticScenario {
     /// Returns the number of `16x16` chunk rows across the map.
     pub fn chunk_rows(&self) -> u16 {
         self.chunk_rows
+    }
+
+    /// Returns a read-only borrowed view of the immutable metadata bucket for `chunk_id`, or `None`
+    /// when `chunk_id` is out of bounds.
+    pub fn static_chunk_ref(&self, chunk_id: ChunkId) -> Option<StaticChunkRef<'_>> {
+        let chunk_index = usize::try_from(chunk_id.0).ok()?;
+        let chunk_data = self.static_chunk_index.get(chunk_index)?;
+        Some(StaticChunkRef {
+            weather_zones: &chunk_data.weather_zones,
+            sea_zones: &chunk_data.sea_zones,
+            convoy_routes: &chunk_data.convoy_routes,
+        })
     }
 
     /// Returns the immutable side definitions.

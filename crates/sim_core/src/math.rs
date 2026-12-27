@@ -71,6 +71,7 @@ impl schemars::JsonSchema for SafeI64 {
 
 /// Discrete cumulative combat veterancy bands derived from [`VeterancyXp`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum VeterancyTier {
     /// Experience in `0..2_000`.

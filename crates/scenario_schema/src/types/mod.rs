@@ -191,19 +191,39 @@ macro_rules! define_id_newtype {
 
 define_id_newtype!(
     /// Validated material slug matching `^[a-z][a-z0-9_]{0,31}$` (`REV-072`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct MaterialId,
     validator = is_valid_material_slug,
     err_msg = "invalid material identifier slug"
 );
 
+#[cfg(feature = "codegen")]
+impl schemars::JsonSchema for MaterialId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("MaterialId")
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+        })
+    }
+}
+
 define_id_newtype!(
     /// Validated weather zone identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct WeatherZoneId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
 );
 define_id_newtype!(
     /// Validated sea zone identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct SeaZoneId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
@@ -303,6 +323,8 @@ define_id_newtype!(
 );
 define_id_newtype!(
     /// Validated fixed attachment identifier (`^[a-z][a-z0-9_-]{0,63}$`).
+    #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "codegen", ts(as = "String"))]
     pub struct AttachmentId,
     validator = is_valid_domain_slug,
     err_msg = "invalid domain identifier slug"
@@ -358,6 +380,8 @@ define_id_newtype!(
 
 #[cfg(feature = "codegen")]
 impl_domain_id_json_schema!(
+    WeatherZoneId,
+    SeaZoneId,
     SideId,
     MajorPowerId,
     MinorNationId,
@@ -367,6 +391,7 @@ impl_domain_id_json_schema!(
     ShipId,
     TaskForceId,
     AirWingId,
+    AttachmentId,
     ConvoyRouteId,
     TechTrackId,
     EventId,
@@ -436,8 +461,25 @@ impl HexCoord {
 /// Serialized transparently so `BTreeMap<HexId, V>` emits base-10 string keys in
 /// ascending numeric `HexId` order under `serde_json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(as = "u32"))]
 #[serde(transparent)]
 pub struct HexId(pub u32);
+
+#[cfg(feature = "codegen")]
+impl schemars::JsonSchema for HexId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("HexId")
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "integer",
+            "minimum": 0,
+            "maximum": u32::MAX,
+        })
+    }
+}
 
 impl fmt::Display for HexId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

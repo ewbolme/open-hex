@@ -157,6 +157,8 @@ pub struct UnitTypesSpec {
 
 /// Command hierarchy node tier (`NationalHighCommand -> TheaterBranchCommand -> FieldHq`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
+#[cfg_attr(feature = "codegen", schemars(deny_unknown_fields))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CommandNodeKind {
     /// Root strategic command node (exactly one per `MajorPower`; `parent` must be `None`).

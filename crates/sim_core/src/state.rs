@@ -22,7 +22,7 @@ use crate::diplomacy::{
 use crate::dto::RoleTopology;
 use crate::error::{SimError, SimErrorCode};
 use crate::math::WorldStateHash;
-use crate::spatial::DynamicSpatialIndex;
+use crate::spatial::{DynamicChunkRef, DynamicSpatialIndex};
 use crate::static_scenario::StaticScenario;
 use crate::types::{
     ChunkId, EconomyState, EffectiveAirStats, EffectiveGroundStats, EffectiveNavalStats,
@@ -272,6 +272,22 @@ impl WorldState {
     pub fn ground_unit_at_coord(&self, coord: HexCoord) -> Option<&UnitId> {
         let hex_id = self.static_scenario.hex_id(coord).ok()?;
         self.ground_unit_at(hex_id)
+    }
+
+    /// Returns a read-only borrowed view of the dynamic entity and command-link bucket for
+    /// `chunk_id`, or `None` when `chunk_id` is out of bounds.
+    pub fn dynamic_chunk(&self, chunk_id: ChunkId) -> Option<DynamicChunkRef<'_>> {
+        let chunk_index = usize::try_from(chunk_id.0).ok()?;
+        let chunk_entities = self.spatial_index.dynamic_chunk(chunk_index)?;
+        Some(DynamicChunkRef {
+            ground_units: &chunk_entities.ground_units,
+            task_forces: &chunk_entities.task_forces,
+            air_wings: &chunk_entities.air_wings,
+            port_ships: &chunk_entities.port_ships,
+            field_hqs: &chunk_entities.field_hqs,
+            fixed_attachments: &chunk_entities.fixed_attachments,
+            command_links: &chunk_entities.command_links,
+        })
     }
 
     /// Queries static and dynamic entities across `16x16` chunks intersecting inclusive `rect`.

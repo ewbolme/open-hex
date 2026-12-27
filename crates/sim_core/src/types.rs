@@ -37,6 +37,7 @@ pub struct ChunkId(pub u32);
 
 /// Inclusive 2D hex bounding rectangle for viewport chunk queries (`min_x..=max_x`, `min_y..=max_y`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct HexRect {
     /// Inclusive minimum column index.
@@ -358,6 +359,7 @@ pub struct ShipRecord {
 
 /// Active persisted convoy mission kind (excludes `Clear` so idle is uniquely `None`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ActiveConvoyMissionKind {
     /// Raiding an enemy convoy route.
@@ -368,6 +370,7 @@ pub enum ActiveConvoyMissionKind {
 
 /// Active convoy route mission assignment stored on a [`TaskForceState`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ConvoyMissionAssignment {
     /// Target convoy route identifier.
@@ -400,6 +403,7 @@ pub struct TaskForceState {
 
 /// Active persisted air directive kind (excludes `StandDown` so idle is uniquely `None`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ActiveAirDirectiveKind {
     /// Air superiority sweeps.
@@ -470,6 +474,7 @@ pub struct FixedAttachmentState {
 
 /// Canonical runtime command hierarchy node owned strictly by a `MajorPower`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct CommandNodeState {
     /// Owning major power identifier.

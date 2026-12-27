@@ -1,10 +1,11 @@
 //! Workspace codegen and drift-check tasks for `packages/protocol-types`.
 //!
 //! Exports JSON Schema Draft 2020-12 and ESM TypeScript DTOs strictly for the
-//! transitive closure of the five root wire DTOs (`AssetManifest`, `DomainEvent`,
-//! `MemoryEnvelope`, `RoleTopology`, `TurnAction`), rejects disallowed `bigint`
-//! tokens, computes the deterministic length-framed SHA-256 `PROTOCOL_ABI_VERSION`,
-//! and verifies exact byte-for-byte and file-set parity on disk.
+//! transitive closure of the twelve root wire DTOs (`AssetManifest`, `DomainEvent`,
+//! `MemoryEnvelope`, `RoleTopology`, `TurnAction`, `FowView`, `TheaterFowSlice`,
+//! `RenderSlice`, `ObserverView`, `TurnEventLog`, `CombatReport`, `CombatReportLog`),
+//! rejects disallowed `bigint` tokens, computes the deterministic length-framed SHA-256
+//! `PROTOCOL_ABI_VERSION`, and verifies exact byte-for-byte and file-set parity on disk.
 
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +14,10 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use fog_of_war::{
+    CombatReport, CombatReportLog, FowView, ObserverView, RenderSlice, TheaterFowSlice,
+    TurnEventLog,
+};
 use scenario_schema::AssetManifest;
 use sha2::{Digest, Sha256};
 use sim_core::{DomainEvent, MemoryEnvelope, RoleTopology, TurnAction};
@@ -481,7 +486,7 @@ impl TypeVisitor for TsDtoCollector<'_> {
 ///
 /// Uses programmatic `ts_rs::Config::default().with_import_extension(Some("js"))`
 /// (`ts-rs` 12.0.1 prepends the leading `.` automatically, yielding `./AssetVersion.js`;
-/// `REV-036`, `REV-058`), exports strictly the transitive closure of the five root DTOs,
+/// `REV-036`, `REV-058`), exports strictly the transitive closure of the twelve root wire DTOs,
 /// enforces native `bigint`-token rejection, and performs zero filesystem I/O (never creates
 /// `bindings/`).
 ///
@@ -498,26 +503,54 @@ impl TypeVisitor for TsDtoCollector<'_> {
 pub fn generate_in_memory() -> Result<GeneratedBundle, XtaskError> {
     let mut canonical_hash_inputs = BTreeMap::new();
 
-    // 1. JSON Schema Draft 2020-12 for the five root wire DTOs.
+    // 1. JSON Schema Draft 2020-12 for the twelve root wire DTOs.
     canonical_hash_inputs.insert(
         "schemas/AssetManifest.schema.json".to_string(),
         export_json_schema::<AssetManifest>()?,
+    );
+    canonical_hash_inputs.insert(
+        "schemas/CombatReport.schema.json".to_string(),
+        export_json_schema::<CombatReport>()?,
+    );
+    canonical_hash_inputs.insert(
+        "schemas/CombatReportLog.schema.json".to_string(),
+        export_json_schema::<CombatReportLog>()?,
     );
     canonical_hash_inputs.insert(
         "schemas/DomainEvent.schema.json".to_string(),
         export_json_schema::<DomainEvent>()?,
     );
     canonical_hash_inputs.insert(
+        "schemas/FowView.schema.json".to_string(),
+        export_json_schema::<FowView>()?,
+    );
+    canonical_hash_inputs.insert(
         "schemas/MemoryEnvelope.schema.json".to_string(),
         export_json_schema::<MemoryEnvelope>()?,
+    );
+    canonical_hash_inputs.insert(
+        "schemas/ObserverView.schema.json".to_string(),
+        export_json_schema::<ObserverView>()?,
+    );
+    canonical_hash_inputs.insert(
+        "schemas/RenderSlice.schema.json".to_string(),
+        export_json_schema::<RenderSlice>()?,
     );
     canonical_hash_inputs.insert(
         "schemas/RoleTopology.schema.json".to_string(),
         export_json_schema::<RoleTopology>()?,
     );
     canonical_hash_inputs.insert(
+        "schemas/TheaterFowSlice.schema.json".to_string(),
+        export_json_schema::<TheaterFowSlice>()?,
+    );
+    canonical_hash_inputs.insert(
         "schemas/TurnAction.schema.json".to_string(),
         export_json_schema::<TurnAction>()?,
+    );
+    canonical_hash_inputs.insert(
+        "schemas/TurnEventLog.schema.json".to_string(),
+        export_json_schema::<TurnEventLog>()?,
     );
 
     // 2. Transitive TypeScript DTO closure via programmatic ts-rs Config (REV-036, REV-058).
@@ -526,10 +559,17 @@ pub fn generate_in_memory() -> Result<GeneratedBundle, XtaskError> {
     let ts_config = ts_rs::Config::default().with_import_extension(Some("js"));
     let mut collector = TsDtoCollector::new(&ts_config);
     collector.visit::<AssetManifest>();
+    collector.visit::<CombatReport>();
+    collector.visit::<CombatReportLog>();
     collector.visit::<DomainEvent>();
+    collector.visit::<FowView>();
     collector.visit::<MemoryEnvelope>();
+    collector.visit::<ObserverView>();
+    collector.visit::<RenderSlice>();
     collector.visit::<RoleTopology>();
+    collector.visit::<TheaterFowSlice>();
     collector.visit::<TurnAction>();
+    collector.visit::<TurnEventLog>();
     let exported_dtos = collector.finish()?;
 
     for (type_name, ts_bytes) in &exported_dtos {

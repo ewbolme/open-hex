@@ -1,0 +1,1670 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RenderSlice",
+  "description": "Viewport-bounded, `Serialize`-only render projection constructed exclusively by `fog_of_war`\n(`CINV-2`, `CINV-8`, `RSK-071`).",
+  "type": "object",
+  "properties": {
+    "active_power": {
+      "$ref": "#/$defs/MajorPowerId"
+    },
+    "active_side": {
+      "$ref": "#/$defs/PlayableSide"
+    },
+    "chunks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RenderSliceChunk"
+      }
+    },
+    "command_links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RenderCommandLinkView"
+      }
+    },
+    "convoy_routes": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/RenderConvoyRouteView"
+      },
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      }
+    },
+    "is_observer": {
+      "type": "boolean"
+    },
+    "state_revision": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "turn": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "victor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlayableSide"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "viewing_side": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SideId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "viewport": {
+      "$ref": "#/$defs/HexRect"
+    },
+    "weather_zones": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/WeatherState"
+      },
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "is_observer",
+    "turn",
+    "active_side",
+    "active_power",
+    "state_revision",
+    "viewport",
+    "chunks",
+    "weather_zones",
+    "convoy_routes",
+    "command_links"
+  ],
+  "$defs": {
+    "ActiveAirDirectiveKind": {
+      "description": "Active persisted air directive kind (excludes `StandDown` so idle is uniquely `None`).",
+      "oneOf": [
+        {
+          "description": "Air superiority sweeps.",
+          "type": "string",
+          "const": "air_superiority"
+        },
+        {
+          "description": "Close air support missions.",
+          "type": "string",
+          "const": "close_air_support"
+        },
+        {
+          "description": "Interdiction missions.",
+          "type": "string",
+          "const": "interdiction"
+        },
+        {
+          "description": "Strategic bombing missions.",
+          "type": "string",
+          "const": "strategic_bombing"
+        },
+        {
+          "description": "Aerial reconnaissance and naval patrol.",
+          "type": "string",
+          "const": "recon_naval_patrol"
+        }
+      ]
+    },
+    "ActiveAirDirectiveView": {
+      "description": "Active air wing directive projected into detailed friendly or observer views.",
+      "type": "object",
+      "properties": {
+        "directive": {
+          "description": "Active air directive kind.",
+          "$ref": "#/$defs/ActiveAirDirectiveKind"
+        },
+        "radius_hexes": {
+          "description": "Operational mission radius in hexes.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "target_hex": {
+          "description": "Target center hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "directive",
+        "target_hex",
+        "radius_hexes"
+      ]
+    },
+    "ActiveConvoyMissionKind": {
+      "description": "Active persisted convoy mission kind (excludes `Clear` so idle is uniquely `None`).",
+      "oneOf": [
+        {
+          "description": "Raiding an enemy convoy route.",
+          "type": "string",
+          "const": "raid"
+        },
+        {
+          "description": "Escorting a friendly convoy route.",
+          "type": "string",
+          "const": "escort"
+        }
+      ]
+    },
+    "AirWingId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "AttachmentId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "CommandNodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "CommandableEntityRef": {
+      "description": "Entity reference targetable by `GroundAction::ReassignCommand` and `WorldState::reassign_command`.",
+      "oneOf": [
+        {
+          "description": "Ground unit target.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the ground unit.",
+              "$ref": "#/$defs/UnitId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "ground_unit"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Port-stationed ship target.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the port ship.",
+              "$ref": "#/$defs/ShipId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "port_ship"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Sea-deployed naval task force target.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the naval task force.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "task_force"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Airfield-stationed air wing target.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier of the air wing.",
+              "$ref": "#/$defs/AirWingId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "air_wing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "ConvoyMissionAssignment": {
+      "description": "Active convoy route mission assignment stored on a [`TaskForceState`].",
+      "type": "object",
+      "properties": {
+        "mission": {
+          "description": "Active mission kind (`raid` or `escort`).",
+          "$ref": "#/$defs/ActiveConvoyMissionKind"
+        },
+        "route_id": {
+          "description": "Target convoy route identifier.",
+          "$ref": "#/$defs/ConvoyRouteId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "route_id",
+        "mission"
+      ]
+    },
+    "ConvoyRouteId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "DetailedAirWingView": {
+      "description": "Detailed allowlist view of a friendly or observer air wing stationed at an airfield.",
+      "type": "object",
+      "properties": {
+        "air_wing_id": {
+          "description": "Unique air wing identifier.",
+          "$ref": "#/$defs/AirWingId"
+        },
+        "airfield_hex": {
+          "description": "Airfield hex coordinate where the air wing is based.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "command_node_id": {
+          "description": "Assigned operational command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "directive": {
+          "description": "Optional active operational air directive.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActiveAirDirectiveView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "has_acted": {
+          "description": "Whether this air wing has acted this turn.",
+          "type": "boolean"
+        },
+        "owner_nation": {
+          "description": "Owning nation of the air wing.",
+          "$ref": "#/$defs/NationId"
+        },
+        "refit_tier": {
+          "description": "Current hardware technology refit tier.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "strength_bps": {
+          "description": "Active airframe strength in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "unit_type_id": {
+          "description": "Air wing template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        },
+        "veterancy_tier": {
+          "description": "Discrete veterancy tier band.",
+          "$ref": "#/$defs/VeterancyTier"
+        },
+        "veterancy_xp": {
+          "description": "Cumulative combat veterancy experience.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "air_wing_id",
+        "unit_type_id",
+        "owner_nation",
+        "command_node_id",
+        "airfield_hex",
+        "strength_bps",
+        "veterancy_xp",
+        "veterancy_tier",
+        "refit_tier",
+        "has_acted"
+      ]
+    },
+    "DetailedGroundUnitView": {
+      "description": "Detailed allowlist view of a friendly or observer ground combat unit.",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Assigned operational command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "entrenchment": {
+          "description": "Current entrenchment level.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "has_acted": {
+          "description": "Whether this unit has acted this turn.",
+          "type": "boolean"
+        },
+        "location": {
+          "description": "Land coordinate or carrying task force custody.",
+          "$ref": "#/$defs/GroundUnitLocationView"
+        },
+        "movement_points_remaining": {
+          "description": "Remaining movement points this turn.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of the unit.",
+          "$ref": "#/$defs/NationId"
+        },
+        "refit_tier": {
+          "description": "Current hardware technology refit tier.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "strength_bps": {
+          "description": "Active combat strength in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "unit_id": {
+          "description": "Unique ground unit identifier.",
+          "$ref": "#/$defs/UnitId"
+        },
+        "unit_type_id": {
+          "description": "Ground unit template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        },
+        "veterancy_tier": {
+          "description": "Discrete veterancy tier band.",
+          "$ref": "#/$defs/VeterancyTier"
+        },
+        "veterancy_xp": {
+          "description": "Cumulative combat veterancy experience.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit_id",
+        "unit_type_id",
+        "owner_nation",
+        "command_node_id",
+        "location",
+        "strength_bps",
+        "veterancy_xp",
+        "veterancy_tier",
+        "entrenchment",
+        "movement_points_remaining",
+        "has_acted",
+        "refit_tier"
+      ]
+    },
+    "DetailedPortShipView": {
+      "description": "Detailed allowlist view of a friendly or observer ship stationed in a land port.",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Assigned operational command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "hp_bps": {
+          "description": "Active hull hit points in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of the ship.",
+          "$ref": "#/$defs/NationId"
+        },
+        "port_hex": {
+          "description": "Port hex coordinate where the ship is stationed.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "refit_tier": {
+          "description": "Current hardware technology refit tier.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "ship_id": {
+          "description": "Unique ship identifier.",
+          "$ref": "#/$defs/ShipId"
+        },
+        "unit_type_id": {
+          "description": "Naval ship template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        },
+        "veterancy_tier": {
+          "description": "Discrete veterancy tier band.",
+          "$ref": "#/$defs/VeterancyTier"
+        },
+        "veterancy_xp": {
+          "description": "Cumulative combat veterancy experience.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ship_id",
+        "unit_type_id",
+        "owner_nation",
+        "command_node_id",
+        "port_hex",
+        "hp_bps",
+        "veterancy_xp",
+        "veterancy_tier",
+        "refit_tier"
+      ]
+    },
+    "DetailedShipView": {
+      "description": "Detailed view of an individual ship operating inside a friendly or observer task force.",
+      "type": "object",
+      "properties": {
+        "hp_bps": {
+          "description": "Active hull hit points in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Preserved original owning nation of this ship.",
+          "$ref": "#/$defs/NationId"
+        },
+        "refit_tier": {
+          "description": "Current hardware technology refit tier.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "ship_id": {
+          "description": "Unique ship identifier.",
+          "$ref": "#/$defs/ShipId"
+        },
+        "unit_type_id": {
+          "description": "Naval ship template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        },
+        "veterancy_tier": {
+          "description": "Discrete veterancy tier band.",
+          "$ref": "#/$defs/VeterancyTier"
+        },
+        "veterancy_xp": {
+          "description": "Cumulative combat veterancy experience.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ship_id",
+        "unit_type_id",
+        "owner_nation",
+        "hp_bps",
+        "veterancy_xp",
+        "veterancy_tier",
+        "refit_tier"
+      ]
+    },
+    "DetailedTaskForceView": {
+      "description": "Detailed allowlist view of a friendly or observer sea-deployed naval task force.",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Assigned operational command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "convoy_mission": {
+          "description": "Optional active convoy escort or raid mission.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConvoyMissionAssignment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "embarked_ground_units": {
+          "description": "Ground units currently embarked aboard this task force.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnitId"
+          },
+          "uniqueItems": true
+        },
+        "has_acted": {
+          "description": "Whether this task force has acted this turn.",
+          "type": "boolean"
+        },
+        "movement_points_remaining": {
+          "description": "Remaining naval movement points this turn.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of the task force.",
+          "$ref": "#/$defs/NationId"
+        },
+        "sea_hex": {
+          "description": "Current sea hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "ships": {
+          "description": "Ships operating inside this task force, sorted ascending by `ship_id`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DetailedShipView"
+          }
+        },
+        "task_force_id": {
+          "description": "Unique task force identifier.",
+          "$ref": "#/$defs/TaskForceId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "task_force_id",
+        "owner_nation",
+        "command_node_id",
+        "sea_hex",
+        "ships",
+        "embarked_ground_units",
+        "movement_points_remaining",
+        "has_acted"
+      ]
+    },
+    "FieldHqView": {
+      "description": "Detailed allowlist view of an on-map friendly or observer `FieldHq`.",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Field HQ command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "hex": {
+          "description": "On-map land hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "major_power_id": {
+          "description": "Owning major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "parent": {
+          "description": "Parent `TheaterBranchCommand` node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "command_node_id",
+        "major_power_id",
+        "parent",
+        "hex"
+      ]
+    },
+    "FixedAttachmentView": {
+      "description": "Allowlist view of an active fixed fortification, AA, or coastal-battery attachment.",
+      "type": "object",
+      "properties": {
+        "aa_rating": {
+          "description": "Anti-aircraft defense rating.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "coastal_battery": {
+          "description": "Coastal artillery battery rating.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "fort_bonus": {
+          "description": "Additional fortification bonus.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "hex": {
+          "description": "Land hex coordinate where this attachment is installed.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "id": {
+          "description": "Unique fixed attachment identifier.",
+          "$ref": "#/$defs/AttachmentId"
+        },
+        "owner_power": {
+          "description": "Owning major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner_power",
+        "hex",
+        "fort_bonus",
+        "aa_rating",
+        "coastal_battery"
+      ]
+    },
+    "GroundUnitLocationView": {
+      "description": "Friendly ground unit spatial location projected into allowlist wire views.",
+      "oneOf": [
+        {
+          "description": "Deployed on an in-bounds land hex coordinate.",
+          "type": "object",
+          "properties": {
+            "coord": {
+              "description": "Occupied land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "kind": {
+              "type": "string",
+              "const": "land_hex"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "coord"
+          ]
+        },
+        {
+          "description": "Embarked aboard an active friendly naval task force.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "embarked"
+            },
+            "task_force_id": {
+              "description": "Carrying naval task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id"
+          ]
+        }
+      ]
+    },
+    "HexCoord": {
+      "description": "Authored 2D flat-top `odd-q` hex coordinate (`y = 0` North).",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "0-based column index (`0..width`).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "y": {
+          "description": "0-based row index (`0..height`, increasing southward).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "HexId": {
+      "type": "integer",
+      "maximum": 4294967295,
+      "minimum": 0
+    },
+    "HexRect": {
+      "description": "Inclusive 2D hex bounding rectangle for viewport chunk queries (`min_x..=max_x`, `min_y..=max_y`).",
+      "type": "object",
+      "properties": {
+        "max_x": {
+          "description": "Inclusive maximum column index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "max_y": {
+          "description": "Inclusive maximum row index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "min_x": {
+          "description": "Inclusive minimum column index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "min_y": {
+          "description": "Inclusive minimum row index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "HexVisibility": {
+      "description": "Effective visibility state of a hex for a viewing side.",
+      "oneOf": [
+        {
+          "description": "Hex is neither persistently observed nor transiently revealed.",
+          "type": "string",
+          "const": "unseen"
+        },
+        {
+          "description": "Hex is visible solely via a turn-cleared transient reveal.",
+          "type": "string",
+          "const": "transient"
+        },
+        {
+          "description": "Hex is covered by persistent own-side territory, facility, or entity sensors.",
+          "type": "string",
+          "const": "persistent"
+        }
+      ]
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MinorNationId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "NationId": {
+      "description": "Reference to either a `MajorPower` or a `MinorNation`.",
+      "oneOf": [
+        {
+          "description": "Reference to a playable major power.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::major_powers`.",
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "major"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Reference to a minor nation.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::minor_nations`.",
+              "$ref": "#/$defs/MinorNationId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "minor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "PlayableSide": {
+      "description": "The two playable sides in v1 scenarios.",
+      "oneOf": [
+        {
+          "description": "Allied powers side.",
+          "type": "string",
+          "const": "allies"
+        },
+        {
+          "description": "Axis powers side.",
+          "type": "string",
+          "const": "axis"
+        }
+      ]
+    },
+    "RenderCommandLinkView": {
+      "description": "Allowlisted on-map Field HQ-to-subordinate command link overlay projected into [`RenderSlice`].",
+      "type": "object",
+      "properties": {
+        "hq_hex": {
+          "description": "Field HQ land hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "hq_id": {
+          "description": "Owning on-map Field HQ command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "subordinate": {
+          "description": "Directly attached on-map non-embarked subordinate entity reference.",
+          "$ref": "#/$defs/CommandableEntityRef"
+        },
+        "subordinate_hex": {
+          "description": "Subordinate entity hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "hq_id",
+        "hq_hex",
+        "subordinate",
+        "subordinate_hex"
+      ]
+    },
+    "RenderConvoyRouteView": {
+      "description": "Allowlisted sea convoy route overlay projected into [`RenderSlice`].",
+      "type": "object",
+      "properties": {
+        "current_interdiction_bps": {
+          "description": "Current interdiction level in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "dest_port": {
+          "description": "Destination port coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "origin_port": {
+          "description": "Origin port coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "receiver": {
+          "description": "Receiving major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "sea_zone_path": {
+          "description": "Ordered sea-zone path traversed by this convoy route.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SeaZoneId"
+          }
+        },
+        "sender": {
+          "description": "Sending major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sender",
+        "receiver",
+        "origin_port",
+        "dest_port",
+        "sea_zone_path",
+        "current_interdiction_bps"
+      ]
+    },
+    "RenderHexTile": {
+      "description": "Combined immutable terrain/infrastructure and allowlisted dynamic state for one rendered hex tile.",
+      "type": "object",
+      "properties": {
+        "air_interdiction": {
+          "description": "Own-active or visible air interdiction level.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "airfield_level": {
+          "description": "Static airfield level.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "city_name": {
+          "description": "Optional static city display name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "civilian_factories": {
+          "description": "Own-active or visible civilian factory count.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "coord": {
+          "description": "2D flat-top `odd-q` hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "depot_level": {
+          "description": "Static supply depot level.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "fort_level": {
+          "description": "Own-active or visible fortification level.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "has_deposit": {
+          "description": "Whether this hex contains a static resource deposit.",
+          "type": "boolean"
+        },
+        "hex_id": {
+          "description": "Row-major dense hex identifier.",
+          "$ref": "#/$defs/HexId"
+        },
+        "infra_damage": {
+          "description": "Own-active or visible infrastructure damage.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "military_factories": {
+          "description": "Own-active or visible military factory count.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "mine_developed": {
+          "description": "Own-active or visible resource deposit mine development flag.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "owner": {
+          "description": "Public controlling nation, if owned.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NationId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "port_level": {
+          "description": "Static naval port level.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "rail": {
+          "description": "Whether this hex has a railway line.",
+          "type": "boolean"
+        },
+        "river_mask": {
+          "description": "6-bit river edge bitmask.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "road": {
+          "description": "Whether this hex has a road network.",
+          "type": "boolean"
+        },
+        "sea_zone_id": {
+          "description": "Static sea zone identifier for sea hexes, or `None`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeaZoneId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strait_mask": {
+          "description": "6-bit strait edge bitmask.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "supply_level": {
+          "description": "Own-active-only (or observer) supply level.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "terrain": {
+          "description": "Static terrain classification.",
+          "$ref": "#/$defs/TerrainType"
+        },
+        "victory_points": {
+          "description": "Static victory point value.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "visibility": {
+          "description": "Viewing-side effective visibility (`Persistent` in observer mode).",
+          "$ref": "#/$defs/HexVisibility"
+        },
+        "weather_zone_id": {
+          "description": "Static weather zone identifier.",
+          "$ref": "#/$defs/WeatherZoneId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "hex_id",
+        "coord",
+        "terrain",
+        "weather_zone_id",
+        "victory_points",
+        "port_level",
+        "airfield_level",
+        "depot_level",
+        "rail",
+        "road",
+        "river_mask",
+        "strait_mask",
+        "has_deposit",
+        "visibility"
+      ]
+    },
+    "RenderSliceChunk": {
+      "description": "One `16x16` spatial chunk inside a viewport-bounded [`RenderSlice`].",
+      "type": "object",
+      "properties": {
+        "chunk_id": {
+          "description": "Row-major `16x16` chunk identifier.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "chunk_revision": {
+          "description": "Viewing-side monotonic revision stamp for this chunk.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "chunk_x": {
+          "description": "0-based chunk column index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "chunk_y": {
+          "description": "0-based chunk row index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "detailed_air_wings": {
+          "description": "Detailed friendly (or all active in observer mode) air wings sorted by ID.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DetailedAirWingView"
+          }
+        },
+        "detailed_field_hqs": {
+          "description": "Detailed friendly (or all active in observer mode) Field HQs sorted by ID.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FieldHqView"
+          }
+        },
+        "detailed_fixed_attachments": {
+          "description": "Detailed friendly (or all active in observer mode) fixed attachments sorted by ID.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FixedAttachmentView"
+          }
+        },
+        "detailed_ground_units": {
+          "description": "Detailed friendly (or all active in observer mode) non-embarked ground units sorted by ID.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DetailedGroundUnitView"
+          }
+        },
+        "detailed_port_ships": {
+          "description": "Detailed friendly (or all active in observer mode) port ships sorted by ID.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DetailedPortShipView"
+          }
+        },
+        "detailed_task_forces": {
+          "description": "Detailed friendly (or all active in observer mode) naval task forces sorted by ID.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DetailedTaskForceView"
+          }
+        },
+        "hexes": {
+          "description": "In-bounds rendered hex tiles inside this chunk in row-major order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RenderHexTile"
+          }
+        },
+        "spotted_air_wings": {
+          "description": "Spotted non-friendly air wings sorted by ID (empty in observer mode).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpottedAirWingView"
+          }
+        },
+        "spotted_field_hqs": {
+          "description": "Spotted non-friendly Field HQs sorted by ID (empty in observer mode).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpottedFieldHqView"
+          }
+        },
+        "spotted_fixed_attachments": {
+          "description": "Spotted non-friendly fixed attachments sorted by ID (empty in observer mode).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FixedAttachmentView"
+          }
+        },
+        "spotted_ground_units": {
+          "description": "Spotted non-friendly land ground units sorted by ID (empty in observer mode).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpottedGroundUnitView"
+          }
+        },
+        "spotted_port_ships": {
+          "description": "Spotted non-friendly port ships sorted by ID (empty in observer mode).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpottedPortShipView"
+          }
+        },
+        "spotted_task_forces": {
+          "description": "Spotted non-friendly task forces sorted by ID (empty in observer mode).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpottedTaskForceView"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "chunk_id",
+        "chunk_x",
+        "chunk_y",
+        "chunk_revision",
+        "hexes",
+        "detailed_ground_units",
+        "detailed_port_ships",
+        "detailed_task_forces",
+        "detailed_air_wings",
+        "detailed_field_hqs",
+        "detailed_fixed_attachments",
+        "spotted_ground_units",
+        "spotted_port_ships",
+        "spotted_task_forces",
+        "spotted_air_wings",
+        "spotted_field_hqs",
+        "spotted_fixed_attachments"
+      ]
+    },
+    "SeaZoneId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "ShipId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "SpottedAirWingView": {
+      "description": "Redacted allowlist view of a spotted non-friendly air wing (excludes directive and tech tier).",
+      "type": "object",
+      "properties": {
+        "air_wing_id": {
+          "description": "Unique air wing identifier.",
+          "$ref": "#/$defs/AirWingId"
+        },
+        "airfield_hex": {
+          "description": "Observed airfield hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "owner_nation": {
+          "description": "Owning nation of the air wing.",
+          "$ref": "#/$defs/NationId"
+        },
+        "strength_bps": {
+          "description": "Observed airframe strength in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "unit_type_id": {
+          "description": "Air wing template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "air_wing_id",
+        "unit_type_id",
+        "owner_nation",
+        "airfield_hex",
+        "strength_bps"
+      ]
+    },
+    "SpottedFieldHqView": {
+      "description": "Redacted allowlist view of a spotted non-friendly on-map `FieldHq` (excludes parent hierarchy).",
+      "type": "object",
+      "properties": {
+        "command_node_id": {
+          "description": "Field HQ command node identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "hex": {
+          "description": "Observed land hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "major_power_id": {
+          "description": "Owning major power identifier.",
+          "$ref": "#/$defs/MajorPowerId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "command_node_id",
+        "major_power_id",
+        "hex"
+      ]
+    },
+    "SpottedGroundUnitView": {
+      "description": "Redacted allowlist view of a spotted non-friendly land ground unit (`CINV-2`).",
+      "type": "object",
+      "properties": {
+        "entrenchment": {
+          "description": "Observed entrenchment level.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "hex": {
+          "description": "Observed land hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "owner_nation": {
+          "description": "Owning nation of the spotted unit.",
+          "$ref": "#/$defs/NationId"
+        },
+        "strength_bps": {
+          "description": "Observed combat strength in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "unit_id": {
+          "description": "Unique ground unit identifier.",
+          "$ref": "#/$defs/UnitId"
+        },
+        "unit_type_id": {
+          "description": "Ground unit template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit_id",
+        "unit_type_id",
+        "owner_nation",
+        "hex",
+        "strength_bps",
+        "entrenchment"
+      ]
+    },
+    "SpottedPortShipView": {
+      "description": "Redacted allowlist view of a spotted non-friendly ship stationed in port (`CINV-2`).",
+      "type": "object",
+      "properties": {
+        "hp_bps": {
+          "description": "Observed hull hit points in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of the ship.",
+          "$ref": "#/$defs/NationId"
+        },
+        "port_hex": {
+          "description": "Observed port hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "ship_id": {
+          "description": "Unique ship identifier.",
+          "$ref": "#/$defs/ShipId"
+        },
+        "unit_type_id": {
+          "description": "Naval ship template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ship_id",
+        "unit_type_id",
+        "owner_nation",
+        "port_hex",
+        "hp_bps"
+      ]
+    },
+    "SpottedShipSummaryView": {
+      "description": "Redacted summary of an individual non-friendly ship inside a spotted task force.",
+      "type": "object",
+      "properties": {
+        "hp_bps": {
+          "description": "Observed hull hit points in basis points.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "owner_nation": {
+          "description": "Owning nation of this ship.",
+          "$ref": "#/$defs/NationId"
+        },
+        "ship_id": {
+          "description": "Unique ship identifier.",
+          "$ref": "#/$defs/ShipId"
+        },
+        "unit_type_id": {
+          "description": "Naval ship template identifier.",
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ship_id",
+        "unit_type_id",
+        "owner_nation",
+        "hp_bps"
+      ]
+    },
+    "SpottedTaskForceView": {
+      "description": "Redacted allowlist view of a spotted non-friendly sea task force (excludes cargo and mission).",
+      "type": "object",
+      "properties": {
+        "owner_nation": {
+          "description": "Owning nation of the task force.",
+          "$ref": "#/$defs/NationId"
+        },
+        "sea_hex": {
+          "description": "Observed sea hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "ship_count": {
+          "description": "Total count of observed ships inside this task force.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "ships": {
+          "description": "Observed ship summaries sorted ascending by `ship_id`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpottedShipSummaryView"
+          }
+        },
+        "task_force_id": {
+          "description": "Unique task force identifier.",
+          "$ref": "#/$defs/TaskForceId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "task_force_id",
+        "owner_nation",
+        "sea_hex",
+        "ship_count",
+        "ships"
+      ]
+    },
+    "TaskForceId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "TerrainType": {
+      "description": "Closed v1 hex terrain vocabulary.",
+      "oneOf": [
+        {
+          "description": "Deep water hex (requires `sea_zone_id`, forbids land infrastructure/ownership).",
+          "type": "string",
+          "const": "ocean"
+        },
+        {
+          "description": "Coastal water hex (treated uniformly with `Ocean` as a sea hex in v1).",
+          "type": "string",
+          "const": "coastal"
+        },
+        {
+          "description": "Open flat land terrain.",
+          "type": "string",
+          "const": "plains"
+        },
+        {
+          "description": "Wooded land terrain.",
+          "type": "string",
+          "const": "forest"
+        },
+        {
+          "description": "Elevated hilly land terrain.",
+          "type": "string",
+          "const": "hills"
+        },
+        {
+          "description": "Mountainous land terrain.",
+          "type": "string",
+          "const": "mountain"
+        },
+        {
+          "description": "Arid desert land terrain.",
+          "type": "string",
+          "const": "desert"
+        },
+        {
+          "description": "Wetland / swamp land terrain.",
+          "type": "string",
+          "const": "marsh"
+        },
+        {
+          "description": "Dense built-up urban land terrain.",
+          "type": "string",
+          "const": "urban"
+        },
+        {
+          "description": "Sub-arctic / frozen tundra land terrain.",
+          "type": "string",
+          "const": "tundra"
+        }
+      ]
+    },
+    "UnitId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "UnitTypeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "VeterancyTier": {
+      "description": "Discrete cumulative combat veterancy bands derived from [`VeterancyXp`].",
+      "oneOf": [
+        {
+          "description": "Experience in `0..2_000`.",
+          "type": "string",
+          "const": "green"
+        },
+        {
+          "description": "Experience in `2_000..4_000`.",
+          "type": "string",
+          "const": "regular"
+        },
+        {
+          "description": "Experience in `4_000..6_000`.",
+          "type": "string",
+          "const": "seasoned"
+        },
+        {
+          "description": "Experience in `6_000..8_000`.",
+          "type": "string",
+          "const": "veteran"
+        },
+        {
+          "description": "Experience in `8_000..=10_000`.",
+          "type": "string",
+          "const": "elite"
+        }
+      ]
+    },
+    "WeatherState": {
+      "description": "Discrete seasonal weather states.\n\nTransition array `[u16; 4]` order is `[0: Clear, 1: MudRain, 2: SnowBlizzard, 3: RoughSeasStorm]`.",
+      "oneOf": [
+        {
+          "description": "Clear skies and dry ground (transition index `0`).",
+          "type": "string",
+          "const": "clear"
+        },
+        {
+          "description": "Heavy rain and muddy ground (transition index `1`).",
+          "type": "string",
+          "const": "mud_rain"
+        },
+        {
+          "description": "Snow and blizzard conditions (transition index `2`).",
+          "type": "string",
+          "const": "snow_blizzard"
+        },
+        {
+          "description": "Rough seas and maritime storms (transition index `3`).",
+          "type": "string",
+          "const": "rough_seas_storm"
+        }
+      ]
+    },
+    "WeatherZoneId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

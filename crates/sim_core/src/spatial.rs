@@ -18,6 +18,25 @@ use crate::types::{CommandLinkRef, EntityState, GroundUnitLocation};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct UnitSlot(pub(crate) u32);
 
+/// Read-only borrowed view of a single `16x16` chunk's dynamic entities and command links (`CINV-8`).
+#[derive(Debug, Clone, Copy)]
+pub struct DynamicChunkRef<'a> {
+    /// Ground units located in this chunk.
+    pub ground_units: &'a BTreeSet<UnitId>,
+    /// Naval task forces located in this chunk.
+    pub task_forces: &'a BTreeSet<TaskForceId>,
+    /// Air wings stationed in this chunk.
+    pub air_wings: &'a BTreeSet<AirWingId>,
+    /// Port ships stationed in this chunk.
+    pub port_ships: &'a BTreeSet<ShipId>,
+    /// On-map Field HQs stationed in this chunk.
+    pub field_hqs: &'a BTreeSet<CommandNodeId>,
+    /// Fixed hex attachments located in this chunk.
+    pub fixed_attachments: &'a BTreeSet<AttachmentId>,
+    /// Rasterized Field HQ command links intersecting this chunk.
+    pub command_links: &'a BTreeSet<CommandLinkRef>,
+}
+
 /// Per-`16x16`-chunk dynamic entity and rasterized command-link buckets.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct DynamicChunkEntities {

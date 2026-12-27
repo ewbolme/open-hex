@@ -1,26 +1,26 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 3 (`fog_of_war`) Iter 3 Design Review Remediated (`REV-070`–`REV-090`, `DEC-021`); Starting `/sdd-egm-build fog_of_war`
-- **Timestamp:** 2026-12-27T00:19:00-06:00
-- **Branch:** `goal-mode` (synced with `origin/goal-mode`)
+- **Status:** ACTIVE — Cut 3 (`fog_of_war`) Step 4 Green 100% Verified (`DEC-023`); Entering Step 5 Code Critic Swarm
+- **Timestamp:** 2026-12-27T02:52:00-06:00
+- **Branch:** `goal-mode` (committing & pushing verified Red `754e7f5` + Green implementation to `origin/goal-mode`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Cut 3 (`fog_of_war`) Starting Revision:** `8e2b4f1bf7c8950461f9b9729f9365d8437b30fe`
+- **Cut 3 (`fog_of_war`) Starting Revision:** `8e2b4f1bf7c8950461f9b9729f9365d8437b30fe` (Build Starting Revision: `f5609dce1ea9d0968c660b5b20f03019d2705661`)
 - **Last Completed Cut:** `sim_core` (Cut 2 — `VERIFIED`, 100% native/junction/`wasm32`/`clippy`/`fmt`/`xtask`/TS/ESM + Code Critic Iter 2 `APPROVED`)
 - **Current Cut:** `fog_of_war` (Cut 3; depends on `sim_core`)
-- **Current Phase:** `/sdd-egm-build fog_of_war` Step 1–2 (Red Phase)
-- **Test Lock State:** UNLOCKED (removed cleanly upon `sim_core` finalization)
-- **Generated ABI Version:** `PROTOCOL_ABI_VERSION = bc1613adaa11df5e9cea48d4955a06a7ca5d0b653e5292bd53224ed5a9fc181d` (51 files verified clean; Cut 3 will expand to 12 root DTOs)
+- **Current Phase:** `/sdd-egm-build fog_of_war` Step 5 (Post-Green Code Critic Swarm)
+- **Test Lock State:** LOCKED (`23` files across `fog_of_war/tests/**`, `sim_core/tests/**`, `xtask/tests/**`; `LOCK_DIGEST = 54c3641037e195f50109bff4a82b6a2a81a4183edb305870bc51c7270ae97c8c`, `LOCK_COMMIT = 754e7f504130e351bcfd98fe04abe74ecc7ab440`)
+- **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5891f3a8f5dcbb64ddf31a2ce5f1f3b3ce85ad6ea5bb58f5188d772950ee07fd` (112 files across 12 root DTOs verified clean)
 - **Decision Ledger:** `docs/openspec/elephant-decisions.md`
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-27T00:18:49-06:00` — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: `70.3%` remaining (reset `2026-12-31T22:00:39Z`)
-  - `gemini-5h`: `47.5%` remaining (reset `2026-12-27T09:01:06Z`)
-  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T06:18:48Z`)
-  - `3p-5h`: `100.0%` remaining (reset `2026-12-27T11:18:48Z`)
+- **Checked At:** `2026-12-27T02:49:24-06:00` — **ALL POOLS > 10% (WATCH `gemini-5h` RESET AT `09:01:06Z` IN ~11 MIN)**
+  - `gemini-weekly`: `61.6%` remaining (reset `2026-12-31T22:00:39Z`)
+  - `gemini-5h`: `12.9%` remaining (reset `2026-12-27T09:01:06Z`)
+  - `3p-weekly`: `100.0%` remaining (reset `2027-01-03T08:49:24Z`)
+  - `3p-5h`: `100.0%` remaining (reset `2026-12-27T13:49:24Z`)
 
 ---
 

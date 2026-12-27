@@ -241,6 +241,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "fog_of_war"
+version = "0.1.0"
+dependencies = [
+ "scenario_schema",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sim_core",
+ "thiserror",
+ "ts-rs",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -930,6 +946,7 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "fog_of_war",
  "scenario_schema",
  "schemars",
  "serde_json",

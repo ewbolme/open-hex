@@ -1,0 +1,26 @@
+[package]
+name = "fog_of_war"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+codegen = ["sim_core/codegen", "dep:schemars", "dep:ts-rs"]
+testkit = []
+
+[dependencies]
+sim_core = { path = "../sim_core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+schemars = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+scenario_schema = { path = "../scenario_schema" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-test = { workspace = true }

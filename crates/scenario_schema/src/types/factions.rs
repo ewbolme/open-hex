@@ -83,6 +83,7 @@ pub struct MajorPowerDef {
 
 /// Diplomatic lean toward a playable side for an unaligned neutral minor nation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct InitialAlignment {
     /// Playable side toward which the unaligned minor leans.

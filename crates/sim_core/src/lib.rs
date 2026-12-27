@@ -44,8 +44,9 @@ pub use math::{
     scale_bps_i64, scale_bps_u32,
 };
 pub use rng::{AiRngKey, EntityRngKey, SimDomainId, SimPhaseId, SimRngKey};
+pub use spatial::DynamicChunkRef;
 pub use state::WorldState;
-pub use static_scenario::{StaticScenario, hex_distance};
+pub use static_scenario::{StaticChunkRef, StaticScenario, hex_distance};
 pub use types::{
     ActiveAirDirective, ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirWingState, ChunkId,
     CombatSupportInput, CommandLinkRef, CommandNodeState, ConvoyMissionAssignment, EconomyState,

@@ -276,3 +276,29 @@
 - **Main Alternative & Trade-off:** Run Iteration 4 design review to flip `goldfish_review_report.md` frontmatter to `PASSED` (~7–10% 5-hour quota cost). Unnecessary under user's explicit discretion beyond 3 re-reviews.
 - **Affected Contracts / Cuts:** `fog_of_war`, `sim_core` (`static_chunk_ref`), `xtask`, Cuts 4–16.
 - **How to Revisit:** Re-invoke `/sdd-egm-review fog_of_war` only if a genuine `IMPASSE_SPEC_AMBIGUITY` surfaces during build.
+
+### DEC-022 — `fog_of_war` Confirmation 1 Approval & SHA-256 Test Lock After Test Audit Iteration 3 `APPROVED`
+- **Authority:** Elephant decision (delegated upfront by user — Confirmation 1 gate + Test Review Policy)
+- **Cut:** `fog_of_war` (plus additive `sim_core` chunk-ref and `xtask` 12-DTO codegen tests)
+- **Impact:** Medium (locks 23 test files under `.test_lock.json` and advances `/sdd-egm-build fog_of_war` to Step 4 Green Phase)
+- **Related Findings:** `fog_of_war` Test Audit Iterations 1–3 (`APPROVED` on Iteration 3: `0` Blockers, `3` non-blocking Majors, `0` fidelity issues, `0` maintainability issues, `0` compacted agents)
+- **Decision:**
+  1. **Approve Confirmation 1 & Lock 23 Test Files:** Proceed directly to Step 4 Green Phase following Test Audit Iteration 3 `APPROVED`, sealing `.test_lock.json` across `crates/fog_of_war/tests/**`, `crates/sim_core/tests/**`, and `crates/xtask/tests/**` (`LOCK_DIGEST = 14f226abf2e8cb3483140258926fb040ac345c67f3a30c706e2e39b445627cdc`, `LOCK_COMMIT = 4e5fb4c`).
+  2. **Test Review Policy Dispositions Carried Forward:** Accepted all substantive Test Audit findings across Iterations 1–2 (`27/28` in Iter 1, `10/10` Blocker/Majors in Iter 2); deferred white-box `u32::MAX`/`u64::MAX` `IntegerOverflow` tests on private `FowSession`/`FowTracker`/`ReplayObserverSession` fields to crate-internal `#[cfg(test)]` unit tests authored during Step 4 Green and verified during Step 5 Code Critic; declined a 4th Test Audit round over the 3 non-blocking Iteration 3 Majors (`ObserverView` non-stockpile fields, standalone `project_live_observer_view` post-victory parity, multi-chunk entity-bucket isolation) since Iteration 3 already passed `APPROVED` with `0` Blockers and `100%` fidelity pass.
+- **Rationale:** All 57+ Cut 3 integration/parity/codegen tests are verified True Red, cleanly structured per `AGENTS.md`, and fidelity-verified with zero over-constraints. Locking now avoids diminishing returns and advances straight into production implementation.
+- **Main Alternative & Trade-off:** Run a 4th Test Audit iteration solely for the 3 non-blocking Iteration 3 Majors (~4% 5h quota). Unnecessary under `APPROVED` verdict and user's explicit discretion beyond 3 rounds; Code Critic Swarm will audit all production code paths including `ObserverView`, `FowTracker`, and chunk bucketing.
+- **Affected Contracts / Cuts:** `fog_of_war`, `sim_core`, `xtask`.
+- **How to Revisit:** If Step 5 Code Critic identifies any behavioral bug in those paths, additive regression tests will be appended via Step 5 Fix Delegation.
+
+### DEC-023 — `fog_of_war` Step 4.5 Broken-Test Resolution & Confirmation 2 Approval for Code Critic Swarm
+- **Authority:** Elephant decision (delegated upfront by user — Step 4.5 confirmation + Confirmation 2 gate)
+- **Cut:** `fog_of_war` (plus `sim_core` borrowed chunk views and `xtask` 12-root-DTO codegen)
+- **Impact:** Medium (fixes a mathematically contradictory test fixture placement via Step 4.5, confirms 100% Green verification across all §4.3.1 native/`wasm32`/junction/Clippy/TS/ESM gates, and advances to Step 5 Code Critic Swarm)
+- **Related Findings:** `fog_of_war` Step 4.5 `IMPASSE_BROKEN_TEST` -> Test Audit Iteration 4 `APPROVED` (`0` Blockers, `0` regressions)
+- **Decision:**
+  1. **Approve Step 4.5 Single-Line Broken-Test Repair:** Confirmed that assembling `uk_task_force_id` (carrying `uk_destroyer_1`, `sensor_range = 2`) at `hex_id(2, 2)` placed `hex_id(4, 1)` at `odd-q` `hex_distance == 2 <= 2` (`HexVisibility::Persistent` under `design.md` §2.4 #2 rule 7), making the test's `HexVisibility::Transient` assertions impossible. Delegated the 1-line fix (`hex_id(2, 2)` -> `hex_id(2, 3)`, `hex_distance == 3 > 2`) to `sdd_egm_red_implementer`, verified via delta Test Audit Iteration 4 (`APPROVED`), amended the Red test baseline (`754e7f5`), and re-sealed `.test_lock.json` (`23` files, `LOCK_DIGEST = 54c3641037e195f50109bff4a82b6a2a81a4183edb305870bc51c7270ae97c8c`).
+  2. **Approve Confirmation 2 (`1. Proceed to Code Critic Swarm`):** All `design.md` §4.3.1 verification checks passed 100% (native workspace tests + 4 white-box overflow unit tests, `--features testkit`, `scenario_schema --features cli`, 8/8 Windows NTFS junction tests, `wasm32` check + 3 `cargo tree` isolation checks + 3 `wasm_parity` suites, `cargo fmt`, 7/7 `cargo clippy -- -D warnings`, `xtask` 112-file codegen/check `PROTOCOL_ABI_VERSION = 5891f3a8f5dcbb64ddf31a2ce5f1f3b3ce85ad6ea5bb58f5188d772950ee07fd`, `pnpm install --offline --frozen-lockfile`, TS 6.0.3 build, and 12-schema Node 22 ESM smoke test).
+- **Rationale:** Every Green functional, deterministic, security, lint, and cross-target gate is verified green with `.test_lock.json` intact.
+- **Main Alternative & Trade-off:** None (required workflow transition into Step 5 independent 7-lens Code Critic Swarm).
+- **Affected Contracts / Cuts:** `fog_of_war`, `sim_core`, `xtask`, `packages/protocol-types`.
+- **How to Revisit:** Any behavioral or maintainability defect surfaced by Step 5 Code Critic will be triaged and repaired with additive regression tests before Step 6 Finalization.
