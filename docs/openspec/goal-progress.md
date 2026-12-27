@@ -1,13 +1,13 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 3 (`fog_of_war`) Design Promoted; Starting `/sdd-egm-review fog_of_war`
-- **Timestamp:** 2026-12-26T23:07:00-06:00
-- **Branch:** `goal-mode`
+- **Status:** ACTIVE — Cut 3 (`fog_of_war`) Iter 1 Remediated (`REV-001`–`REV-042`, `DEC-019`); Launching Goldfish Review Iter 2
+- **Timestamp:** 2026-12-26T23:35:00-06:00
+- **Branch:** `goal-mode` (synced with `origin/goal-mode`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 3 (`fog_of_war`) Starting Revision:** `8e2b4f1bf7c8950461f9b9729f9365d8437b30fe`
 - **Last Completed Cut:** `sim_core` (Cut 2 — `VERIFIED`, 100% native/junction/`wasm32`/`clippy`/`fmt`/`xtask`/TS/ESM + Code Critic Iter 2 `APPROVED`)
 - **Current Cut:** `fog_of_war` (Cut 3; depends on `sim_core`)
-- **Current Phase:** Promoted `docs/openspec/specs/fog_of_war/design.md` (`DEC-018`); next: `/sdd-egm-review fog_of_war`
+- **Current Phase:** `/sdd-egm-review fog_of_war` Iteration 2 (`InitialFindingIdSeed: 43`)
 - **Test Lock State:** UNLOCKED (removed cleanly upon `sim_core` finalization)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = bc1613adaa11df5e9cea48d4955a06a7ca5d0b653e5292bd53224ed5a9fc181d` (51 files verified clean)
 - **Decision Ledger:** `docs/openspec/elephant-decisions.md`

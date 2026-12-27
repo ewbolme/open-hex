@@ -11,32 +11,32 @@ sdd_impl_status: NOT_STARTED
 ## 1. Overview, Problem Statement & Measurable Goals
 
 ### 1.1 Overview
-`fog_of_war` (`crates/fog_of_war`) is the pure-Rust visibility, information-hiding, read-only action-validation harness, and `SimulationEngine` contract layer for `open-hex` (split cleanly from `sim_core` per `RSK-071`). It sits immediately above `crates/sim_core` and beneath all gameplay domain cuts (`ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`), orchestration cuts (`turn_engine`, `match_protocol`, `wasm_bridge`), and AI/LLM consumers (`tactical_executor`, `agent_prompts_and_memory`, `llm_orchestrator`, `standard_ai`, `map_renderer`, `web_client`).
+`fog_of_war` (`crates/fog_of_war`) is the pure-Rust visibility, information-hiding, read-only action-validation harness, and session-boundary crate for `open-hex` (split cleanly from `sim_core` per `RSK-071`). It sits immediately above `crates/sim_core` and beneath all gameplay domain cuts (`ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`), orchestration cuts (`turn_engine`, `match_protocol`, `wasm_bridge`), and AI/LLM or rendering consumers (`tactical_executor`, `agent_prompts_and_memory`, `llm_orchestrator`, `standard_ai`, `map_renderer`, `web_client`).
 
-In the finished product, `fog_of_war` delivers five core capabilities:
-* **Authoritative Per-Side Visibility Derivation & Transient Reveals:** Derives persistent per-`SideId` visibility cleanly from `sim_core::WorldState` (shared across all non-capitulated `MajorPower`s and aligned minors on `Allies` or `Axis`, including pre-war `belligerent == false` powers, while keeping unaligned neutral `MinorNation` `Side`s isolated per `RSK-075`), and maintains the separate turn-cleared transient recon/contact reveal set stored on `WorldState` via `apply_recon_sweep` and end-of-`Side`-half clearing (`RSK-057`, `RSK-073`, `RSK-121`).
-* **Strict Allowlist Projections & Observer Gating:** Constructs allowlisted `FowView`, map-frozen `Stage2ValidationView`, dynamically bounded `TheaterFowSlice`, crate-private viewport-culled `RenderSlice`, and `Side`-filtered `TurnEventLog`/`CombatReport` projections driven strictly by `architecture_brief.md` Section 3's `Visible To` column—excluding `WorldState::action_seq` (`RSK-122`) and enforcing terminal live-match vs. read-only replay observer preconditions directly in Rust (`RSK-082`, `RSK-134`).
-* **Per-Side Dirty-Chunk Versioning:** Tracks per-side `state_revision` and per-chunk `chunk_revision` stamps that increment if and only if a `RenderSlice`-visible chunk datum changes for the viewing side (`RSK-046`, `RSK-100`), enabling viewport-bounded WebGL2 chunk caching (`CINV-8`) without leaking unspotted enemy actions (`CINV-2`).
-* **Zero-Clone Read-Only `validate_action` Harness & `SimulationEngine` Trait:** Defines the `DomainActionValidator` and `SimulationEngine` contracts enforcing compile-time `FowView`/`Stage2ValidationView`-only read-only validation (`RSK-045`, `RSK-066`, `RSK-119`), forwarding `sim_core`'s coordinate-free `RoleTopology` (`RSK-033`, `RSK-041`), freezing map visibility across forward-only Stage 2 strategic actions with a single `FowView` refresh before Stage 3 (`REV-004`, `RSK-072`), and reporting effective visibility/exposure expansion during live Stage 3 execution (`RSK-080`).
-* **Reusable `testkit` & Cross-Language Protocol Codegen:** Ships a feature-gated `testkit` (`ReferenceEngine` + reusable `SimulationEngine` conformance test suite; `RSK-070`, `RSK-088`) and extends `crates/xtask` (`codegen` feature only; `RSK-079`) to export `FowView`, `TheaterFowSlice`, `RenderSlice`, `TurnEventLog`, and `CombatReport` into `packages/protocol-types` (`RSK-125`).
+At the architectural boundary, `fog_of_war` provides five core capabilities:
+* **Per-Side Visibility & Transient Reveals:** Derives persistent per-side visibility from `sim_core::WorldState` (shared across active `Allies` or `Axis` nations and isolated per unaligned neutral minor) alongside turn-cleared transient reconnaissance/contact reveals (`RSK-057`, `RSK-073`, `RSK-075`).
+* **Allowlist Projections & Observer Gating:** Constructs strict `Visible To` allowlist projections for full-map views, Stage 2 validation, theater slices, viewport-bounded render chunks, and eagerly filtered per-side event/combat logs while enforcing live terminal vs. read-only replay observer gates in Rust (`RSK-082`, `RSK-122`, `RSK-134`).
+* **Per-Side Dirty-Chunk & View Versioning:** Tracks per-side view and per-chunk revisions that advance strictly on viewing-side visible or header deltas without leaking unspotted enemy activity (`RSK-046`, `RSK-100`).
+* **Read-Only Validation & Forward-Only Stage 2/3 Coordination:** Enforces zero-clone read-only action validation and a reusable world-owning session coordinator that freezes map visibility during Stage 2 strategic orders, refreshes once before Stage 3, and tracks live visibility expansion (`REV-004`, `RSK-066`, `RSK-068`, `RSK-072`, `RSK-080`).
+* **Feature-Gated `testkit` & 12-DTO Protocol Codegen:** Ships a feature-gated reference engine and conformance suite (`RSK-070`, `RSK-088`) and extends `crates/xtask` (`codegen` feature only) to export the 12-root-DTO closure into `packages/protocol-types` (`RSK-079`, `RSK-125`).
 
 ### 1.2 Problem Statement
 Without a single authoritative Fog-of-War and session-boundary crate separating `sim_core::WorldState` from domain validators, AI/LLM controllers, and rendering clients, four systemic failures emerge:
 
-1. **Silent Fog-of-War & Side-Channel Leaks (`CINV-2`, `INV-2`):** Allowing validators, AI planners, or UI clients to read `WorldState` directly, exposing `WorldState::action_seq` or enemy plans/tech/supply/cargo on spotted counters, bumping `state_revision` on unspotted enemy moves, or gating full-map observer mode solely in client UI state leaks hidden opponent information.
-2. **Stage 2 Visibility Leakage & Rollback Contradictions (`CINV-4`, `INV-3`):** Refreshing `FowView` mid-Stage 2 leaks enemy positions during strategic deployments/war-entry, while validating sequential Stage 2 spends against stale turn-start economy fails valid dependent orders.
-3. **Stale Visibility & Viewport Scaling Bottlenecks (`CINV-1`, `CINV-8`, `INV-1`, `INV-4`):** Mixing transient recon sweeps into persistent visibility causes phantom vision or blindness on capture/capitulation/decay; iterating the entire map on every `RenderSlice` call or projecting unbounded theater slices violates viewport scaling and bloats LLM prompts.
-4. **Duplicated Session Logic, WASM Contamination & Wire Drift (`INV-5`, `INV-6`):** Re-implementing FoW filters in `turn_engine` (`RSK-068`), leaking `testkit` or `codegen` crates into `wasm32` builds, panicking across WASM `panic = "abort"` boundaries (`RSK-123`), or emitting `bigint` TypeScript types breaks browser/Node parity and protocol contracts.
+1. **Silent Fog-of-War & Side-Channel Leaks (`CINV-2`, `INV-2`):** Allowing downstream consumers to read `WorldState` directly, exposing internal sequence counters or enemy plans/tech/supply/cargo, advancing revision stamps on unspotted enemy moves, or gating observer mode solely in client UI state leaks hidden opponent information.
+2. **Stage 2 Visibility Leakage & Rollback Contradictions (`CINV-4`, `INV-3`):** Refreshing map visibility mid-Stage 2 leaks enemy positions during strategic deployments or war-entry, while validating sequential Stage 2 spends against stale turn-start economy fails valid dependent orders.
+3. **Stale Visibility & Viewport Scaling Bottlenecks (`CINV-1`, `CINV-8`, `INV-1`, `INV-4`):** Mixing transient sweeps into persistent visibility corrupts vision on capture/capitulation/decay; scanning the full map on every frame or action creates quadratic overhead and bloats theater context.
+4. **Duplicated Session Logic, WASM Contamination & Wire Drift (`INV-5`, `INV-6`):** Re-implementing FoW filters across engines (`RSK-068`), leaking `testkit` or `codegen` crates into `wasm32` builds, panicking across WASM `panic = "abort"` boundaries (`RSK-123`), or emitting `bigint` TypeScript types breaks browser/Node parity and protocol contracts.
 
 ### 1.3 Measurable Goals
 
 | Goal ID | Objective | Measurable Acceptance Criterion |
 | :--- | :--- | :--- |
-| **G-1** | **Deterministic Visibility & Clean Transient Lifecycle (`CINV-1`)** | 100% of persistent visibility derivations, `apply_recon_sweep` / `clear_side_transient_reveals` transitions, capitulation/spawn refreshes, and revision stamps produce bit-identical outputs across native `x86_64` and `wasm32-unknown-unknown` (§2.5 `INV-1`). |
-| **G-2** | **Airtight Allowlist Isolation & Observer Gating (`CINV-2`)** | 0 occurrences of unspotted sentinel enemy IDs, `action_seq`, enemy stockpiles/tech/supply/plans/cargo, or unauthorized observer data across serialized `FowView`, `TheaterFowSlice`, `RenderSlice`, `TurnEventLog`, `CombatReport`, `ValidationError`, and `state_revision` stamps (§2.5 `INV-2`). |
-| **G-3** | **Read-Only Validation & Forward-Only Stage 2/3 Flow (`CINV-4`)** | 100% of `validate_action` calls run on `&self` with zero `WorldState` clone/mutation; Stage 2 emits 0 map visibility updates or enemy reveals while reflecting sequential own-side updates via `Stage2ValidationView`; `finish_stage2` refreshes `FowView` once; Stage 3 detects effective visibility/entity/event expansion cleanly with zero rollback; and `testkit` conformance suite passes 100% (§2.5 `INV-3`). |
-| **G-4** | **Viewport-Bounded `RenderSlice` & AO-Bounded `TheaterFowSlice` (`CINV-8`)** | Fixed-viewport `RenderSlice` queries inspect strictly intersecting `16x16` chunks across scaling map sizes (`32x32`..`256x256`+), `RenderSlice` has no external Rust constructor or `Deserialize` bypass, and `TheaterFowSlice` excludes distant unrelated theaters (§2.5 `INV-4`). |
-| **G-5** | **Clean WASM Build, Synced 10-DTO Protocol & Zero Regression** | 0 `schemars`/`ts-rs`/`testkit`/C `*-sys` crates in `wasm32` normal deps, 0 non-test panic Clippy violations, 0 `xtask -- check` drift across the 10-root-DTO closure, 0 `bigint` TS tokens, clean TS 6.0.3 ESM compilation, and 100% Cut 1–2 test preservation (§2.5 `INV-5`, `INV-6`). |
+| **G-1** | **Deterministic Visibility & Clean Transient Lifecycle (`CINV-1`)** | 100% of visibility derivations, transient reveal sweeps/clears, capitulation/spawn refreshes, and revision stamps produce bit-identical outputs across native `x86_64` and `wasm32-unknown-unknown` (§2.5 `INV-1`). |
+| **G-2** | **Airtight Allowlist Isolation & Observer Gating (`CINV-2`)** | 0 occurrences of unspotted enemy IDs, `action_seq`, enemy stockpiles/tech/supply/plans/cargo/fired-events, or unauthorized observer data across all serialized projections, error payloads, and revision stamps (§2.5 `INV-2`). |
+| **G-3** | **Read-Only Validation & Forward-Only Stage 2/3 Flow (`CINV-4`)** | 100% of `validate_action` calls run on `&self` with 0 `WorldState` clones/mutations; Stage 2 produces 0 map visibility updates or enemy reveals across `fow_view`/`theater_fow_slice`/`render_slice` until `finish_stage2()` refreshes once; live Stage 3 detects visibility/entity/event expansion with 0 rollbacks; and `testkit` conformance passes 100% (§2.5 `INV-3`). |
+| **G-4** | **Viewport-Bounded `RenderSlice` & AO-Bounded `TheaterFowSlice` (`CINV-8`)** | Synced `RenderSlice` queries inspect strictly intersecting `16x16` chunks (`O(viewport_chunks)` across `32x32`..`256x256`+ maps), `RenderSlice` exposes 0 external constructors or `Deserialize` bypasses, and `TheaterFowSlice` bounds context to derived theater AOs (§2.5 `INV-4`). |
+| **G-5** | **Clean WASM Build, Synced 12-DTO Protocol & Zero Regression** | 0 `schemars`/`ts-rs`/`testkit`/C `*-sys` crates in `wasm32` normal deps, 0 non-test panic Clippy violations, 0 `xtask -- check` drift across the 12-root-DTO closure, 0 `bigint` TS tokens, clean TS 6.0.3 ESM compilation, and 100% Cut 1–2 test preservation (§2.5 `INV-5`, `INV-6`). |
 
 ---
 
@@ -47,18 +47,18 @@ Without a single authoritative Fog-of-War and session-boundary crate separating 
 ```mermaid
 flowchart TD
     World["sim_core::WorldState<br/>(Authoritative Ground Truth + transient_reveals)"] --> Derive["Persistent &amp; Effective Visibility Engine<br/>(SideId-keyed Derivation + apply_recon_sweep /<br/>clear_side_transient_reveals)"]
-    Derive --> Tracker["FowTracker (Lazy Per-Side Cache,<br/>world_epoch Sync, Per-Chunk Canonical Digest &amp;<br/>state_revision / chunk_revision Stamps)"]
+    Derive --> Tracker["FowTracker (Lazy Per-Side Cache,<br/>ScenarioBundleHash + world_epoch Sync, Lazy Chunk &amp;<br/>Header SHA-256 Digests, state_revision / chunk_revision)"]
     World --> Tracker
 
-    Tracker --> Views["Allowlist Projections (Section 3 Visible To)<br/>FowView | Stage2ValidationView | TheaterFowSlice |<br/>Crate-Private RenderSlice | Filtered TurnEventLog &amp; CombatReport"]
+    Tracker --> Views["Allowlist Projections (Section 3 Visible To)<br/>FowView | Stage2ValidationView | TheaterFowSlice |<br/>Crate-Private RenderSlice | ObserverView |<br/>Filtered TurnEventLog, CombatReport &amp; CombatReportLog"]
     World --> Obs["Observer Projection Gate<br/>Live: victor.is_some() ONLY<br/>Replay: Read-Only ReplayObserverSession"]
 
     Views --> Harness["Zero-Clone Read-Only validate_action Harness<br/>(DomainActionValidator + CompositeActionValidator)"]
-    Tracker --> Session["FowSession (Reusable Turn-Stage, Visibility-Delta,<br/>Event/Combat Buffer &amp; Revision Coordinator)"]
+    Tracker --> Session["FowSession (WorldState-Owning Session,<br/>Stage 2 Freeze, Eager Per-Side Event/Combat Buffers,<br/>Guarded Mutation Gates &amp; &amp;self Views)"]
     Session --> Engine["SimulationEngine Trait<br/>(forwards RoleTopology, Stage 2 Freeze, Live Stage 3,<br/>Observer Gate, state_hash)"]
-    Engine --> Testkit["Optional Feature: testkit<br/>(ReferenceEngine + Conformance Suite)"]
+    Engine --> Testkit["Optional Feature: testkit<br/>(ReferenceEngine + Capability-Gated Conformance Suite)"]
 
-    Views --> Xtask["crates/xtask (opt-in codegen) -&gt;<br/>packages/protocol-types (10 Root Wire DTOs)"]
+    Views --> Xtask["crates/xtask (opt-in codegen) -&gt;<br/>packages/protocol-types (12 Root Wire DTOs)"]
 ```
 
 **Workspace, Feature Isolation & Brownfield Preservation (`RSK-039`, `RSK-079`, `RSK-124`):**
@@ -71,8 +71,10 @@ flowchart TD
     * `types/factions.rs`: `InitialAlignment`.
     * `types/map.rs`: `TerrainType`, `WeatherState`.
     * `types/oob.rs`: `CommandNodeKind` (strict `"additionalProperties": false` across all three internally tagged variants: `national_high_command`, `theater_branch_command`, `field_hq`).
-  * `crates/sim_core` (`feature = "codegen"` only; zero default/`wasm32`/hash/mutator changes): add opt-in `#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]` to the five Cut 3 DTO-referenced types: `VeterancyTier`, `HexRect`, `ActiveConvoyMissionKind`, `ConvoyMissionAssignment`, and `ActiveAirDirectiveKind`.
-  * `crates/xtask`: add `fog_of_war = { path = "../fog_of_war", features = ["codegen"] }` and expand `generate_in_memory()` from the Cut 2 5-DTO closure to the Cut 3 **10-root-DTO closure**: `AssetManifest`, `DomainEvent`, `MemoryEnvelope`, `RoleTopology`, `TurnAction`, `FowView`, `TheaterFowSlice`, `RenderSlice`, `TurnEventLog`, and `CombatReport` (`RSK-125`, `RSK-126`, `RSK-136`).
+  * `crates/sim_core` (zero default/`wasm32`/hash/mutator changes):
+    * `src/types.rs` (`feature = "codegen"` only): add opt-in `#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]` to the six Cut 3 DTO-referenced types: `VeterancyTier`, `HexRect`, `ActiveConvoyMissionKind`, `ConvoyMissionAssignment`, `ActiveAirDirectiveKind`, and `CommandNodeState`.
+    * `src/state.rs`: add read-only borrowed chunk-inspection accessors on `WorldState` (exposing borrowed per-chunk hex/entity/route slices without `BTreeSet` clones, allowing `FowTracker` to stream strictly dynamic chunk fields directly into SHA-256).
+  * `crates/xtask`: add `fog_of_war = { path = "../fog_of_war", features = ["codegen"] }` and expand `generate_in_memory()` from the Cut 2 5-DTO closure to the Cut 3 **12-root-DTO closure**: `AssetManifest`, `DomainEvent`, `MemoryEnvelope`, `RoleTopology`, `TurnAction`, `FowView`, `TheaterFowSlice`, `RenderSlice`, `ObserverView`, `TurnEventLog`, `CombatReport`, and `CombatReportLog` (`RSK-125`, `RSK-126`, `RSK-136`).
 
 ### 2.2 Public Library API, Constants & Error Taxonomies
 
@@ -82,8 +84,8 @@ flowchart TD
 * `pub const FIXED_ATTACHMENT_SENSOR_RANGE: u8 = 1;` — persistent sensor radius of an active `FixedAttachmentState`.
 * `pub const DEFAULT_THEATER_AO_MARGIN_HEXES: u8 = 4;` — default margin added to subtree anchor sensor ranges when deriving `TheaterFowSlice` dynamic Area of Operations (`RSK-081`).
 * `pub const MAX_THEATER_AO_RADIUS: u8 = 16;` — hard ceiling on per-anchor radius during `TheaterFowSlice` AO derivation.
-* `pub const MAX_TURN_EVENT_LOG_ENTRIES: usize = 4_096;` — per-turn cap on buffered `TurnEventLog` entries (`RSK-076`).
-* `pub const MAX_COMBAT_REPORTS_PER_TURN: usize = 1_024;` — per-turn cap on buffered `CombatReport` entries (`RSK-076`).
+* `pub const MAX_TURN_EVENT_LOG_ENTRIES: usize = 4_096;` — per-side, per-turn drop-newest cap on buffered `TurnEventLog` entries (`RSK-076`).
+* `pub const MAX_COMBAT_REPORTS_PER_TURN: usize = 1_024;` — per-side, per-turn drop-newest cap on buffered `CombatReportLog` entries (`RSK-076`).
 
 #### Closed Error Taxonomies (Strictly Non-Reflecting Static Templates)
 
@@ -96,7 +98,9 @@ pub enum FowErrorCode {
     InactiveSide,
     UnknownPower,
     UnknownCommandNode,
+    InvalidCommandNodeKind,
     OwnershipMismatch,
+    ScenarioMismatch,
     OutOfBounds,
     ObserverNotAllowed,
     StageViolation,
@@ -104,7 +108,6 @@ pub enum FowErrorCode {
     IntegerOverflow,
     SimCoreError,
     SerializationError,
-    ValidationRejected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
@@ -141,11 +144,23 @@ pub enum ValidationErrorCode {
 #[serde(deny_unknown_fields)]
 #[error("[{code:?}] {message}")]
 pub struct ValidationError {
-    pub code: ValidationErrorCode,
-    pub message: String, // populated strictly from static &'static str templates via ValidationError::new(code, &'static str); zero WorldState/untrusted reflection
+    code: ValidationErrorCode,
+    message: String, // private; populated strictly from static &'static str templates via ValidationError::new
+}
+impl ValidationError {
+    pub fn new(code: ValidationErrorCode, message: &'static str) -> Self;
+    pub const fn code(&self) -> ValidationErrorCode;
+    pub fn message(&self) -> &str;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+pub enum ApplyActionError {
+    #[error(transparent)]
+    Validation(#[from] ValidationError),
+    #[error(transparent)]
+    Engine(#[from] FowError),
 }
 ```
-*(Constructing `ValidationError` uses `ValidationError::new(code: ValidationErrorCode, message: &'static str) -> Self` so production callers never interpolate dynamic ground-truth IDs or unvalidated input into error strings.)*
 
 #### Core Visibility & Transient Reveal Functions
 ```rust
@@ -166,6 +181,7 @@ impl SideVisibility {
     pub fn side_id(&self) -> &SideId;
     pub fn map_width(&self) -> u16;
     pub fn map_height(&self) -> u16;
+    /// Deterministic out-of-bounds defaults: `false` for `is_*`, `HexVisibility::Unseen` for `visibility_of`.
     pub fn is_persistent(&self, hex: HexId) -> bool;
     pub fn is_transient(&self, hex: HexId) -> bool;
     pub fn is_visible(&self, hex: HexId) -> bool;
@@ -176,16 +192,19 @@ impl SideVisibility {
 
 pub fn derive_side_visibility(world: &WorldState, side: &SideId) -> Result<SideVisibility, FowError>;
 pub fn apply_recon_sweep(world: &mut WorldState, side: &SideId, hexes: &[HexId]) -> Result<(), FowError>;
+/// Fails with `OutOfBounds` strictly when `center` is out of bounds; clamps off-map disk hexes cleanly
+/// and returns the `u32` count of newly added transient-reveal hexes not previously present for `side`.
 pub fn apply_recon_sweep_radius(world: &mut WorldState, side: &SideId, center: HexId, radius: u8) -> Result<u32, FowError>;
 pub fn clear_side_transient_reveals(world: &mut WorldState, side: &SideId) -> Result<(), FowError>;
 pub fn is_last_active_power_on_side(world: &WorldState, power: &MajorPowerId) -> Result<bool, FowError>;
 ```
 
 #### Lazy Per-Side Tracker (`FowTracker`)
+`FowTracker` binds to a `ScenarioBundleHash` (failing closed with `FowErrorCode::ScenarioMismatch` on mismatch), tracks `world_epoch: u64` (monotonic `WorldState` mutation counter) alongside a lightweight `WorldState` stamp (`turn`, `active_side`, `active_power`, `action_seq`, `victor`, and `transient_reveals` counts) that forces automatic resync on unnotified mutations, and computes dynamic-only per-chunk and non-chunk SHA-256 digests lazily on demand (`1` on initial sync, strictly monotonic thereafter). Direct callers invoke its `&mut self` sync/projection methods:
 ```rust
-pub struct FowTracker { /* lazy BTreeMap<SideId, SideTrackerState> + lazy Option<ObserverTrackerState> + world_epoch: u64 */ }
+pub struct FowTracker { /* bundle_hash: ScenarioBundleHash, lazy BTreeMap<SideId, SideTrackerState>, lazy Option<ObserverTrackerState>, world_epoch: u64, stamp */ }
 impl FowTracker {
-    pub fn new() -> Self;
+    pub fn new(bundle_hash: ScenarioBundleHash) -> Self;
     pub fn mark_world_changed(&mut self);
     pub fn allocated_side_count(&self) -> usize;
     pub fn sync_side(&mut self, world: &WorldState, side: &SideId) -> Result<u32, FowError>;
@@ -206,7 +225,7 @@ impl FowTracker {
         side: &SideId,
         viewport: HexRect,
     ) -> Result<RenderSlice, FowError>;
-    pub fn project_live_observer_view(&self, world: &WorldState) -> Result<ObserverView, FowError>;
+    pub fn project_live_observer_view(&mut self, world: &WorldState) -> Result<ObserverView, FowError>;
     pub fn project_live_observer_render_slice(
         &mut self,
         world: &WorldState,
@@ -217,10 +236,12 @@ impl FowTracker {
 
 #### Read-Only Replay Observer Handle (`ReplayObserverSession`, `RSK-134`)
 ```rust
-pub struct ReplayObserverSession { /* owned immutable WorldState snapshot + lazy FowTracker; zero mutation APIs */ }
+pub struct ReplayObserverSession { /* owned immutable WorldState snapshot + std::sync::Mutex<FowTracker>; zero WorldState mutation APIs */ }
 impl ReplayObserverSession {
-    /// Minted strictly by read-only replay drivers (e.g., Cut 12 `match_protocol`); never exposes `&mut WorldState`.
     pub fn from_replay_snapshot(world: WorldState) -> Self;
+    /// Replaces the inspected replay snapshot while preserving monotonic `state_revision` and per-chunk
+    /// `chunk_revision` diffing across replay scrubs (fails closed with `ScenarioMismatch` on hash mismatch).
+    pub fn load_replay_snapshot(&mut self, world: WorldState) -> Result<(), FowError>;
     pub fn turn(&self) -> u32;
     pub fn active_side(&self) -> PlayableSide;
     pub fn active_power(&self) -> &MajorPowerId;
@@ -228,18 +249,19 @@ impl ReplayObserverSession {
     pub fn state_hash(&self) -> WorldStateHash;
     pub fn role_topology(&self) -> &RoleTopology;
     pub fn observer_view(&self) -> Result<ObserverView, FowError>;
-    pub fn observer_render_slice(&mut self, viewport: HexRect) -> Result<RenderSlice, FowError>;
-    pub fn fow_view(&mut self, side: &SideId) -> Result<FowView, FowError>;
-    pub fn render_slice(&mut self, side: &SideId, viewport: HexRect) -> Result<RenderSlice, FowError>;
+    pub fn observer_render_slice(&self, viewport: HexRect) -> Result<RenderSlice, FowError>;
+    pub fn fow_view(&self, side: &SideId) -> Result<FowView, FowError>;
+    pub fn render_slice(&self, side: &SideId, viewport: HexRect) -> Result<RenderSlice, FowError>;
 }
 ```
 
-#### Zero-Clone Read-Only `validate_action` Harness & `SimulationEngine` Trait
+#### Zero-Clone Read-Only `validate_action` Harness, `FowSession` & `SimulationEngine` Trait
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnExecutionStage {
+    TurnStart,
     Stage2Strategic,
     LiveExecution,
 }
@@ -247,14 +269,7 @@ pub enum TurnExecutionStage {
 pub fn is_stage2_permitted_action(action: &TurnAction) -> bool;
 
 pub trait DomainActionValidator {
-    fn validate_stage2(
-        &self,
-        view: &Stage2ValidationView,
-        scenario: &StaticScenario,
-        action: &TurnAction,
-    ) -> Result<(), ValidationError>;
-
-    fn validate_live(
+    fn validate(
         &self,
         view: &FowView,
         scenario: &StaticScenario,
@@ -262,14 +277,16 @@ pub trait DomainActionValidator {
     ) -> Result<(), ValidationError>;
 }
 
-pub struct CompositeActionValidator<'a> { /* optional per-domain validators: ground, economy, campaign, naval_air */ }
-impl<'a> CompositeActionValidator<'a> {
+pub struct CompositeActionValidator { /* owned Option<Box<dyn DomainActionValidator + Send + Sync>> per domain */ }
+impl CompositeActionValidator {
     pub fn new() -> Self;
-    pub fn with_ground(self, validator: &'a dyn DomainActionValidator) -> Self;
-    pub fn with_economy(self, validator: &'a dyn DomainActionValidator) -> Self;
-    pub fn with_campaign(self, validator: &'a dyn DomainActionValidator) -> Self;
-    pub fn with_naval_air(self, validator: &'a dyn DomainActionValidator) -> Self;
+    pub fn with_ground(self, validator: impl DomainActionValidator + Send + Sync + 'static) -> Self;
+    pub fn with_economy(self, validator: impl DomainActionValidator + Send + Sync + 'static) -> Self;
+    pub fn with_campaign(self, validator: impl DomainActionValidator + Send + Sync + 'static) -> Self;
+    pub fn with_naval_air(self, validator: impl DomainActionValidator + Send + Sync + 'static) -> Self;
 }
+impl Default for CompositeActionValidator { /* delegates to Self::new() */ }
+impl DomainActionValidator for CompositeActionValidator { /* routes by TurnAction variant; unmounted -> DomainNotSupported */ }
 
 pub fn validate_stage2_action(
     validator: &dyn DomainActionValidator,
@@ -286,11 +303,25 @@ pub fn validate_live_action(
 ) -> Result<(), ValidationError>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventAttribution {
+    pub former_facility_owner_side: Option<SideId>,
+    pub moving_entity_side: Option<SideId>,
+    pub contacted_entity_side: Option<SideId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnnotatedDomainEvent {
+    pub event: DomainEvent,
+    pub attribution: EventAttribution,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplyActionResult {
+    /// Filtered strictly for `active_side_id`.
     pub events: Vec<FilteredDomainEvent>,
+    /// Filtered strictly for `active_side_id`.
     pub combat_reports: Vec<CombatReport>,
     pub visibility_expanded: bool,
-    pub state_revision: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,11 +330,70 @@ pub struct EndTurnResult {
     pub completed_power: MajorPowerId,
     pub completed_side_id: SideId,
     pub transient_reveals_cleared: bool,
+    /// Complete filtered turn log for `completed_side_id` prior to clearing `completed_side_id`'s buffer.
     pub turn_event_log: TurnEventLog,
-    pub combat_reports: Vec<CombatReport>,
+    /// Complete filtered combat report log for `completed_side_id` prior to clearing `completed_side_id`'s buffer.
+    pub combat_reports: CombatReportLog,
     pub next_turn: u32,
     pub next_active_side: PlayableSide,
     pub next_active_power: MajorPowerId,
+}
+
+pub struct FowSession { /* owns WorldState, std::sync::Mutex<FowTracker>, TurnExecutionStage, frozen_fow, active_fow_view, Stage2ValidationView, and isolated per-side bounded event/combat buffers */ }
+impl FowSession {
+    pub fn new(world: WorldState) -> Self;
+    pub fn world(&self) -> &WorldState;
+    pub fn static_scenario(&self) -> &Arc<StaticScenario>;
+    pub fn role_topology(&self) -> &RoleTopology;
+    pub fn turn(&self) -> u32;
+    pub fn active_side(&self) -> PlayableSide;
+    pub fn active_side_id(&self) -> &SideId;
+    pub fn active_power(&self) -> &MajorPowerId;
+    pub fn victor(&self) -> Option<PlayableSide>;
+    pub fn stage(&self) -> TurnExecutionStage;
+    pub fn state_hash(&self) -> WorldStateHash;
+    pub fn world_epoch(&self) -> u64;
+
+    pub fn active_fow_view(&self) -> &FowView;
+    pub fn fow_view(&self, side: &SideId) -> Result<FowView, FowError>;
+    pub fn theater_fow_slice(
+        &self,
+        side: &SideId,
+        major_power_id: &MajorPowerId,
+        theater_node_id: &CommandNodeId,
+        ao_margin_hexes: Option<u8>,
+    ) -> Result<TheaterFowSlice, FowError>;
+    pub fn render_slice(&self, side: &SideId, viewport: HexRect) -> Result<RenderSlice, FowError>;
+    pub fn stage2_validation_view(&self) -> Result<&Stage2ValidationView, FowError>;
+    pub fn observer_view(&self) -> Result<ObserverView, FowError>;
+    pub fn observer_render_slice(&self, viewport: HexRect) -> Result<RenderSlice, FowError>;
+    pub fn turn_event_log(&self, side: &SideId) -> Result<TurnEventLog, FowError>;
+    pub fn combat_reports(&self, side: &SideId) -> Result<CombatReportLog, FowError>;
+
+    pub fn validate_action(&self, validator: &dyn DomainActionValidator, action: &TurnAction) -> Result<(), ValidationError>;
+    pub fn begin_stage2(&mut self) -> Result<(), FowError>;
+    pub fn finish_stage2(&mut self) -> Result<FowView, FowError>;
+
+    pub fn execute_action<F>(
+        &mut self,
+        validator: &dyn DomainActionValidator,
+        action: &TurnAction,
+        mutate: F,
+    ) -> Result<ApplyActionResult, ApplyActionError>
+    where
+        F: FnOnce(&mut WorldState) -> Result<(Vec<AnnotatedDomainEvent>, Vec<RawCombatReport>), FowError>;
+
+    pub fn mutate_world<F, R>(&mut self, mutate: F) -> Result<R, FowError>
+    where
+        F: FnOnce(&mut WorldState) -> Result<(R, Vec<AnnotatedDomainEvent>, Vec<RawCombatReport>), FowError>;
+
+    pub fn apply_recon_sweep(&mut self, side: &SideId, hexes: &[HexId]) -> Result<(), FowError>;
+    pub fn apply_recon_sweep_radius(&mut self, side: &SideId, center: HexId, radius: u8) -> Result<u32, FowError>;
+    pub fn clear_side_transient_reveals(&mut self, side: &SideId) -> Result<(), FowError>;
+
+    pub fn complete_turn<F>(&mut self, advance_turn: F) -> Result<EndTurnResult, FowError>
+    where
+        F: FnOnce(&mut WorldState) -> Result<(Vec<AnnotatedDomainEvent>, Vec<RawCombatReport>), FowError>;
 }
 
 pub trait SimulationEngine {
@@ -318,41 +408,92 @@ pub trait SimulationEngine {
     fn state_hash(&self) -> WorldStateHash;
 
     fn active_fow_view(&self) -> &FowView;
-    fn fow_view(&mut self, side: &SideId) -> Result<FowView, FowError>;
+    fn fow_view(&self, side: &SideId) -> Result<FowView, FowError>;
     fn theater_fow_slice(
-        &mut self,
+        &self,
         side: &SideId,
         major_power_id: &MajorPowerId,
         theater_node_id: &CommandNodeId,
         ao_margin_hexes: Option<u8>,
     ) -> Result<TheaterFowSlice, FowError>;
-    fn render_slice(&mut self, side: &SideId, viewport: HexRect) -> Result<RenderSlice, FowError>;
+    fn render_slice(&self, side: &SideId, viewport: HexRect) -> Result<RenderSlice, FowError>;
     fn stage2_validation_view(&self) -> Result<&Stage2ValidationView, FowError>;
     fn observer_view(&self) -> Result<ObserverView, FowError>;
-    fn observer_render_slice(&mut self, viewport: HexRect) -> Result<RenderSlice, FowError>;
+    fn observer_render_slice(&self, viewport: HexRect) -> Result<RenderSlice, FowError>;
     fn turn_event_log(&self, side: &SideId) -> Result<TurnEventLog, FowError>;
-    fn combat_reports(&self, side: &SideId) -> Result<Vec<CombatReport>, FowError>;
+    fn combat_reports(&self, side: &SideId) -> Result<CombatReportLog, FowError>;
 
     fn begin_stage2(&mut self) -> Result<(), FowError>;
     fn finish_stage2(&mut self) -> Result<FowView, FowError>;
     fn validate_action(&self, action: &TurnAction) -> Result<(), ValidationError>;
-    fn apply_action(&mut self, action: &TurnAction) -> Result<ApplyActionResult, FowError>;
+    fn apply_action(&mut self, action: &TurnAction) -> Result<ApplyActionResult, ApplyActionError>;
     fn end_turn(&mut self) -> Result<EndTurnResult, FowError>;
 }
 ```
-`fog_of_war` also exports **`FowSession`**, a reusable coordinator struct encapsulating `FowTracker`, `TurnExecutionStage`, active-side `FowView`, optional `Stage2ValidationView`, before/after visibility-delta tracking, and bounded per-turn raw event & combat-report buffers, so `testkit::ReferenceEngine`, Cut 4 `GroundSliceEngine`, and Cut 11 `turn_engine` share one single FoW/session implementation with zero duplicated filtering logic (`RSK-068`).
+`FowSession` serves as the sole reusable session/FoW coordinator for `testkit::ReferenceEngine`, Cut 4 `GroundSliceEngine`, and Cut 11 `turn_engine` (`RSK-068`). Both `FowSession` and `ReplayObserverSession` back their internal `FowTracker` with `std::sync::Mutex` using `lock().unwrap_or_else(std::sync::PoisonError::into_inner)` so `&self` read projections remain `Send + Sync`, `wasm32`-clean, and panic-free under `#![deny(clippy::unwrap_used, clippy::expect_used)]`.
+
+#### Feature-Gated `testkit` Public API (`#[cfg(feature = "testkit")] pub mod testkit`)
+```rust
+pub struct EngineCapabilities {
+    pub supports_economy: bool,
+    pub supports_campaign: bool,
+    pub supports_naval_air: bool,
+}
+
+pub struct ConformanceFixture {
+    pub initial_world: WorldState,
+    pub capabilities: EngineCapabilities,
+    pub stage2_reassign_action: TurnAction,
+    pub stage2_economy_action: Option<TurnAction>,
+    pub stage2_campaign_action: Option<TurnAction>,
+    pub live_move_action: TurnAction,
+    pub viewport: HexRect,
+}
+
+pub struct ReferenceEngine { /* owns FowSession + CompositeActionValidator */ }
+impl ReferenceEngine {
+    pub fn new(world: WorldState) -> Self;
+    pub fn with_validator(world: WorldState, validator: CompositeActionValidator) -> Self;
+    pub fn session(&self) -> &FowSession;
+    pub fn world(&self) -> &WorldState;
+    pub fn spawn_ground_unit(&mut self, unit: GroundUnitState) -> Result<UnitId, FowError>;
+    pub fn remove_ground_unit(&mut self, unit_id: &UnitId) -> Result<(), FowError>;
+    pub fn add_port_ship(&mut self, ship: PortShipState) -> Result<ShipId, FowError>;
+    pub fn add_air_wing(&mut self, air_wing: AirWingState) -> Result<AirWingId, FowError>;
+    pub fn apply_recon_sweep(&mut self, side: &SideId, hexes: &[HexId]) -> Result<(), FowError>;
+    pub fn apply_recon_sweep_radius(&mut self, side: &SideId, center: HexId, radius: u8) -> Result<u32, FowError>;
+    pub fn declare_victor(&mut self, victor: PlayableSide) -> Result<(), FowError>;
+}
+impl SimulationEngine for ReferenceEngine { /* delegates to FowSession */ }
+
+pub fn run_simulation_engine_conformance_suite<E, F>(
+    build_engine: F,
+    fixture: &ConformanceFixture,
+) -> Result<(), String>
+where
+    E: SimulationEngine,
+    F: Fn(&ConformanceFixture) -> E;
+```
+`run_simulation_engine_conformance_suite` runs `GroundAction::ReassignCommand` unconditionally as the universal Stage 2 check across all engines (including land-only Cut 4 `GroundSliceEngine`) and gates Economy, Campaign, and NavalAir checks behind `fixture.capabilities`.
+
+#### Trust-Boundary & Authorization Contract
+* **Untrusted Inputs vs. Trusted Peer-Crate Inputs:** `TurnAction`, wire JSON strings (`from_json_str`), external identifiers (`side`, `major_power_id`, `theater_node_id`), and `viewport: HexRect` are untrusted inputs validated fail-closed with static non-reflecting errors (`ValidationError` / `FowError`). `WorldState`, `AnnotatedDomainEvent`, and `RawCombatReport` are trusted peer-crate inputs produced by `sim_core` and domain cuts.
+* **Viewport Clamping (`HexRect`):** `project_render_slice`, `project_live_observer_render_slice`, `SimulationEngine::{render_slice, observer_render_slice}`, and `ReplayObserverSession::{render_slice, observer_render_slice}` perform overflow-safe clamping of `viewport: HexRect` to map bounds, returning empty `chunks: []` for inverted (`min > max`) or completely off-map viewports (matching `sim_core::WorldState::query_viewport_chunks` for smooth edge panning rather than failing with `OutOfBounds`).
+* **Caller-to-`SideId` Authorization Delegation:** `SimulationEngine`'s side-parameterized read APIs validate side existence and activity (`UnknownSide` / `InactiveSide` / `StageViolation`) but do not authenticate caller identity; caller-to-`SideId` authorization is enforced by `wasm_bridge` (Cut 14), `web_client` (Cut 16), and `llm_orchestrator` (Cut 7).
+* **Live vs. Replay Observer Separation (`RSK-134`):** Live `SimulationEngine` implementations never expose owned or `&mut WorldState` and gate observer views strictly behind `victor.is_some()`. Pre-terminal replay inspection is exposed solely through `ReplayObserverSession`, which Cut 14 `wasm_bridge` binds exclusively to read-only replay handles minted by Cut 12 `match_protocol`.
 
 ### 2.3 Allowlist Wire DTOs & Projection Schemas
 
-All wire DTOs enforce strict `#[serde(deny_unknown_fields)]` (with `#[cfg_attr(feature = "codegen", schemars(deny_unknown_fields))]` on `Serialize`-only `RenderSlice`), unit-only `#[serde(rename_all = "snake_case")]` enums, canonical sorted ordering (`BTreeMap`/`BTreeSet` or row-major sorted `Vec`), and **zero `i64`/`u64`/`usize`/`isize` wire fields** (every 64-bit economy integer wraps `sim_core::SafeI64` -> TypeScript `number`, zero `bigint`).
+All wire DTOs enforce strict `#[serde(deny_unknown_fields)]` (with `#[cfg_attr(feature = "codegen", schemars(deny_unknown_fields))]` on `Serialize`-only `RenderSlice`), unit-only `#[serde(rename_all = "snake_case")]` enums, canonical sorted ordering (`BTreeMap`/`BTreeSet` or sorted `Vec`), and **zero `i64`/`u64`/`usize`/`isize` wire fields** (every 64-bit economy integer wraps `sim_core::SafeI64`—validated 53-bit signed integer wrapper serializing to TypeScript `number`, zero `bigint`). Field-level `Visible To` and global-exclusion rules are defined authoritatively in §2.4 #4. Abbreviations: `bps` = basis points (`0..=10_000`), `CAS` = Close Air Support, `IC` = Industrial Capacity, `MP` = Movement Points, `ZOC` = Zone of Control.
 
 #### 1. Shared Entity & Overlay Sub-DTOs (Type-Enforced Own vs. Spotted Redaction)
 * **`GroundUnitLocationView`** (`#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]`): `LandHex { coord: HexCoord } | Embarked { task_force_id: TaskForceId }`.
+* **`CommandableEntityRef`** (`#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]`): `GroundUnit { id: UnitId } | PortShip { id: ShipId } | TaskForce { id: TaskForceId } | AirWing { id: AirWingId }`.
 * **`ActiveAirDirectiveView`**: `{ directive: ActiveAirDirectiveKind, target_hex: HexCoord, radius_hexes: u8 }`.
 * **`DetailedShipView`**: `{ ship_id: ShipId, unit_type_id: UnitTypeId, owner_nation: NationId, hp_bps: u16, veterancy_xp: u32, veterancy_tier: VeterancyTier, refit_tier: u8 }`.
 * **`DetailedGroundUnitView`**: `{ unit_id: UnitId, unit_type_id: UnitTypeId, owner_nation: NationId, command_node_id: CommandNodeId, location: GroundUnitLocationView, strength_bps: u16, veterancy_xp: u32, veterancy_tier: VeterancyTier, entrenchment: u8, movement_points_remaining: u8, has_acted: bool, refit_tier: u8 }`.
 * **`DetailedPortShipView`**: `{ ship_id: ShipId, unit_type_id: UnitTypeId, owner_nation: NationId, command_node_id: CommandNodeId, port_hex: HexCoord, hp_bps: u16, veterancy_xp: u32, veterancy_tier: VeterancyTier, refit_tier: u8 }`.
-* **`DetailedTaskForceView`**: `{ task_force_id: TaskForceId, owner_nation: NationId, command_node_id: CommandNodeId, sea_hex: HexCoord, ships: Vec<DetailedShipView>, embarked_ground_units: BTreeSet<UnitId>, convoy_mission: Option<ConvoyMissionAssignment>, movement_points_remaining: u8, has_acted: bool }` (`ships` sorted by `ship_id`).
+* **`DetailedTaskForceView`**: `{ task_force_id: TaskForceId, owner_nation: NationId, command_node_id: CommandNodeId, sea_hex: HexCoord, ships: Vec<DetailedShipView>, embarked_ground_units: BTreeSet<UnitId>, convoy_mission: Option<ConvoyMissionAssignment>, movement_points_remaining: u8, has_acted: bool }` (`ships` sorted ascending by `ship_id`).
 * **`DetailedAirWingView`**: `{ air_wing_id: AirWingId, unit_type_id: UnitTypeId, owner_nation: NationId, command_node_id: CommandNodeId, airfield_hex: HexCoord, strength_bps: u16, veterancy_xp: u32, veterancy_tier: VeterancyTier, refit_tier: u8, directive: Option<ActiveAirDirectiveView>, has_acted: bool }`.
 * **`FieldHqView`**: `{ command_node_id: CommandNodeId, major_power_id: MajorPowerId, parent: CommandNodeId, hex: HexCoord }`.
 * **`FixedAttachmentView`**: `{ id: AttachmentId, owner_power: MajorPowerId, hex: HexCoord, fort_bonus: u8, aa_rating: u16, coastal_battery: u16 }`.
@@ -362,75 +503,101 @@ All wire DTOs enforce strict `#[serde(deny_unknown_fields)]` (with `#[cfg_attr(f
 * **`SpottedTaskForceView`** *(strips `command_node_id`, `embarked_ground_units`, `convoy_mission`, `movement_points_remaining`, `has_acted`, `refit_tier`)*: `{ task_force_id: TaskForceId, owner_nation: NationId, sea_hex: HexCoord, ship_count: u16, ships: Vec<SpottedShipSummaryView> }`.
 * **`SpottedAirWingView`** *(strips `command_node_id`, `directive`, `has_acted`, `refit_tier`, `veterancy`)*: `{ air_wing_id: AirWingId, unit_type_id: UnitTypeId, owner_nation: NationId, airfield_hex: HexCoord, strength_bps: u16 }`.
 * **`SpottedFieldHqView`** *(strips `parent` command-tree link)*: `{ command_node_id: CommandNodeId, major_power_id: MajorPowerId, hex: HexCoord }`.
-* **`CommandNodeView`**: `{ major_power_id: MajorPowerId, parent: Option<CommandNodeId>, kind: CommandNodeKind }`.
 * **`CombatSupportView`**: `{ target_hex: HexCoord, attacker_side: PlayableSide, cas_attack_bonus_bps: i32, cas_defense_penalty_bps: i32, shore_bombardment_attack_bonus_bps: i32, shore_bombardment_defense_penalty_bps: i32, supporting_air_wings: BTreeSet<AirWingId>, supporting_task_forces: BTreeSet<TaskForceId> }`.
+*(Command tree nodes reuse `sim_core::CommandNodeState` directly rather than defining a redundant view wrapper.)*
 
 #### 2. `FowView` (Root Wire DTO; Implements `sim_core::DiplomaticStatusView`)
-* **Header:** `viewing_side: SideId`, `turn: u32`, `active_side: PlayableSide`, `active_power: MajorPowerId`, `victor: Option<PlayableSide>`, `state_revision: u32`, `map_width: u16`, `map_height: u16`. *(Explicitly omits `action_seq`, `next_entity_seq`, and `match_seed`.)*
-* **Public Weather (`RSK-069`):** `weather_zones: BTreeMap<WeatherZoneId, WeatherState>`.
+* **Header:** `viewing_side: SideId`, `turn: u32`, `active_side: PlayableSide`, `active_power: MajorPowerId`, `victor: Option<PlayableSide>`, `state_revision: u32`, `map_width: u16`, `map_height: u16`.
+* **Weather:** `weather_zones: BTreeMap<WeatherZoneId, WeatherState>`.
 * **Diplomacy (`FowDiplomacyView`):**
-  * `major_powers: BTreeMap<MajorPowerId, MajorPowerPublicView>` (`side_id`, `belligerent`, `capitulated`, `capital_hex: HexCoord`, `morale_bps: Option<u16>` [own side only], `mobilization_bps: Option<u16>` [own side only]).
-  * `minor_nations: BTreeMap<MinorNationId, MinorNationPublicView>` (`side_id`, `controlling_major_power`, `default_command_node_id` [own side only], `belligerent`, `capitulated`, `spawned`, `alignment: Option<InitialAlignment>`, `capital_hex: HexCoord`, `morale_bps: Option<u16>` [own side only], `mobilization_bps: Option<u16>` [own side only]).
-  * `fired_one_shot_events: BTreeSet<EventId>`.
-  * `pending_decisions: BTreeMap<EventId, MajorPowerId>` (filtered strictly to powers on `viewing_side`).
-* **Own-Side Economy (`FowEconomyView`, strictly powers/routes on `viewing_side`):**
-  * `stockpiles: BTreeMap<MajorPowerId, PowerEconomyView>` (`materials: BTreeMap<MaterialId, SafeI64>`, `fuel: SafeI64`, `manpower: SafeI64`, `available_ic: SafeI64`, `last_ic_headroom_bps: u16`).
+  * `major_powers: BTreeMap<MajorPowerId, MajorPowerPublicView>` (`side_id: SideId`, `belligerent: bool`, `capitulated: bool`, `capital_hex: HexCoord`, `morale_bps: Option<u16>`, `mobilization_bps: Option<u16>`).
+  * `minor_nations: BTreeMap<MinorNationId, MinorNationPublicView>` (`side_id: SideId`, `controlling_major_power: Option<MajorPowerId>`, `default_command_node_id: Option<CommandNodeId>`, `belligerent: bool`, `capitulated: bool`, `spawned: bool`, `alignment: Option<InitialAlignment>`, `capital_hex: HexCoord`, `morale_bps: Option<u16>`, `mobilization_bps: Option<u16>`).
+  * `pending_decisions: BTreeMap<EventId, MajorPowerId>`.
+  *(Note: `fired_one_shot_events` is excluded from `FowDiplomacyView` and exposed strictly on `ObserverView`.)*
+* **Economy (`FowEconomyView`):**
+  * `stockpiles: BTreeMap<MajorPowerId, PowerEconomyView>` where `PowerEconomyView` has `{ pub materials: BTreeMap<MaterialId, SafeI64>, pub fuel: SafeI64, pub manpower: SafeI64, pub available_ic: SafeI64, pub last_ic_headroom_bps: u16 }`.
   * `unlocked_tech_tier: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, u8>>`.
   * `tech_progress_ic: BTreeMap<MajorPowerId, BTreeMap<TechTrackId, SafeI64>>`.
-  * `production_queue: BTreeMap<MajorPowerId, Vec<ProductionQueueItemView>>` (`unit_type_id`, `target_hex: HexCoord`, `command_node_id`, `owner_nation`, `remaining_ic: SafeI64`, `total_ic: SafeI64`).
-  * `convoy_interdiction_bps: BTreeMap<ConvoyRouteId, u16>` (filtered strictly to routes whose `sender` belongs to `viewing_side`).
-* **Own-Side Active Combat Support:** `combat_support: Option<CombatSupportView>` (`Some` strictly when active `attacker_side` matches `viewing_side`'s `PlayableSide`).
+  * `production_queue: BTreeMap<MajorPowerId, Vec<ProductionQueueItemView>>` where `ProductionQueueItemView` has `{ pub unit_type_id: UnitTypeId, pub target_hex: HexCoord, pub command_node_id: CommandNodeId, pub owner_nation: NationId, pub remaining_ic: SafeI64, pub total_ic: SafeI64 }`.
+  * `convoy_interdiction_bps: BTreeMap<ConvoyRouteId, u16>`.
+* **Active Combat Support:** `combat_support: Option<CombatSupportView>`.
 * **Sparse Hexes (`hexes: Vec<FowHexView>`, sorted ascending by `hex_id`):** Includes every hex that is either `visibility != HexVisibility::Unseen` OR has `owner.is_some()`. Absent hexes denote `{ visibility: Unseen, owner: None, all dynamic fields: None }`.
-  * `FowHexView`: `{ hex_id: HexId, coord: HexCoord, visibility: HexVisibility, owner: Option<NationId>, supply_level: Option<u16> [own hex only], infra_damage: Option<u16> [own or visible], air_interdiction: Option<u16> [own or visible], fort_level: Option<u8> [own or visible], civilian_factories: Option<u16> [own or visible], military_factories: Option<u16> [own or visible], mine_developed: Option<bool> [own or visible] }`.
-* **Friendly Entities (all entities owned by nations on `viewing_side`):** `friendly_command_nodes: BTreeMap<CommandNodeId, CommandNodeView>`, `friendly_ground_units: BTreeMap<UnitId, DetailedGroundUnitView>`, `friendly_port_ships: BTreeMap<ShipId, DetailedPortShipView>`, `friendly_task_forces: BTreeMap<TaskForceId, DetailedTaskForceView>`, `friendly_air_wings: BTreeMap<AirWingId, DetailedAirWingView>`, `friendly_fixed_attachments: BTreeMap<AttachmentId, FixedAttachmentView>`.
-* **Spotted Non-Friendly Entities (strictly entities on `visibility != Unseen` hexes):** `spotted_ground_units: BTreeMap<UnitId, SpottedGroundUnitView>`, `spotted_port_ships: BTreeMap<ShipId, SpottedPortShipView>`, `spotted_task_forces: BTreeMap<TaskForceId, SpottedTaskForceView>`, `spotted_air_wings: BTreeMap<AirWingId, SpottedAirWingView>`, `spotted_field_hqs: BTreeMap<CommandNodeId, SpottedFieldHqView>`, `spotted_fixed_attachments: BTreeMap<AttachmentId, FixedAttachmentView>`.
-* **Read-Only Lookup Helpers on `FowView`:** `hex_view(hex_id) -> Option<&FowHexView>`, `hex_visibility(hex_id) -> HexVisibility`, `is_hex_visible(hex_id) -> bool`, `hex_owner(hex_id) -> Option<&NationId>`, `is_hex_in_spotted_enemy_zoc(scenario, hex_id, moving_power) -> Result<bool, FowError>`, plus `FowView::from_json_str(raw: &str) -> Result<Self, FowError>` (non-reflecting).
+  * `FowHexView`: `{ hex_id: HexId, coord: HexCoord, visibility: HexVisibility, owner: Option<NationId>, supply_level: Option<u16>, infra_damage: Option<u16>, air_interdiction: Option<u16>, fort_level: Option<u8>, civilian_factories: Option<u16>, military_factories: Option<u16>, mine_developed: Option<bool> }`.
+* **Friendly Entities (strictly entities owned by own active nations—`side_id == viewing_side && spawned && !capitulated`):** `friendly_command_nodes: BTreeMap<CommandNodeId, CommandNodeState>`, `friendly_ground_units: BTreeMap<UnitId, DetailedGroundUnitView>`, `friendly_port_ships: BTreeMap<ShipId, DetailedPortShipView>`, `friendly_task_forces: BTreeMap<TaskForceId, DetailedTaskForceView>`, `friendly_air_wings: BTreeMap<AirWingId, DetailedAirWingView>`, `friendly_fixed_attachments: BTreeMap<AttachmentId, FixedAttachmentView>`.
+* **Spotted Non-Friendly Entities (strictly entities on `visibility != Unseen` hexes; excludes `GroundUnitLocation::Embarked`):** `spotted_ground_units: BTreeMap<UnitId, SpottedGroundUnitView>`, `spotted_port_ships: BTreeMap<ShipId, SpottedPortShipView>`, `spotted_task_forces: BTreeMap<TaskForceId, SpottedTaskForceView>`, `spotted_air_wings: BTreeMap<AirWingId, SpottedAirWingView>`, `spotted_field_hqs: BTreeMap<CommandNodeId, SpottedFieldHqView>`, `spotted_fixed_attachments: BTreeMap<AttachmentId, FixedAttachmentView>`.
+* **Read-Only Lookup Helpers on `FowView`:**
+  * `pub fn hex_view(&self, hex_id: HexId) -> Option<&FowHexView>` (returns `None` when out of bounds or sparsely omitted).
+  * `pub fn hex_visibility(&self, hex_id: HexId) -> HexVisibility` (returns `HexVisibility::Unseen` when out of bounds or omitted).
+  * `pub fn is_hex_visible(&self, hex_id: HexId) -> bool` (returns `false` when out of bounds or `Unseen`).
+  * `pub fn hex_owner(&self, hex_id: HexId) -> Option<&NationId>` (returns `None` when out of bounds or unowned).
+  * `pub fn friendly_ground_unit_at(&self, hex_id: HexId) -> Option<&DetailedGroundUnitView>` (land-deployed friendly unit at `hex_id`, ignoring `Embarked`).
+  * `pub fn friendly_port_ship_count(&self, hex_id: HexId) -> u16`.
+  * `pub fn friendly_air_wing_count(&self, hex_id: HexId) -> u16`.
+  * `pub fn is_hex_in_spotted_enemy_zoc(&self, scenario: &StaticScenario, hex_id: HexId, moving_power: &MajorPowerId) -> Result<bool, FowError>` — delegates strictly to `scenario.is_in_enemy_zoc` using `sim_core::can_attack_or_raid(self, moving_power, &unit.owner_nation)` (enforcing pair-wise `belligerent == true` hostility per `RSK-121`; fails closed with `OutOfBounds` / `UnknownPower` on out-of-bounds `hex_id` or unknown `moving_power`).
+  * `pub fn from_json_str(raw: &str) -> Result<Self, FowError>` (non-reflecting).
 
-#### 3. `Stage2ValidationView` (Rust Map-Frozen Own-Side Overlay; Implements `sim_core::DiplomaticStatusView`)
-Constructed at `begin_stage2()` by capturing the turn-start `FowView` and refreshed after each committed Stage 2 action strictly on own-side slices (zero map visibility changes, zero enemy reveals):
-* `frozen_fow(&self) -> &FowView` — immutable turn-start map visibility, hexes, and enemy sightings.
-* `live_economy(&self) -> &FowEconomyView` — current own-side stockpiles, `available_ic`, `unlocked_tech_tier`, `tech_progress_ic`, `production_queue`, own convoy interdiction.
-* `live_diplomacy(&self) -> &FowDiplomacyView` — current public + own-side diplomatic/`belligerent`/spawn/alignment/`pending_decisions` state (backing `DiplomaticStatusView`).
-* `live_own_command_nodes(&self) -> &BTreeMap<CommandNodeId, CommandNodeView>` — current own-side command hierarchy.
-* `live_own_hex_slots(&self) -> &BTreeMap<HexId, OwnHexStage2State>` — strictly currently owned viewing-side land hexes (`coord`, `owner`, `supply_level`, `infra_damage`, `fort_level`, `civilian_factories`, `military_factories`, `mine_developed`, `has_friendly_ground_unit: bool`, `friendly_port_ship_count: u16`, `friendly_air_wing_count: u16`).
-* `live_own_ground_units(&self) -> &BTreeMap<UnitId, DetailedGroundUnitView>`, `live_own_port_ships(&self) -> &BTreeMap<ShipId, DetailedPortShipView>`, `live_own_task_forces(&self) -> &BTreeMap<TaskForceId, DetailedTaskForceView>`, `live_own_air_wings(&self) -> &BTreeMap<AirWingId, DetailedAirWingView>`, `live_own_fixed_attachments(&self) -> &BTreeMap<AttachmentId, FixedAttachmentView>`.
+#### 3. `Stage2ValidationView` (Compile-Time Map-Frozen Composite `FowView`; Implements `sim_core::DiplomaticStatusView`)
+Constructed at `begin_stage2()` as a newtype `pub struct Stage2ValidationView(FowView)` wrapping a single composite `FowView` whose map visibility, non-own hexes, and `spotted_*` collections remain frozen to the turn-start snapshot while `victor`, `economy`, `diplomacy`, own active hexes, `friendly_command_nodes`, and `friendly_*` entities refresh after each committed Stage 2 action:
+* `pub fn as_fow_view(&self) -> &FowView` — composite view passed to `DomainActionValidator::validate`.
+* `pub fn live_victor(&self) -> Option<PlayableSide>` — current live match victor (`self.0.victor`).
+* `impl sim_core::DiplomaticStatusView for Stage2ValidationView` — delegates to `self.0`.
 
 #### 4. `TheaterFowSlice` (Root Wire DTO; Dynamically Bounded per `RSK-047`, `RSK-081`)
 * **Header:** `viewing_side: SideId`, `major_power_id: MajorPowerId`, `theater_node_id: CommandNodeId`, `turn: u32`, `active_side: PlayableSide`, `active_power: MajorPowerId`, `victor: Option<PlayableSide>`, `state_revision: u32`, `ao_bounds: Option<HexRect>`.
 * **Subtree & AO Content:**
   * `weather_zones: BTreeMap<WeatherZoneId, WeatherState>` (filtered strictly to weather zones intersecting `hexes`).
-  * `diplomacy: FowDiplomacyView` (needed for belligerency/friendly-access validation).
-  * `subtree_command_nodes: BTreeMap<CommandNodeId, CommandNodeView>` (`theater_node_id` plus direct child `FieldHq`s).
-  * `subtree_ground_units`, `subtree_port_ships`, `subtree_task_forces`, `subtree_air_wings` (strictly entities attached to `subtree_command_nodes`).
-  * `allied_in_ao_ground_units: BTreeMap<UnitId, DetailedGroundUnitView>` (non-subtree friendly ground units currently located inside the derived AO, preventing friendly hex-stacking collisions).
-  * `hexes: Vec<FowHexView>` (strictly hexes inside the dynamic AO, sorted ascending by `hex_id`).
-  * `spotted_ground_units`, `spotted_port_ships`, `spotted_task_forces`, `spotted_air_wings`, `spotted_field_hqs`, `spotted_fixed_attachments` (strictly spotted non-friendly entities inside the dynamic AO).
-* **Non-Reflecting Wire Parser:** `TheaterFowSlice::from_json_str(raw: &str) -> Result<Self, FowError>`.
+  * `diplomacy: FowDiplomacyView`.
+  * `subtree_command_nodes: BTreeMap<CommandNodeId, CommandNodeState>` (`theater_node_id` plus direct child `FieldHq`s).
+  * `subtree_ground_units: BTreeMap<UnitId, DetailedGroundUnitView>`, `subtree_port_ships: BTreeMap<ShipId, DetailedPortShipView>`, `subtree_task_forces: BTreeMap<TaskForceId, DetailedTaskForceView>`, `subtree_air_wings: BTreeMap<AirWingId, DetailedAirWingView>` (strictly entities attached to `subtree_command_nodes`).
+  * `allied_in_ao_ground_units: BTreeMap<UnitId, DetailedGroundUnitView>` (non-subtree land-deployed friendly ground units inside the derived AO; excludes `GroundUnitLocation::Embarked`).
+  * `friendly_fixed_attachments: BTreeMap<AttachmentId, FixedAttachmentView>` (friendly active fixed attachments inside the derived AO).
+  * `hexes: Vec<FowHexView>` (strictly hexes inside the dynamic AO matching `FowView`'s sparse hex elision, sorted ascending by `hex_id`).
+  * `spotted_ground_units: BTreeMap<UnitId, SpottedGroundUnitView>` (excludes `GroundUnitLocation::Embarked`), `spotted_port_ships: BTreeMap<ShipId, SpottedPortShipView>`, `spotted_task_forces: BTreeMap<TaskForceId, SpottedTaskForceView>`, `spotted_air_wings: BTreeMap<AirWingId, SpottedAirWingView>`, `spotted_field_hqs: BTreeMap<CommandNodeId, SpottedFieldHqView>`, `spotted_fixed_attachments: BTreeMap<AttachmentId, FixedAttachmentView>` (strictly spotted non-friendly entities inside the dynamic AO).
+* **Non-Reflecting Wire Parser:** `pub fn from_json_str(raw: &str) -> Result<Self, FowError>`.
 
 #### 5. `RenderSlice` (Root Wire DTO; Crate-Private Constructor, `Serialize`-Only, Viewport-Bounded)
-`RenderSlice` stores private fields, provides `pub(crate) fn new(...)` (zero public constructor, zero `Deserialize` impl so external crates cannot forge instances), exposes read-only `pub fn` accessors for every field, and derives `Serialize` plus `#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS), schemars(deny_unknown_fields))]`:
+`RenderSlice` stores private fields, provides `pub(crate) fn new(...)` (zero public constructor, zero `Deserialize` impl), exposes read-only `pub fn` accessors for every field, and derives `Serialize` plus `#[cfg_attr(feature = "codegen", derive(schemars::JsonSchema, ts_rs::TS), schemars(deny_unknown_fields))]`. All `RenderSlice` sub-structs (`RenderSliceChunk`, `RenderHexTile`, `RenderConvoyRouteView`, `RenderCommandLinkView`) declare `pub` fields:
 * **Header:** `viewing_side: Option<SideId>` (`Some` in faction mode; `None` in observer mode), `is_observer: bool`, `turn: u32`, `active_side: PlayableSide`, `active_power: MajorPowerId`, `victor: Option<PlayableSide>`, `state_revision: u32`, `viewport: HexRect`.
 * **Chunks (`chunks: Vec<RenderSliceChunk>`, row-major matching `world.query_viewport_chunks(viewport)`):**
-  * `chunk_id: u32`, `chunk_x: u16`, `chunk_y: u16`, `chunk_revision: u32`.
-  * `hexes: Vec<RenderHexTile>` (in-bounds hexes strictly inside this `16x16` chunk, row-major): `{ hex_id: HexId, coord: HexCoord, terrain: TerrainType, weather_zone_id: WeatherZoneId, sea_zone_id: Option<SeaZoneId>, city_name: Option<String>, victory_points: u16, port_level: u8, airfield_level: u8, depot_level: u8, rail: bool, road: bool, river_mask: u8, strait_mask: u8, has_deposit: bool, visibility: HexVisibility, owner: Option<NationId>, supply_level: Option<u16>, infra_damage: Option<u16>, air_interdiction: Option<u16>, fort_level: Option<u8>, civilian_factories: Option<u16>, military_factories: Option<u16>, mine_developed: Option<bool> }`.
-  * `detailed_ground_units: Vec<DetailedGroundUnitView>` (non-embarked), `detailed_port_ships: Vec<DetailedPortShipView>`, `detailed_task_forces: Vec<DetailedTaskForceView>`, `detailed_air_wings: Vec<DetailedAirWingView>`, `detailed_field_hqs: Vec<FieldHqView>`, `detailed_fixed_attachments: Vec<FixedAttachmentView>` (own-side entities in faction mode; all entities in observer mode).
-  * `spotted_ground_units: Vec<SpottedGroundUnitView>`, `spotted_port_ships: Vec<SpottedPortShipView>`, `spotted_task_forces: Vec<SpottedTaskForceView>`, `spotted_air_wings: Vec<SpottedAirWingView>`, `spotted_field_hqs: Vec<SpottedFieldHqView>`, `spotted_fixed_attachments: Vec<FixedAttachmentView>` (spotted non-friendly entities in faction mode; always empty in observer mode).
-* **Viewport Overlays (strictly intersecting `ViewportChunkQuery`):**
+  * `pub chunk_id: u32`, `pub chunk_x: u16`, `pub chunk_y: u16`, `pub chunk_revision: u32`.
+  * `pub hexes: Vec<RenderHexTile>` (in-bounds hexes strictly inside this `16x16` chunk, row-major): `{ pub hex_id: HexId, pub coord: HexCoord, pub terrain: TerrainType, pub weather_zone_id: WeatherZoneId, pub sea_zone_id: Option<SeaZoneId>, pub city_name: Option<String>, pub victory_points: u16, pub port_level: u8, pub airfield_level: u8, pub depot_level: u8, pub rail: bool, pub road: bool, pub river_mask: u8, pub strait_mask: u8, pub has_deposit: bool, pub visibility: HexVisibility, pub owner: Option<NationId>, pub supply_level: Option<u16>, pub infra_damage: Option<u16>, pub air_interdiction: Option<u16>, pub fort_level: Option<u8>, pub civilian_factories: Option<u16>, pub military_factories: Option<u16>, pub mine_developed: Option<bool> }`. (In observer mode, every tile carries `visibility: HexVisibility::Persistent` and all dynamic fields populated across all sides.)
+  * Detailed entity `Vec`s (own active entities in faction mode; all active entities in observer mode; sorted ascending by entity ID): `pub detailed_ground_units: Vec<DetailedGroundUnitView>` (non-embarked), `pub detailed_port_ships: Vec<DetailedPortShipView>`, `pub detailed_task_forces: Vec<DetailedTaskForceView>`, `pub detailed_air_wings: Vec<DetailedAirWingView>`, `pub detailed_field_hqs: Vec<FieldHqView>`, `pub detailed_fixed_attachments: Vec<FixedAttachmentView>`.
+  * Spotted entity `Vec`s (spotted non-friendly entities in faction mode; always empty in observer mode; sorted ascending by entity ID): `pub spotted_ground_units: Vec<SpottedGroundUnitView>` (excludes `GroundUnitLocation::Embarked`), `pub spotted_port_ships: Vec<SpottedPortShipView>`, `pub spotted_task_forces: Vec<SpottedTaskForceView>`, `pub spotted_air_wings: Vec<SpottedAirWingView>`, `pub spotted_field_hqs: Vec<SpottedFieldHqView>`, `pub spotted_fixed_attachments: Vec<FixedAttachmentView>`.
+* **Viewport Overlays (strictly intersecting `ViewportChunkQuery`, `sim_core`'s bounded chunk-query result over `viewport`):**
   * `weather_zones: BTreeMap<WeatherZoneId, WeatherState>`.
-  * `convoy_routes: BTreeMap<ConvoyRouteId, RenderConvoyRouteView>` (`sender`, `receiver`, `origin_port`, `dest_port`, `sea_zone_path`, `current_interdiction_bps` — own-side routes only in faction mode; all intersecting routes in observer mode).
-  * `command_links: Vec<RenderCommandLinkView>` (`hq_id`, `hq_hex`, `subordinate: CommandableEntityRef`, `subordinate_hex` — own-side links only in faction mode; all intersecting links in observer mode).
+  * `convoy_routes: BTreeMap<ConvoyRouteId, RenderConvoyRouteView>` where `RenderConvoyRouteView` has `{ pub sender: MajorPowerId, pub receiver: MajorPowerId, pub origin_port: HexCoord, pub dest_port: HexCoord, pub sea_zone_path: Vec<SeaZoneId>, pub current_interdiction_bps: u16 }` (own-side routes only in faction mode; all intersecting routes in observer mode).
+  * `command_links: Vec<RenderCommandLinkView>` where `RenderCommandLinkView` has `{ pub hq_id: CommandNodeId, pub hq_hex: HexCoord, pub subordinate: CommandableEntityRef, pub subordinate_hex: HexCoord }`, sorted canonically ascending by `(hq_id, subordinate)`, explicitly excluding `GroundUnitLocation::Embarked` units (own-side links only in faction mode; all intersecting links in observer mode).
 
-#### 6. `ObserverView` (Rust Full-Map Unmasked Projection; Gated per `RSK-082`, `RSK-134`)
-Contains full unmasked `turn`, `active_side`, `active_power`, `victor`, `map_width`, `map_height`, `weather_zones`, full diplomacy (all `morale_bps`/`mobilization_bps`/`default_command_node_id`/`pending_decisions`), full economy (all powers & convoy routes), active `combat_support`, all hexes (`HexVisibility::Persistent` with full `supply_level`, `infra_damage`, `air_interdiction`, `fort_level`, factories, `mine_developed`), and all active command nodes/units/ships/task forces/air wings/attachments across all sides (still omitting `action_seq`, `next_entity_seq`, and `match_seed`).
+#### 6. `ObserverView` (Root Wire DTO; Full-Map Unmasked Projection Gated per `RSK-082`, `RSK-134`)
+`ObserverView` derives `Serialize`, `Deserialize`, `#[serde(deny_unknown_fields)]`, and opt-in `codegen` (`schemars::JsonSchema`, `ts_rs::TS`), with `pub fn from_json_str(raw: &str) -> Result<Self, FowError>`:
+* `pub turn: u32`, `pub active_side: PlayableSide`, `pub active_power: MajorPowerId`, `pub victor: Option<PlayableSide>`, `pub state_revision: u32`, `pub map_width: u16`, `pub map_height: u16`.
+* `pub weather_zones: BTreeMap<WeatherZoneId, WeatherState>`.
+* `pub diplomacy: FowDiplomacyView` (all `morale_bps`, `mobilization_bps`, `default_command_node_id`, and `pending_decisions` populated across all sides).
+* `pub fired_one_shot_events: BTreeSet<EventId>`, `pub decision_flags: BTreeMap<String, bool>`.
+* `pub economy: FowEconomyView` (all `MajorPowerId` stockpiles, tech, queues, and `ConvoyRouteId` interdiction).
+* `pub combat_support: Option<CombatSupportView>`.
+* `pub hexes: Vec<FowHexView>` (all map hexes sorted ascending by `hex_id`, with `HexVisibility::Persistent` and full dynamic fields).
+* `pub command_nodes: BTreeMap<CommandNodeId, CommandNodeState>`, `pub ground_units: BTreeMap<UnitId, DetailedGroundUnitView>`, `pub port_ships: BTreeMap<ShipId, DetailedPortShipView>`, `pub task_forces: BTreeMap<TaskForceId, DetailedTaskForceView>`, `pub air_wings: BTreeMap<AirWingId, DetailedAirWingView>`, `pub fixed_attachments: BTreeMap<AttachmentId, FixedAttachmentView>`.
 
-#### 7. `TurnEventLog` & `CombatReport` (Root Wire DTOs; Turn-Cleared & `Side`-Filtered per `RSK-035`, `RSK-076`)
-* **`FilteredDomainEvent`** (`#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]`): mirrors `sim_core::DomainEvent` with `CINV-2` redaction: `MinorAligned` and `MinorSpawned` expose `command_node_id: Option<CommandNodeId>` (`Some` strictly for own side), and `FacilityReconciled` redacts `relocated_ships` and `relocated_air_wings` to empty for non-owner sides while dropping unseen non-involved events.
-* **`TurnEventEntry`**: `{ sequence: u32, event: FilteredDomainEvent }` (`sequence` is per-side monotonic 0-based within the filtered log—never `WorldState::action_seq`).
-* **`TurnEventLog`**: `{ viewing_side: SideId, turn: u32, truncated_count: u32, entries: Vec<TurnEventEntry> }` (plus non-reflecting `TurnEventLog::from_json_str`).
+#### 7. `TurnEventLog`, `CombatReport` & `CombatReportLog` (Root Wire DTOs; Turn-Cleared & `Side`-Filtered per `RSK-035`, `RSK-076`)
+* **`FilteredDomainEvent`** (`#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]`) — mirrors all 10 `sim_core::DomainEvent` variants with `CINV-2` redaction:
+  * `HexCaptured { hex: HexCoord, old_owner: Option<NationId>, new_owner: NationId, has_port: bool, has_airfield: bool }`
+  * `NationCapitulated { nation: NationId, victor_side: PlayableSide }`
+  * `SurpriseEncounter { moving_unit_id: UnitId, halting_hex: HexCoord, spotted_enemy_hex: HexCoord, spotted_enemy_unit_id: UnitId }`
+  * `ZocContact { moving_unit_id: UnitId, halted_hex: HexCoord, contact_hexes: Vec<HexCoord> }`
+  * `NonCombatSeaContact { task_force_id: TaskForceId, halted_hex: HexCoord, neutral_hex: HexCoord }`
+  * `WarEntered { nation: NationId, side_id: SideId }`
+  * `MinorAligned { minor_nation_id: MinorNationId, controlling_major_power: MajorPowerId, command_node_id: Option<CommandNodeId> }`
+  * `MinorSpawned { minor_nation_id: MinorNationId, controlling_major_power: MajorPowerId, command_node_id: Option<CommandNodeId> }`
+  * `FacilityReconciled { hex: HexCoord, relocated_ships: Vec<ShipId>, destroyed_ships: Vec<ShipId>, relocated_air_wings: Vec<AirWingId>, destroyed_air_wings: Vec<AirWingId> }`
+  * `VictoryTriggered { winner: PlayableSide }`
+* **`TurnEventEntry`**: `{ pub sequence: u32, pub event: FilteredDomainEvent }` (`sequence` is per-side monotonic 0-based within the side's filtered log).
+* **`TurnEventLog`** (root wire DTO, `from_json_str`): `{ pub viewing_side: SideId, pub turn: u32, pub truncated_count: u32, pub entries: Vec<TurnEventEntry> }`.
 * **`CombatDomain`** (`#[serde(rename_all = "snake_case")]`): `Ground | SurpriseAmbush | Naval | Amphibious | Air | StrategicBombing`.
 * **`CombatParticipantRef`** (`#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]`): `GroundUnit { id: UnitId } | TaskForce { id: TaskForceId } | Ship { id: ShipId } | AirWing { id: AirWingId } | FixedAttachment { id: AttachmentId }`.
-* **`RawCombatReport`**: authoritative pre-filter combat record submitted by domain cuts (`ground_and_supply`, `naval_and_air_ops`) carrying `turn`, `domain`, `hex`, `attacker_side`, `defender_side`, participant/loss/destruction sets, `hex_captured`, `cas_applied`, `shore_bombardment_applied`, `own_combat_support_summary: Option<CombatSupportView>`, and `infra_damage_delta`.
-* **`CombatReport`** (root wire DTO): `Side`-filtered output carrying `report_seq: u32` (per-side monotonic within turn), `turn`, `domain`, `hex`, `attacker_side`, `defender_side`, `attacker_nations`, `defender_nations`, `attacker_participants`, `defender_participants`, `attacker_losses_bps`, `defender_losses_bps`, `attacker_destroyed`, `defender_destroyed`, `hex_captured`, `cas_applied`, `shore_bombardment_applied`, `own_combat_support_summary: Option<CombatSupportView>` (strictly `Some` only when `viewing_side == attacker_side`), and `infra_damage_delta` (plus non-reflecting `CombatReport::from_json_str`).
+* **`RawCombatReport`** (trusted Rust input submitted by domain cuts): `{ pub turn: u32, pub domain: CombatDomain, pub hex: HexCoord, pub attacker_side: SideId, pub defender_side: SideId, pub attacker_nations: BTreeSet<NationId>, pub defender_nations: BTreeSet<NationId>, pub attacker_participants: Vec<CombatParticipantRef>, pub defender_participants: Vec<CombatParticipantRef>, pub attacker_losses_bps: u32, pub defender_losses_bps: u32, pub attacker_destroyed: Vec<CombatParticipantRef>, pub defender_destroyed: Vec<CombatParticipantRef>, pub hex_captured: bool, pub cas_applied: bool, pub shore_bombardment_applied: bool, pub own_combat_support_summary: Option<CombatSupportView>, pub infra_damage_delta: u16 }`.
+* **`CombatReport`** (root wire DTO, `from_json_str`): `{ pub report_seq: u32, pub turn: u32, pub domain: CombatDomain, pub hex: HexCoord, pub attacker_side: SideId, pub defender_side: SideId, pub attacker_nations: BTreeSet<NationId>, pub defender_nations: BTreeSet<NationId>, pub attacker_participants: Vec<CombatParticipantRef>, pub defender_participants: Vec<CombatParticipantRef>, pub attacker_losses_bps: u32, pub defender_losses_bps: u32, pub attacker_destroyed: Vec<CombatParticipantRef>, pub defender_destroyed: Vec<CombatParticipantRef>, pub hex_captured: bool, pub cas_applied: bool, pub shore_bombardment_applied: bool, pub own_combat_support_summary: Option<CombatSupportView>, pub infra_damage_delta: u16 }`.
+* **`CombatReportLog`** (root wire DTO, `from_json_str`): `{ pub viewing_side: SideId, pub turn: u32, pub truncated_count: u32, pub reports: Vec<CombatReport> }`.
 
 ### 2.4 Behavioral Rules, Filtering Semantics & Operational Constraints
 
@@ -438,7 +605,7 @@ Contains full unmasked `turn`, `active_side`, `active_power`, `victor`, `map_wid
    * Declared `SideDef::Playable` sides (`Allies`, `Axis`) are always valid viewing sides.
    * Declared `SideDef::Neutral` sides are valid viewing sides strictly while an unaligned, spawned `MinorNation` occupies that `SideId` (matching `sim_core`'s active reveal side contract). Undeclared sides fail closed with `FowErrorCode::UnknownSide`; unspawned or vacated neutral sides fail closed with `FowErrorCode::InactiveSide`.
 2. **Persistent Visibility Derivation Rules (`RSK-071`, `RSK-075`, `RSK-080`):**
-   * A nation contributes persistent visibility to `SideId S` iff its `side_id == S`, it is spawned, and **`!capitulated`** (excluding capitulated powers/minors guarantees zero orphaned visibility upon capitulation). All non-capitulated `MajorPower`s and aligned minors on `Allies` or `Axis` share `SideId`-keyed visibility even while `belligerent == false`.
+   * An **own active nation** for `viewing_side` is a nation with `side_id == viewing_side && spawned && !capitulated`. Excluding capitulated nations guarantees zero orphaned persistent visibility, own-hex dynamic field access, or friendly entity projection upon capitulation (`Allies` and `Axis` share `SideId`-keyed visibility across active nations even while `belligerent == false`).
    * Persistent visibility for `SideId S` is the deterministic union of:
      1. Every land hex owned by a contributing nation on `S` (`hex_distance == 0`).
      2. Every land hex owned by a contributing nation on `S` having `city_name.is_some()`, `victory_points > 0`, `port_level > 0`, `airfield_level > 0`, or `depot_level > 0` within `hex_distance <= FACILITY_SENSOR_RANGE` (`1`).
@@ -448,61 +615,72 @@ Contains full unmasked `turn`, `active_side`, `active_power`, `victor`, `map_wid
      6. Every `PortShipState` owned by a contributing nation on `S` within `hex_distance <= StaticScenario::effective_naval_stats(unit_type_id, ship.refit_tier).sensor_range`.
      7. Every `TaskForceState` owned by a contributing nation on `S` within `hex_distance <= max(effective_naval_stats(ship.unit_type_id, ship.refit_tier).sensor_range)` over its conserved `ships`.
      8. Every `AirWingState` owned by a contributing nation on `S` within `hex_distance <= StaticScenario::effective_air_stats(unit_type_id, air_wing.refit_tier).sensor_range`.
+   * **Paid-Refit Sensor Gating (Cut 8 Alignment):** Matching `sim_core::refresh_power_turn_readiness`, unit/ship/air-wing sensor ranges resolve strictly from `entity.refit_tier` rather than `world.unlocked_tech_tier` directly; advancing `unlocked_tech_tier` expands persistent visibility when new units deploy at the unlocked tier or existing field units complete paid `RefitEntity` upgrades.
    * Effective visibility is `persistent(S) ∪ world.transient_reveals().get(S)`. A hex present in both reports `HexVisibility::Persistent`; a hex present solely in `transient_reveals` reports `HexVisibility::Transient`; all other hexes report `HexVisibility::Unseen`.
 3. **Transient Recon/Contact Reveals & End-of-`Side`-Half Clearing (`RSK-057`, `RSK-073`, `RSK-121`):**
-   * `apply_recon_sweep` and `apply_recon_sweep_radius` write strictly to `WorldState::apply_transient_reveals` (fail-closed on unknown/inactive sides or out-of-bounds hexes with zero partial writes).
-   * `clear_side_transient_reveals` calls `WorldState::clear_transient_reveals(side)` strictly when invoked in the dedicated end-of-`Side`-half phase after the last active (non-capitulated) `MajorPower` on `Side S` completes its turn (identified deterministically by `is_last_active_power_on_side(world, power)` comparing `power` against the lexicographically greatest non-capitulated `MajorPowerId` on `Side S`).
+   * `apply_recon_sweep` and `apply_recon_sweep_radius` write strictly to `WorldState::apply_transient_reveals` (fail-closed on unknown/inactive sides with zero partial writes). `apply_recon_sweep_radius` fails with `FowErrorCode::OutOfBounds` strictly when `center` is out of bounds, clamps off-map disk hexes cleanly around an in-bounds `center`, and returns the `u32` count of newly added transient-reveal hexes not previously present for `side`.
+   * `clear_side_transient_reveals` calls `WorldState::clear_transient_reveals(side)` strictly in the end-of-`Side`-half phase after the last active `MajorPower` on `Side S` completes its turn. `is_last_active_power_on_side(world, power)` returns `Ok(true)` iff no non-capitulated `MajorPowerId` on `power`'s side is lexicographically greater than `power` (`!exists(q on S: !q.capitulated && q > power)`), handling mid-turn self-capitulation and all-capitulated sides cleanly.
 4. **Section 3 Allowlist Visibility Matrix (`RSK-069`):**
-   * `zone.weather`: Public.
-   * `unlocked_tech_tier`, `tech_progress_ic`, `stockpiles`, `production_queue`, `pending_decisions`, `morale_bps`, `mobilization_bps`, `default_command_node_id`, `command_links`: Own side only.
-   * `hex.supply_level`: Own-side-owned hexes only (`None` on all enemy/neutral/sea hexes, even if spotted).
-   * `hex.infra_damage`, `hex.air_interdiction`, `hex.fort_level`, `hex.civilian_factories`, `hex.military_factories`, `hex.mine_developed`: Own-side-owned hexes OR `HexVisibility::is_visible()` hexes (`None` on `Unseen` non-own hexes).
-   * `route.current_interdiction_bps` and `RenderConvoyRouteView`: Own-side routes only (`sender` belongs to `viewing_side`).
-   * `CombatSupportInput` (`CombatSupportView`): Active battle / own side only (`attacker_side` matches `viewing_side`).
-   * `FowGrid` persistent & transient visibility: Own side only.
-   * `WorldState::action_seq`, `next_entity_seq`, `match_seed`, `decision_flags`: Excluded from all faction views (`RSK-122`).
+   * **Public (All Valid Sides):** `zone.weather`, `hex.owner` (political territory borders are public, consistent with WWII frontline map boundaries), `major_powers` / `minor_nations` public status (`side_id`, `belligerent`, `capitulated`, `spawned`, `alignment`, `controlling_major_power`, `capital_hex`).
+   * **Own Side Only:** `unlocked_tech_tier`, `tech_progress_ic`, `stockpiles`, `production_queue`, `pending_decisions`, `morale_bps`, `mobilization_bps`, `default_command_node_id`, `command_links` (excluding `Embarked` units), `route.current_interdiction_bps` / `RenderConvoyRouteView` (`sender` on `viewing_side`), `CombatSupportInput` / `CombatSupportView` (`attacker_side` matches `viewing_side`), `FowGrid` persistent & transient visibility, and `friendly_*` detailed entities (gated on own active nations: `side_id == viewing_side && spawned && !capitulated`).
+   * **Own Active Hexes Only:** `hex.supply_level` (`None` on all enemy, neutral, sea, and capitulated-nation `Unseen` hexes, even if spotted).
+   * **Own Active Hexes OR `HexVisibility::is_visible()` Hexes:** `hex.infra_damage`, `hex.air_interdiction`, `hex.fort_level`, `hex.civilian_factories`, `hex.military_factories`, `hex.mine_developed` (`None` on `Unseen` non-own or capitulated-nation hexes).
+   * **Spotted Non-Friendly Entities:** Projected strictly on `HexVisibility::is_visible()` hexes via redacted `Spotted*View` schemas (stripping `command_node_id`, `parent`, `refit_tier`, `veterancy`, `embarked_ground_units`, `convoy_mission`, `directive`, `movement_points_remaining`, `has_acted`; excluding `GroundUnitLocation::Embarked`).
+   * **Observer-Only vs. Globally Excluded (`RSK-122`):** `fired_one_shot_events` and `decision_flags` are excluded from all faction views (including `FowDiplomacyView`) and exposed strictly on `ObserverView`. `WorldState::action_seq`, `next_entity_seq`, and `match_seed` are excluded from all faction views AND `ObserverView`.
 5. **`TheaterFowSlice` Dynamic Area of Operations (`RSK-081`):**
-   * Requires `major_power_id` on `viewing_side` and `theater_node_id` to be an existing `CommandNodeKind::TheaterBranchCommand` owned by `major_power_id`.
-   * Collects `subtree_nodes = { theater_node_id } ∪ { FieldHq nodes with parent == Some(theater_node_id) }`, and collects anchor `(hex_id, base_radius)` pairs from every `FieldHq`, ground unit (land hex or carrying Task Force's sea hex), port ship, Task Force, air wing, and queued production `target_hex` attached to `subtree_nodes`.
-   * Expands each anchor by `min(base_radius + ao_margin_hexes.unwrap_or(DEFAULT_THEATER_AO_MARGIN_HEXES), MAX_THEATER_AO_RADIUS)` (clamped to map bounds) and unions those hexes to define the theater's dynamic AO; computes `ao_bounds: Option<HexRect>` as the minimal bounding box of resulting hexes (`None` when the subtree has zero anchors).
-6. **Per-Side Dirty-Chunk & `state_revision` Tracking (`RSK-045`, `RSK-046`, `RSK-100`):**
-   * `FowTracker` allocates zero per-side state for neutral or unqueried sides until requested.
-   * Upon `sync_side` (when `world_epoch` advances), `FowTracker` derives `SideVisibility` and computes a canonical SHA-256 digest of every chunk's projected viewing-side `RenderSliceChunk` datum (including hexes, detailed/spotted entities, weather zones, own convoy routes, and own command links touching that chunk).
-   * If one or more chunk digests differ from the side's prior synced digests, `state_revision` increments by `1` (checked `u32`, failing with `FowErrorCode::IntegerOverflow` on `u32::MAX`) and every changed chunk updates `chunk_revision = state_revision`; unchanged chunks retain their prior `chunk_revision`.
-   * If zero chunk digests differ (e.g., unspotted enemy movement, unspotted enemy factory/research/production actions, or `action_seq` increment), `state_revision` and all `chunk_revision`s remain strictly unchanged.
-   * `project_render_slice` on an already-synced `world_epoch` (panning / idle frames) queries strictly `world.query_viewport_chunks(viewport)` and touches ONLY intersecting `16x16` chunks (`CINV-8`, zero full-map scans).
-7. **DomainEvent & CombatReport Per-Side Filtering (`RSK-035`, `RSK-076`):**
-   * `TurnEventLog` and `CombatReport` buffers live solely on `FowSession` (outside `sim_core::WorldState` and its SHA-256 hash), cap at `MAX_TURN_EVENT_LOG_ENTRIES` / `MAX_COMBAT_REPORTS_PER_TURN` (tracking `truncated_count`), and clear on `end_turn()`.
-   * Filtering rules per `DomainEvent` variant:
-     * `NationCapitulated`, `WarEntered`, `VictoryTriggered`: emitted to all valid sides.
+   * Requires `major_power_id` on `viewing_side` and `theater_node_id` owned by `major_power_id` (`UnknownCommandNode` / `OwnershipMismatch` on invalid/unowned IDs) with kind `CommandNodeKind::TheaterBranchCommand` (failing closed with `FowErrorCode::InvalidCommandNodeKind` otherwise).
+   * Collects `subtree_nodes = { theater_node_id } ∪ { FieldHq nodes with parent == Some(theater_node_id) }`, and collects anchor `(hex_id, base_radius)` pairs from every `FieldHq`, ground unit (land hex or carrying Task Force's sea hex), port ship, Task Force, air wing, and queued production `target_hex` (`base_radius = 0`) attached to `subtree_nodes`.
+   * Expands each anchor by `base_radius.saturating_add(ao_margin_hexes.unwrap_or(DEFAULT_THEATER_AO_MARGIN_HEXES)).min(MAX_THEATER_AO_RADIUS)` (clamped to map bounds, overflow-safe under `RSK-123`) and unions those hexes to define the theater's dynamic AO; computes `ao_bounds: Option<HexRect>` (`None` when the subtree has zero anchors).
+   * `TheaterFowSlice::hexes` applies `FowView`'s sparse hex elision; `friendly_fixed_attachments` includes active friendly attachments inside the derived AO; `allied_in_ao_ground_units` and `spotted_ground_units` exclude `GroundUnitLocation::Embarked`.
+6. **Lazy Per-Side Dirty-Chunk, Non-Chunk Header & `state_revision` Tracking (`RSK-045`, `RSK-046`, `RSK-100`):**
+   * `FowTracker` binds to `ScenarioBundleHash` (`ScenarioMismatch` on mismatch), allocates zero per-side state for neutral or unqueried sides until requested, and initializes `state_revision` and synced `chunk_revision`s to `1` on first sync.
+   * Per-chunk and non-chunk SHA-256 digests are decoupled from headless `apply_action` and computed lazily inside `FowTracker` on demand (`fow_view`, `theater_fow_slice`, `render_slice`, `sync_side`, `observer_render_slice`). `active_fow_view(&self) -> &FowView` reflects immediate visibility/state updates for zero-clone validation (carrying the latest synced `state_revision`), while `fow_view`, `theater_fow_slice`, and `render_slice` guarantee fresh lazy revision synchronization.
+   * Per-chunk digests stream strictly **dynamic** viewing-side fields (excluding immutable `StaticHex` metadata and `String` allocations) over additive read-only borrowed chunk accessors on `sim_core::WorldState` (zero `BTreeSet` clones). The canonical non-chunk viewing-side digest covers the turn header `[turn, active_side, active_power, victor]`, own economy, viewing-side diplomacy, own `combat_support`, and embarked friendly units.
+   * `state_revision` increments by `1` whenever EITHER the canonical viewing-side non-chunk digest OR any per-chunk dynamic viewing-side digest changes; individual `chunk_revision[chunk_idx]` updates to `state_revision` strictly when that chunk's dynamic viewing-side digest changes (preserving WebGL2 chunk caching across economy/turn-only actions, keeping unspotted enemy movement/economy actions within already-owned territory strictly revision-invariant, while public `hex.owner` border changes update affected chunks).
+   * `FowSession` pre-checks `state_revision < u32::MAX` (across tracked sides) and `world_epoch < u64::MAX` **before** mutating `WorldState` inside `execute_action`, `mutate_world`, and `complete_turn` so `FowErrorCode::IntegerOverflow` fails closed with zero `WorldState` mutation.
+   * Complexity bounds: `O(map_chunks)` lazy sync on mutated render/view frames vs. `O(viewport_chunks)` on already-synced panning/idle `render_slice` calls (`CINV-8`, zero full-map scans).
+7. **Eager Emission-Time `AnnotatedDomainEvent` & `RawCombatReport` Per-Side Filtering (`RSK-035`, `RSK-076`):**
+   * `FowSession` owns isolated per-side bounded buffers (`BTreeMap<SideId, ...>`) outside hashed `WorldState` with per-side drop-newest cap enforcement (`MAX_TURN_EVENT_LOG_ENTRIES = 4_096`, `MAX_COMBAT_REPORTS_PER_TURN = 1_024`) and isolated per-side `truncated_count` (`O(1)` `&self` lookups via `turn_event_log` and `combat_reports`). Preserves `RSK-045` lazy neutral allocation via targeted single-hex visibility probes for affected/active neutral sides without allocating full neutral map planes.
+   * Buffers persist across opposing turns. On `complete_turn` / `end_turn`, `EndTurnResult` returns `completed_side_id`'s `TurnEventLog` and `CombatReportLog` and clears strictly `completed_side_id`'s buffers so incoming sides retain enemy-turn captures, ambushes, and combat reports. `ApplyActionResult` filters `events` and `combat_reports` strictly for `active_side_id`.
+   * Eager emission-time filtering uses pre-mutation `EventAttribution` and emission-time visibility (`frozen_fow` during `Stage2Strategic`):
+     * `HexCaptured`, `NationCapitulated`, `WarEntered`, `VictoryTriggered`: emitted to all valid sides.
      * `MinorAligned`, `MinorSpawned`: emitted to all valid sides with `command_node_id: Some(...)` strictly for the controlling power's side (`None` for others).
-     * `HexCaptured`: emitted to `S` iff `old_owner` belongs to `S`, `new_owner` belongs to `S`, or `hex` is visible to `S`.
-     * `SurpriseEncounter`: emitted strictly to the moving unit's side and the spotted enemy unit's side.
-     * `ZocContact`, `NonCombatSeaContact`: emitted strictly to the moving entity's side.
-     * `FacilityReconciled`: emitted in full to the former facility owner's side; emitted with `relocated_ships = []` and `relocated_air_wings = []` to any other side for which `hex` is visible; dropped for all others.
-   * `RawCombatReport` is emitted to `S` iff `S == attacker_side`, `S == defender_side`, or `hex` is visible to `S`, stripping `own_combat_support_summary` to `None` whenever `S != attacker_side`.
-8. **Three-Step Forward-Only Turn Execution & Validation Harness (`REV-004`, `RSK-066`, `RSK-072`, `RSK-080`, `RSK-119`):**
-   * Every turn begins in `TurnExecutionStage::LiveExecution` (`has_live_actions == false`). Calling `begin_stage2()` (valid only before any live action while `victor.is_none()`) freezes the active side's turn-start `FowView` into `Stage2ValidationView` and enters `Stage2Strategic`.
-   * During `Stage2Strategic`: `is_stage2_permitted_action` allows strictly `TurnAction::Economy(_)`, `TurnAction::Campaign(_)`, and `TurnAction::Ground(GroundAction::ReassignCommand { .. })`, rejecting all unit/HQ/naval/air movement or mission actions with `ValidationErrorCode::WrongTurnPhase`; `validate_action(&self, ...)` runs strictly read-only against `&Stage2ValidationView` + `&StaticScenario`; committed actions apply forward-only and refresh ONLY `Stage2ValidationView`'s own-side slices while `fow_view(active_side)` and `render_slice(active_side, viewport)` remain strictly frozen to turn-start map visibility and enemy sightings; `end_turn()` fails with `FowErrorCode::StageViolation`.
-   * Calling `finish_stage2()` drops `Stage2ValidationView`, refreshes `FowTracker` and `active_fow_view` ONCE from current `WorldState`, and transitions to `LiveExecution`.
-   * During `LiveExecution`: `validate_action(&self, ...)` runs strictly read-only against `&FowView` + `&StaticScenario`; `apply_action` applies forward-only (zero rollback), refreshes `FowTracker` and `active_fow_view`, and sets `visibility_expanded = true` iff effective visibility (`persistent ∪ transient_reveals`) gained at least one newly visible hex, OR at least one spotted non-friendly entity appeared or changed state, OR at least one new viewing-side `TurnEventLog` entry or `CombatReport` was emitted (`RSK-080`).
+     * `SurpriseEncounter`: emitted strictly to `moving_entity_side` and `contacted_entity_side`.
+     * `ZocContact`, `NonCombatSeaContact`: emitted strictly to `moving_entity_side`.
+     * `FacilityReconciled`: emitted in full to `former_facility_owner_side`; emitted with `relocated_ships = []` and `relocated_air_wings = []` to any other side for which `hex` is visible at emission time; dropped for all others.
+     * `RawCombatReport`: emitted to `S` iff `S == attacker_side`, `S == defender_side`, or `hex` is visible to `S` at emission time, stripping `own_combat_support_summary` to `None` whenever `S != attacker_side`.
+8. **Monotonic Per-Turn Stage Machine, Stage 2 Freeze & Validation Precedence (`REV-004`, `RSK-066`, `RSK-072`, `RSK-080`, `RSK-119`):**
+   * `TurnExecutionStage` progresses monotonically per turn: `TurnStart -> Stage2Strategic -> LiveExecution`, or `TurnStart -> LiveExecution` on direct live action, resetting to `TurnStart` on `end_turn`.
+   * `begin_stage2()` succeeds strictly from `TurnStart`; `finish_stage2()` and `stage2_validation_view()` succeed strictly in `Stage2Strategic`; `end_turn()` rejects `Stage2Strategic` with `FowErrorCode::StageViolation`. All four check `FowErrorCode::MatchEnded` (`victor.is_some()`) ahead of `FowErrorCode::StageViolation`.
+   * At `begin_stage2()`, `FowSession` captures immutable turn-start `frozen_fow: FowView` + frozen `chunk_revisions` and constructs the composite `Stage2ValidationView`. During `Stage2Strategic`:
+     * Active-side `active_fow_view`, `fow_view(active_side)`, `theater_fow_slice(active_side, ...)`, and `render_slice(active_side, viewport)` serve strictly from `frozen_fow` + `StaticScenario` + frozen `chunk_revisions` with zero live `WorldState` map reads.
+     * Non-active-side `fow_view`, `theater_fow_slice`, and `render_slice` queries fail with `FowErrorCode::StageViolation`.
+     * `is_stage2_permitted_action` allows strictly `TurnAction::Economy { .. }`, `TurnAction::Campaign { .. }`, and `TurnAction::Ground { action: GroundAction::ReassignCommand { .. } }`.
+     * Stage 2 `execute_action` / `apply_action` refreshes only `Stage2ValidationView`'s own-side/diplomacy/victor slices, never syncs `FowTracker`, always returns `visibility_expanded: false`, and filters visibility-gated events against `frozen_fow`. If a Stage 2 action sets `victor.is_some()`, `FowSession` refreshes `FowView` once and automatically transitions `Stage2Strategic -> LiveExecution`.
+   * **Centralized Ordered Validation Precedence (`validate_stage2_action`, `validate_live_action`):**
+     1. `victor.is_some()` -> `ValidationErrorCode::MatchEnded`
+     2. `active_power` missing or capitulated -> `ValidationErrorCode::NotActivePower`
+     3. *(Stage 2 only)* `!is_stage2_permitted_action(action)` -> `ValidationErrorCode::WrongTurnPhase`
+     4. Delegate to `DomainActionValidator::validate` (`CompositeActionValidator` returns `ValidationErrorCode::DomainNotSupported` for unmounted domains).
+   * Calling `finish_stage2()` drops `Stage2ValidationView`, refreshes `active_fow_view` once from current `WorldState`, and transitions to `LiveExecution`.
+   * During `LiveExecution`, `apply_action` / `execute_action` applies forward-only, refreshes `active_fow_view` without full-map chunk SHA-256 hashing, and computes `visibility_expanded` by diffing compact `SideVisibility` bitsets, spotted-entity summaries, and active-side event/combat counts (`RSK-080`).
 9. **Observer Projection Gating (`RSK-082`, `RSK-134`):**
    * `FowTracker::project_live_observer_view`, `FowTracker::project_live_observer_render_slice`, and `SimulationEngine::{observer_view, observer_render_slice}` return `Err(FowErrorCode::ObserverNotAllowed)` whenever `world.turn_meta().victor.is_none()`.
-   * Pre-terminal observer projection is accessible strictly through read-only `ReplayObserverSession` (constructed from a replay `WorldState` snapshot by downstream Cut 12 `match_protocol`, with zero reverse dependency from `fog_of_war` to `match_protocol`).
+   * Pre-terminal observer projection is accessible strictly through read-only `ReplayObserverSession` (`from_replay_snapshot` and `load_replay_snapshot`, preserving monotonic revisions across replay scrubs without exposing `&mut WorldState` or reverse dependencies to `match_protocol`).
 10. **Feature-Gated `testkit` (`RSK-070`, `RSK-088`):**
-    * `testkit::ReferenceEngine` implements `SimulationEngine` over `WorldState` + `FowSession` supporting minimal ground movement (1 MP/hex, adjacent land hexes, no combat/ZOC/supply), `MoveFieldHq`, `ReassignCommand`, Stage 2 strategic actions (`InvestResearch`, `QueueProduction`, `DeclareWar`), test staging helpers (`spawn_ground_unit`, `remove_ground_unit`, `apply_recon_sweep`, `declare_victor`), and canonical `(PlayableSide, MajorPowerId)` turn advancement with end-of-`Side`-half transient reveal clearing.
-    * `testkit::run_simulation_engine_conformance_suite` executes the shared verification contract (`role_topology()`, `&self` read-only `validate_action`, Stage 2 map freeze & sequential own-side validation, single `finish_stage2` refresh, live `visibility_expanded` tracking, `CINV-2` canary & revision-isolation checks, live pre-terminal `ObserverNotAllowed` gate, and `CINV-8` viewport bounding) against any `SimulationEngine` implementation.
+    * `testkit::ReferenceEngine` wraps `FowSession` + `CompositeActionValidator` supporting minimal ground movement (1 MP/hex, adjacent land hexes, no combat/ZOC/supply), `MoveFieldHq`, `ReassignCommand`, Stage 2 strategic actions (`InvestResearch`, `QueueProduction`, `DeclareWar`), minimal no-combat naval/air actions (`AssembleTaskForce`, `DisbandTaskForce`, `MoveTaskForce`, `SetConvoyMission`, `RebaseAirWing`, `SetAirDirective`) delegating to `sim_core` mutators and pure airfield-range/sea-zone predicates, staging helpers (`spawn_ground_unit`, `remove_ground_unit`, `add_port_ship`, `add_air_wing`, `apply_recon_sweep`, `apply_recon_sweep_radius`, `declare_victor`), and canonical `(PlayableSide, MajorPowerId)` turn advancement failing closed with `FowErrorCode::MatchEnded` when zero non-capitulated playable powers remain.
+    * `testkit::run_simulation_engine_conformance_suite` executes the shared verification contract using `GroundAction::ReassignCommand` unconditionally as the universal Stage 2 check across all engines and gating Economy, Campaign, and NavalAir checks behind `EngineCapabilities`.
 
 ### 2.5 System Invariants
 
 | Invariant ID | Traceability | Specification |
 | :--- | :--- | :--- |
-| **INV-1** | `CINV-1`, `RSK-057`, `RSK-070`, `RSK-073`, `RSK-078`, `RSK-121` | Persistent visibility derivation (including `refit_tier`-adjusted unit/ship/wing sensor ranges and capitulated-nation exclusion), `apply_recon_sweep` / `clear_side_transient_reveals` end-of-`Side`-half lifecycle, `FowTracker` canonical chunk digests/revisions, and all DTO serializations use pure integer arithmetic and deterministic ordering (`BTreeMap`/`BTreeSet`/sorted `Vec`), producing bit-identical results across Windows `x86_64`, Linux `x86_64`, and `wasm32-unknown-unknown`. |
-| **INV-2** | `CINV-2`, `RSK-035`, `RSK-069`, `RSK-075`, `RSK-082`, `RSK-100`, `RSK-122`, `RSK-134` | `FowView`, `Stage2ValidationView`, `TheaterFowSlice`, `RenderSlice`, `TurnEventLog`, `CombatReport`, and `ValidationError` act strictly as allowlists enforcing Section 3 `Visible To` rules: zero unspotted enemy entities, zero `WorldState::action_seq`/`next_entity_seq`/`match_seed`, zero enemy stockpiles/tech/supply/plans/cargo/command-links/convoy-interdiction, zero revision increments on unspotted enemy-only changes, shared `SideId`-keyed vision across `Allies`/`Axis` (even while `belligerent == false`) with isolated neutral `MinorNation` `Side`s, clean post-capitulation/spawn refreshes, and Rust-enforced `victor.is_some()` live observer gating vs. read-only `ReplayObserverSession`. |
-| **INV-3** | `CINV-4`, `REV-004`, `RSK-041`, `RSK-045`, `RSK-066`, `RSK-068`, `RSK-072`, `RSK-080`, `RSK-119` | `validate_action(&self, ...)` is strictly zero-clone, read-only, and receives only `&FowView` or `&Stage2ValidationView` plus `&StaticScenario` (never `&WorldState`); Stage 2 rejects movement/combat/naval/air actions with `WrongTurnPhase`, updates only `Stage2ValidationView`'s own-side slices with zero map visibility updates or enemy reveals until `finish_stage2()` refreshes `FowView` once before Stage 3; live Stage 3 executes forward-only with zero rollback and reports before/after effective visibility (`persistent ∪ transient_reveals`) + newly exposed entity/event expansion; `SimulationEngine::role_topology()` forwards `sim_core`'s coordinate-free topology; and `FowSession` / `testkit` conformance suite enforce identical behavior across all engines. |
-| **INV-4** | `CINV-8`, `RSK-019`, `RSK-046`, `RSK-047`, `RSK-071`, `RSK-081` | `FowTracker` allocates per-side visibility lazily on demand; synced `RenderSlice` queries inspect strictly `16x16` chunks returned by `WorldState::query_viewport_chunks(viewport)` (constant work for fixed viewport as map size grows); `RenderSlice` has strictly private fields, crate-private constructor, and no `Deserialize` impl; and `TheaterFowSlice` bounds hexes, weather, and sightings dynamically to the theater's command subtree anchors and `ao_margin_hexes` (capped by `MAX_THEATER_AO_RADIUS`). |
-| **INV-5** | `RSK-076`, `RSK-079`, `RSK-088`, `RSK-123`, `RSK-124`, `RSK-125`, `RSK-126`, `RSK-136` | `crates/fog_of_war` builds cleanly on `wasm32-unknown-unknown` with zero `schemars`/`ts-rs`/`testkit`/C `*-sys` crates in normal deps and zero non-test panic Clippy violations; `TurnEventLog` and `CombatReport` remain turn-cleared and entry-capped outside hashed `WorldState`; and `crates/xtask` exports the exact 10-root-DTO transitive closure into `packages/protocol-types` with Draft 2020-12 strict objects (`additionalProperties: false` on every fixed-property object and tagged variant, including `CommandNodeKind` and `RenderSlice`), zero `bigint` tokens, zero `xtask -- check` drift, and clean TypeScript 6.0.3 ESM compilation. |
-| **INV-6** | Brownfield Preservation | Additive `feature = "codegen"` derives in `crates/scenario_schema` and `crates/sim_core`, workspace updates in `Cargo.toml`, and `crates/xtask` 10-root-DTO extensions preserve 100% of existing Cut 1 (`scenario_schema`) and Cut 2 (`sim_core`) default/`wasm32`/`cli` behavior, `ScenarioBundleHash`, `WorldStateHash`, `AssetManifest`/`TurnAction`/`DomainEvent`/`MemoryEnvelope`/`RoleTopology` schema compatibility, `xtask` symlink/junction/CRLF guards, and `crates/xtask` exclusion from `default-members`. |
+| **INV-1** | `CINV-1`, `RSK-057`, `RSK-070`, `RSK-073`, `RSK-078`, `RSK-121` | Visibility derivation (including `refit_tier` paid-refit gating and own-active-nation filtering), transient reveal sweeps/clears, dynamic chunk/header SHA-256 digests, and DTO serializations use pure integer arithmetic and deterministic ordering (`BTreeMap`/`BTreeSet`/sorted `Vec`), producing bit-identical outputs across native `x86_64` and `wasm32-unknown-unknown`. |
+| **INV-2** | `CINV-2`, `RSK-035`, `RSK-069`, `RSK-075`, `RSK-082`, `RSK-100`, `RSK-122`, `RSK-134` | All projections, error templates, and eagerly filtered per-side logs enforce §2.4 #4's `Visible To` allowlists: zero unspotted enemy IDs, zero `action_seq`/`next_entity_seq`/`match_seed`, zero faction `fired_one_shot_events`/`decision_flags`, zero `Embarked` cargo leaks, zero revision bumps on unspotted non-border enemy actions, isolated per-side event/combat truncation buffers, and Rust-enforced `victor.is_some()` live observer gating vs. `ReplayObserverSession`. |
+| **INV-3** | `CINV-4`, `REV-004`, `RSK-041`, `RSK-045`, `RSK-066`, `RSK-068`, `RSK-072`, `RSK-080`, `RSK-119` | `validate_action(&self, ...)` runs zero-clone and read-only via unified `DomainActionValidator::validate(&FowView, ...)` with §2.4 #8 guard precedence; `TurnExecutionStage` progresses monotonically per turn (`TurnStart -> Stage2Strategic -> LiveExecution`) with uniform Stage 2 map/slice freeze until `finish_stage2()` refreshes once; live Stage 3 executes forward-only without chunk hashing while tracking `visibility_expanded`; and `FowSession` / `testkit` enforce identical semantics across all engines. |
+| **INV-4** | `CINV-8`, `RSK-019`, `RSK-046`, `RSK-047`, `RSK-071`, `RSK-081` | `FowTracker` binds to `ScenarioBundleHash`, allocates neutral sides lazily (including single-hex event probes), bounds synced `render_slice` calls to intersecting `16x16` chunks (`O(viewport_chunks)`), hides `RenderSlice` behind private fields + `pub(crate) fn new` + `!Deserialize`, and bounds `TheaterFowSlice` to overflow-safe derived theater AOs. |
+| **INV-5** | `RSK-076`, `RSK-079`, `RSK-088`, `RSK-123`, `RSK-124`, `RSK-125`, `RSK-126`, `RSK-136` | `crates/fog_of_war` compiles cleanly on `wasm32` without `schemars`/`ts-rs`/`testkit`/C `*-sys` normal deps or non-test panic Clippy violations, pre-checks revision/epoch overflow prior to mutation, and exports the exact 12-root-DTO transitive closure via `crates/xtask` into `packages/protocol-types` with strict Draft 2020-12 objects, zero `bigint` tokens, zero drift, and clean TS 6.0.3 ESM compilation. |
+| **INV-6** | Brownfield Preservation | Additive `feature = "codegen"` derives in `scenario_schema`/`sim_core`, additive read-only borrowed chunk accessors in `sim_core/src/state.rs`, `Cargo.toml` workspace entries, and `crates/xtask` 12-root-DTO extensions preserve 100% of Cut 1–2 behavior, `ScenarioBundleHash`, `WorldStateHash`, and existing schema/xtask guarantees. |
 
 ### 2.6 External Versions
 
@@ -513,13 +691,13 @@ Contains full unmasked `turn`, `active_side`, `active_power`, `victor`, `map_wid
 | **Rust Toolchain** | `1.100.1` (Edition `2024`, `wasm32-unknown-unknown`) | Deterministic native + WASM compilation (`CINV-1`) | https://releases.rs/docs/1.100.1/ |
 | **`serde`** | `1.0.229` (`features = ["derive"]`) | Strict allowlist wire DTO serialization/deserialization | https://crates.io/crates/serde |
 | **`serde_json`** | `1.0.154` | Wire DTO JSON parsing, canary inspection, and schema serialization | https://crates.io/crates/serde_json |
-| **`sha2`** | `0.11.1` | Canonical per-chunk viewing-side SHA-256 digests for `RSK-100` dirty-chunk tracking | https://crates.io/crates/sha2 |
-| **`thiserror`** | `2.0.21` | Typed panic-free `FowError` and `ValidationError` definitions | https://crates.io/crates/thiserror |
+| **`sha2`** | `0.11.1` | Canonical per-chunk and non-chunk SHA-256 digests for `RSK-100` dirty-chunk tracking | https://crates.io/crates/sha2 |
+| **`thiserror`** | `2.0.21` | Typed panic-free `FowError`, `ValidationError`, and `ApplyActionError` definitions | https://crates.io/crates/thiserror |
 | **`schemars`** | `1.2.3` (opt-in `codegen` feature only) | JSON Schema Draft 2020-12 export for Cut 3 DTOs via `xtask` | https://crates.io/crates/schemars |
 | **`ts-rs`** | `12.0.1` (opt-in `codegen` feature only; `with_import_extension(Some("js"))`) | ESM TypeScript DTO export for Cut 3 DTOs via `xtask` | https://crates.io/crates/ts-rs |
 | **`wasm-bindgen` / `wasm-bindgen-cli`** | `0.2.130` (dev-dep + CLI lock) | `wasm32-unknown-unknown` test harness bridge | https://crates.io/crates/wasm-bindgen |
 | **`wasm-bindgen-test`** | `0.3.80` (dev-dep) | Node 22 LTS `wasm32` visibility/revision parity tests | https://crates.io/crates/wasm-bindgen-test |
-| **Node.js** | `22 LTS` | `wasm-bindgen-test-runner` host and `@open-hex/protocol-types` ESM smoke test | https://nodejs.org/en/about/previous-releases |
+| **Node.js** | `22 LTS` *(Maintenance LTS; EOL `2027-04-30`)* | `wasm-bindgen-test-runner` host and `@open-hex/protocol-types` ESM smoke test. Upgrading to Node.js 24 LTS or 26 LTS is tracked as a coordinated workspace-wide baseline upgrade across `architecture_brief.md` and cut specs prior to April 2027. | https://nodejs.org/en/about/previous-releases |
 | **`pnpm`** | `12.25.1` | Offline monorepo JS/TS workspace manager | https://pnpm.io/ |
 | **TypeScript** | `6.0.3` | Compiles `packages/protocol-types/generated/ts/*.ts` into ESM `dist/` | https://www.typescriptlang.org/ |
 
@@ -528,7 +706,7 @@ Contains full unmasked `turn`, `active_side`, `active_power`, `victor`, `map_wid
 ## 3. Scope Boundaries, Non-Goals & Deferred Options
 
 ### 3.1 In-Scope vs. Out-of-Scope Boundaries
-* **In Scope:** `crates/fog_of_war` visibility derivation, transient recon/contact reveal helpers, `FowTracker`, allowlist projections (`FowView`, `Stage2ValidationView`, `TheaterFowSlice`, crate-private `RenderSlice`, `ObserverView`, `ReplayObserverSession`, `TurnEventLog`, `CombatReport`), read-only `validate_action` harness, `SimulationEngine` trait + `FowSession`, feature-gated `testkit`, additive `codegen` derives on referenced `scenario_schema`/`sim_core` types, and `crates/xtask` + `packages/protocol-types` 10-root-DTO codegen updates.
+* **In Scope:** `crates/fog_of_war` visibility/session engine, allowlist projections, `testkit` harness, additive `scenario_schema`/`sim_core` extensions, and `crates/xtask` + `packages/protocol-types` 12-root-DTO codegen updates (see §2.1–§2.4 for complete API and DTO definitions).
 * **Out of Scope (Handled by Later Cuts or Post-v1):**
   * Domain gameplay rules & domain `DomainActionValidator` implementations: weather/ground movement/ambush/combat/supply and `GroundSliceEngine` (Cut 4 `ground_and_supply`), economy/R&D/production/refit/convoys (Cut 8 `economy_and_production`), diplomacy/events/spawns (Cut 9 `campaign_and_events`), naval/air ops & `reconcile_captured_facility` (Cut 10 `naval_and_air_ops`), full turn-phase loop (Cut 11 `turn_engine`).
   * Action-only replay container storage and `ReplayObserverSession` minting inside replay scrubbing (Cut 12 `match_protocol`).
@@ -539,11 +717,12 @@ Contains full unmasked `turn`, `active_side`, `active_power`, `victor`, `map_wid
 
 | Option / Item | Status | Rationale & Architectural Alignment Note |
 | :--- | :--- | :--- |
-| **Incremental `u16` per-hex FoW reference-count tracking with `sim_core` change-sets (`RSK-019`, `RSK-071`, `RSK-080`)** | **Deferred / Optional for v1 (Adopted clean derivation + `world_epoch` lazy per-side cache)** | Re-deriving persistent visibility per active side strictly on `world_epoch` mutation eliminates off-by-one reference-count drift across captures, capitulations, spawns, and refits while keeping panning `RenderSlice` queries strictly `O(viewport_chunks)` (`CINV-8`). |
-| **`16x16` chunked `FowView` revision accessors & incremental `FowDelta` patches (`RSK-047`, `RSK-081`)** | **Deferred to Cut 14 `wasm_bridge` (Optional for v1)** | `RenderSlice` already delivers per-chunk `chunk_revision` + `state_revision` stamps for `map_renderer`, while `TheaterFowSlice` bounds LLM theater context dynamically; full `FowView` remains simple for match init/resync. |
-| **Static turn-0 schema AO polygons for `TheaterFowSlice` (`RSK-081`)** | **Rejected (Adopted dynamic subtree-anchor AO derivation)** | WWII frontlines move hundreds of miles over a campaign; deriving AO dynamically from each theater's live `FieldHq`s, units, ships, wings, and queued targets adapts automatically without static polygon maintenance. |
-| **>2 playable sides & pre-war `MajorPower` FoW isolation (`RSK-075`)** | **Deferred to v2** | v1 models strictly two playable sides (`Allies`, `Axis`) sharing `SideId`-keyed `FowView` and transient reveals even while `belligerent == false`, plus isolated unaligned neutral `MinorNation` `Side`s. |
-| **Deriving `Deserialize` on `RenderSlice`** | **Rejected (Adopted `Serialize`-only + private fields + `pub(crate)` constructor)** | Eliminates any bypass of `fog_of_war`'s sole `RenderSlice` construction boundary (`RSK-071`) while still emitting strict Draft 2020-12 JSON Schema (`schemars(deny_unknown_fields)`) and TypeScript DTOs for `map_renderer`. |
+| **Incremental `u16` per-hex FoW reference-count tracking with `sim_core` change-sets (`RSK-019`, `RSK-071`, `RSK-080`)** | **Deferred / Optional for v1 (Adopted clean derivation + lazy tracker)** | Clean per-side derivation eliminates off-by-one reference-count drift across captures, capitulations, spawns, and refits while keeping synced `RenderSlice` queries `O(viewport_chunks)` (`CINV-8`). |
+| **`16x16` chunked `FowView` revision accessors & incremental `FowDelta` patches (`RSK-047`, `RSK-081`)** | **Deferred to Cut 14 `wasm_bridge` (Optional for v1)** | `RenderSlice` delivers per-chunk revisions for `map_renderer` and `TheaterFowSlice` bounds LLM theater context dynamically; full `FowView` suffices for match init/resync. |
+| **Static turn-0 schema AO polygons for `TheaterFowSlice` (`RSK-081`)** | **Rejected (Adopted dynamic subtree-anchor AO derivation)** | Deriving AO dynamically from live subtree anchors adapts automatically as frontlines move without static polygon maintenance. |
+| **>2 playable sides & pre-war `MajorPower` FoW isolation (`RSK-075`)** | **Deferred to v2** | v1 models two playable sides (`Allies`, `Axis`) sharing `SideId`-keyed vision even while `belligerent == false`, plus isolated unaligned neutral `MinorNation` `Side`s. |
+| **Paid-refit sensor gating (`entity.refit_tier`) vs. passive `unlocked_tech_tier` sensor expansion (`RSK-072`, Cut 8)** | **Adopted paid-refit gating (`entity.refit_tier`)** | Aligns `fog_of_war` with `sim_core::refresh_power_turn_readiness`: advancing `unlocked_tech_tier` expands persistent visibility when new units deploy or field units complete paid `RefitEntity` upgrades in Cut 8 (`economy_and_production`), rather than passively upgrading un-refitted field units. |
+| **Deriving `Deserialize` on `RenderSlice`** | **Rejected (Adopted `Serialize`-only + `pub(crate)` constructor)** | Enforces `fog_of_war`'s sole `RenderSlice` construction boundary (`RSK-071`) while exporting strict JSON Schema and TS types. |
 
 ---
 
@@ -562,6 +741,7 @@ Contains full unmasked `turn`, `active_side`, `active_power`, `victor`, `map_wid
 | [ ] | `crates/scenario_schema/src/types/map.rs` | `unit, linter` |
 | [ ] | `crates/scenario_schema/src/types/oob.rs` | `unit, linter` |
 | [ ] | `crates/sim_core/src/math.rs` | `unit, linter` |
+| [ ] | `crates/sim_core/src/state.rs` | `unit, linter` |
 | [ ] | `crates/sim_core/src/types.rs` | `unit, linter` |
 | [ ] | `crates/xtask/Cargo.toml` | `linter, probe` |
 | [ ] | `crates/xtask/src/lib.rs` | `unit, linter` |
@@ -570,7 +750,7 @@ Contains full unmasked `turn`, `active_side`, `active_power`, `victor`, `map_wid
 
 ### 4.2 Invariant & Requirement Coverage Table
 
-All verification checks in this cut reference §1.3 and §2.5 and use **Deterministic Assertion** policy (§4.3.2).
+All verification checks in this cut reference §1.3 and §2.5 and use **Deterministic Assertion** policy.
 
 | Requirement / Invariant | Primary Verification Tier | Grading / Verification Policy |
 | :--- | :--- | :--- |
@@ -580,7 +760,7 @@ All verification checks in this cut reference §1.3 and §2.5 and use **Determin
 | **INV-4 / G-4** (`CINV-8` Lazy Tracker, Viewport `RenderSlice` & Dynamic `TheaterFowSlice`) | `unit` | `Deterministic Assertion` |
 | **INV-5 / G-5 (Linter)** (`RSK-123` Zero-Panic Clippy & Formatting) | `linter` | `Deterministic Assertion` |
 | **INV-5 / G-5 (WASM / Dep / ESM Probe)** (`RSK-079`, `RSK-088`, `RSK-136`) | `probe` | `Deterministic Assertion` |
-| **INV-5 / G-5 (10-DTO Codegen / Drift / Bounded Logs)** (`RSK-076`, `RSK-125`, `RSK-126`) | `unit` | `Deterministic Assertion` |
+| **INV-5 / G-5 (12-DTO Codegen / Drift / Bounded Logs)** (`RSK-076`, `RSK-125`, `RSK-126`) | `unit` | `Deterministic Assertion` |
 | **INV-6 / G-5 (Cut 1–2 Brownfield Preservation)** | `unit` | `Deterministic Assertion` |
 | **INV-6 / G-5 (Workspace Isolation Probe)** | `probe` | `Deterministic Assertion` |
 
@@ -609,12 +789,13 @@ All verification runs execute offline against pinned `Cargo.lock`, `pnpm-lock.ya
    * `cargo clippy --offline --locked -p sim_core --features codegen --all-targets -- -D warnings`
    * `cargo clippy --offline --locked -p scenario_schema --features codegen --all-targets -- -D warnings`
    * `cargo clippy --offline --locked -p xtask --all-targets -- -D warnings`
-5. **10-DTO Codegen Drift Gate, Zero-`bigint` Check, TypeScript 6.0.3 Build & Node 22 ESM Smoke Test (`RSK-125`, `RSK-126`, `RSK-136`):**
+5. **12-DTO Codegen Drift Gate, Zero-`bigint` Check, TypeScript 6.0.3 Build & Node 22 ESM Smoke Test (`RSK-125`, `RSK-126`, `RSK-136`):**
    * `cargo test --offline --locked -p xtask`
    * `cargo run --offline --locked -p xtask -- check`
    * `pnpm install --offline --frozen-lockfile`
    * `pnpm --filter @open-hex/protocol-types exec tsc -p tsconfig.json`
-   * Node 22 ESM smoke test verifying `PROTOCOL_ABI_VERSION` format (`^[0-9a-f]{64}$`) and Draft 2020-12 `$schema` across all 10 root schemas (`AssetManifest`, `TurnAction`, `DomainEvent`, `MemoryEnvelope`, `RoleTopology`, `FowView`, `TheaterFowSlice`, `RenderSlice`, `TurnEventLog`, `CombatReport`).
+   * Offline Node 22 ESM smoke test verifying `PROTOCOL_ABI_VERSION` format (`^[0-9a-f]{64}$`) and Draft 2020-12 `$schema` across all 12 root schemas (`AssetManifest`, `TurnAction`, `DomainEvent`, `MemoryEnvelope`, `RoleTopology`, `FowView`, `TheaterFowSlice`, `RenderSlice`, `ObserverView`, `TurnEventLog`, `CombatReport`, `CombatReportLog`):
+     * `node --input-type=module -e "import fs from 'node:fs'; import assert from 'node:assert/strict'; import { PROTOCOL_ABI_VERSION } from './packages/protocol-types/dist/index.js'; assert.match(PROTOCOL_ABI_VERSION, /^[0-9a-f]{64}$/); for (const name of ['AssetManifest','TurnAction','DomainEvent','MemoryEnvelope','RoleTopology','FowView','TheaterFowSlice','RenderSlice','ObserverView','TurnEventLog','CombatReport','CombatReportLog']) { const s = JSON.parse(fs.readFileSync(\`./packages/protocol-types/generated/schemas/\${name}.schema.json\`, 'utf8')); assert.equal(s.\$schema, 'https://json-schema.org/draft/2020-12/schema'); }"`
 
 #### 4.3.2 Behavioral Evaluation Harness Architecture
 `Eval Scope: None (Purely Deterministic Cut — No Runtime LLM/Agent Behavior)`
