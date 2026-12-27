@@ -398,3 +398,40 @@
 - **Main Alternative & Trade-off:** Run a 4th 7-lens Goldfish design re-review (~12% 5-hour quota cost) to chase a 0-finding stamp before coding. Declined under explicit user discretion beyond 3 re-reviews.
 - **Affected Contracts / Cuts:** `ground_and_supply`, `tactical_executor` (Cut 5), `naval_and_air_ops` (Cut 10), `turn_engine` (Cut 11).
 - **How to Revisit:** Step 3 Test Audit and Step 5 Code Critic will verify every §2–§4 contract directly against compiled Rust and `wasm32` tests; any genuine spec conflict triggers Mid-Build Design Amendment.
+
+### DEC-030 — Cut-Local Mid-Build Design Amendment for Cross-Side Non-Belligerent Occupants (`ground_and_supply` §2.3.4 #3) & Test Audit Iter 2 Triage
+- **Authority:** Elephant decision (delegated upfront by user — cut-local Mid-Build Design Amendment under `procedural.md` §Mid-Build Design Amendment)
+- **Cut:** `ground_and_supply` (zero changes to `architecture_brief.md` or upstream crates)
+- **Impact:** Low (resolves `SPEC_AMBIGUITY` between prose and parenthetical predicate in §2.3.4 #3 lines 255 and 264, aligning validator occupancy codes directly with `fog_of_war::ValidationView`'s two-bucket API)
+- **Related Findings:** `ground_and_supply` Test Audit Iteration 2 `TEST-001` (`ESCALATE_SPEC_CONFLICT` / `SPEC_AMBIGUITY`), `TEST-002`–`TEST-013` (`12` ACCEPTED, `1` DEFERRED [`TEST-011` Nit on untouched `calendar_and_weather.rs` per `procedural.md` Step 3.2])
+- **Decision:**
+  1. **Cut-Local Amendment (`design.md` §2.3.4 #3 lines 255 & 264, `G-3` / `INV-2`):** Pinned occupancy error-code mapping uniformly across both `MoveUnit` and `MoveFieldHq` to match `ValidationView`'s two disjoint visibility buckets:
+     - Any **same-side non-belligerent** occupant returned by `view.friendly_ground_unit_at` failing `can_share_friendly_access` -> `ValidationErrorCode::BelligerentRequired` (both intermediate and terminal for `MoveUnit`; target for `MoveFieldHq`).
+     - Any **distinct-side spotted** occupant returned by `view.spotted_ground_unit_at` (spotted hostile, unaligned neutral, or cross-side non-belligerent playable power such as pre-war Axis `italy` for Allied `uk`) -> `ValidationErrorCode::TargetOccupied` (alongside terminal friendly-access occupants for `MoveUnit`).
+  2. **Test Audit Iter 2 Triage:** Accepted both Blockers (`TEST-001`, `TEST-002`), all 6 Majors (`TEST-003`–`TEST-008`), and the 4 Nits inside already-modified files (`TEST-009`, `TEST-010`, `TEST-012`, `TEST-013`); deferred `TEST-011` (Nit on untouched `calendar_and_weather.rs`) to avoid untouched-file Nit churn per `procedural.md` Step 3.2.
+- **Rationale:** Directly matches `ValidationView::friendly_ground_unit_at` (same `SideId`) vs. `ValidationView::spotted_ground_unit_at` (distinct `SideId`), avoids conflating foreign/neutral unit occupation with own-side war-entry gating, and eliminates any ambiguity between prose and predicate for Green implementation.
+- **Main Alternative & Trade-off:** Return `BelligerentRequired` for all `!can_share_friendly_access && !can_attack_or_raid` occupants including neutrals and cross-side pre-war units — rejected because entering war still would not allow stacking on an occupied neutral/opposing hex, and it would contradict `MoveFieldHq`'s neutral `TargetOccupied` rule.
+- **Affected Contracts / Cuts:** `ground_and_supply` (`G-3`, `INV-2`).
+- **How to Revisit:** Re-verified via `sdd_egm_concordance_lint.py --structure`, delta Test Audit Iteration 3 (`--amended-requirement G-3 --amended-requirement INV-2`), and Step 5 Code Critic.
+
+### DEC-031 — Cut 4 (`ground_and_supply`) Confirmation 1 Approval & SHA-256 Test Lock Seal
+- **Authority:** Elephant decision (delegated upfront by user — Confirmation 1 gate + discretion beyond 3 Test Audit iterations)
+- **Cut:** `ground_and_supply`
+- **Impact:** Medium (seals `.test_lock.json` over all 8 test files [`84` native tests + `4` `wasm32` parity tests] and advances into Step 4 Green Phase)
+- **Related Findings:** `ground_and_supply` Test Audit Iteration 3 `APPROVED` (`0` Blockers, `test_fidelity: PASS`, `test_maintainability: PASS`, `0` compactions; `8` non-blocking coverage Majors `TEST-001`–`TEST-008` and `3` Nits `TEST-009`–`TEST-011`)
+- **Decision:** Approved Confirmation 1 (`1. Proceed to Green Phase`) without running a 4th pre-Green Test Audit round, sealed `.test_lock.json` over `crates/ground_and_supply/tests/**`, and forwarded the 8 Iteration 3 coverage notes (`TEST-001`–`TEST-008`) as explicit behavioral fidelity checklist items to `sdd_egm_green_implementer` (so production code strictly implements friendly-occupied `MoveFieldHq`, intermediate spotted-occupant `MoveUnit`, hostile-territory `MoveUnit` entry, read-only non-clearing `CombatSupportInput`, `>=` fuel boundary, `rail` discount + all 8 land terrains, `ReassignCommand -> FieldHq`, non-advancing entrenchment preservation, and `FieldHq` lowest-`HexId` tie-breaking, to be independently verified by Step 5 Code Critic).
+- **Rationale:** Three full Test Audit iterations resolved all 10 Blockers across Iterations 1–2 plus `SPEC_AMBIGUITY` (`DEC-030`), reaching `APPROVED` with `0` Blockers and clean `test_fidelity` + `test_maintainability` passes. Running a 4th Test Audit round on non-blocking coverage expansions would risk hitting the 10% `gemini-5h` Quota Guard (`22.2%` remaining before reset) prior to Step 4 Green while adding marginal value over Step 5 Code Critic verification.
+- **Main Alternative & Trade-off:** Run a 4th Red/Test-Audit loop for `TEST-001`–`TEST-008` (~6–8% `gemini-5h`). Declined under explicit discretion beyond 3 re-reviews; any genuine behavioral gap caught by Step 5 Code Critic receives strictly-additive regression coverage.
+- **Affected Contracts / Cuts:** `ground_and_supply` Step 4 Green & Step 5 Code Critic.
+- **How to Revisit:** Step 5 Code Critic audits every production file in full against `design.md` and `AGENTS.md` and can request additive regression tests for any defect found.
+
+### DEC-032 — Cut 4 (`ground_and_supply`) Confirmation 2 Approval & Step 4 Green Implementation Defaults
+- **Authority:** Elephant decision (delegated upfront by user — Confirmation 2 gate)
+- **Cut:** `ground_and_supply`
+- **Impact:** Medium (confirms first-pass `100%` Green across `84/84` native tests, `4/4` `wasm32` parity tests, `fmt`, native + `wasm32` `clippy`, `cargo tree`, workspace `default-members`, `xtask check`, and `8/8` Windows NTFS junction tests with `.test_lock.json` verified intact; advances to Step 5 Code Critic Swarm)
+- **Related Findings:** Design deferrals `REV-022`–`REV-027`, `REV-044`, `REV-056`, `REV-057` implemented cleanly across 13 cohesive modules (`lib`, `error`, `types`, `diplomacy`, `calendar`, `supply`, `turn_lifecycle`, `movement`, `validator`, `capture`, `combat`, `executor`, `engine`)
+- **Decision:** Approved Confirmation 2 (`1. Proceed to Code Critic Swarm (Recommended)`), adopted the 13-module layout with bounded local `BTreeMap` scratch storage for Pass 2 radius-5 `FieldHq` Dijkstra (`<= 91` hexes), lazy `derive_side_visibility` in `MoveUnit` Phase 1, fast-fail `run_land_turn_transition` Phase 1 checks, and pre-increment `max_rounds` guard in `compute_next_turn_cursor`.
+- **Rationale:** Zero upstream modifications (`INV-7`), zero `serde`/`serde_json`/`schemars`/`ts-rs`/`clap`/`testkit` production dependency leakage, `TEST_LOCK_VERIFIED`, and zero test failures or warnings across native and `wasm32`.
+- **Main Alternative & Trade-off:** Keep all code in fewer larger files or use a generation-stamped full-map `Vec` for Pass 2 HQ Dijkstra. A 13-module split enforces `AGENTS.md` ("One job per file") cleanly and a local `<= 91`-entry `BTreeMap` has strictly O(1) per-HQ footprint with zero map-size clearing overhead.
+- **Affected Contracts / Cuts:** `ground_and_supply` Step 5 Code Critic.
+- **How to Revisit:** Step 5 Code Critic audits all 15 production/manifest files in full (`ReadMode: "full"`).
