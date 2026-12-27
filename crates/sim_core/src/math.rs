@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use scenario_schema::{MaterialId, MaterialMap};
+use scenario_schema::{MaterialId, MaterialMap, ScenarioBundleHash};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -186,37 +186,6 @@ impl<'de> Deserialize<'de> for VeterancyXp {
     }
 }
 
-/// Converts a 4-bit nibble (`0..=15`) into its lowercase ASCII hex digit.
-const fn nibble_to_hex(nibble: u8) -> char {
-    match nibble & 0x0f {
-        0 => '0',
-        1 => '1',
-        2 => '2',
-        3 => '3',
-        4 => '4',
-        5 => '5',
-        6 => '6',
-        7 => '7',
-        8 => '8',
-        9 => '9',
-        10 => 'a',
-        11 => 'b',
-        12 => 'c',
-        13 => 'd',
-        14 => 'e',
-        _ => 'f',
-    }
-}
-
-/// Parses a single lowercase ASCII hexadecimal byte (`'0'..='9'` or `'a'..='f'`).
-const fn hex_nibble(ascii_byte: u8) -> Option<u8> {
-    match ascii_byte {
-        b'0'..=b'9' => Some(ascii_byte - b'0'),
-        b'a'..=b'f' => Some(ascii_byte - b'a' + 10),
-        _ => None,
-    }
-}
-
 /// Canonical 32-byte SHA-256 digest of authoritative [`crate::WorldState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorldStateHash(pub [u8; 32]);
@@ -279,12 +248,7 @@ pub struct DigestHex(pub [u8; 32]);
 impl DigestHex {
     /// Formats the digest as an unprefixed 64-character lowercase hexadecimal string.
     pub fn to_hex(&self) -> String {
-        let mut hex_output = String::with_capacity(64);
-        for byte in self.0 {
-            hex_output.push(nibble_to_hex(byte >> 4));
-            hex_output.push(nibble_to_hex(byte & 0x0f));
-        }
-        hex_output
+        ScenarioBundleHash(self.0).to_hex()
     }
 
     /// Parses an unprefixed 64-character lowercase hexadecimal SHA-256 digest.
@@ -293,34 +257,14 @@ impl DigestHex {
     ///
     /// Returns [`SimErrorCode::SerializationError`] when `hex` is not 64 lowercase hex characters.
     pub fn from_hex(hex: &str) -> Result<Self, SimError> {
-        let hex_bytes = hex.as_bytes();
-        if hex_bytes.len() != 64 {
-            return Err(SimError::new(
-                SimErrorCode::SerializationError,
-                "expected 64-character lowercase hex SHA-256 digest",
-            ));
-        }
-        let (byte_pairs, remainder) = hex_bytes.as_chunks::<2>();
-        if !remainder.is_empty() {
-            return Err(SimError::new(
-                SimErrorCode::SerializationError,
-                "expected 64-character lowercase hex SHA-256 digest",
-            ));
-        }
-        let mut digest_bytes = [0u8; 32];
-        for (destination_byte, &[high_ascii, low_ascii]) in digest_bytes.iter_mut().zip(byte_pairs)
-        {
-            let (Some(high_nibble), Some(low_nibble)) =
-                (hex_nibble(high_ascii), hex_nibble(low_ascii))
-            else {
-                return Err(SimError::new(
+        ScenarioBundleHash::from_hex(hex)
+            .map(|hash| Self(hash.0))
+            .map_err(|_| {
+                SimError::new(
                     SimErrorCode::SerializationError,
                     "expected 64-character lowercase hex SHA-256 digest",
-                ));
-            };
-            *destination_byte = (high_nibble << 4) | low_nibble;
-        }
-        Ok(Self(digest_bytes))
+                )
+            })
     }
 }
 

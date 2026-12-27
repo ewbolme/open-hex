@@ -2924,8 +2924,8 @@ fn validate_fixed_attachments_readonly(
             ));
         }
         if require_sorted
-            && let Some(prev) = previous_id
-            && prev >= &attachment.id
+            && let Some(previous) = previous_id
+            && previous >= &attachment.id
         {
             return Err(validation_error(
                 file,
@@ -3011,8 +3011,8 @@ fn validate_minor_mobilization_readonly(
         for (unit_index, unit) in units.iter().enumerate() {
             let current_sort_key = (unit.hex.row_major_key(), &unit.unit_type_id);
             if require_canonical
-                && let Some(prev_key) = previous_sort_key
-                && prev_key > current_sort_key
+                && let Some(previous_key) = previous_sort_key
+                && previous_key > current_sort_key
             {
                 return Err(validation_error(
                     file,
@@ -3883,8 +3883,8 @@ fn validate_transfer_hexes_effect_readonly(
         }
         let current_key = coord.row_major_key();
         if require_sorted
-            && let Some(prev) = previous_key
-            && prev >= current_key
+            && let Some(previous) = previous_key
+            && previous >= current_key
         {
             return Err(validation_error(
                 context.file,

@@ -3,7 +3,7 @@
 //! `RoleTopology` refreshes) (`INV-2`, `INV-3`, `INV-4`).
 
 use scenario_schema::{
-    CommandNodeId, CommandNodeKind, HexId, MajorPowerId, MinorNationId, RoleArchetype,
+    CommandNodeId, CommandNodeKind, HexId, MajorPowerId, MinorNationId, NationId, RoleArchetype,
     RoleBindingDef, RoleId, SideDef,
 };
 
@@ -18,6 +18,14 @@ use crate::types::CommandNodeState;
 
 /// Maximum UTF-8 byte length permitted for canonical scenario/runtime identifier slugs.
 const MAX_SLUG_BYTES: usize = 64;
+
+/// Planned theater command node and role binding to install when spawning a new minor theater.
+struct MinorTheaterBindingPlan {
+    command_node_id: CommandNodeId,
+    command_node_state: CommandNodeState,
+    role_id: RoleId,
+    role_binding: RoleBindingDef,
+}
 
 /// Probes a deterministic `<= 64`-byte ASCII slug built from `prefix + truncated_base + suffix`,
 /// starting with empty suffix `""` before `_2`, `_3`, ..., until `is_occupied` returns `false`.
@@ -38,7 +46,7 @@ where
         } else {
             format!("_{attempt}")
         };
-        let available_base_len = MAX_SLUG_BYTES
+        let available_base_length = MAX_SLUG_BYTES
             .checked_sub(prefix.len().saturating_add(suffix.len()))
             .ok_or_else(|| {
                 SimError::new(
@@ -46,8 +54,8 @@ where
                     "truncated slug prefix and suffix exceeded 64-byte limit",
                 )
             })?;
-        let base_slice_len = base.len().min(available_base_len);
-        let truncated_base = base.get(..base_slice_len).ok_or_else(|| {
+        let base_slice_length = base.len().min(available_base_length);
+        let truncated_base = base.get(..base_slice_length).ok_or_else(|| {
             SimError::new(
                 SimErrorCode::InvalidStateTransition,
                 "minor nation slug must be pure ASCII for byte-prefix truncation",
@@ -67,6 +75,190 @@ where
 }
 
 impl WorldState {
+    /// Resolves `(owner_nation, command_node_id)` for an existing commandable entity reference.
+    fn commandable_entity_owner_and_node(
+        &self,
+        target: &CommandableEntityRef,
+    ) -> Result<(NationId, CommandNodeId), SimError> {
+        match target {
+            CommandableEntityRef::GroundUnit { id } => {
+                let unit = self.entities.ground_units.get(id).ok_or_else(|| {
+                    SimError::new(SimErrorCode::UnknownEntity, "ground unit does not exist")
+                })?;
+                Ok((unit.owner_nation.clone(), unit.command_node_id.clone()))
+            }
+            CommandableEntityRef::PortShip { id } => {
+                let ship = self.entities.port_ships.get(id).ok_or_else(|| {
+                    SimError::new(SimErrorCode::UnknownEntity, "port ship does not exist")
+                })?;
+                Ok((ship.owner_nation.clone(), ship.command_node_id.clone()))
+            }
+            CommandableEntityRef::TaskForce { id } => {
+                let task_force = self.entities.task_forces.get(id).ok_or_else(|| {
+                    SimError::new(SimErrorCode::UnknownEntity, "task force does not exist")
+                })?;
+                Ok((
+                    task_force.owner_nation.clone(),
+                    task_force.command_node_id.clone(),
+                ))
+            }
+            CommandableEntityRef::AirWing { id } => {
+                let air_wing = self.entities.air_wings.get(id).ok_or_else(|| {
+                    SimError::new(SimErrorCode::UnknownEntity, "air wing does not exist")
+                })?;
+                Ok((
+                    air_wing.owner_nation.clone(),
+                    air_wing.command_node_id.clone(),
+                ))
+            }
+        }
+    }
+
+    /// Plans a deterministic `<= 64`-byte theater command node and role binding for an aligning minor nation.
+    fn plan_minor_theater_binding(
+        &self,
+        minor_id: &MinorNationId,
+        controlling_major_power: &MajorPowerId,
+    ) -> Result<MinorTheaterBindingPlan, SimError> {
+        let mut existing_theater_count: usize = 0;
+        let mut high_command_id: Option<CommandNodeId> = None;
+        for (node_id, command_node) in &self.entities.command_nodes {
+            if &command_node.major_power_id != controlling_major_power {
+                continue;
+            }
+            match command_node.kind {
+                CommandNodeKind::NationalHighCommand => {
+                    high_command_id = Some(node_id.clone());
+                }
+                CommandNodeKind::TheaterBranchCommand => {
+                    existing_theater_count = existing_theater_count.saturating_add(1);
+                }
+                CommandNodeKind::FieldHq { .. } => {}
+            }
+        }
+        if existing_theater_count >= MAX_THEATERS_PER_POWER {
+            return Err(SimError::new(
+                SimErrorCode::TheaterLimitExceeded,
+                "controlling major power reached MAX_THEATERS_PER_POWER ceiling",
+            ));
+        }
+        let parent_high_command = high_command_id.ok_or_else(|| {
+            SimError::new(
+                SimErrorCode::CommandTreeViolation,
+                "controlling major power is missing NationalHighCommand",
+            )
+        })?;
+        let existing_roles = self
+            .entities
+            .power_roles
+            .get(controlling_major_power)
+            .ok_or_else(|| {
+                SimError::new(
+                    SimErrorCode::RoleTopologyViolation,
+                    "controlling major power missing from power_roles",
+                )
+            })?;
+
+        let command_node_id = probe_truncated_slug(
+            "minor_theater_",
+            minor_id.as_str(),
+            |candidate| {
+                CommandNodeId::new(candidate).map_err(|_| {
+                    SimError::new(
+                        SimErrorCode::InvalidStateTransition,
+                        "generated minor theater CommandNodeId violated slug constraints",
+                    )
+                })
+            },
+            |candidate| self.entities.command_nodes.contains_key(candidate),
+        )?;
+        let role_id = probe_truncated_slug(
+            "minor_role_",
+            minor_id.as_str(),
+            |candidate| {
+                RoleId::new(candidate).map_err(|_| {
+                    SimError::new(
+                        SimErrorCode::InvalidStateTransition,
+                        "generated minor theater RoleId violated slug constraints",
+                    )
+                })
+            },
+            |candidate| existing_roles.contains_key(candidate),
+        )?;
+
+        let command_node_state = CommandNodeState {
+            major_power_id: controlling_major_power.clone(),
+            parent: Some(parent_high_command),
+            kind: CommandNodeKind::TheaterBranchCommand,
+        };
+        let role_binding = RoleBindingDef {
+            archetype: RoleArchetype::TheaterBranchCommander,
+            command_node_id: command_node_id.clone(),
+        };
+        Ok(MinorTheaterBindingPlan {
+            command_node_id,
+            command_node_state,
+            role_id,
+            role_binding,
+        })
+    }
+
+    /// Atomically applies a planned minor theater binding and rebuilds `role_topology`, reverting on error.
+    fn apply_minor_theater_binding(
+        &mut self,
+        controlling_major_power: &MajorPowerId,
+        plan: MinorTheaterBindingPlan,
+    ) -> Result<(), SimError> {
+        let MinorTheaterBindingPlan {
+            command_node_id,
+            command_node_state,
+            role_id,
+            role_binding,
+        } = plan;
+        let previous_node = self
+            .entities
+            .command_nodes
+            .insert(command_node_id.clone(), command_node_state);
+        let previous_role = self
+            .entities
+            .power_roles
+            .get_mut(controlling_major_power)
+            .map(|power_roles| power_roles.insert(role_id.clone(), role_binding));
+
+        match build_role_topology(&self.static_scenario, &self.hexes, &self.entities) {
+            Ok(updated_topology) => {
+                self.role_topology = updated_topology;
+                Ok(())
+            }
+            Err(error) => {
+                match previous_node {
+                    Some(original_node) => {
+                        self.entities
+                            .command_nodes
+                            .insert(command_node_id, original_node);
+                    }
+                    None => {
+                        self.entities.command_nodes.remove(&command_node_id);
+                    }
+                }
+                if let Some(previous_binding) = previous_role
+                    && let Some(power_roles) =
+                        self.entities.power_roles.get_mut(controlling_major_power)
+                {
+                    match previous_binding {
+                        Some(original_binding) => {
+                            power_roles.insert(role_id, original_binding);
+                        }
+                        None => {
+                            power_roles.remove(&role_id);
+                        }
+                    }
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Adds a new on-map `FieldHq` parented under a same-power `TheaterBranchCommand` on an owned
     /// land hex.
     ///
@@ -129,16 +321,18 @@ impl WorldState {
                 "FieldHq must be positioned on an owned land hex",
             ));
         }
-        let coord = self.static_scenario.hex_coord(hex)?;
+        let hex_coordinate = self.static_scenario.hex_coord(hex)?;
 
         self.spatial_index
-            .insert_field_hq(&self.static_scenario, &node_id, coord)?;
+            .insert_field_hq(&self.static_scenario, &node_id, hex_coordinate)?;
         self.entities.command_nodes.insert(
             node_id,
             CommandNodeState {
                 major_power_id,
                 parent: Some(parent_theater_id),
-                kind: CommandNodeKind::FieldHq { hex: coord },
+                kind: CommandNodeKind::FieldHq {
+                    hex: hex_coordinate,
+                },
             },
         );
         Ok(())
@@ -157,10 +351,10 @@ impl WorldState {
         node_id: &CommandNodeId,
         dest_hex: HexId,
     ) -> Result<(), SimError> {
-        let node = self.entities.command_nodes.get(node_id).ok_or_else(|| {
+        let command_node = self.entities.command_nodes.get(node_id).ok_or_else(|| {
             SimError::new(SimErrorCode::UnknownEntity, "command node does not exist")
         })?;
-        let old_coord = match node.kind {
+        let previous_coordinate = match command_node.kind {
             CommandNodeKind::FieldHq { hex } => hex,
             CommandNodeKind::NationalHighCommand | CommandNodeKind::TheaterBranchCommand => {
                 return Err(SimError::new(
@@ -181,17 +375,19 @@ impl WorldState {
                 "FieldHq destination must be an owned land hex",
             ));
         }
-        let new_coord = self.static_scenario.hex_coord(dest_hex)?;
+        let destination_coordinate = self.static_scenario.hex_coord(dest_hex)?;
 
         self.spatial_index.move_field_hq(
             &self.static_scenario,
             &self.entities,
             node_id,
-            old_coord,
-            new_coord,
+            previous_coordinate,
+            destination_coordinate,
         )?;
-        if let Some(node_mut) = self.entities.command_nodes.get_mut(node_id) {
-            node_mut.kind = CommandNodeKind::FieldHq { hex: new_coord };
+        if let Some(command_node_mut) = self.entities.command_nodes.get_mut(node_id) {
+            command_node_mut.kind = CommandNodeKind::FieldHq {
+                hex: destination_coordinate,
+            };
         }
         Ok(())
     }
@@ -205,10 +401,10 @@ impl WorldState {
     /// Returns [`SimErrorCode::UnknownEntity`] or [`SimErrorCode::CommandTreeViolation`] with zero
     /// mutation if `node_id` is not a `FieldHq` or still holds attached subordinates.
     pub fn remove_field_hq(&mut self, node_id: &CommandNodeId) -> Result<(), SimError> {
-        let node = self.entities.command_nodes.get(node_id).ok_or_else(|| {
+        let command_node = self.entities.command_nodes.get(node_id).ok_or_else(|| {
             SimError::new(SimErrorCode::UnknownEntity, "command node does not exist")
         })?;
-        let hq_coord = match node.kind {
+        let field_hq_coordinate = match command_node.kind {
             CommandNodeKind::FieldHq { hex } => hex,
             CommandNodeKind::NationalHighCommand | CommandNodeKind::TheaterBranchCommand => {
                 return Err(SimError::new(
@@ -217,7 +413,7 @@ impl WorldState {
                 ));
             }
         };
-        let parent_theater_id = node.parent.clone().ok_or_else(|| {
+        let parent_theater_id = command_node.parent.clone().ok_or_else(|| {
             SimError::new(
                 SimErrorCode::CommandTreeViolation,
                 "FieldHq is missing parent TheaterBranchCommand",
@@ -231,7 +427,7 @@ impl WorldState {
         }
 
         self.spatial_index
-            .remove_field_hq(&self.static_scenario, node_id, hq_coord);
+            .remove_field_hq(&self.static_scenario, node_id, field_hq_coordinate);
         self.entities.command_nodes.remove(node_id);
         for minor_state in self.diplomacy_weather.minor_nations.values_mut() {
             if minor_state.default_command_node_id.as_ref() == Some(node_id) {
@@ -261,35 +457,8 @@ impl WorldState {
         target: CommandableEntityRef,
         new_command_node_id: CommandNodeId,
     ) -> Result<(), SimError> {
-        let (owner_nation, old_command_node_id) = match &target {
-            CommandableEntityRef::GroundUnit { id } => {
-                let unit = self.entities.ground_units.get(id).ok_or_else(|| {
-                    SimError::new(SimErrorCode::UnknownEntity, "ground unit does not exist")
-                })?;
-                (unit.owner_nation.clone(), unit.command_node_id.clone())
-            }
-            CommandableEntityRef::PortShip { id } => {
-                let ship = self.entities.port_ships.get(id).ok_or_else(|| {
-                    SimError::new(SimErrorCode::UnknownEntity, "port ship does not exist")
-                })?;
-                (ship.owner_nation.clone(), ship.command_node_id.clone())
-            }
-            CommandableEntityRef::TaskForce { id } => {
-                let task_force = self.entities.task_forces.get(id).ok_or_else(|| {
-                    SimError::new(SimErrorCode::UnknownEntity, "task force does not exist")
-                })?;
-                (
-                    task_force.owner_nation.clone(),
-                    task_force.command_node_id.clone(),
-                )
-            }
-            CommandableEntityRef::AirWing { id } => {
-                let wing = self.entities.air_wings.get(id).ok_or_else(|| {
-                    SimError::new(SimErrorCode::UnknownEntity, "air wing does not exist")
-                })?;
-                (wing.owner_nation.clone(), wing.command_node_id.clone())
-            }
-        };
+        let (owner_nation, previous_command_node_id) =
+            self.commandable_entity_owner_and_node(&target)?;
 
         let controller = resolve_active_entity_controller(&self.diplomacy_weather, &owner_nation)?;
         validate_operational_command_node(
@@ -302,7 +471,7 @@ impl WorldState {
             &self.static_scenario,
             &self.entities,
             &target,
-            &old_command_node_id,
+            &previous_command_node_id,
             &new_command_node_id,
         )?;
         match &target {
@@ -322,8 +491,8 @@ impl WorldState {
                 }
             }
             CommandableEntityRef::AirWing { id } => {
-                if let Some(wing) = self.entities.air_wings.get_mut(id) {
-                    wing.command_node_id = new_command_node_id;
+                if let Some(air_wing) = self.entities.air_wings.get_mut(id) {
+                    air_wing.command_node_id = new_command_node_id;
                 }
             }
         }
@@ -334,6 +503,9 @@ impl WorldState {
     /// `controlling_major_power`, optionally creating a new deterministic `TheaterBranchCommand`
     /// and matching `TheaterBranchCommander` role binding (`<= 64`-byte truncated slugs), pruning
     /// its vacated neutral `SideId` from `transient_reveals`, and refreshing `role_topology`.
+    ///
+    /// Returns the resolved existing or newly created operational [`CommandNodeId`] assigned as the
+    /// minor nation's `default_command_node_id`.
     ///
     /// # Errors
     ///
@@ -370,114 +542,27 @@ impl WorldState {
             ));
         }
 
-        let old_neutral_side_id = minor.side_id.clone();
+        let previous_neutral_side_id = minor.side_id.clone();
         let controller_side_id = controller.side_id.clone();
         let controller_belligerent = controller.belligerent;
 
-        let new_theater_plan = match target_command_node {
+        let resolved_node_id = match target_command_node {
             Some(existing_node_id) => {
                 validate_operational_command_node(
                     &self.entities.command_nodes,
                     &existing_node_id,
                     controlling_major_power,
                 )?;
-                (existing_node_id, None)
+                existing_node_id
             }
             None => {
-                let mut existing_theater_count: usize = 0;
-                let mut high_command_id: Option<CommandNodeId> = None;
-                for (node_id, node) in &self.entities.command_nodes {
-                    if &node.major_power_id != controlling_major_power {
-                        continue;
-                    }
-                    match node.kind {
-                        CommandNodeKind::NationalHighCommand => {
-                            high_command_id = Some(node_id.clone());
-                        }
-                        CommandNodeKind::TheaterBranchCommand => {
-                            existing_theater_count = existing_theater_count.saturating_add(1);
-                        }
-                        CommandNodeKind::FieldHq { .. } => {}
-                    }
-                }
-                if existing_theater_count >= MAX_THEATERS_PER_POWER {
-                    return Err(SimError::new(
-                        SimErrorCode::TheaterLimitExceeded,
-                        "controlling major power reached MAX_THEATERS_PER_POWER ceiling",
-                    ));
-                }
-                let parent_high_command = high_command_id.ok_or_else(|| {
-                    SimError::new(
-                        SimErrorCode::CommandTreeViolation,
-                        "controlling major power is missing NationalHighCommand",
-                    )
-                })?;
-
-                let existing_roles = self
-                    .entities
-                    .power_roles
-                    .get(controlling_major_power)
-                    .ok_or_else(|| {
-                        SimError::new(
-                            SimErrorCode::RoleTopologyViolation,
-                            "controlling major power missing from power_roles",
-                        )
-                    })?;
-
-                let created_node_id = probe_truncated_slug(
-                    "minor_theater_",
-                    minor_id.as_str(),
-                    |candidate| {
-                        CommandNodeId::new(candidate).map_err(|_| {
-                            SimError::new(
-                                SimErrorCode::InvalidStateTransition,
-                                "generated minor theater CommandNodeId violated slug constraints",
-                            )
-                        })
-                    },
-                    |candidate| self.entities.command_nodes.contains_key(candidate),
-                )?;
-                let created_role_id = probe_truncated_slug(
-                    "minor_role_",
-                    minor_id.as_str(),
-                    |candidate| {
-                        RoleId::new(candidate).map_err(|_| {
-                            SimError::new(
-                                SimErrorCode::InvalidStateTransition,
-                                "generated minor theater RoleId violated slug constraints",
-                            )
-                        })
-                    },
-                    |candidate| existing_roles.contains_key(candidate),
-                )?;
-
-                let created_node_state = CommandNodeState {
-                    major_power_id: controlling_major_power.clone(),
-                    parent: Some(parent_high_command),
-                    kind: CommandNodeKind::TheaterBranchCommand,
-                };
-                let created_role_binding = RoleBindingDef {
-                    archetype: RoleArchetype::TheaterBranchCommander,
-                    command_node_id: created_node_id.clone(),
-                };
-                (
-                    created_node_id,
-                    Some((created_node_state, created_role_id, created_role_binding)),
-                )
+                let theater_plan =
+                    self.plan_minor_theater_binding(minor_id, controlling_major_power)?;
+                let created_node_id = theater_plan.command_node_id.clone();
+                self.apply_minor_theater_binding(controlling_major_power, theater_plan)?;
+                created_node_id
             }
         };
-
-        let (resolved_node_id, created_binding) = new_theater_plan;
-        if let Some((node_state, role_id, role_binding)) = created_binding {
-            self.entities
-                .command_nodes
-                .insert(resolved_node_id.clone(), node_state);
-            if let Some(power_roles) = self.entities.power_roles.get_mut(controlling_major_power) {
-                power_roles.insert(role_id, role_binding);
-            }
-            self.role_topology =
-                build_role_topology(&self.static_scenario, &self.hexes, &self.entities)?;
-        }
 
         if let Some(minor_mut) = self.diplomacy_weather.minor_nations.get_mut(minor_id) {
             minor_mut.side_id = controller_side_id;
@@ -488,10 +573,10 @@ impl WorldState {
             minor_mut.alignment = None;
         }
         if matches!(
-            self.static_scenario.sides().get(&old_neutral_side_id),
+            self.static_scenario.sides().get(&previous_neutral_side_id),
             Some(SideDef::Neutral)
         ) {
-            self.transient_reveals.remove(&old_neutral_side_id);
+            self.transient_reveals.remove(&previous_neutral_side_id);
         }
 
         Ok(resolved_node_id)

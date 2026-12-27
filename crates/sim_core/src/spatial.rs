@@ -231,38 +231,130 @@ impl DynamicSpatialIndex {
         }
     }
 
-    /// Inserts `command_link` across all supercover chunks spanning `hq_coord..=subordinate_coord`.
-    fn add_command_link(
+    /// Inserts (`insert == true`) or removes (`insert == false`) `link` across all supercover
+    /// chunks spanning `hq_coord..=subordinate_coord`.
+    fn update_command_link(
         &mut self,
         static_scenario: &StaticScenario,
         hq_coord: HexCoord,
         subordinate_coord: HexCoord,
         link: &CommandLinkRef,
+        insert: bool,
     ) {
-        for chunk_idx in
+        for chunk_index in
             supercover_chunk_indices(hq_coord, subordinate_coord, static_scenario.chunk_cols())
         {
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
-                chunk.command_links.insert(link.clone());
+            if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_index) {
+                if insert {
+                    chunk.command_links.insert(link.clone());
+                } else {
+                    chunk.command_links.remove(link);
+                }
             }
         }
     }
 
-    /// Removes `command_link` from all supercover chunks spanning `hq_coord..=subordinate_coord`.
-    fn remove_command_link(
+    /// Inserts an on-map subordinate into its chunk bucket, `field_hq_subordinates`, and
+    /// rasterized `command_links`.
+    #[allow(clippy::too_many_arguments)]
+    fn insert_on_map_subordinate<Id: Ord + Clone>(
         &mut self,
         static_scenario: &StaticScenario,
-        hq_coord: HexCoord,
-        subordinate_coord: HexCoord,
-        link: &CommandLinkRef,
-    ) {
-        for chunk_idx in
-            supercover_chunk_indices(hq_coord, subordinate_coord, static_scenario.chunk_cols())
-        {
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
-                chunk.command_links.remove(link);
+        entities: &EntityState,
+        entity_id: &Id,
+        hex: HexId,
+        command_node_id: &CommandNodeId,
+        subordinate: CommandableEntityRef,
+        select_bucket: impl FnOnce(&mut DynamicChunkEntities) -> &mut BTreeSet<Id>,
+    ) -> Result<(), SimError> {
+        let chunk_index = Self::chunk_for_hex(static_scenario, hex)?;
+        let subordinate_coord = static_scenario.hex_coord(hex)?;
+        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_index) {
+            select_bucket(chunk).insert(entity_id.clone());
+        }
+        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
+            self.field_hq_subordinates
+                .entry(command_node_id.clone())
+                .or_default()
+                .insert(subordinate.clone());
+            let link = CommandLinkRef {
+                hq_id: command_node_id.clone(),
+                subordinate,
+            };
+            self.update_command_link(static_scenario, hq_coord, subordinate_coord, &link, true);
+        }
+        Ok(())
+    }
+
+    /// Moves an on-map subordinate between chunk buckets and re-rasterizes its `FieldHq` command link.
+    #[allow(clippy::too_many_arguments)]
+    fn move_on_map_subordinate<Id: Ord + Clone>(
+        &mut self,
+        static_scenario: &StaticScenario,
+        entities: &EntityState,
+        entity_id: &Id,
+        old_hex: HexId,
+        new_hex: HexId,
+        command_node_id: &CommandNodeId,
+        subordinate: CommandableEntityRef,
+        select_bucket: impl Fn(&mut DynamicChunkEntities) -> &mut BTreeSet<Id>,
+    ) -> Result<(), SimError> {
+        if old_hex == new_hex {
+            return Ok(());
+        }
+        let old_chunk = Self::chunk_for_hex(static_scenario, old_hex)?;
+        let new_chunk = Self::chunk_for_hex(static_scenario, new_hex)?;
+        let old_coord = static_scenario.hex_coord(old_hex)?;
+        let new_coord = static_scenario.hex_coord(new_hex)?;
+        if old_chunk != new_chunk {
+            if let Some(chunk) = self.dynamic_chunk_index.get_mut(old_chunk) {
+                select_bucket(chunk).remove(entity_id);
+            }
+            if let Some(chunk) = self.dynamic_chunk_index.get_mut(new_chunk) {
+                select_bucket(chunk).insert(entity_id.clone());
             }
         }
+        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
+            let link = CommandLinkRef {
+                hq_id: command_node_id.clone(),
+                subordinate,
+            };
+            self.update_command_link(static_scenario, hq_coord, old_coord, &link, false);
+            self.update_command_link(static_scenario, hq_coord, new_coord, &link, true);
+        }
+        Ok(())
+    }
+
+    /// Removes an on-map subordinate from its chunk bucket, `command_links`, and optionally
+    /// `field_hq_subordinates`.
+    #[allow(clippy::too_many_arguments)]
+    fn remove_on_map_subordinate<Id: Ord>(
+        &mut self,
+        static_scenario: &StaticScenario,
+        entities: &EntityState,
+        entity_id: &Id,
+        hex: HexId,
+        command_node_id: &CommandNodeId,
+        subordinate: &CommandableEntityRef,
+        unregister_subordinate: bool,
+        select_bucket: impl FnOnce(&mut DynamicChunkEntities) -> &mut BTreeSet<Id>,
+    ) -> Result<(), SimError> {
+        let chunk_index = Self::chunk_for_hex(static_scenario, hex)?;
+        let subordinate_coord = static_scenario.hex_coord(hex)?;
+        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_index) {
+            select_bucket(chunk).remove(entity_id);
+        }
+        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
+            let link = CommandLinkRef {
+                hq_id: command_node_id.clone(),
+                subordinate: subordinate.clone(),
+            };
+            self.update_command_link(static_scenario, hq_coord, subordinate_coord, &link, false);
+        }
+        if unregister_subordinate {
+            self.unregister_subordinate(command_node_id, subordinate);
+        }
+        Ok(())
     }
 
     /// Registers a land-deployed ground unit in occupancy, chunk index, subordinates, and links.
@@ -277,37 +369,28 @@ impl DynamicSpatialIndex {
         let hex_index = usize::try_from(hex.0).map_err(|_| {
             SimError::new(SimErrorCode::OutOfBounds, "hex identifier is out of bounds")
         })?;
-        let chunk_idx = Self::chunk_for_hex(static_scenario, hex)?;
-        let unit_coord = static_scenario.hex_coord(hex)?;
+        let _ = Self::chunk_for_hex(static_scenario, hex)?;
+        if hex_index >= self.hex_ground_occupancy.len() {
+            return Err(SimError::new(
+                SimErrorCode::OutOfBounds,
+                "hex identifier is out of bounds",
+            ));
+        }
         let slot = self.allocate_unit_slot(unit_id.clone())?;
-
-        let occupancy = self
-            .hex_ground_occupancy
-            .get_mut(hex_index)
-            .ok_or_else(|| {
-                SimError::new(SimErrorCode::OutOfBounds, "hex identifier is out of bounds")
-            })?;
-        *occupancy = Some(slot);
-
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
-            chunk.ground_units.insert(unit_id.clone());
+        if let Some(occupancy) = self.hex_ground_occupancy.get_mut(hex_index) {
+            *occupancy = Some(slot);
         }
-
-        let subordinate = CommandableEntityRef::GroundUnit {
-            id: unit_id.clone(),
-        };
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            self.field_hq_subordinates
-                .entry(command_node_id.clone())
-                .or_default()
-                .insert(subordinate.clone());
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate,
-            };
-            self.add_command_link(static_scenario, hq_coord, unit_coord, &link);
-        }
-        Ok(())
+        self.insert_on_map_subordinate(
+            static_scenario,
+            entities,
+            unit_id,
+            hex,
+            command_node_id,
+            CommandableEntityRef::GroundUnit {
+                id: unit_id.clone(),
+            },
+            |chunk| &mut chunk.ground_units,
+        )
     }
 
     /// Updates occupancy, chunk membership, and command link when a land ground unit moves.
@@ -335,35 +418,24 @@ impl DynamicSpatialIndex {
                 "new hex identifier out of bounds",
             )
         })?;
-        let old_chunk = Self::chunk_for_hex(static_scenario, old_hex)?;
-        let new_chunk = Self::chunk_for_hex(static_scenario, new_hex)?;
-        let old_coord = static_scenario.hex_coord(old_hex)?;
-        let new_coord = static_scenario.hex_coord(new_hex)?;
-
+        self.move_on_map_subordinate(
+            static_scenario,
+            entities,
+            unit_id,
+            old_hex,
+            new_hex,
+            command_node_id,
+            CommandableEntityRef::GroundUnit {
+                id: unit_id.clone(),
+            },
+            |chunk| &mut chunk.ground_units,
+        )?;
         let moved_slot = self
             .hex_ground_occupancy
             .get_mut(old_index)
             .and_then(Option::take);
-        if let Some(dest) = self.hex_ground_occupancy.get_mut(new_index) {
-            *dest = moved_slot;
-        }
-        if old_chunk != new_chunk {
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(old_chunk) {
-                chunk.ground_units.remove(unit_id);
-            }
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(new_chunk) {
-                chunk.ground_units.insert(unit_id.clone());
-            }
-        }
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate: CommandableEntityRef::GroundUnit {
-                    id: unit_id.clone(),
-                },
-            };
-            self.remove_command_link(static_scenario, hq_coord, old_coord, &link);
-            self.add_command_link(static_scenario, hq_coord, new_coord, &link);
+        if let Some(destination) = self.hex_ground_occupancy.get_mut(new_index) {
+            *destination = moved_slot;
         }
         Ok(())
     }
@@ -381,27 +453,25 @@ impl DynamicSpatialIndex {
         let old_index = usize::try_from(old_hex.0).map_err(|_| {
             SimError::new(SimErrorCode::OutOfBounds, "hex identifier out of bounds")
         })?;
-        let old_chunk = Self::chunk_for_hex(static_scenario, old_hex)?;
-        let old_coord = static_scenario.hex_coord(old_hex)?;
-
+        let subordinate = CommandableEntityRef::GroundUnit {
+            id: unit_id.clone(),
+        };
+        self.remove_on_map_subordinate(
+            static_scenario,
+            entities,
+            unit_id,
+            old_hex,
+            command_node_id,
+            &subordinate,
+            false,
+            |chunk| &mut chunk.ground_units,
+        )?;
         if let Some(slot) = self
             .hex_ground_occupancy
             .get_mut(old_index)
             .and_then(Option::take)
         {
             self.recycle_unit_slot(slot);
-        }
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(old_chunk) {
-            chunk.ground_units.remove(unit_id);
-        }
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate: CommandableEntityRef::GroundUnit {
-                    id: unit_id.clone(),
-                },
-            };
-            self.remove_command_link(static_scenario, hq_coord, old_coord, &link);
         }
         Ok(())
     }
@@ -413,14 +483,14 @@ impl DynamicSpatialIndex {
         static_scenario: &StaticScenario,
         entities: &EntityState,
         unit_id: &UnitId,
-        dest_hex: HexId,
+        destination_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
         self.insert_land_ground_unit(
             static_scenario,
             entities,
             unit_id,
-            dest_hex,
+            destination_hex,
             command_node_id,
         )
     }
@@ -451,8 +521,8 @@ impl DynamicSpatialIndex {
         node_id: &CommandNodeId,
         coord: HexCoord,
     ) -> Result<(), SimError> {
-        let chunk_idx = chunk_index_for_coord(coord, static_scenario.chunk_cols());
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
+        let chunk_index = chunk_index_for_coord(coord, static_scenario.chunk_cols());
+        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_index) {
             chunk.field_hqs.insert(node_id.clone());
         }
         Ok(())
@@ -487,15 +557,27 @@ impl DynamicSpatialIndex {
             .map(|set| set.iter().cloned().collect())
             .unwrap_or_default();
         for subordinate in subordinates {
-            if let Some(sub_coord) =
+            if let Some(subordinate_coord) =
                 Self::on_map_subordinate_coord(static_scenario, entities, &subordinate)?
             {
                 let link = CommandLinkRef {
                     hq_id: node_id.clone(),
                     subordinate,
                 };
-                self.remove_command_link(static_scenario, old_coord, sub_coord, &link);
-                self.add_command_link(static_scenario, new_coord, sub_coord, &link);
+                self.update_command_link(
+                    static_scenario,
+                    old_coord,
+                    subordinate_coord,
+                    &link,
+                    false,
+                );
+                self.update_command_link(
+                    static_scenario,
+                    new_coord,
+                    subordinate_coord,
+                    &link,
+                    true,
+                );
             }
         }
         Ok(())
@@ -508,8 +590,8 @@ impl DynamicSpatialIndex {
         node_id: &CommandNodeId,
         coord: HexCoord,
     ) {
-        let chunk_idx = chunk_index_for_coord(coord, static_scenario.chunk_cols());
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
+        let chunk_index = chunk_index_for_coord(coord, static_scenario.chunk_cols());
+        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_index) {
             chunk.field_hqs.remove(node_id);
         }
         self.field_hq_subordinates.remove(node_id);
@@ -524,26 +606,17 @@ impl DynamicSpatialIndex {
         port_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
-        let chunk_idx = Self::chunk_for_hex(static_scenario, port_hex)?;
-        let ship_coord = static_scenario.hex_coord(port_hex)?;
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
-            chunk.port_ships.insert(ship_id.clone());
-        }
-        let subordinate = CommandableEntityRef::PortShip {
-            id: ship_id.clone(),
-        };
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            self.field_hq_subordinates
-                .entry(command_node_id.clone())
-                .or_default()
-                .insert(subordinate.clone());
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate,
-            };
-            self.add_command_link(static_scenario, hq_coord, ship_coord, &link);
-        }
-        Ok(())
+        self.insert_on_map_subordinate(
+            static_scenario,
+            entities,
+            ship_id,
+            port_hex,
+            command_node_id,
+            CommandableEntityRef::PortShip {
+                id: ship_id.clone(),
+            },
+            |chunk| &mut chunk.port_ships,
+        )
     }
 
     /// Relocates a port ship between ports and refreshes its `FieldHq` command link if any.
@@ -556,32 +629,18 @@ impl DynamicSpatialIndex {
         new_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
-        if old_hex == new_hex {
-            return Ok(());
-        }
-        let old_chunk = Self::chunk_for_hex(static_scenario, old_hex)?;
-        let new_chunk = Self::chunk_for_hex(static_scenario, new_hex)?;
-        let old_coord = static_scenario.hex_coord(old_hex)?;
-        let new_coord = static_scenario.hex_coord(new_hex)?;
-        if old_chunk != new_chunk {
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(old_chunk) {
-                chunk.port_ships.remove(ship_id);
-            }
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(new_chunk) {
-                chunk.port_ships.insert(ship_id.clone());
-            }
-        }
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate: CommandableEntityRef::PortShip {
-                    id: ship_id.clone(),
-                },
-            };
-            self.remove_command_link(static_scenario, hq_coord, old_coord, &link);
-            self.add_command_link(static_scenario, hq_coord, new_coord, &link);
-        }
-        Ok(())
+        self.move_on_map_subordinate(
+            static_scenario,
+            entities,
+            ship_id,
+            old_hex,
+            new_hex,
+            command_node_id,
+            CommandableEntityRef::PortShip {
+                id: ship_id.clone(),
+            },
+            |chunk| &mut chunk.port_ships,
+        )
     }
 
     /// Removes a port ship from chunk, subordinate, and command-link indices.
@@ -593,23 +652,19 @@ impl DynamicSpatialIndex {
         port_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
-        let chunk_idx = Self::chunk_for_hex(static_scenario, port_hex)?;
-        let ship_coord = static_scenario.hex_coord(port_hex)?;
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
-            chunk.port_ships.remove(ship_id);
-        }
         let subordinate = CommandableEntityRef::PortShip {
             id: ship_id.clone(),
         };
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate: subordinate.clone(),
-            };
-            self.remove_command_link(static_scenario, hq_coord, ship_coord, &link);
-        }
-        self.unregister_subordinate(command_node_id, &subordinate);
-        Ok(())
+        self.remove_on_map_subordinate(
+            static_scenario,
+            entities,
+            ship_id,
+            port_hex,
+            command_node_id,
+            &subordinate,
+            true,
+            |chunk| &mut chunk.port_ships,
+        )
     }
 
     /// Registers a task force in chunk, subordinate, and command-link indices.
@@ -621,26 +676,17 @@ impl DynamicSpatialIndex {
         sea_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
-        let chunk_idx = Self::chunk_for_hex(static_scenario, sea_hex)?;
-        let tf_coord = static_scenario.hex_coord(sea_hex)?;
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
-            chunk.task_forces.insert(task_force_id.clone());
-        }
-        let subordinate = CommandableEntityRef::TaskForce {
-            id: task_force_id.clone(),
-        };
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            self.field_hq_subordinates
-                .entry(command_node_id.clone())
-                .or_default()
-                .insert(subordinate.clone());
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate,
-            };
-            self.add_command_link(static_scenario, hq_coord, tf_coord, &link);
-        }
-        Ok(())
+        self.insert_on_map_subordinate(
+            static_scenario,
+            entities,
+            task_force_id,
+            sea_hex,
+            command_node_id,
+            CommandableEntityRef::TaskForce {
+                id: task_force_id.clone(),
+            },
+            |chunk| &mut chunk.task_forces,
+        )
     }
 
     /// Moves a task force and refreshes its chunk and `FieldHq` command link.
@@ -653,32 +699,18 @@ impl DynamicSpatialIndex {
         new_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
-        if old_hex == new_hex {
-            return Ok(());
-        }
-        let old_chunk = Self::chunk_for_hex(static_scenario, old_hex)?;
-        let new_chunk = Self::chunk_for_hex(static_scenario, new_hex)?;
-        let old_coord = static_scenario.hex_coord(old_hex)?;
-        let new_coord = static_scenario.hex_coord(new_hex)?;
-        if old_chunk != new_chunk {
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(old_chunk) {
-                chunk.task_forces.remove(task_force_id);
-            }
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(new_chunk) {
-                chunk.task_forces.insert(task_force_id.clone());
-            }
-        }
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate: CommandableEntityRef::TaskForce {
-                    id: task_force_id.clone(),
-                },
-            };
-            self.remove_command_link(static_scenario, hq_coord, old_coord, &link);
-            self.add_command_link(static_scenario, hq_coord, new_coord, &link);
-        }
-        Ok(())
+        self.move_on_map_subordinate(
+            static_scenario,
+            entities,
+            task_force_id,
+            old_hex,
+            new_hex,
+            command_node_id,
+            CommandableEntityRef::TaskForce {
+                id: task_force_id.clone(),
+            },
+            |chunk| &mut chunk.task_forces,
+        )
     }
 
     /// Removes a task force from chunk, subordinate, and command-link indices.
@@ -690,23 +722,19 @@ impl DynamicSpatialIndex {
         sea_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
-        let chunk_idx = Self::chunk_for_hex(static_scenario, sea_hex)?;
-        let tf_coord = static_scenario.hex_coord(sea_hex)?;
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
-            chunk.task_forces.remove(task_force_id);
-        }
         let subordinate = CommandableEntityRef::TaskForce {
             id: task_force_id.clone(),
         };
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate: subordinate.clone(),
-            };
-            self.remove_command_link(static_scenario, hq_coord, tf_coord, &link);
-        }
-        self.unregister_subordinate(command_node_id, &subordinate);
-        Ok(())
+        self.remove_on_map_subordinate(
+            static_scenario,
+            entities,
+            task_force_id,
+            sea_hex,
+            command_node_id,
+            &subordinate,
+            true,
+            |chunk| &mut chunk.task_forces,
+        )
     }
 
     /// Registers an air wing in chunk, subordinate, and command-link indices.
@@ -718,26 +746,17 @@ impl DynamicSpatialIndex {
         airfield_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
-        let chunk_idx = Self::chunk_for_hex(static_scenario, airfield_hex)?;
-        let wing_coord = static_scenario.hex_coord(airfield_hex)?;
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
-            chunk.air_wings.insert(air_wing_id.clone());
-        }
-        let subordinate = CommandableEntityRef::AirWing {
-            id: air_wing_id.clone(),
-        };
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            self.field_hq_subordinates
-                .entry(command_node_id.clone())
-                .or_default()
-                .insert(subordinate.clone());
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate,
-            };
-            self.add_command_link(static_scenario, hq_coord, wing_coord, &link);
-        }
-        Ok(())
+        self.insert_on_map_subordinate(
+            static_scenario,
+            entities,
+            air_wing_id,
+            airfield_hex,
+            command_node_id,
+            CommandableEntityRef::AirWing {
+                id: air_wing_id.clone(),
+            },
+            |chunk| &mut chunk.air_wings,
+        )
     }
 
     /// Rebases an air wing and refreshes its chunk and `FieldHq` command link.
@@ -750,32 +769,18 @@ impl DynamicSpatialIndex {
         new_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
-        if old_hex == new_hex {
-            return Ok(());
-        }
-        let old_chunk = Self::chunk_for_hex(static_scenario, old_hex)?;
-        let new_chunk = Self::chunk_for_hex(static_scenario, new_hex)?;
-        let old_coord = static_scenario.hex_coord(old_hex)?;
-        let new_coord = static_scenario.hex_coord(new_hex)?;
-        if old_chunk != new_chunk {
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(old_chunk) {
-                chunk.air_wings.remove(air_wing_id);
-            }
-            if let Some(chunk) = self.dynamic_chunk_index.get_mut(new_chunk) {
-                chunk.air_wings.insert(air_wing_id.clone());
-            }
-        }
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate: CommandableEntityRef::AirWing {
-                    id: air_wing_id.clone(),
-                },
-            };
-            self.remove_command_link(static_scenario, hq_coord, old_coord, &link);
-            self.add_command_link(static_scenario, hq_coord, new_coord, &link);
-        }
-        Ok(())
+        self.move_on_map_subordinate(
+            static_scenario,
+            entities,
+            air_wing_id,
+            old_hex,
+            new_hex,
+            command_node_id,
+            CommandableEntityRef::AirWing {
+                id: air_wing_id.clone(),
+            },
+            |chunk| &mut chunk.air_wings,
+        )
     }
 
     /// Removes an air wing from chunk, subordinate, and command-link indices.
@@ -787,23 +792,19 @@ impl DynamicSpatialIndex {
         airfield_hex: HexId,
         command_node_id: &CommandNodeId,
     ) -> Result<(), SimError> {
-        let chunk_idx = Self::chunk_for_hex(static_scenario, airfield_hex)?;
-        let wing_coord = static_scenario.hex_coord(airfield_hex)?;
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
-            chunk.air_wings.remove(air_wing_id);
-        }
         let subordinate = CommandableEntityRef::AirWing {
             id: air_wing_id.clone(),
         };
-        if let Some(hq_coord) = Self::field_hq_coord(entities, command_node_id) {
-            let link = CommandLinkRef {
-                hq_id: command_node_id.clone(),
-                subordinate: subordinate.clone(),
-            };
-            self.remove_command_link(static_scenario, hq_coord, wing_coord, &link);
-        }
-        self.unregister_subordinate(command_node_id, &subordinate);
-        Ok(())
+        self.remove_on_map_subordinate(
+            static_scenario,
+            entities,
+            air_wing_id,
+            airfield_hex,
+            command_node_id,
+            &subordinate,
+            true,
+            |chunk| &mut chunk.air_wings,
+        )
     }
 
     /// Inserts a fixed attachment into its chunk bucket.
@@ -813,8 +814,8 @@ impl DynamicSpatialIndex {
         attachment_id: &AttachmentId,
         hex: HexId,
     ) -> Result<(), SimError> {
-        let chunk_idx = Self::chunk_for_hex(static_scenario, hex)?;
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
+        let chunk_index = Self::chunk_for_hex(static_scenario, hex)?;
+        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_index) {
             chunk.fixed_attachments.insert(attachment_id.clone());
         }
         Ok(())
@@ -827,8 +828,8 @@ impl DynamicSpatialIndex {
         attachment_id: &AttachmentId,
         hex: HexId,
     ) -> Result<(), SimError> {
-        let chunk_idx = Self::chunk_for_hex(static_scenario, hex)?;
-        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_idx) {
+        let chunk_index = Self::chunk_for_hex(static_scenario, hex)?;
+        if let Some(chunk) = self.dynamic_chunk_index.get_mut(chunk_index) {
             chunk.fixed_attachments.remove(attachment_id);
         }
         Ok(())
@@ -850,12 +851,18 @@ impl DynamicSpatialIndex {
         let on_map_coord = Self::on_map_subordinate_coord(static_scenario, entities, subordinate)?;
 
         if let Some(old_hq_coord) = Self::field_hq_coord(entities, old_node_id) {
-            if let Some(sub_coord) = on_map_coord {
+            if let Some(subordinate_coord) = on_map_coord {
                 let old_link = CommandLinkRef {
                     hq_id: old_node_id.clone(),
                     subordinate: subordinate.clone(),
                 };
-                self.remove_command_link(static_scenario, old_hq_coord, sub_coord, &old_link);
+                self.update_command_link(
+                    static_scenario,
+                    old_hq_coord,
+                    subordinate_coord,
+                    &old_link,
+                    false,
+                );
             }
             self.unregister_subordinate(old_node_id, subordinate);
         }
@@ -865,12 +872,18 @@ impl DynamicSpatialIndex {
                 .entry(new_node_id.clone())
                 .or_default()
                 .insert(subordinate.clone());
-            if let Some(sub_coord) = on_map_coord {
+            if let Some(subordinate_coord) = on_map_coord {
                 let new_link = CommandLinkRef {
                     hq_id: new_node_id.clone(),
                     subordinate: subordinate.clone(),
                 };
-                self.add_command_link(static_scenario, new_hq_coord, sub_coord, &new_link);
+                self.update_command_link(
+                    static_scenario,
+                    new_hq_coord,
+                    subordinate_coord,
+                    &new_link,
+                    true,
+                );
             }
         }
         Ok(())
@@ -909,21 +922,8 @@ impl DynamicSpatialIndex {
         }
     }
 
-    /// Audits full coherence of occupancy, recycled `UnitSlot`s, `field_hq_subordinates`, and
-    /// `dynamic_chunk_index` (including `command_links`) against canonical `entities`.
-    pub(crate) fn verify_coherence(
-        &self,
-        static_scenario: &StaticScenario,
-        entities: &EntityState,
-    ) -> Result<(), SimError> {
-        if self.hex_ground_occupancy.len() != static_scenario.static_hexes().len() {
-            return Err(SimError::new(
-                SimErrorCode::InvalidStateTransition,
-                "spatial occupancy vector length mismatches map size",
-            ));
-        }
-
-        // Audit recycled free_unit_slots: unique, in-bounds, pointing strictly to None entries.
+    /// Audits `free_unit_slots` are unique, in-bounds, and point strictly to `None` entries.
+    fn verify_free_unit_slots(&self) -> Result<BTreeSet<UnitSlot>, SimError> {
         let mut free_slot_set = BTreeSet::new();
         for &slot in &self.free_unit_slots {
             if !free_slot_set.insert(slot) {
@@ -948,8 +948,13 @@ impl DynamicSpatialIndex {
                 ));
             }
         }
+        Ok(free_slot_set)
+    }
 
-        // Audit every occupied hex_ground_occupancy slot maps 1:1 to a LandHex ground unit.
+    /// Audits `hex_ground_occupancy` slots are unique, in-bounds, and map to occupied `unit_slots`.
+    fn verify_hex_occupancy_slots(
+        &self,
+    ) -> Result<(BTreeSet<UnitSlot>, BTreeMap<HexId, UnitId>), SimError> {
         let mut occupied_slots = BTreeSet::new();
         let mut occupancy_map: BTreeMap<HexId, UnitId> = BTreeMap::new();
         for (hex_index, maybe_slot) in self.hex_ground_occupancy.iter().enumerate() {
@@ -980,33 +985,43 @@ impl DynamicSpatialIndex {
                 })?);
             occupancy_map.insert(hex_id, unit_id.clone());
         }
+        Ok((occupied_slots, occupancy_map))
+    }
 
-        // Ensure every slot in unit_slots is accounted for (occupied XOR free).
+    /// Verifies every entry in `unit_slots` is partitioned strictly between `occupied_slots` and `free_slots`.
+    fn verify_unit_slot_partition(
+        &self,
+        occupied_slots: &BTreeSet<UnitSlot>,
+        free_slots: &BTreeSet<UnitSlot>,
+    ) -> Result<(), SimError> {
         for (slot_index, entry) in self.unit_slots.iter().enumerate() {
             let slot = UnitSlot(u32::try_from(slot_index).map_err(|_| {
                 SimError::new(SimErrorCode::OutOfBounds, "unit slot index exceeds u32")
             })?);
             match entry {
-                Some(_) => {
-                    if !occupied_slots.contains(&slot) {
-                        return Err(SimError::new(
-                            SimErrorCode::InvalidStateTransition,
-                            "orphaned occupied entry in unit_slots",
-                        ));
-                    }
+                Some(_) if !occupied_slots.contains(&slot) => {
+                    return Err(SimError::new(
+                        SimErrorCode::InvalidStateTransition,
+                        "orphaned occupied entry in unit_slots",
+                    ));
                 }
-                None => {
-                    if !free_slot_set.contains(&slot) {
-                        return Err(SimError::new(
-                            SimErrorCode::InvalidStateTransition,
-                            "leaked empty slot missing from free_unit_slots",
-                        ));
-                    }
+                None if !free_slots.contains(&slot) => {
+                    return Err(SimError::new(
+                        SimErrorCode::InvalidStateTransition,
+                        "leaked empty slot missing from free_unit_slots",
+                    ));
                 }
+                Some(_) | None => {}
             }
         }
+        Ok(())
+    }
 
-        // Verify occupancy_map matches LandHex ground units 1:1.
+    /// Verifies `occupancy_map` matches canonical `LandHex` ground units in `entities` 1:1.
+    fn verify_canonical_land_occupancy(
+        entities: &EntityState,
+        occupancy_map: &BTreeMap<HexId, UnitId>,
+    ) -> Result<(), SimError> {
         let mut expected_occupancy: BTreeMap<HexId, UnitId> = BTreeMap::new();
         for (unit_id, unit) in &entities.ground_units {
             if let GroundUnitLocation::LandHex { hex } = unit.location
@@ -1018,12 +1033,33 @@ impl DynamicSpatialIndex {
                 ));
             }
         }
-        if occupancy_map != expected_occupancy {
+        if *occupancy_map != expected_occupancy {
             return Err(SimError::new(
                 SimErrorCode::InvalidStateTransition,
                 "hex_ground_occupancy diverges from canonical LandHex ground units",
             ));
         }
+        Ok(())
+    }
+
+    /// Audits full coherence of occupancy, recycled `UnitSlot`s, `field_hq_subordinates`, and
+    /// `dynamic_chunk_index` (including `command_links`) against canonical `entities`.
+    pub(crate) fn verify_coherence(
+        &self,
+        static_scenario: &StaticScenario,
+        entities: &EntityState,
+    ) -> Result<(), SimError> {
+        if self.hex_ground_occupancy.len() != static_scenario.static_hexes().len() {
+            return Err(SimError::new(
+                SimErrorCode::InvalidStateTransition,
+                "spatial occupancy vector length mismatches map size",
+            ));
+        }
+
+        let free_slot_set = self.verify_free_unit_slots()?;
+        let (occupied_slots, occupancy_map) = self.verify_hex_occupancy_slots()?;
+        self.verify_unit_slot_partition(&occupied_slots, &free_slot_set)?;
+        Self::verify_canonical_land_occupancy(entities, &occupancy_map)?;
 
         // Rebuild canonical expected chunk & subordinate index and require exact equality.
         let expected_index = Self::rebuild(static_scenario, entities)?;

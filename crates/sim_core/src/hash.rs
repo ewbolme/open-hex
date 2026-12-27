@@ -4,13 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use scenario_schema::{
-    CommandNodeKind, HexCoord, HexId, NationId, PlayableSide, RoleArchetype, WeatherState,
+    AirWingId, AttachmentId, CommandNodeId, CommandNodeKind, HexCoord, HexId, MajorPowerId,
+    NationId, PlayableSide, RoleArchetype, RoleBindingDef, RoleId, ShipId, TaskForceId, UnitId,
+    WeatherState,
 };
 use sha2::{Digest, Sha256};
 
 use crate::math::WorldStateHash;
 use crate::state::WorldState;
-use crate::types::{ActiveAirDirectiveKind, ActiveConvoyMissionKind, GroundUnitLocation};
+use crate::types::{
+    ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirWingState, CommandNodeState,
+    FixedAttachmentState, GroundUnitLocation, GroundUnitState, PortShipState, TaskForceState,
+};
 
 /// Domain separator for canonical `WorldStateHash` computation (`design.md` §2.4.2).
 const WORLD_STATE_HASH_DOMAIN: &[u8] = b"open-hex:world-state:v1\0";
@@ -223,12 +228,14 @@ fn hash_hexes(hasher: &mut Sha256, state: &WorldState) {
     }
 }
 
-/// Streams canonical `EntityState` maps (including `power_roles`, excluding derived caches).
-fn hash_entities(hasher: &mut Sha256, state: &WorldState) {
-    let entities = state.entities();
+/// Streams `EntityState::command_nodes` into `hasher`.
+fn hash_command_nodes(
+    hasher: &mut Sha256,
+    command_nodes: &BTreeMap<CommandNodeId, CommandNodeState>,
+) {
     write_map(
         hasher,
-        &entities.command_nodes,
+        command_nodes,
         |hash, node_id| write_str(hash, node_id.as_str()),
         |hash, node| {
             write_str(hash, node.major_power_id.as_str());
@@ -238,9 +245,16 @@ fn hash_entities(hasher: &mut Sha256, state: &WorldState) {
             write_command_node_kind(hash, node.kind);
         },
     );
+}
+
+/// Streams `EntityState::power_roles` into `hasher`.
+fn hash_power_roles(
+    hasher: &mut Sha256,
+    power_roles: &BTreeMap<MajorPowerId, BTreeMap<RoleId, RoleBindingDef>>,
+) {
     write_map(
         hasher,
-        &entities.power_roles,
+        power_roles,
         |hash, power_id| write_str(hash, power_id.as_str()),
         |hash, roles| {
             write_map(
@@ -254,9 +268,13 @@ fn hash_entities(hasher: &mut Sha256, state: &WorldState) {
             );
         },
     );
+}
+
+/// Streams `EntityState::ground_units` into `hasher`.
+fn hash_ground_units(hasher: &mut Sha256, ground_units: &BTreeMap<UnitId, GroundUnitState>) {
     write_map(
         hasher,
-        &entities.ground_units,
+        ground_units,
         |hash, unit_id| write_str(hash, unit_id.as_str()),
         |hash, unit| {
             write_str(hash, unit.unit_type_id.as_str());
@@ -271,9 +289,13 @@ fn hash_entities(hasher: &mut Sha256, state: &WorldState) {
             hash.update(unit.refit_tier.to_be_bytes());
         },
     );
+}
+
+/// Streams `EntityState::port_ships` into `hasher`.
+fn hash_port_ships(hasher: &mut Sha256, port_ships: &BTreeMap<ShipId, PortShipState>) {
     write_map(
         hasher,
-        &entities.port_ships,
+        port_ships,
         |hash, ship_id| write_str(hash, ship_id.as_str()),
         |hash, ship| {
             write_str(hash, ship.unit_type_id.as_str());
@@ -285,9 +307,13 @@ fn hash_entities(hasher: &mut Sha256, state: &WorldState) {
             hash.update(ship.refit_tier.to_be_bytes());
         },
     );
+}
+
+/// Streams `EntityState::task_forces` into `hasher`.
+fn hash_task_forces(hasher: &mut Sha256, task_forces: &BTreeMap<TaskForceId, TaskForceState>) {
     write_map(
         hasher,
-        &entities.task_forces,
+        task_forces,
         |hash, task_force_id| write_str(hash, task_force_id.as_str()),
         |hash, task_force| {
             write_nation_id(hash, &task_force.owner_nation);
@@ -320,29 +346,40 @@ fn hash_entities(hasher: &mut Sha256, state: &WorldState) {
             write_bool(hash, task_force.has_acted);
         },
     );
+}
+
+/// Streams `EntityState::air_wings` into `hasher`.
+fn hash_air_wings(hasher: &mut Sha256, air_wings: &BTreeMap<AirWingId, AirWingState>) {
     write_map(
         hasher,
-        &entities.air_wings,
+        air_wings,
         |hash, wing_id| write_str(hash, wing_id.as_str()),
-        |hash, wing| {
-            write_str(hash, wing.unit_type_id.as_str());
-            write_nation_id(hash, &wing.owner_nation);
-            write_str(hash, wing.command_node_id.as_str());
-            write_hex_id(hash, wing.airfield_hex);
-            hash.update(wing.strength_bps.to_be_bytes());
-            hash.update(wing.veterancy.get().to_be_bytes());
-            hash.update(wing.refit_tier.to_be_bytes());
-            write_option(hash, wing.directive.as_ref(), |inner, directive| {
+        |hash, air_wing| {
+            write_str(hash, air_wing.unit_type_id.as_str());
+            write_nation_id(hash, &air_wing.owner_nation);
+            write_str(hash, air_wing.command_node_id.as_str());
+            write_hex_id(hash, air_wing.airfield_hex);
+            hash.update(air_wing.strength_bps.to_be_bytes());
+            hash.update(air_wing.veterancy.get().to_be_bytes());
+            hash.update(air_wing.refit_tier.to_be_bytes());
+            write_option(hash, air_wing.directive.as_ref(), |inner, directive| {
                 write_air_directive_kind(inner, directive.directive);
                 write_hex_id(inner, directive.target_hex);
                 inner.update(directive.radius_hexes.to_be_bytes());
             });
-            write_bool(hash, wing.has_acted);
+            write_bool(hash, air_wing.has_acted);
         },
     );
+}
+
+/// Streams `EntityState::fixed_attachments` into `hasher`.
+fn hash_fixed_attachments(
+    hasher: &mut Sha256,
+    fixed_attachments: &BTreeMap<AttachmentId, FixedAttachmentState>,
+) {
     write_map(
         hasher,
-        &entities.fixed_attachments,
+        fixed_attachments,
         |hash, attachment_id| write_str(hash, attachment_id.as_str()),
         |hash, attachment| {
             write_str(hash, attachment.id.as_str());
@@ -353,6 +390,18 @@ fn hash_entities(hasher: &mut Sha256, state: &WorldState) {
             hash.update(attachment.coastal_battery.to_be_bytes());
         },
     );
+}
+
+/// Streams canonical `EntityState` maps (including `power_roles`, excluding derived caches).
+fn hash_entities(hasher: &mut Sha256, state: &WorldState) {
+    let entities = state.entities();
+    hash_command_nodes(hasher, &entities.command_nodes);
+    hash_power_roles(hasher, &entities.power_roles);
+    hash_ground_units(hasher, &entities.ground_units);
+    hash_port_ships(hasher, &entities.port_ships);
+    hash_task_forces(hasher, &entities.task_forces);
+    hash_air_wings(hasher, &entities.air_wings);
+    hash_fixed_attachments(hasher, &entities.fixed_attachments);
 }
 
 /// Streams canonical `EconomyState` maps into `hasher`.

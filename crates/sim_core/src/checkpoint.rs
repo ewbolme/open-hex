@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use scenario_schema::{
-    CommandNodeId, CommandNodeKind, HexId, MajorPowerId, NationId, PlayableSide, RoleArchetype,
-    ShipId, SideDef, SideId, TechTrackId, UnitId, UnitTypeId,
+    AirWingId, AttachmentId, CommandNodeId, CommandNodeKind, HexCoord, HexId, MajorPowerDef,
+    MajorPowerId, MinorNationDef, NationId, PlayableSide, RoleArchetype, RoleBindingDef, RoleId,
+    ShipId, SideDef, SideId, TaskForceId, TechTrackId, UnitId, UnitTypeId,
 };
 
 use crate::diplomacy::{
@@ -114,19 +115,19 @@ pub(crate) fn validate_operational_command_node(
     command_node_id: &CommandNodeId,
     expected_power: &MajorPowerId,
 ) -> Result<(), SimError> {
-    let node = command_nodes.get(command_node_id).ok_or_else(|| {
+    let command_node = command_nodes.get(command_node_id).ok_or_else(|| {
         SimError::new(
             SimErrorCode::UnknownEntity,
             "referenced command node does not exist",
         )
     })?;
-    if &node.major_power_id != expected_power {
+    if &command_node.major_power_id != expected_power {
         return Err(SimError::new(
             SimErrorCode::CommandTreeViolation,
             "command node does not belong to the controlling major power",
         ));
     }
-    if matches!(node.kind, CommandNodeKind::NationalHighCommand) {
+    if matches!(command_node.kind, CommandNodeKind::NationalHighCommand) {
         return Err(SimError::new(
             SimErrorCode::CommandTreeViolation,
             "active entities and queues cannot attach directly to NationalHighCommand",
@@ -142,13 +143,13 @@ pub(crate) fn validate_active_reveal_side(
     diplomacy: &DiplomacyWeatherState,
     side_id: &SideId,
 ) -> Result<(), SimError> {
-    let side_def = static_scenario.sides().get(side_id).ok_or_else(|| {
+    let side_definition = static_scenario.sides().get(side_id).ok_or_else(|| {
         SimError::new(
             SimErrorCode::UnknownEntity,
             "side identifier does not exist",
         )
     })?;
-    match side_def {
+    match side_definition {
         SideDef::Playable { .. } => Ok(()),
         SideDef::Neutral => {
             let active_owner_exists = diplomacy.minor_nations.values().any(|minor| {
@@ -168,6 +169,29 @@ pub(crate) fn validate_active_reveal_side(
     }
 }
 
+/// Verifies that a combat-support entity owned by `owner_nation` belongs to `attacker_side`.
+fn validate_combat_support_owner_side(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    owner_nation: &NationId,
+    attacker_side: PlayableSide,
+) -> Result<(), SimError> {
+    let controller = resolve_active_entity_controller(diplomacy, owner_nation)?;
+    let controller_power = diplomacy.major_powers.get(&controller).ok_or_else(|| {
+        SimError::new(
+            SimErrorCode::UnknownEntity,
+            "supporting entity controller does not exist",
+        )
+    })?;
+    if playable_side_for_id(static_scenario, &controller_power.side_id) != Some(attacker_side) {
+        return Err(SimError::new(
+            SimErrorCode::ImmutableSideViolation,
+            "supporting entity does not belong to attacker_side",
+        ));
+    }
+    Ok(())
+}
+
 /// Validates `CombatSupportInput` target land hex and supporting entity existence/side ownership.
 pub(crate) fn validate_combat_support(
     static_scenario: &StaticScenario,
@@ -184,25 +208,18 @@ pub(crate) fn validate_combat_support(
     }
 
     for air_wing_id in &support.supporting_air_wings {
-        let wing = entities.air_wings.get(air_wing_id).ok_or_else(|| {
+        let air_wing = entities.air_wings.get(air_wing_id).ok_or_else(|| {
             SimError::new(
                 SimErrorCode::UnknownEntity,
                 "supporting air wing does not exist",
             )
         })?;
-        let controller = resolve_active_entity_controller(diplomacy, &wing.owner_nation)?;
-        let power = diplomacy.major_powers.get(&controller).ok_or_else(|| {
-            SimError::new(
-                SimErrorCode::UnknownEntity,
-                "supporting air wing controller does not exist",
-            )
-        })?;
-        if playable_side_for_id(static_scenario, &power.side_id) != Some(support.attacker_side) {
-            return Err(SimError::new(
-                SimErrorCode::ImmutableSideViolation,
-                "supporting air wing does not belong to attacker_side",
-            ));
-        }
+        validate_combat_support_owner_side(
+            static_scenario,
+            diplomacy,
+            &air_wing.owner_nation,
+            support.attacker_side,
+        )?;
     }
 
     for task_force_id in &support.supporting_task_forces {
@@ -212,19 +229,12 @@ pub(crate) fn validate_combat_support(
                 "supporting task force does not exist",
             )
         })?;
-        let controller = resolve_active_entity_controller(diplomacy, &task_force.owner_nation)?;
-        let power = diplomacy.major_powers.get(&controller).ok_or_else(|| {
-            SimError::new(
-                SimErrorCode::UnknownEntity,
-                "supporting task force controller does not exist",
-            )
-        })?;
-        if playable_side_for_id(static_scenario, &power.side_id) != Some(support.attacker_side) {
-            return Err(SimError::new(
-                SimErrorCode::ImmutableSideViolation,
-                "supporting task force does not belong to attacker_side",
-            ));
-        }
+        validate_combat_support_owner_side(
+            static_scenario,
+            diplomacy,
+            &task_force.owner_nation,
+            support.attacker_side,
+        )?;
     }
 
     Ok(())
@@ -322,37 +332,137 @@ pub(crate) fn validate_production_queue_item(
 }
 
 /// Returns `true` if `unit_owner` and `task_force_owner` satisfy amphibious embark compatibility
-/// (same controlling major power or `can_share_friendly_access`).
+/// (same controlling major power, or symmetric cross-power friendly access with both controlling
+/// major powers active, non-capitulated, and belligerent).
 pub(crate) fn is_embark_diplomatically_compatible(
     diplomacy: &DiplomacyWeatherState,
     unit_owner: &NationId,
     task_force_owner: &NationId,
 ) -> Result<bool, SimError> {
     let unit_controller = resolve_active_entity_controller(diplomacy, unit_owner)?;
-    let tf_controller = resolve_active_entity_controller(diplomacy, task_force_owner)?;
-    if unit_controller == tf_controller {
+    let task_force_controller = resolve_active_entity_controller(diplomacy, task_force_owner)?;
+    if unit_controller == task_force_controller {
         return Ok(true);
     }
-    can_share_friendly_access(diplomacy, &unit_controller, task_force_owner)
+
+    let unit_controller_state = diplomacy
+        .major_powers
+        .get(&unit_controller)
+        .ok_or_else(|| {
+            SimError::new(
+                SimErrorCode::UnknownEntity,
+                "unit controlling major power does not exist",
+            )
+        })?;
+    let task_force_controller_state = diplomacy
+        .major_powers
+        .get(&task_force_controller)
+        .ok_or_else(|| {
+            SimError::new(
+                SimErrorCode::UnknownEntity,
+                "task force controlling major power does not exist",
+            )
+        })?;
+    if unit_controller_state.capitulated
+        || !unit_controller_state.belligerent
+        || task_force_controller_state.capitulated
+        || !task_force_controller_state.belligerent
+    {
+        return Ok(false);
+    }
+
+    Ok(
+        can_share_friendly_access(diplomacy, &unit_controller, task_force_owner)?
+            && can_share_friendly_access(diplomacy, &task_force_controller, unit_owner)?,
+    )
 }
 
-/// Validates command trees and `power_roles` bijection and deterministically derives the
-/// coordinate-free [`RoleTopology`] cache (`children` closed strictly over strategic keys).
-pub(crate) fn build_role_topology(
+/// Validated strategic command hierarchy index extracted from `EntityState::command_nodes`.
+struct CommandTreeIndex {
+    high_command_by_power: BTreeMap<MajorPowerId, CommandNodeId>,
+    theaters_by_power: BTreeMap<MajorPowerId, BTreeSet<CommandNodeId>>,
+}
+
+/// Validates that a non-root command node references a distinct same-power parent matching `is_valid_parent`.
+fn validate_command_node_parent(
+    command_nodes: &BTreeMap<CommandNodeId, CommandNodeState>,
+    node_id: &CommandNodeId,
+    command_node: &CommandNodeState,
+    is_valid_parent: impl FnOnce(CommandNodeKind) -> bool,
+) -> Result<(), SimError> {
+    let parent_id = command_node.parent.as_ref().ok_or_else(|| {
+        SimError::new(
+            SimErrorCode::CommandTreeViolation,
+            "non-root command node must reference a parent node",
+        )
+    })?;
+    if parent_id == node_id {
+        return Err(SimError::new(
+            SimErrorCode::CommandTreeViolation,
+            "command node cannot be its own parent",
+        ));
+    }
+    let parent_node = command_nodes.get(parent_id).ok_or_else(|| {
+        SimError::new(
+            SimErrorCode::CommandTreeViolation,
+            "command node parent does not exist",
+        )
+    })?;
+    if parent_node.major_power_id != command_node.major_power_id
+        || !is_valid_parent(parent_node.kind)
+    {
+        return Err(SimError::new(
+            SimErrorCode::CommandTreeViolation,
+            "command node parent violates same-power 3-tier hierarchy",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates that a `FieldHq` coordinate lies on an owned land hex within `hexes`.
+fn validate_field_hq_hex(
     static_scenario: &StaticScenario,
     hexes: &[HexDynamicState],
-    entities: &EntityState,
-) -> Result<RoleTopology, SimError> {
+    coord: HexCoord,
+) -> Result<(), SimError> {
+    let hex_id = static_scenario.hex_id(coord)?;
+    let static_hex = static_scenario.static_hex(hex_id)?;
+    if !static_hex.terrain.is_land() {
+        return Err(SimError::new(
+            SimErrorCode::InvalidTerrain,
+            "FieldHq must be positioned on a land hex",
+        ));
+    }
+    let hex_index = usize::try_from(hex_id.0)
+        .map_err(|_| SimError::new(SimErrorCode::OutOfBounds, "FieldHq hex out of bounds"))?;
+    let dynamic_hex = hexes
+        .get(hex_index)
+        .ok_or_else(|| SimError::new(SimErrorCode::OutOfBounds, "FieldHq hex out of bounds"))?;
+    if dynamic_hex.owner.is_none() {
+        return Err(SimError::new(
+            SimErrorCode::InvalidStateTransition,
+            "FieldHq must be positioned on an owned land hex",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates all command nodes against the 3-tier command tree and indexes high commands and theaters.
+fn validate_command_nodes(
+    static_scenario: &StaticScenario,
+    hexes: &[HexDynamicState],
+    command_nodes: &BTreeMap<CommandNodeId, CommandNodeState>,
+) -> Result<CommandTreeIndex, SimError> {
     let mut high_command_by_power: BTreeMap<MajorPowerId, CommandNodeId> = BTreeMap::new();
     let mut theaters_by_power: BTreeMap<MajorPowerId, BTreeSet<CommandNodeId>> = BTreeMap::new();
     for power_id in static_scenario.major_power_defs().keys() {
         theaters_by_power.insert(power_id.clone(), BTreeSet::new());
     }
 
-    for (node_id, node) in &entities.command_nodes {
+    for (node_id, command_node) in command_nodes {
         if !static_scenario
             .major_power_defs()
-            .contains_key(&node.major_power_id)
+            .contains_key(&command_node.major_power_id)
         {
             return Err(SimError::new(
                 SimErrorCode::CommandTreeViolation,
@@ -360,16 +470,16 @@ pub(crate) fn build_role_topology(
             ));
         }
 
-        match node.kind {
+        match command_node.kind {
             CommandNodeKind::NationalHighCommand => {
-                if node.parent.is_some() {
+                if command_node.parent.is_some() {
                     return Err(SimError::new(
                         SimErrorCode::CommandTreeViolation,
                         "NationalHighCommand must have parent = None",
                     ));
                 }
                 if high_command_by_power
-                    .insert(node.major_power_id.clone(), node_id.clone())
+                    .insert(command_node.major_power_id.clone(), node_id.clone())
                     .is_some()
                 {
                     return Err(SimError::new(
@@ -379,86 +489,122 @@ pub(crate) fn build_role_topology(
                 }
             }
             CommandNodeKind::TheaterBranchCommand => {
-                let parent_id = node.parent.as_ref().ok_or_else(|| {
-                    SimError::new(
-                        SimErrorCode::CommandTreeViolation,
-                        "TheaterBranchCommand must reference a parent NationalHighCommand",
-                    )
+                validate_command_node_parent(command_nodes, node_id, command_node, |kind| {
+                    matches!(kind, CommandNodeKind::NationalHighCommand)
                 })?;
-                if parent_id == node_id {
-                    return Err(SimError::new(
-                        SimErrorCode::CommandTreeViolation,
-                        "command node cannot be its own parent",
-                    ));
-                }
-                let parent_node = entities.command_nodes.get(parent_id).ok_or_else(|| {
-                    SimError::new(
-                        SimErrorCode::CommandTreeViolation,
-                        "TheaterBranchCommand parent does not exist",
-                    )
-                })?;
-                if parent_node.major_power_id != node.major_power_id
-                    || !matches!(parent_node.kind, CommandNodeKind::NationalHighCommand)
-                {
-                    return Err(SimError::new(
-                        SimErrorCode::CommandTreeViolation,
-                        "TheaterBranchCommand parent must be same-power NationalHighCommand",
-                    ));
-                }
-                if let Some(theaters) = theaters_by_power.get_mut(&node.major_power_id) {
+                if let Some(theaters) = theaters_by_power.get_mut(&command_node.major_power_id) {
                     theaters.insert(node_id.clone());
                 }
             }
             CommandNodeKind::FieldHq { hex } => {
-                let parent_id = node.parent.as_ref().ok_or_else(|| {
-                    SimError::new(
-                        SimErrorCode::CommandTreeViolation,
-                        "FieldHq must reference a parent TheaterBranchCommand",
-                    )
+                validate_command_node_parent(command_nodes, node_id, command_node, |kind| {
+                    matches!(kind, CommandNodeKind::TheaterBranchCommand)
                 })?;
-                if parent_id == node_id {
+                validate_field_hq_hex(static_scenario, hexes, hex)?;
+            }
+        }
+    }
+
+    Ok(CommandTreeIndex {
+        high_command_by_power,
+        theaters_by_power,
+    })
+}
+
+/// Validates role bijection for one major power and constructs its coordinate-free [`PowerRoleTopology`].
+fn build_power_role_topology(
+    power_definition: &MajorPowerDef,
+    high_command_id: &CommandNodeId,
+    theaters: &BTreeSet<CommandNodeId>,
+    role_map: &BTreeMap<RoleId, RoleBindingDef>,
+) -> Result<PowerRoleTopology, SimError> {
+    if theaters.len() > MAX_THEATERS_PER_POWER {
+        return Err(SimError::new(
+            SimErrorCode::TheaterLimitExceeded,
+            "major power exceeds MAX_THEATERS_PER_POWER theaters",
+        ));
+    }
+
+    let mut seen_national = BTreeSet::new();
+    let mut bound_theaters = BTreeSet::new();
+    for binding in role_map.values() {
+        match binding.archetype {
+            RoleArchetype::CivilianLeadership
+            | RoleArchetype::IntelligenceOffice
+            | RoleArchetype::HighCommand => {
+                if !seen_national.insert(binding.archetype) {
                     return Err(SimError::new(
-                        SimErrorCode::CommandTreeViolation,
-                        "FieldHq cannot be its own parent",
+                        SimErrorCode::RoleTopologyViolation,
+                        "duplicate national role archetype for major power",
                     ));
                 }
-                let parent_node = entities.command_nodes.get(parent_id).ok_or_else(|| {
-                    SimError::new(
-                        SimErrorCode::CommandTreeViolation,
-                        "FieldHq parent does not exist",
-                    )
-                })?;
-                if parent_node.major_power_id != node.major_power_id
-                    || !matches!(parent_node.kind, CommandNodeKind::TheaterBranchCommand)
-                {
+                if &binding.command_node_id != high_command_id {
                     return Err(SimError::new(
-                        SimErrorCode::CommandTreeViolation,
-                        "FieldHq parent must be same-power TheaterBranchCommand",
+                        SimErrorCode::RoleTopologyViolation,
+                        "national role archetype must bind to NationalHighCommand",
                     ));
                 }
-                let hex_id = static_scenario.hex_id(hex)?;
-                let static_hex = static_scenario.static_hex(hex_id)?;
-                if !static_hex.terrain.is_land() {
+            }
+            RoleArchetype::TheaterBranchCommander => {
+                if !theaters.contains(&binding.command_node_id) {
                     return Err(SimError::new(
-                        SimErrorCode::InvalidTerrain,
-                        "FieldHq must be positioned on a land hex",
+                        SimErrorCode::RoleTopologyViolation,
+                        "TheaterBranchCommander must bind to a same-power TheaterBranchCommand",
                     ));
                 }
-                let hex_idx = usize::try_from(hex_id.0).map_err(|_| {
-                    SimError::new(SimErrorCode::OutOfBounds, "FieldHq hex out of bounds")
-                })?;
-                let dyn_hex = hexes.get(hex_idx).ok_or_else(|| {
-                    SimError::new(SimErrorCode::OutOfBounds, "FieldHq hex out of bounds")
-                })?;
-                if dyn_hex.owner.is_none() {
+                if !bound_theaters.insert(binding.command_node_id.clone()) {
                     return Err(SimError::new(
-                        SimErrorCode::InvalidStateTransition,
-                        "FieldHq must be positioned on an owned land hex",
+                        SimErrorCode::RoleTopologyViolation,
+                        "multiple TheaterBranchCommander roles bound to same theater",
                     ));
                 }
             }
         }
     }
+    if bound_theaters.len() != theaters.len() {
+        return Err(SimError::new(
+            SimErrorCode::RoleTopologyViolation,
+            "TheaterBranchCommander roles must form 1:1 bijection with theaters",
+        ));
+    }
+
+    // Build strictly coordinate-free strategic command_tree (zero FieldHq nodes or IDs).
+    let mut command_tree = BTreeMap::new();
+    command_tree.insert(
+        high_command_id.clone(),
+        CommandNodeSummary {
+            kind: RoleCommandNodeKind::NationalHighCommand,
+            parent: None,
+            children: theaters.clone(),
+        },
+    );
+    for theater_id in theaters {
+        command_tree.insert(
+            theater_id.clone(),
+            CommandNodeSummary {
+                kind: RoleCommandNodeKind::TheaterBranchCommand,
+                parent: Some(high_command_id.clone()),
+                children: BTreeSet::new(),
+            },
+        );
+    }
+
+    Ok(PowerRoleTopology {
+        side_id: power_definition.side_id.clone(),
+        national_high_command: high_command_id.clone(),
+        command_tree,
+        roles: role_map.clone(),
+    })
+}
+
+/// Validates command trees and `power_roles` bijection and deterministically derives the
+/// coordinate-free [`RoleTopology`] cache (`children` closed strictly over strategic keys).
+pub(crate) fn build_role_topology(
+    static_scenario: &StaticScenario,
+    hexes: &[HexDynamicState],
+    entities: &EntityState,
+) -> Result<RoleTopology, SimError> {
+    let command_index = validate_command_nodes(static_scenario, hexes, &entities.command_nodes)?;
 
     if !entities
         .power_roles
@@ -472,106 +618,34 @@ pub(crate) fn build_role_topology(
     }
 
     let mut major_power_topologies = BTreeMap::new();
-    for (power_id, power_def) in static_scenario.major_power_defs() {
-        let high_command_id = high_command_by_power.get(power_id).ok_or_else(|| {
-            SimError::new(
-                SimErrorCode::CommandTreeViolation,
-                "major power is missing NationalHighCommand",
-            )
-        })?;
-        let theaters = theaters_by_power.get(power_id).ok_or_else(|| {
-            SimError::new(
-                SimErrorCode::CommandTreeViolation,
-                "major power theater set missing",
-            )
-        })?;
-        if theaters.len() > MAX_THEATERS_PER_POWER {
-            return Err(SimError::new(
-                SimErrorCode::TheaterLimitExceeded,
-                "major power exceeds MAX_THEATERS_PER_POWER theaters",
-            ));
-        }
-
+    for (power_id, power_definition) in static_scenario.major_power_defs() {
+        let high_command_id = command_index
+            .high_command_by_power
+            .get(power_id)
+            .ok_or_else(|| {
+                SimError::new(
+                    SimErrorCode::CommandTreeViolation,
+                    "major power is missing NationalHighCommand",
+                )
+            })?;
+        let theaters = command_index
+            .theaters_by_power
+            .get(power_id)
+            .ok_or_else(|| {
+                SimError::new(
+                    SimErrorCode::CommandTreeViolation,
+                    "major power theater set missing",
+                )
+            })?;
         let role_map = entities.power_roles.get(power_id).ok_or_else(|| {
             SimError::new(
                 SimErrorCode::RoleTopologyViolation,
                 "major power missing from power_roles",
             )
         })?;
-
-        let mut seen_national = BTreeSet::new();
-        let mut bound_theaters = BTreeSet::new();
-        for binding in role_map.values() {
-            match binding.archetype {
-                RoleArchetype::CivilianLeadership
-                | RoleArchetype::IntelligenceOffice
-                | RoleArchetype::HighCommand => {
-                    if !seen_national.insert(binding.archetype) {
-                        return Err(SimError::new(
-                            SimErrorCode::RoleTopologyViolation,
-                            "duplicate national role archetype for major power",
-                        ));
-                    }
-                    if &binding.command_node_id != high_command_id {
-                        return Err(SimError::new(
-                            SimErrorCode::RoleTopologyViolation,
-                            "national role archetype must bind to NationalHighCommand",
-                        ));
-                    }
-                }
-                RoleArchetype::TheaterBranchCommander => {
-                    if !theaters.contains(&binding.command_node_id) {
-                        return Err(SimError::new(
-                            SimErrorCode::RoleTopologyViolation,
-                            "TheaterBranchCommander must bind to a same-power TheaterBranchCommand",
-                        ));
-                    }
-                    if !bound_theaters.insert(binding.command_node_id.clone()) {
-                        return Err(SimError::new(
-                            SimErrorCode::RoleTopologyViolation,
-                            "multiple TheaterBranchCommander roles bound to same theater",
-                        ));
-                    }
-                }
-            }
-        }
-        if bound_theaters.len() != theaters.len() {
-            return Err(SimError::new(
-                SimErrorCode::RoleTopologyViolation,
-                "TheaterBranchCommander roles must form 1:1 bijection with theaters",
-            ));
-        }
-
-        // Build strictly coordinate-free strategic command_tree (zero FieldHq nodes or IDs).
-        let mut command_tree = BTreeMap::new();
-        command_tree.insert(
-            high_command_id.clone(),
-            CommandNodeSummary {
-                kind: RoleCommandNodeKind::NationalHighCommand,
-                parent: None,
-                children: theaters.clone(),
-            },
-        );
-        for theater_id in theaters {
-            command_tree.insert(
-                theater_id.clone(),
-                CommandNodeSummary {
-                    kind: RoleCommandNodeKind::TheaterBranchCommand,
-                    parent: Some(high_command_id.clone()),
-                    children: BTreeSet::new(),
-                },
-            );
-        }
-
-        major_power_topologies.insert(
-            power_id.clone(),
-            PowerRoleTopology {
-                side_id: power_def.side_id.clone(),
-                national_high_command: high_command_id.clone(),
-                command_tree,
-                roles: role_map.clone(),
-            },
-        );
+        let power_topology =
+            build_power_role_topology(power_definition, high_command_id, theaters, role_map)?;
+        major_power_topologies.insert(power_id.clone(), power_topology);
     }
 
     Ok(RoleTopology {
@@ -580,11 +654,10 @@ pub(crate) fn build_role_topology(
     })
 }
 
-/// Validates diplomacy, weather, decision flags, and event tracking invariants.
-fn validate_diplomacy_weather_invariants(
+/// Validates `diplomacy.major_powers` key parity, immutable fields, war monotonicity, and bps bounds.
+fn validate_major_powers_invariants(
     static_scenario: &StaticScenario,
     diplomacy: &DiplomacyWeatherState,
-    entities: &EntityState,
 ) -> Result<(), SimError> {
     if !diplomacy
         .major_powers
@@ -596,38 +669,128 @@ fn validate_diplomacy_weather_invariants(
             "major_powers keys must match StaticScenario 1:1",
         ));
     }
-    for (power_id, state) in &diplomacy.major_powers {
-        let def = static_scenario
+    for (power_id, major_power_state) in &diplomacy.major_powers {
+        let power_definition = static_scenario
             .major_power_defs()
             .get(power_id)
             .ok_or_else(|| SimError::new(SimErrorCode::UnknownEntity, "unknown major power key"))?;
-        if state.side_id != def.side_id {
+        if major_power_state.side_id != power_definition.side_id {
             return Err(SimError::new(
                 SimErrorCode::ImmutableSideViolation,
                 "major power side_id is immutable and must match StaticScenario",
             ));
         }
-        let expected_capital = static_scenario.hex_id(def.capital_hex)?;
-        if state.capital_hex != expected_capital {
+        let expected_capital = static_scenario.hex_id(power_definition.capital_hex)?;
+        if major_power_state.capital_hex != expected_capital {
             return Err(SimError::new(
                 SimErrorCode::InvalidStateTransition,
                 "major power capital_hex is immutable",
             ));
         }
-        if def.initial_belligerent && !state.belligerent {
+        if power_definition.initial_belligerent && !major_power_state.belligerent {
             return Err(SimError::new(
                 SimErrorCode::InvalidStateTransition,
                 "initial_belligerent major power cannot revert to non-belligerent",
             ));
         }
-        if state.morale_bps > BPS_SCALE || state.mobilization_bps > BPS_SCALE {
+        if major_power_state.morale_bps > BPS_SCALE
+            || major_power_state.mobilization_bps > BPS_SCALE
+        {
             return Err(SimError::new(
                 SimErrorCode::OutOfBounds,
                 "major power morale or mobilization exceeds BPS_SCALE",
             ));
         }
     }
+    Ok(())
+}
 
+/// Validates the three-way unspawned / aligned / unaligned lifecycle state of one minor nation.
+fn validate_minor_lifecycle_invariants(
+    minor_definition: &MinorNationDef,
+    minor_state: &MinorNationState,
+    diplomacy: &DiplomacyWeatherState,
+    entities: &EntityState,
+) -> Result<(), SimError> {
+    if !minor_state.spawned {
+        if !minor_definition.spawnable_midgame
+            || minor_state.controlling_major_power.is_some()
+            || minor_state.default_command_node_id.is_some()
+            || minor_state.belligerent
+            || minor_state.capitulated
+            || minor_state.alignment.is_some()
+            || minor_state.side_id != minor_definition.side_id
+        {
+            return Err(SimError::new(
+                SimErrorCode::InvalidStateTransition,
+                "unspawned minor nation violates CINV-2 neutral invariants",
+            ));
+        }
+        return Ok(());
+    }
+
+    if let Some(ref controller_id) = minor_state.controlling_major_power {
+        let controller = diplomacy.major_powers.get(controller_id).ok_or_else(|| {
+            SimError::new(
+                SimErrorCode::UnknownEntity,
+                "minor nation controlling_major_power does not exist",
+            )
+        })?;
+        if minor_state.side_id != controller.side_id {
+            return Err(SimError::new(
+                SimErrorCode::ImmutableSideViolation,
+                "aligned minor nation side_id must match controlling major power",
+            ));
+        }
+        if minor_state.alignment.is_some() {
+            return Err(SimError::new(
+                SimErrorCode::InvalidStateTransition,
+                "aligned minor nation must have alignment = None",
+            ));
+        }
+        let default_node = minor_state
+            .default_command_node_id
+            .as_ref()
+            .ok_or_else(|| {
+                SimError::new(
+                    SimErrorCode::CommandTreeViolation,
+                    "aligned minor nation must specify default_command_node_id",
+                )
+            })?;
+        validate_operational_command_node(&entities.command_nodes, default_node, controller_id)?;
+        if !minor_state.capitulated {
+            if minor_state.belligerent != controller.belligerent {
+                return Err(SimError::new(
+                    SimErrorCode::BelligerentRequired,
+                    "active aligned minor belligerency must match controlling major power",
+                ));
+            }
+        } else if minor_state.belligerent && !controller.belligerent {
+            return Err(SimError::new(
+                SimErrorCode::BelligerentRequired,
+                "capitulated aligned minor cannot be belligerent while controller is not",
+            ));
+        }
+    } else if minor_definition.spawnable_midgame
+        || minor_state.side_id != minor_definition.side_id
+        || minor_state.belligerent
+        || minor_state.default_command_node_id.is_some()
+    {
+        return Err(SimError::new(
+            SimErrorCode::InvalidStateTransition,
+            "unaligned minor nation violates CINV-2 neutral invariants",
+        ));
+    }
+
+    Ok(())
+}
+
+/// Validates `diplomacy.minor_nations` key parity, immutable attributes, alignment bounds, and lifecycle rules.
+fn validate_minor_nations_invariants(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    entities: &EntityState,
+) -> Result<(), SimError> {
     if !diplomacy
         .minor_nations
         .keys()
@@ -638,42 +801,42 @@ fn validate_diplomacy_weather_invariants(
             "minor_nations keys must match StaticScenario 1:1",
         ));
     }
-    for (minor_id, state) in &diplomacy.minor_nations {
-        let def = static_scenario
+    for (minor_id, minor_state) in &diplomacy.minor_nations {
+        let minor_definition = static_scenario
             .minor_nation_defs()
             .get(minor_id)
             .ok_or_else(|| {
                 SimError::new(SimErrorCode::UnknownEntity, "unknown minor nation key")
             })?;
-        let expected_capital = static_scenario.hex_id(def.capital_hex)?;
-        if state.capital_hex != expected_capital {
+        let expected_capital = static_scenario.hex_id(minor_definition.capital_hex)?;
+        if minor_state.capital_hex != expected_capital {
             return Err(SimError::new(
                 SimErrorCode::InvalidStateTransition,
                 "minor nation capital_hex is immutable",
             ));
         }
-        if state.morale_bps > BPS_SCALE || state.mobilization_bps > BPS_SCALE {
+        if minor_state.morale_bps > BPS_SCALE || minor_state.mobilization_bps > BPS_SCALE {
             return Err(SimError::new(
                 SimErrorCode::OutOfBounds,
                 "minor nation morale or mobilization exceeds BPS_SCALE",
             ));
         }
-        if def.initial_belligerent && !state.belligerent {
+        if minor_definition.initial_belligerent && !minor_state.belligerent {
             return Err(SimError::new(
                 SimErrorCode::InvalidStateTransition,
                 "initial_belligerent minor nation cannot revert to non-belligerent",
             ));
         }
-        if def.controlling_major_power.is_some()
-            && (state.controlling_major_power != def.controlling_major_power
-                || state.side_id != def.side_id)
+        if minor_definition.controlling_major_power.is_some()
+            && (minor_state.controlling_major_power != minor_definition.controlling_major_power
+                || minor_state.side_id != minor_definition.side_id)
         {
             return Err(SimError::new(
                 SimErrorCode::ImmutableSideViolation,
                 "pre-aligned minor nation controller and side_id are immutable",
             ));
         }
-        if let Some(alignment) = state.alignment
+        if let Some(alignment) = minor_state.alignment
             && (alignment.bps == 0 || alignment.bps > BPS_SCALE)
         {
             return Err(SimError::new(
@@ -681,79 +844,16 @@ fn validate_diplomacy_weather_invariants(
                 "minor nation alignment bps must be in 1..=BPS_SCALE",
             ));
         }
-
-        if !state.spawned {
-            if !def.spawnable_midgame
-                || state.controlling_major_power.is_some()
-                || state.default_command_node_id.is_some()
-                || state.belligerent
-                || state.capitulated
-                || state.alignment.is_some()
-                || state.side_id != def.side_id
-            {
-                return Err(SimError::new(
-                    SimErrorCode::InvalidStateTransition,
-                    "unspawned minor nation violates CINV-2 neutral invariants",
-                ));
-            }
-        } else if let Some(ref controller_id) = state.controlling_major_power {
-            let controller = diplomacy.major_powers.get(controller_id).ok_or_else(|| {
-                SimError::new(
-                    SimErrorCode::UnknownEntity,
-                    "minor nation controlling_major_power does not exist",
-                )
-            })?;
-            if state.side_id != controller.side_id {
-                return Err(SimError::new(
-                    SimErrorCode::ImmutableSideViolation,
-                    "aligned minor nation side_id must match controlling major power",
-                ));
-            }
-            if state.alignment.is_some() {
-                return Err(SimError::new(
-                    SimErrorCode::InvalidStateTransition,
-                    "aligned minor nation must have alignment = None",
-                ));
-            }
-            let default_node = state.default_command_node_id.as_ref().ok_or_else(|| {
-                SimError::new(
-                    SimErrorCode::CommandTreeViolation,
-                    "aligned minor nation must specify default_command_node_id",
-                )
-            })?;
-            validate_operational_command_node(
-                &entities.command_nodes,
-                default_node,
-                controller_id,
-            )?;
-            if !state.capitulated {
-                if state.belligerent != controller.belligerent {
-                    return Err(SimError::new(
-                        SimErrorCode::BelligerentRequired,
-                        "active aligned minor belligerency must match controlling major power",
-                    ));
-                }
-            } else if state.belligerent && !controller.belligerent {
-                return Err(SimError::new(
-                    SimErrorCode::BelligerentRequired,
-                    "capitulated aligned minor cannot be belligerent while controller is not",
-                ));
-            }
-        } else {
-            // Spawned unaligned neutral minor.
-            if def.spawnable_midgame
-                || state.side_id != def.side_id
-                || state.belligerent
-                || state.default_command_node_id.is_some()
-            {
-                return Err(SimError::new(
-                    SimErrorCode::InvalidStateTransition,
-                    "unaligned minor nation violates CINV-2 neutral invariants",
-                ));
-            }
-        }
+        validate_minor_lifecycle_invariants(minor_definition, minor_state, diplomacy, entities)?;
     }
+    Ok(())
+}
 
+/// Validates `weather_zones`, canonical `decision_flags`, `fired_one_shot_events`, and `pending_decisions`.
+fn validate_weather_and_event_invariants(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+) -> Result<(), SimError> {
     if !diplomacy
         .weather_zones
         .keys()
@@ -779,7 +879,7 @@ fn validate_diplomacy_weather_invariants(
         }
     }
     for event_id in &diplomacy.fired_one_shot_events {
-        let event_def = static_scenario
+        let event_definition = static_scenario
             .events()
             .events
             .get(event_id)
@@ -789,7 +889,7 @@ fn validate_diplomacy_weather_invariants(
                     "fired_one_shot_events references unknown event",
                 )
             })?;
-        if !event_def.one_shot {
+        if !event_definition.one_shot {
             return Err(SimError::new(
                 SimErrorCode::InvalidStateTransition,
                 "fired_one_shot_events references a recurring event",
@@ -797,7 +897,7 @@ fn validate_diplomacy_weather_invariants(
         }
     }
     for (event_id, power_id) in &diplomacy.pending_decisions {
-        let event_def = static_scenario
+        let event_definition = static_scenario
             .events()
             .events
             .get(event_id)
@@ -813,7 +913,7 @@ fn validate_diplomacy_weather_invariants(
                 "pending_decisions references unknown major power",
             ));
         }
-        let target_matches = event_def
+        let target_matches = event_definition
             .decision_prompt
             .as_ref()
             .is_some_and(|prompt| &prompt.target_major_power == power_id);
@@ -824,8 +924,18 @@ fn validate_diplomacy_weather_invariants(
             ));
         }
     }
-
     Ok(())
+}
+
+/// Validates diplomacy, weather, decision flags, and event tracking invariants.
+fn validate_diplomacy_weather_invariants(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    entities: &EntityState,
+) -> Result<(), SimError> {
+    validate_major_powers_invariants(static_scenario, diplomacy)?;
+    validate_minor_nations_invariants(static_scenario, diplomacy, entities)?;
+    validate_weather_and_event_invariants(static_scenario, diplomacy)
 }
 
 /// Validates dense `hexes` dynamic arena invariants against `StaticScenario` and `diplomacy`.
@@ -841,7 +951,7 @@ fn validate_hexes_invariants(
         ));
     }
 
-    for (hex_index, (hex_dyn, hex_static)) in hexes
+    for (hex_index, (dynamic_hex, static_hex)) in hexes
         .iter()
         .zip(static_scenario.static_hexes().iter())
         .enumerate()
@@ -850,15 +960,15 @@ fn validate_hexes_invariants(
             u32::try_from(hex_index)
                 .map_err(|_| SimError::new(SimErrorCode::OutOfBounds, "hex index exceeds u32"))?,
         );
-        if hex_static.terrain.is_sea() {
-            if hex_dyn.owner.is_some()
-                || hex_dyn.supply_level != 0
-                || hex_dyn.infra_damage != 0
-                || hex_dyn.air_interdiction != 0
-                || hex_dyn.fort_level != 0
-                || hex_dyn.civilian_factories != 0
-                || hex_dyn.military_factories != 0
-                || hex_dyn.mine_developed
+        if static_hex.terrain.is_sea() {
+            if dynamic_hex.owner.is_some()
+                || dynamic_hex.supply_level != 0
+                || dynamic_hex.infra_damage != 0
+                || dynamic_hex.air_interdiction != 0
+                || dynamic_hex.fort_level != 0
+                || dynamic_hex.civilian_factories != 0
+                || dynamic_hex.military_factories != 0
+                || dynamic_hex.mine_developed
             {
                 return Err(SimError::new(
                     SimErrorCode::InvalidTerrain,
@@ -866,7 +976,7 @@ fn validate_hexes_invariants(
                 ));
             }
         } else {
-            if let Some(slot) = hex_dyn.owner {
+            if let Some(slot) = dynamic_hex.owner {
                 let owner_nation = static_scenario.nation_for_slot(slot)?;
                 if let NationId::Minor { id } = owner_nation {
                     let minor = diplomacy.minor_nations.get(id).ok_or_else(|| {
@@ -882,13 +992,14 @@ fn validate_hexes_invariants(
                         ));
                     }
                 }
-            } else if hex_dyn.civilian_factories > 0 || hex_dyn.military_factories > 0 {
+            } else if dynamic_hex.civilian_factories > 0 || dynamic_hex.military_factories > 0 {
                 return Err(SimError::new(
                     SimErrorCode::InvalidStateTransition,
                     "unowned land hex cannot hold factories",
                 ));
             }
-            if hex_dyn.mine_developed && !static_scenario.deposit_hexes().contains_key(&hex_id) {
+            if dynamic_hex.mine_developed && !static_scenario.deposit_hexes().contains_key(&hex_id)
+            {
                 return Err(SimError::new(
                     SimErrorCode::InvalidStateTransition,
                     "mine_developed is true on a non-deposit hex",
@@ -900,17 +1011,15 @@ fn validate_hexes_invariants(
     Ok(())
 }
 
-/// Validates all entity custody, occupancy, global ship conservation, embarked transport bijection,
-/// amphibious capacity, air wing, and fixed attachment invariants (`CINV-6`).
-fn validate_entities_invariants(
+/// Validates ground unit types, command attachment, strength, refit tier, occupancy, and embarkation.
+fn validate_ground_units_invariants(
     static_scenario: &StaticScenario,
     diplomacy: &DiplomacyWeatherState,
-    hexes: &[HexDynamicState],
     entities: &EntityState,
 ) -> Result<(), SimError> {
     let mut occupied_land_hexes: BTreeSet<HexId> = BTreeSet::new();
     for (unit_id, unit) in &entities.ground_units {
-        let unit_def = static_scenario
+        let unit_definition = static_scenario
             .unit_types()
             .ground
             .get(&unit.unit_type_id)
@@ -932,7 +1041,8 @@ fn validate_entities_invariants(
                 "active ground unit strength_bps must be in 1..=BPS_SCALE",
             ));
         }
-        static_scenario.validate_refit_tier(unit_def.tech_track.as_ref(), unit.refit_tier)?;
+        static_scenario
+            .validate_refit_tier(unit_definition.tech_track.as_ref(), unit.refit_tier)?;
 
         match &unit.location {
             GroundUnitLocation::LandHex { hex } => {
@@ -975,11 +1085,19 @@ fn validate_entities_invariants(
             }
         }
     }
+    Ok(())
+}
 
-    let mut seen_ships: BTreeSet<&ShipId> = BTreeSet::new();
+/// Validates all port ships and returns the set of observed [`ShipId`]s for global conservation checks.
+fn validate_port_ships_invariants<'a>(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    entities: &'a EntityState,
+) -> Result<BTreeSet<&'a ShipId>, SimError> {
+    let mut seen_ships: BTreeSet<&'a ShipId> = BTreeSet::new();
     for (ship_id, ship) in &entities.port_ships {
         seen_ships.insert(ship_id);
-        let ship_def = static_scenario
+        let ship_definition = static_scenario
             .unit_types()
             .naval
             .get(&ship.unit_type_id)
@@ -1008,15 +1126,82 @@ fn validate_entities_invariants(
                 "active port ship hp_bps must be in 1..=BPS_SCALE",
             ));
         }
-        static_scenario.validate_refit_tier(ship_def.tech_track.as_ref(), ship.refit_tier)?;
+        static_scenario
+            .validate_refit_tier(ship_definition.tech_track.as_ref(), ship.refit_tier)?;
+    }
+    Ok(seen_ships)
+}
+
+/// Validates ships inside a single task force and returns the task force's total amphibious capacity.
+fn validate_task_force_ships<'a>(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    task_force_controller: &MajorPowerId,
+    ships: &'a BTreeMap<ShipId, ShipRecord>,
+    seen_ships: &mut BTreeSet<&'a ShipId>,
+) -> Result<u32, SimError> {
+    if ships.is_empty() {
+        return Err(SimError::new(
+            SimErrorCode::ShipConservationViolation,
+            "task force must contain at least one ship",
+        ));
     }
 
+    let mut total_amphibious_capacity: u32 = 0;
+    for (ship_id, ship_record) in ships {
+        if !seen_ships.insert(ship_id) {
+            return Err(SimError::new(
+                SimErrorCode::ShipConservationViolation,
+                "ShipId duplicated across port_ships and task_forces",
+            ));
+        }
+        let ship_definition = static_scenario
+            .unit_types()
+            .naval
+            .get(&ship_record.unit_type_id)
+            .ok_or_else(|| {
+                SimError::new(
+                    SimErrorCode::UnknownEntity,
+                    "task force ship references unknown or non-naval unit_type_id",
+                )
+            })?;
+        let ship_controller =
+            resolve_active_entity_controller(diplomacy, &ship_record.owner_nation)?;
+        if &ship_controller != task_force_controller {
+            return Err(SimError::new(
+                SimErrorCode::ShipConservationViolation,
+                "task force ship owner must share controlling major power with task force",
+            ));
+        }
+        if ship_record.hp_bps == 0 || ship_record.hp_bps > BPS_SCALE {
+            return Err(SimError::new(
+                SimErrorCode::OutOfBounds,
+                "active task force ship hp_bps must be in 1..=BPS_SCALE",
+            ));
+        }
+        static_scenario
+            .validate_refit_tier(ship_definition.tech_track.as_ref(), ship_record.refit_tier)?;
+        total_amphibious_capacity = total_amphibious_capacity
+            .saturating_add(u32::from(ship_definition.amphibious_capacity));
+    }
+
+    Ok(total_amphibious_capacity)
+}
+
+/// Validates task forces, global ship conservation, embarked-unit bijection, lift capacity, and convoy routes.
+fn validate_task_forces_invariants<'a>(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    entities: &'a EntityState,
+    seen_ships: &mut BTreeSet<&'a ShipId>,
+) -> Result<(), SimError> {
     for (task_force_id, task_force) in &entities.task_forces {
-        let tf_controller = resolve_active_entity_controller(diplomacy, &task_force.owner_nation)?;
+        let task_force_controller =
+            resolve_active_entity_controller(diplomacy, &task_force.owner_nation)?;
         validate_operational_command_node(
             &entities.command_nodes,
             &task_force.command_node_id,
-            &tf_controller,
+            &task_force_controller,
         )?;
         if !static_scenario
             .static_hex(task_force.sea_hex)?
@@ -1028,49 +1213,14 @@ fn validate_entities_invariants(
                 "task force sea_hex must be a sea hex",
             ));
         }
-        if task_force.ships.is_empty() {
-            return Err(SimError::new(
-                SimErrorCode::ShipConservationViolation,
-                "task force must contain at least one ship",
-            ));
-        }
-        let mut total_amphibious_capacity: u32 = 0;
-        for (ship_id, ship_record) in &task_force.ships {
-            if !seen_ships.insert(ship_id) {
-                return Err(SimError::new(
-                    SimErrorCode::ShipConservationViolation,
-                    "ShipId duplicated across port_ships and task_forces",
-                ));
-            }
-            let ship_def = static_scenario
-                .unit_types()
-                .naval
-                .get(&ship_record.unit_type_id)
-                .ok_or_else(|| {
-                    SimError::new(
-                        SimErrorCode::UnknownEntity,
-                        "task force ship references unknown or non-naval unit_type_id",
-                    )
-                })?;
-            let ship_controller =
-                resolve_active_entity_controller(diplomacy, &ship_record.owner_nation)?;
-            if ship_controller != tf_controller {
-                return Err(SimError::new(
-                    SimErrorCode::ShipConservationViolation,
-                    "task force ship owner must share controlling major power with task force",
-                ));
-            }
-            if ship_record.hp_bps == 0 || ship_record.hp_bps > BPS_SCALE {
-                return Err(SimError::new(
-                    SimErrorCode::OutOfBounds,
-                    "active task force ship hp_bps must be in 1..=BPS_SCALE",
-                ));
-            }
-            static_scenario
-                .validate_refit_tier(ship_def.tech_track.as_ref(), ship_record.refit_tier)?;
-            total_amphibious_capacity =
-                total_amphibious_capacity.saturating_add(u32::from(ship_def.amphibious_capacity));
-        }
+
+        let total_amphibious_capacity = validate_task_force_ships(
+            static_scenario,
+            diplomacy,
+            &task_force_controller,
+            &task_force.ships,
+            seen_ships,
+        )?;
 
         for unit_id in &task_force.embarked_ground_units {
             let unit = entities.ground_units.get(unit_id).ok_or_else(|| {
@@ -1115,43 +1265,61 @@ fn validate_entities_invariants(
             ));
         }
     }
+    Ok(())
+}
 
-    for wing in entities.air_wings.values() {
-        let wing_def = static_scenario
+/// Validates air wings, airfield facilities, strength bounds, refit tiers, and directive targets.
+fn validate_air_wings_invariants(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    entities: &EntityState,
+) -> Result<(), SimError> {
+    for air_wing in entities.air_wings.values() {
+        let air_wing_definition = static_scenario
             .unit_types()
             .air
-            .get(&wing.unit_type_id)
+            .get(&air_wing.unit_type_id)
             .ok_or_else(|| {
                 SimError::new(
                     SimErrorCode::UnknownEntity,
                     "air wing references unknown or non-air unit_type_id",
                 )
             })?;
-        let controller = resolve_active_entity_controller(diplomacy, &wing.owner_nation)?;
+        let controller = resolve_active_entity_controller(diplomacy, &air_wing.owner_nation)?;
         validate_operational_command_node(
             &entities.command_nodes,
-            &wing.command_node_id,
+            &air_wing.command_node_id,
             &controller,
         )?;
-        let airfield_static = static_scenario.static_hex(wing.airfield_hex)?;
+        let airfield_static = static_scenario.static_hex(air_wing.airfield_hex)?;
         if !airfield_static.terrain.is_land() || airfield_static.airfield_level == 0 {
             return Err(SimError::new(
                 SimErrorCode::InvalidTerrain,
                 "air wing must be stationed at a land airfield hex",
             ));
         }
-        if wing.strength_bps == 0 || wing.strength_bps > BPS_SCALE {
+        if air_wing.strength_bps == 0 || air_wing.strength_bps > BPS_SCALE {
             return Err(SimError::new(
                 SimErrorCode::OutOfBounds,
                 "active air wing strength_bps must be in 1..=BPS_SCALE",
             ));
         }
-        static_scenario.validate_refit_tier(wing_def.tech_track.as_ref(), wing.refit_tier)?;
-        if let Some(ref directive) = wing.directive {
+        static_scenario
+            .validate_refit_tier(air_wing_definition.tech_track.as_ref(), air_wing.refit_tier)?;
+        if let Some(ref directive) = air_wing.directive {
             let _ = static_scenario.static_hex(directive.target_hex)?;
         }
     }
+    Ok(())
+}
 
+/// Validates fixed attachment map keys, owner powers, owned land placement, and coastal batteries.
+fn validate_fixed_attachments_invariants(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    hexes: &[HexDynamicState],
+    entities: &EntityState,
+) -> Result<(), SimError> {
     for (attachment_key, attachment) in &entities.fixed_attachments {
         if attachment_key != &attachment.id {
             return Err(SimError::new(
@@ -1165,8 +1333,8 @@ fn validate_entities_invariants(
                 "fixed attachment owner_power does not exist",
             ));
         }
-        let hex_static = static_scenario.static_hex(attachment.hex)?;
-        if !hex_static.terrain.is_land() {
+        let static_hex = static_scenario.static_hex(attachment.hex)?;
+        if !static_hex.terrain.is_land() {
             return Err(SimError::new(
                 SimErrorCode::InvalidTerrain,
                 "fixed attachment must be placed on a land hex",
@@ -1178,13 +1346,13 @@ fn validate_entities_invariants(
                 "fixed attachment hex out of bounds",
             )
         })?;
-        let hex_dyn = hexes.get(hex_index).ok_or_else(|| {
+        let dynamic_hex = hexes.get(hex_index).ok_or_else(|| {
             SimError::new(
                 SimErrorCode::OutOfBounds,
                 "fixed attachment hex out of bounds",
             )
         })?;
-        if hex_dyn.owner.is_none() {
+        if dynamic_hex.owner.is_none() {
             return Err(SimError::new(
                 SimErrorCode::InvalidStateTransition,
                 "fixed attachment must be placed on an owned land hex",
@@ -1197,16 +1365,27 @@ fn validate_entities_invariants(
             ));
         }
     }
-
     Ok(())
 }
 
-/// Validates economy stockpiles, monotonic tech tiers, research progress, production queues, and
-/// convoy interdiction invariants.
-fn validate_economy_invariants(
+/// Validates all entity custody, occupancy, global ship conservation, embarked transport bijection,
+/// amphibious capacity, air wing, and fixed attachment invariants (`CINV-6`).
+fn validate_entities_invariants(
     static_scenario: &StaticScenario,
     diplomacy: &DiplomacyWeatherState,
+    hexes: &[HexDynamicState],
     entities: &EntityState,
+) -> Result<(), SimError> {
+    validate_ground_units_invariants(static_scenario, diplomacy, entities)?;
+    let mut seen_ships = validate_port_ships_invariants(static_scenario, diplomacy, entities)?;
+    validate_task_forces_invariants(static_scenario, diplomacy, entities, &mut seen_ships)?;
+    validate_air_wings_invariants(static_scenario, diplomacy, entities)?;
+    validate_fixed_attachments_invariants(static_scenario, diplomacy, hexes, entities)
+}
+
+/// Validates `economy.stockpiles` key parity, non-negative quantities, headroom bps, and positive materials.
+fn validate_stockpiles_invariants(
+    static_scenario: &StaticScenario,
     economy: &EconomyState,
 ) -> Result<(), SimError> {
     if !economy
@@ -1239,7 +1418,16 @@ fn validate_economy_invariants(
             ));
         }
     }
+    Ok(())
+}
 
+/// Validates `economy.unlocked_tech_tier` canonical normalization, bounds, and non-regression against
+/// scenario `initial_tech_tiers`.
+fn validate_unlocked_tech_invariants(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    economy: &EconomyState,
+) -> Result<(), SimError> {
     for (power_id, tracks) in &economy.unlocked_tech_tier {
         if !diplomacy.major_powers.contains_key(power_id) {
             return Err(SimError::new(
@@ -1254,19 +1442,20 @@ fn validate_economy_invariants(
             ));
         }
         for (track_id, &tier) in tracks {
-            let track_def = static_scenario.tech().tracks.get(track_id).ok_or_else(|| {
-                SimError::new(
-                    SimErrorCode::UnknownEntity,
-                    "unlocked_tech_tier references unknown tech track",
-                )
-            })?;
+            let track_definition =
+                static_scenario.tech().tracks.get(track_id).ok_or_else(|| {
+                    SimError::new(
+                        SimErrorCode::UnknownEntity,
+                        "unlocked_tech_tier references unknown tech track",
+                    )
+                })?;
             if tier == 0 {
                 return Err(SimError::new(
                     SimErrorCode::InvalidStateTransition,
                     "canonical unlocked_tech_tier must strip zero entries",
                 ));
             }
-            if tier > track_def.max_tier {
+            if tier > track_definition.max_tier {
                 return Err(SimError::new(
                     SimErrorCode::OutOfBounds,
                     "unlocked_tech_tier exceeds track max_tier",
@@ -1275,6 +1464,31 @@ fn validate_economy_invariants(
         }
     }
 
+    for (power_id, initial_tracks) in &static_scenario.tech().initial_tech_tiers {
+        for (track_id, &initial_tier) in initial_tracks {
+            let unlocked_tier = economy
+                .unlocked_tech_tier
+                .get(power_id)
+                .and_then(|tracks| tracks.get(track_id).copied())
+                .unwrap_or(0);
+            if unlocked_tier < initial_tier {
+                return Err(SimError::new(
+                    SimErrorCode::InvalidStateTransition,
+                    "unlocked_tech_tier regressed below scenario initial_tech_tiers",
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Validates `economy.tech_progress_ic` keys and canonical strictly positive entries.
+fn validate_tech_progress_invariants(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    economy: &EconomyState,
+) -> Result<(), SimError> {
     for (power_id, tracks) in &economy.tech_progress_ic {
         if !diplomacy.major_powers.contains_key(power_id) {
             return Err(SimError::new(
@@ -1303,7 +1517,16 @@ fn validate_economy_invariants(
             }
         }
     }
+    Ok(())
+}
 
+/// Validates `economy.production_queue` items and `economy.convoy_interdiction_bps` bounds.
+fn validate_production_and_convoy_invariants(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    entities: &EntityState,
+    economy: &EconomyState,
+) -> Result<(), SimError> {
     if !economy
         .production_queue
         .keys()
@@ -1337,16 +1560,29 @@ fn validate_economy_invariants(
             "convoy_interdiction_bps keys must match declared convoy_routes 1:1",
         ));
     }
-    for &bps in economy.convoy_interdiction_bps.values() {
-        if bps > BPS_SCALE {
+    for &interdiction_bps in economy.convoy_interdiction_bps.values() {
+        if interdiction_bps > BPS_SCALE {
             return Err(SimError::new(
                 SimErrorCode::OutOfBounds,
                 "convoy_interdiction_bps exceeds BPS_SCALE",
             ));
         }
     }
-
     Ok(())
+}
+
+/// Validates economy stockpiles, monotonic tech tiers, research progress, production queues, and
+/// convoy interdiction invariants.
+fn validate_economy_invariants(
+    static_scenario: &StaticScenario,
+    diplomacy: &DiplomacyWeatherState,
+    entities: &EntityState,
+    economy: &EconomyState,
+) -> Result<(), SimError> {
+    validate_stockpiles_invariants(static_scenario, economy)?;
+    validate_unlocked_tech_invariants(static_scenario, diplomacy, economy)?;
+    validate_tech_progress_invariants(static_scenario, diplomacy, economy)?;
+    validate_production_and_convoy_invariants(static_scenario, diplomacy, entities, economy)
 }
 
 /// Validates transient reveal map canonical normalization, active sides, and hex bounds.
@@ -1431,111 +1667,86 @@ fn initial_refit_tier(
         .unwrap_or(0)
 }
 
-/// Initializes a Turn-1 [`WorldState`] from a pre-validated [`StaticScenario`] and `match_seed`.
-pub(crate) fn initialize_world_from_static_scenario(
-    static_scenario: Arc<StaticScenario>,
-    match_seed: u64,
-) -> Result<WorldState, SimError> {
-    let setup = static_scenario.initial_turn_setup();
+/// Seeds the dense dynamic hex arena from static `base_fort_level`, deposits, and sparse Turn-0 overrides.
+fn initialize_hexes(static_scenario: &StaticScenario) -> Result<Vec<HexDynamicState>, SimError> {
+    let initial_setup = static_scenario.initial_turn_setup();
+    let mut hexes: Vec<HexDynamicState> = Vec::with_capacity(static_scenario.static_hexes().len());
+    for (hex_index, static_hex) in static_scenario.static_hexes().iter().enumerate() {
+        let hex_id = HexId(
+            u32::try_from(hex_index)
+                .map_err(|_| SimError::new(SimErrorCode::OutOfBounds, "hex index exceeds u32"))?,
+        );
+        let mine_developed = static_scenario
+            .deposit_hexes()
+            .get(&hex_id)
+            .is_some_and(|deposit| deposit.starts_developed);
+        hexes.push(HexDynamicState {
+            owner: None,
+            supply_level: 0,
+            infra_damage: 0,
+            air_interdiction: 0,
+            fort_level: static_hex.base_fort_level,
+            civilian_factories: 0,
+            military_factories: 0,
+            mine_developed,
+        });
+    }
 
-    // Active power = lexicographically smallest MajorPowerId on PlayableSide::Allies.
-    let active_power = static_scenario
-        .major_power_defs()
-        .iter()
-        .find_map(|(power_id, def)| {
-            (playable_side_for_id(&static_scenario, &def.side_id) == Some(PlayableSide::Allies))
-                .then(|| power_id.clone())
-        })
-        .ok_or_else(|| {
-            SimError::new(
-                SimErrorCode::InvalidScenario,
-                "scenario must define at least one Allies major power",
-            )
-        })?;
-
-    let turn_meta = TurnMetaState {
-        match_seed,
-        turn: 1,
-        active_side: PlayableSide::Allies,
-        active_power,
-        action_seq: 0,
-        next_entity_seq: setup.initial_next_entity_seq,
-        victor: None,
-        combat_support: None,
-    };
-
-    // Dense dynamic hex arena initialized from static base_fort_level, deposits, and sparse overrides.
-    let mut hexes: Vec<HexDynamicState> = static_scenario
-        .static_hexes()
-        .iter()
-        .enumerate()
-        .map(|(hex_index, static_hex)| {
-            let hex_id = HexId(u32::try_from(hex_index).unwrap_or(u32::MAX));
-            let mine_developed = static_scenario
-                .deposit_hexes()
-                .get(&hex_id)
-                .is_some_and(|deposit| deposit.starts_developed);
-            HexDynamicState {
-                owner: None,
-                supply_level: 0,
-                infra_damage: 0,
-                air_interdiction: 0,
-                fort_level: static_hex.base_fort_level,
-                civilian_factories: 0,
-                military_factories: 0,
-                mine_developed,
-            }
-        })
-        .collect();
-    for hex_override in &setup.hex_overrides {
+    for hex_override in &initial_setup.hex_overrides {
         let hex_index = usize::try_from(hex_override.hex_id.0).map_err(|_| {
             SimError::new(
                 SimErrorCode::OutOfBounds,
                 "initial hex override out of bounds",
             )
         })?;
-        let hex_dyn = hexes.get_mut(hex_index).ok_or_else(|| {
+        let dynamic_hex = hexes.get_mut(hex_index).ok_or_else(|| {
             SimError::new(
                 SimErrorCode::OutOfBounds,
                 "initial hex override out of bounds",
             )
         })?;
-        hex_dyn.owner = hex_override.owner;
-        hex_dyn.civilian_factories = hex_override.civilian_factories;
-        hex_dyn.military_factories = hex_override.military_factories;
+        dynamic_hex.owner = hex_override.owner;
+        dynamic_hex.civilian_factories = hex_override.civilian_factories;
+        dynamic_hex.military_factories = hex_override.military_factories;
     }
 
-    // Diplomacy & weather.
+    Ok(hexes)
+}
+
+/// Seeds Turn-1 major powers, minor nations, seasonal weather zones, and empty event registries.
+fn initialize_diplomacy_weather(
+    static_scenario: &StaticScenario,
+) -> Result<DiplomacyWeatherState, SimError> {
     let mut major_powers = BTreeMap::new();
-    for (power_id, def) in static_scenario.major_power_defs() {
+    for (power_id, power_definition) in static_scenario.major_power_defs() {
         major_powers.insert(
             power_id.clone(),
             MajorPowerState {
-                side_id: def.side_id.clone(),
-                belligerent: def.initial_belligerent,
+                side_id: power_definition.side_id.clone(),
+                belligerent: power_definition.initial_belligerent,
                 capitulated: false,
-                morale_bps: def.initial_morale_bps,
-                mobilization_bps: def.initial_mobilization_bps,
-                capital_hex: static_scenario.hex_id(def.capital_hex)?,
+                morale_bps: power_definition.initial_morale_bps,
+                mobilization_bps: power_definition.initial_mobilization_bps,
+                capital_hex: static_scenario.hex_id(power_definition.capital_hex)?,
             },
         );
     }
 
     let mut minor_nations = BTreeMap::new();
-    for (minor_id, def) in static_scenario.minor_nation_defs() {
+    for (minor_id, minor_definition) in static_scenario.minor_nation_defs() {
         minor_nations.insert(
             minor_id.clone(),
             MinorNationState {
-                side_id: def.side_id.clone(),
-                controlling_major_power: def.controlling_major_power.clone(),
-                default_command_node_id: def.default_command_node_id.clone(),
-                belligerent: def.initial_belligerent,
+                side_id: minor_definition.side_id.clone(),
+                controlling_major_power: minor_definition.controlling_major_power.clone(),
+                default_command_node_id: minor_definition.default_command_node_id.clone(),
+                belligerent: minor_definition.initial_belligerent,
                 capitulated: false,
-                spawned: !def.spawnable_midgame,
-                alignment: def.initial_alignment,
-                morale_bps: def.initial_morale_bps,
-                mobilization_bps: def.initial_mobilization_bps,
-                capital_hex: static_scenario.hex_id(def.capital_hex)?,
+                spawned: !minor_definition.spawnable_midgame,
+                alignment: minor_definition.initial_alignment,
+                morale_bps: minor_definition.initial_morale_bps,
+                mobilization_bps: minor_definition.initial_mobilization_bps,
+                capital_hex: static_scenario.hex_id(minor_definition.capital_hex)?,
             },
         );
     }
@@ -1544,29 +1755,32 @@ pub(crate) fn initialize_world_from_static_scenario(
         .weather()
         .zones
         .iter()
-        .map(|(zone_id, zone_def)| (zone_id.clone(), zone_def.initial_weather))
+        .map(|(zone_id, zone_definition)| (zone_id.clone(), zone_definition.initial_weather))
         .collect();
 
-    let diplomacy_weather = DiplomacyWeatherState {
+    Ok(DiplomacyWeatherState {
         major_powers,
         minor_nations,
         weather_zones,
         decision_flags: BTreeMap::new(),
         fired_one_shot_events: BTreeSet::new(),
         pending_decisions: BTreeMap::new(),
-    };
+    })
+}
 
-    // Economy.
-    let stockpiles = setup
+/// Seeds Turn-1 economy stockpiles, initial unlocked tech tiers, empty queues, and zero interdiction.
+fn initialize_economy(static_scenario: &StaticScenario) -> EconomyState {
+    let initial_setup = static_scenario.initial_turn_setup();
+    let stockpiles = initial_setup
         .initial_stockpiles
         .iter()
-        .map(|(power_id, init)| {
+        .map(|(power_id, economy_initial)| {
             (
                 power_id.clone(),
                 PowerEconomyState {
-                    materials: init.materials.clone(),
-                    fuel: init.fuel,
-                    manpower: init.manpower,
+                    materials: economy_initial.materials.clone(),
+                    fuel: economy_initial.fuel,
+                    manpower: economy_initial.manpower,
                     available_ic: 0,
                     last_ic_headroom_bps: 0,
                 },
@@ -1584,36 +1798,26 @@ pub(crate) fn initialize_world_from_static_scenario(
         .keys()
         .map(|route_id| (route_id.clone(), 0u16))
         .collect();
-    let economy = EconomyState {
+    EconomyState {
         stockpiles,
         unlocked_tech_tier,
         tech_progress_ic: BTreeMap::new(),
         production_queue,
         convoy_interdiction_bps,
-    };
+    }
+}
 
-    // Entities from Turn-0 OOB.
-    let command_nodes: BTreeMap<CommandNodeId, CommandNodeState> = setup
-        .oob
-        .command_nodes
-        .iter()
-        .map(|(node_id, node_def)| {
-            (
-                node_id.clone(),
-                CommandNodeState {
-                    major_power_id: node_def.major_power_id.clone(),
-                    parent: node_def.parent.clone(),
-                    kind: node_def.kind,
-                },
-            )
-        })
-        .collect();
-
-    let mut ground_units: BTreeMap<UnitId, GroundUnitState> = BTreeMap::new();
-    for (unit_id, placement) in &setup.oob.ground_units {
+/// Seeds Turn-1 ground units from Turn-0 OOB placements and initial tech tiers.
+fn initialize_ground_units(
+    static_scenario: &StaticScenario,
+    diplomacy_weather: &DiplomacyWeatherState,
+    economy: &EconomyState,
+) -> Result<BTreeMap<UnitId, GroundUnitState>, SimError> {
+    let mut ground_units = BTreeMap::new();
+    for (unit_id, placement) in &static_scenario.initial_turn_setup().oob.ground_units {
         let controller =
-            resolve_active_entity_controller(&diplomacy_weather, &placement.owner_nation)?;
-        let unit_def = static_scenario
+            resolve_active_entity_controller(diplomacy_weather, &placement.owner_nation)?;
+        let unit_definition = static_scenario
             .unit_types()
             .ground
             .get(&placement.unit_type_id)
@@ -1626,7 +1830,7 @@ pub(crate) fn initialize_world_from_static_scenario(
         let refit_tier = initial_refit_tier(
             &economy.unlocked_tech_tier,
             &controller,
-            unit_def.tech_track.as_ref(),
+            unit_definition.tech_track.as_ref(),
         );
         let effective_stats =
             static_scenario.effective_ground_stats(&placement.unit_type_id, refit_tier)?;
@@ -1648,12 +1852,20 @@ pub(crate) fn initialize_world_from_static_scenario(
             },
         );
     }
+    Ok(ground_units)
+}
 
+/// Seeds Turn-1 port ships from Turn-0 OOB placements and initial tech tiers.
+fn initialize_port_ships(
+    static_scenario: &StaticScenario,
+    diplomacy_weather: &DiplomacyWeatherState,
+    economy: &EconomyState,
+) -> Result<BTreeMap<ShipId, PortShipState>, SimError> {
     let mut port_ships = BTreeMap::new();
-    for (ship_id, placement) in &setup.oob.port_ships {
+    for (ship_id, placement) in &static_scenario.initial_turn_setup().oob.port_ships {
         let controller =
-            resolve_active_entity_controller(&diplomacy_weather, &placement.owner_nation)?;
-        let ship_def = static_scenario
+            resolve_active_entity_controller(diplomacy_weather, &placement.owner_nation)?;
+        let ship_definition = static_scenario
             .unit_types()
             .naval
             .get(&placement.unit_type_id)
@@ -1666,7 +1878,7 @@ pub(crate) fn initialize_world_from_static_scenario(
         let refit_tier = initial_refit_tier(
             &economy.unlocked_tech_tier,
             &controller,
-            ship_def.tech_track.as_ref(),
+            ship_definition.tech_track.as_ref(),
         );
         port_ships.insert(
             ship_id.clone(),
@@ -1681,15 +1893,23 @@ pub(crate) fn initialize_world_from_static_scenario(
             },
         );
     }
+    Ok(port_ships)
+}
 
+/// Seeds Turn-1 naval task forces and their member ship records from Turn-0 OOB placements.
+fn initialize_task_forces(
+    static_scenario: &StaticScenario,
+    diplomacy_weather: &DiplomacyWeatherState,
+    economy: &EconomyState,
+) -> Result<BTreeMap<TaskForceId, TaskForceState>, SimError> {
     let mut task_forces = BTreeMap::new();
-    for (task_force_id, placement) in &setup.oob.task_forces {
+    for (task_force_id, placement) in &static_scenario.initial_turn_setup().oob.task_forces {
         let controller =
-            resolve_active_entity_controller(&diplomacy_weather, &placement.owner_nation)?;
+            resolve_active_entity_controller(diplomacy_weather, &placement.owner_nation)?;
         let mut ships = BTreeMap::new();
-        let mut min_speed: u8 = u8::MAX;
+        let mut minimum_speed: u8 = u8::MAX;
         for (ship_id, ship_placement) in &placement.ships {
-            let ship_def = static_scenario
+            let ship_definition = static_scenario
                 .unit_types()
                 .naval
                 .get(&ship_placement.unit_type_id)
@@ -1702,11 +1922,11 @@ pub(crate) fn initialize_world_from_static_scenario(
             let refit_tier = initial_refit_tier(
                 &economy.unlocked_tech_tier,
                 &controller,
-                ship_def.tech_track.as_ref(),
+                ship_definition.tech_track.as_ref(),
             );
             let effective_stats =
                 static_scenario.effective_naval_stats(&ship_placement.unit_type_id, refit_tier)?;
-            min_speed = min_speed.min(effective_stats.speed_knots);
+            minimum_speed = minimum_speed.min(effective_stats.speed_knots);
             ships.insert(
                 ship_id.clone(),
                 ShipRecord {
@@ -1727,17 +1947,25 @@ pub(crate) fn initialize_world_from_static_scenario(
                 ships,
                 embarked_ground_units: BTreeSet::new(),
                 convoy_mission: None,
-                movement_points_remaining: min_speed,
+                movement_points_remaining: minimum_speed,
                 has_acted: false,
             },
         );
     }
+    Ok(task_forces)
+}
 
+/// Seeds Turn-1 air wings from Turn-0 OOB placements and initial tech tiers.
+fn initialize_air_wings(
+    static_scenario: &StaticScenario,
+    diplomacy_weather: &DiplomacyWeatherState,
+    economy: &EconomyState,
+) -> Result<BTreeMap<AirWingId, AirWingState>, SimError> {
     let mut air_wings = BTreeMap::new();
-    for (wing_id, placement) in &setup.oob.air_wings {
+    for (air_wing_id, placement) in &static_scenario.initial_turn_setup().oob.air_wings {
         let controller =
-            resolve_active_entity_controller(&diplomacy_weather, &placement.owner_nation)?;
-        let wing_def = static_scenario
+            resolve_active_entity_controller(diplomacy_weather, &placement.owner_nation)?;
+        let air_wing_definition = static_scenario
             .unit_types()
             .air
             .get(&placement.unit_type_id)
@@ -1750,10 +1978,10 @@ pub(crate) fn initialize_world_from_static_scenario(
         let refit_tier = initial_refit_tier(
             &economy.unlocked_tech_tier,
             &controller,
-            wing_def.tech_track.as_ref(),
+            air_wing_definition.tech_track.as_ref(),
         );
         air_wings.insert(
-            wing_id.clone(),
+            air_wing_id.clone(),
             AirWingState {
                 unit_type_id: placement.unit_type_id.clone(),
                 owner_nation: placement.owner_nation.clone(),
@@ -1767,9 +1995,15 @@ pub(crate) fn initialize_world_from_static_scenario(
             },
         );
     }
+    Ok(air_wings)
+}
 
+/// Seeds Turn-1 fixed hex attachments from Turn-0 OOB placements.
+fn initialize_fixed_attachments(
+    static_scenario: &StaticScenario,
+) -> Result<BTreeMap<AttachmentId, FixedAttachmentState>, SimError> {
     let mut fixed_attachments = BTreeMap::new();
-    for attachment in &setup.oob.fixed_attachments {
+    for attachment in &static_scenario.initial_turn_setup().oob.fixed_attachments {
         fixed_attachments.insert(
             attachment.id.clone(),
             FixedAttachmentState {
@@ -1782,16 +2016,86 @@ pub(crate) fn initialize_world_from_static_scenario(
             },
         );
     }
+    Ok(fixed_attachments)
+}
 
-    let entities = EntityState {
+/// Seeds all Turn-1 command nodes, persisted role bindings, units, ships, task forces, air wings,
+/// and fixed attachments from Turn-0 OOB data.
+fn initialize_entities(
+    static_scenario: &StaticScenario,
+    diplomacy_weather: &DiplomacyWeatherState,
+    economy: &EconomyState,
+) -> Result<EntityState, SimError> {
+    let initial_setup = static_scenario.initial_turn_setup();
+    let command_nodes: BTreeMap<CommandNodeId, CommandNodeState> = initial_setup
+        .oob
+        .command_nodes
+        .iter()
+        .map(|(node_id, node_definition)| {
+            (
+                node_id.clone(),
+                CommandNodeState {
+                    major_power_id: node_definition.major_power_id.clone(),
+                    parent: node_definition.parent.clone(),
+                    kind: node_definition.kind,
+                },
+            )
+        })
+        .collect();
+
+    let ground_units = initialize_ground_units(static_scenario, diplomacy_weather, economy)?;
+    let port_ships = initialize_port_ships(static_scenario, diplomacy_weather, economy)?;
+    let task_forces = initialize_task_forces(static_scenario, diplomacy_weather, economy)?;
+    let air_wings = initialize_air_wings(static_scenario, diplomacy_weather, economy)?;
+    let fixed_attachments = initialize_fixed_attachments(static_scenario)?;
+
+    Ok(EntityState {
         command_nodes,
-        power_roles: setup.initial_power_roles.clone(),
+        power_roles: initial_setup.initial_power_roles.clone(),
         ground_units,
         port_ships,
         task_forces,
         air_wings,
         fixed_attachments,
+    })
+}
+
+/// Initializes a Turn-1 [`WorldState`] from a pre-validated [`StaticScenario`] and `match_seed`.
+pub(crate) fn initialize_world_from_static_scenario(
+    static_scenario: Arc<StaticScenario>,
+    match_seed: u64,
+) -> Result<WorldState, SimError> {
+    // Active power = lexicographically smallest MajorPowerId on PlayableSide::Allies.
+    let active_power = static_scenario
+        .major_power_defs()
+        .iter()
+        .find_map(|(power_id, power_definition)| {
+            (playable_side_for_id(&static_scenario, &power_definition.side_id)
+                == Some(PlayableSide::Allies))
+            .then(|| power_id.clone())
+        })
+        .ok_or_else(|| {
+            SimError::new(
+                SimErrorCode::InvalidScenario,
+                "scenario must define at least one Allies major power",
+            )
+        })?;
+
+    let turn_meta = TurnMetaState {
+        match_seed,
+        turn: 1,
+        active_side: PlayableSide::Allies,
+        active_power,
+        action_seq: 0,
+        next_entity_seq: static_scenario.initial_turn_setup().initial_next_entity_seq,
+        victor: None,
+        combat_support: None,
     };
+
+    let hexes = initialize_hexes(&static_scenario)?;
+    let diplomacy_weather = initialize_diplomacy_weather(&static_scenario)?;
+    let economy = initialize_economy(&static_scenario);
+    let entities = initialize_entities(&static_scenario, &diplomacy_weather, &economy)?;
 
     let transient_reveals = BTreeMap::new();
     let role_topology = validate_all_world_invariants(
@@ -1871,7 +2175,7 @@ pub(crate) fn ground_unit_tech_track<'a>(
         .unit_types()
         .ground
         .get(unit_type_id)
-        .map(|def| def.tech_track.as_ref())
+        .map(|unit_definition| unit_definition.tech_track.as_ref())
         .ok_or_else(|| {
             SimError::new(
                 SimErrorCode::UnknownEntity,
@@ -1889,7 +2193,7 @@ pub(crate) fn naval_unit_tech_track<'a>(
         .unit_types()
         .naval
         .get(unit_type_id)
-        .map(|def| def.tech_track.as_ref())
+        .map(|ship_definition| ship_definition.tech_track.as_ref())
         .ok_or_else(|| {
             SimError::new(
                 SimErrorCode::UnknownEntity,
@@ -1907,7 +2211,7 @@ pub(crate) fn air_unit_tech_track<'a>(
         .unit_types()
         .air
         .get(unit_type_id)
-        .map(|def| def.tech_track.as_ref())
+        .map(|air_wing_definition| air_wing_definition.tech_track.as_ref())
         .ok_or_else(|| {
             SimError::new(
                 SimErrorCode::UnknownEntity,

@@ -2,15 +2,21 @@
 //! sequence and entity ID allocators (`CINV-1`, `CINV-6`, `INV-3`).
 
 mod command;
+mod diplomacy_events;
+mod economy;
 mod ground;
+mod hexes;
 mod naval_air;
-mod world;
+mod turn_lifecycle;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use scenario_schema::{AirWingId, ShipId, TaskForceId, UnitId};
 
 use crate::error::{SimError, SimErrorCode};
 use crate::state::WorldState;
-use crate::types::{EntityState, TurnMetaState};
+use crate::static_scenario::StaticScenario;
+use crate::types::{EntityState, ShipRecord, TurnMetaState};
 
 /// Returns `true` when `ship_id` exists in `port_ships` or inside any active task force's `ships`.
 pub(crate) fn ship_id_exists_globally(entities: &EntityState, ship_id: &ShipId) -> bool {
@@ -19,6 +25,33 @@ pub(crate) fn ship_id_exists_globally(entities: &EntityState, ship_id: &ShipId) 
             .task_forces
             .values()
             .any(|task_force| task_force.ships.contains_key(ship_id))
+}
+
+/// Computes total amphibious lift capacity across `ships`, optionally skipping `excluded_ship_ids`.
+pub(crate) fn task_force_amphibious_capacity(
+    static_scenario: &StaticScenario,
+    ships: &BTreeMap<ShipId, ShipRecord>,
+    excluded_ship_ids: Option<&BTreeSet<ShipId>>,
+) -> Result<u32, SimError> {
+    let mut total_capacity: u32 = 0;
+    for (ship_id, ship_record) in ships {
+        if excluded_ship_ids.is_some_and(|excluded| excluded.contains(ship_id)) {
+            continue;
+        }
+        let ship_definition = static_scenario
+            .unit_types()
+            .naval
+            .get(&ship_record.unit_type_id)
+            .ok_or_else(|| {
+                SimError::new(
+                    SimErrorCode::UnknownEntity,
+                    "task force ship references unknown naval unit type",
+                )
+            })?;
+        total_capacity =
+            total_capacity.saturating_add(u32::from(ship_definition.amphibious_capacity));
+    }
+    Ok(total_capacity)
 }
 
 /// Removes `task_force_id` from `turn_meta.combat_support.supporting_task_forces` if present.
@@ -41,11 +74,11 @@ pub(crate) fn prune_air_wing_from_combat_support(
     }
 }
 
-/// Probes forward atomically from `start_seq` with `prefix`, skipping IDs where `is_occupied`
-/// returns `true`, and returns `(allocated_id, next_seq)` without mutating caller state on
+/// Probes forward atomically from `start_sequence` with `prefix`, skipping IDs where `is_occupied`
+/// returns `true`, and returns `(allocated_id, next_sequence)` without mutating caller state on
 /// `u64::MAX` overflow.
 fn probe_next_entity_id<T, Parse, IsOccupied>(
-    start_seq: u64,
+    start_sequence: u64,
     prefix: &str,
     parse: Parse,
     is_occupied: IsOccupied,
@@ -54,49 +87,49 @@ where
     Parse: Fn(String) -> Result<T, SimError>,
     IsOccupied: Fn(&T) -> bool,
 {
-    let mut cursor = start_seq;
+    let mut cursor = start_sequence;
     loop {
         let candidate_slug = format!("{prefix}{cursor}");
         let candidate_id = parse(candidate_slug)?;
-        let next_seq = cursor.checked_add(1).ok_or_else(|| {
+        let next_sequence = cursor.checked_add(1).ok_or_else(|| {
             SimError::new(
                 SimErrorCode::IntegerOverflow,
                 "next_entity_seq exhausted u64::MAX while allocating dynamic entity ID",
             )
         })?;
         if !is_occupied(&candidate_id) {
-            return Ok((candidate_id, next_seq));
+            return Ok((candidate_id, next_sequence));
         }
-        cursor = next_seq;
+        cursor = next_sequence;
     }
 }
 
 impl WorldState {
-    /// Increments `turn_meta.action_seq` by `1`, returning the new sequence value.
+    /// Increments `turn_meta.action_seq` by `1` and returns the new sequence value.
     ///
     /// # Errors
     ///
     /// Returns [`SimErrorCode::IntegerOverflow`] without mutating `action_seq` if it is already
     /// `u64::MAX`.
     pub fn advance_action_seq(&mut self) -> Result<u64, SimError> {
-        let next_seq = self.turn_meta.action_seq.checked_add(1).ok_or_else(|| {
+        let next_sequence = self.turn_meta.action_seq.checked_add(1).ok_or_else(|| {
             SimError::new(
                 SimErrorCode::IntegerOverflow,
                 "action_seq overflowed u64::MAX",
             )
         })?;
-        self.turn_meta.action_seq = next_seq;
-        Ok(next_seq)
+        self.turn_meta.action_seq = next_sequence;
+        Ok(next_sequence)
     }
 
-    /// Allocates the next collision-free deterministic [`UnitId`] (`dyn_u_<seq>`).
+    /// Allocates and returns the next collision-free deterministic [`UnitId`] (`dyn_u_<seq>`).
     ///
     /// # Errors
     ///
     /// Returns [`SimErrorCode::IntegerOverflow`] without modifying `next_entity_seq` on `u64::MAX`
     /// exhaustion.
     pub fn allocate_unit_id(&mut self) -> Result<UnitId, SimError> {
-        let (unit_id, next_seq) = probe_next_entity_id(
+        let (unit_id, next_sequence) = probe_next_entity_id(
             self.turn_meta.next_entity_seq,
             "dyn_u_",
             |candidate| {
@@ -109,19 +142,19 @@ impl WorldState {
             },
             |candidate| self.entities.ground_units.contains_key(candidate),
         )?;
-        self.turn_meta.next_entity_seq = next_seq;
+        self.turn_meta.next_entity_seq = next_sequence;
         Ok(unit_id)
     }
 
-    /// Allocates the next collision-free deterministic [`ShipId`] (`dyn_s_<seq>`), skipping IDs
-    /// occupied in both `port_ships` and `task_forces[*].ships`.
+    /// Allocates and returns the next collision-free deterministic [`ShipId`] (`dyn_s_<seq>`),
+    /// skipping IDs occupied in both `port_ships` and `task_forces[*].ships`.
     ///
     /// # Errors
     ///
     /// Returns [`SimErrorCode::IntegerOverflow`] without modifying `next_entity_seq` on `u64::MAX`
     /// exhaustion.
     pub fn allocate_ship_id(&mut self) -> Result<ShipId, SimError> {
-        let (ship_id, next_seq) = probe_next_entity_id(
+        let (ship_id, next_sequence) = probe_next_entity_id(
             self.turn_meta.next_entity_seq,
             "dyn_s_",
             |candidate| {
@@ -134,18 +167,19 @@ impl WorldState {
             },
             |candidate| ship_id_exists_globally(&self.entities, candidate),
         )?;
-        self.turn_meta.next_entity_seq = next_seq;
+        self.turn_meta.next_entity_seq = next_sequence;
         Ok(ship_id)
     }
 
-    /// Allocates the next collision-free deterministic [`TaskForceId`] (`dyn_tf_<seq>`).
+    /// Allocates and returns the next collision-free deterministic [`TaskForceId`]
+    /// (`dyn_tf_<seq>`).
     ///
     /// # Errors
     ///
     /// Returns [`SimErrorCode::IntegerOverflow`] without modifying `next_entity_seq` on `u64::MAX`
     /// exhaustion.
     pub fn allocate_task_force_id(&mut self) -> Result<TaskForceId, SimError> {
-        let (task_force_id, next_seq) = probe_next_entity_id(
+        let (task_force_id, next_sequence) = probe_next_entity_id(
             self.turn_meta.next_entity_seq,
             "dyn_tf_",
             |candidate| {
@@ -158,18 +192,18 @@ impl WorldState {
             },
             |candidate| self.entities.task_forces.contains_key(candidate),
         )?;
-        self.turn_meta.next_entity_seq = next_seq;
+        self.turn_meta.next_entity_seq = next_sequence;
         Ok(task_force_id)
     }
 
-    /// Allocates the next collision-free deterministic [`AirWingId`] (`dyn_aw_<seq>`).
+    /// Allocates and returns the next collision-free deterministic [`AirWingId`] (`dyn_aw_<seq>`).
     ///
     /// # Errors
     ///
     /// Returns [`SimErrorCode::IntegerOverflow`] without modifying `next_entity_seq` on `u64::MAX`
     /// exhaustion.
     pub fn allocate_air_wing_id(&mut self) -> Result<AirWingId, SimError> {
-        let (air_wing_id, next_seq) = probe_next_entity_id(
+        let (air_wing_id, next_sequence) = probe_next_entity_id(
             self.turn_meta.next_entity_seq,
             "dyn_aw_",
             |candidate| {
@@ -182,7 +216,7 @@ impl WorldState {
             },
             |candidate| self.entities.air_wings.contains_key(candidate),
         )?;
-        self.turn_meta.next_entity_seq = next_seq;
+        self.turn_meta.next_entity_seq = next_sequence;
         Ok(air_wing_id)
     }
 }

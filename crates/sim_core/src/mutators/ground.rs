@@ -10,6 +10,7 @@ use crate::checkpoint::{
 };
 use crate::error::{SimError, SimErrorCode};
 use crate::math::VeterancyXp;
+use crate::mutators::task_force_amphibious_capacity;
 use crate::state::WorldState;
 use crate::types::{GroundUnitLocation, GroundUnitState};
 
@@ -105,7 +106,7 @@ impl WorldState {
         let unit = self.entities.ground_units.get(unit_id).ok_or_else(|| {
             SimError::new(SimErrorCode::UnknownEntity, "ground unit does not exist")
         })?;
-        let old_hex = match unit.location {
+        let previous_hex = match unit.location {
             GroundUnitLocation::LandHex { hex } => hex,
             GroundUnitLocation::Embarked { .. } => {
                 return Err(SimError::new(
@@ -120,7 +121,7 @@ impl WorldState {
                 "ground unit cannot move onto a sea hex",
             ));
         }
-        if dest_hex != old_hex && self.ground_unit_at(dest_hex).is_some() {
+        if dest_hex != previous_hex && self.ground_unit_at(dest_hex).is_some() {
             return Err(SimError::new(
                 SimErrorCode::HexOccupied,
                 "destination land hex is already occupied",
@@ -132,7 +133,7 @@ impl WorldState {
             &self.static_scenario,
             &self.entities,
             unit_id,
-            old_hex,
+            previous_hex,
             dest_hex,
             &command_node_id,
         )?;
@@ -179,7 +180,7 @@ impl WorldState {
         let unit = self.entities.ground_units.get(unit_id).ok_or_else(|| {
             SimError::new(SimErrorCode::UnknownEntity, "ground unit does not exist")
         })?;
-        let old_hex = match unit.location {
+        let previous_hex = match unit.location {
             GroundUnitLocation::LandHex { hex } => hex,
             GroundUnitLocation::Embarked { .. } => {
                 return Err(SimError::new(
@@ -207,22 +208,8 @@ impl WorldState {
             ));
         }
 
-        let mut total_amphibious_capacity: u32 = 0;
-        for ship_record in task_force.ships.values() {
-            let ship_def = self
-                .static_scenario
-                .unit_types()
-                .naval
-                .get(&ship_record.unit_type_id)
-                .ok_or_else(|| {
-                    SimError::new(
-                        SimErrorCode::UnknownEntity,
-                        "task force ship references unknown naval unit type",
-                    )
-                })?;
-            total_amphibious_capacity =
-                total_amphibious_capacity.saturating_add(u32::from(ship_def.amphibious_capacity));
-        }
+        let total_amphibious_capacity =
+            task_force_amphibious_capacity(&self.static_scenario, &task_force.ships, None)?;
         let current_embarked =
             u32::try_from(task_force.embarked_ground_units.len()).map_err(|_| {
                 SimError::new(
@@ -242,7 +229,7 @@ impl WorldState {
             &self.static_scenario,
             &self.entities,
             unit_id,
-            old_hex,
+            previous_hex,
             &command_node_id,
         )?;
         if let Some(unit_mut) = self.entities.ground_units.get_mut(unit_id) {

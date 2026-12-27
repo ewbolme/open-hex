@@ -165,39 +165,48 @@ pub enum XtaskError {
 }
 
 impl fmt::Display for XtaskError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SchemaSerialize(error) => {
-                write!(f, "failed to serialize JSON Schema document: {error}")
+                write!(
+                    formatter,
+                    "failed to serialize JSON Schema document: {error}"
+                )
             }
             Self::TsExport { type_name, source } => {
-                write!(f, "failed to export TypeScript DTO `{type_name}`: {source}")
+                write!(
+                    formatter,
+                    "failed to export TypeScript DTO `{type_name}`: {source}"
+                )
             }
             Self::Io { path, source } => {
-                write!(f, "I/O error at `{}`: {source}", path.display())
+                write!(formatter, "I/O error at `{}`: {source}", path.display())
             }
             Self::InvalidFilename { path } => {
                 write!(
-                    f,
+                    formatter,
                     "encountered non-UTF-8 file or directory name at `{}`",
                     path.display()
                 )
             }
             Self::SymlinkRejected { path } => {
                 write!(
-                    f,
+                    formatter,
                     "refusing to write or prune managed path `{}` because it is a symbolic link or reparse point",
                     path.display()
                 )
             }
             Self::BigintTypeRejected { file } => {
                 write!(
-                    f,
+                    formatter,
                     "disallowed TypeScript `bigint` token detected in generated file `{file}`"
                 )
             }
             Self::WorkspaceRootNotFound => {
-                write!(f, "unable to locate workspace root from CARGO_MANIFEST_DIR")
+                write!(
+                    formatter,
+                    "unable to locate workspace root from CARGO_MANIFEST_DIR"
+                )
             }
         }
     }
@@ -295,36 +304,37 @@ pub fn contains_bigint_token(ts_source: &str) -> bool {
 /// Returns [`XtaskError::BigintTypeRejected`] naming the first offending `.ts` file path if a
 /// `bigint` type token is detected.
 pub fn validate_no_bigint_in_ts_files(files: &BTreeMap<String, Vec<u8>>) -> Result<(), XtaskError> {
-    for (rel_path, file_bytes) in files {
-        if !rel_path.ends_with(".ts") {
+    for (relative_path, file_bytes) in files {
+        if !relative_path.ends_with(".ts") {
             continue;
         }
         let ts_source = String::from_utf8_lossy(file_bytes);
         if contains_bigint_token(&ts_source) {
             return Err(XtaskError::BigintTypeRejected {
-                file: rel_path.clone(),
+                file: relative_path.clone(),
             });
         }
     }
     Ok(())
 }
 
-/// Computes `PROTOCOL_ABI_VERSION` over sorted `(forward_slash_rel_path, lf_bytes)` pairs
+/// Computes `PROTOCOL_ABI_VERSION` over sorted `(forward_slash_relative_path, lf_bytes)` pairs
 /// using domain separator [`PROTOCOL_ABI_DOMAIN`] and big-endian `u64` length framing
 /// (`REV-002`, `REV-036`, `REV-101`).
 #[must_use]
 pub fn compute_protocol_abi_version(canonical_inputs: &BTreeMap<String, Vec<u8>>) -> String {
     let mut hasher = Sha256::new();
     hasher.update(PROTOCOL_ABI_DOMAIN);
-    for (rel_path, file_bytes) in canonical_inputs {
-        hasher.update((rel_path.len() as u64).to_be_bytes());
-        hasher.update(rel_path.as_bytes());
+    for (relative_path, file_bytes) in canonical_inputs {
+        hasher.update((relative_path.len() as u64).to_be_bytes());
+        hasher.update(relative_path.as_bytes());
         hasher.update((file_bytes.len() as u64).to_be_bytes());
         hasher.update(file_bytes);
     }
     encode_lower_hex(&hasher.finalize())
 }
 
+/// Encodes raw digest `bytes` as a lowercase hexadecimal string.
 fn encode_lower_hex(bytes: &[u8]) -> String {
     const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut hex_output = String::with_capacity(bytes.len() * 2);
@@ -585,13 +595,13 @@ pub fn write_generated(out_dir: &Path) -> Result<CodegenReport, XtaskError> {
     // Validate `<out_dir>` and ALL managed subdirectories BEFORE creating or pruning anything
     // so a symlinked or junctioned target aborts cleanly with zero side effects (`CODE-005`).
     reject_if_symlink_or_reparse(&normalized_out_dir)?;
-    for subdir in MANAGED_SUBDIRS {
-        let dir_path = normalized_out_dir.join(subdir);
+    for subdirectory in MANAGED_SUBDIRS {
+        let dir_path = normalized_out_dir.join(subdirectory);
         reject_if_symlink_or_reparse(&dir_path)?;
     }
 
-    for subdir in MANAGED_SUBDIRS {
-        let dir_path = normalized_out_dir.join(subdir);
+    for subdirectory in MANAGED_SUBDIRS {
+        let dir_path = normalized_out_dir.join(subdirectory);
         fs::create_dir_all(&dir_path).map_err(|source| XtaskError::Io {
             path: dir_path,
             source,
@@ -603,15 +613,15 @@ pub fn write_generated(out_dir: &Path) -> Result<CodegenReport, XtaskError> {
     // Prune stale/wrong-case entries and unexpected subdirectories before writing so
     // case-preserving filesystems (Windows NTFS) always materialize exact expected filenames.
     let mut pruned_entries = Vec::new();
-    for subdir in MANAGED_SUBDIRS {
-        let dir_path = normalized_out_dir.join(subdir);
-        prune_stale_in_dir(&dir_path, subdir, &expected_keys, &mut pruned_entries)?;
+    for subdirectory in MANAGED_SUBDIRS {
+        let dir_path = normalized_out_dir.join(subdirectory);
+        prune_stale_in_dir(&dir_path, subdirectory, &expected_keys, &mut pruned_entries)?;
     }
     pruned_entries.sort();
 
     let mut written_files = Vec::with_capacity(bundle.files.len());
-    for (rel_path, file_bytes) in &bundle.files {
-        let full_path = join_rel_path(&normalized_out_dir, rel_path);
+    for (relative_path, file_bytes) in &bundle.files {
+        let full_path = join_relative_path(&normalized_out_dir, relative_path);
         if let Some(parent_dir) = full_path.parent() {
             fs::create_dir_all(parent_dir).map_err(|source| XtaskError::Io {
                 path: parent_dir.to_path_buf(),
@@ -622,7 +632,7 @@ pub fn write_generated(out_dir: &Path) -> Result<CodegenReport, XtaskError> {
             path: full_path,
             source,
         })?;
-        written_files.push(rel_path.clone());
+        written_files.push(relative_path.clone());
     }
 
     Ok(CodegenReport {
@@ -655,16 +665,16 @@ pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
     let normalized_out_dir = normalize_path_for_lstat(out_dir);
     let mut actual_entries = BTreeMap::new();
 
-    for subdir in MANAGED_SUBDIRS {
-        let dir_path = normalized_out_dir.join(subdir);
+    for subdirectory in MANAGED_SUBDIRS {
+        let dir_path = normalized_out_dir.join(subdirectory);
         match fs::symlink_metadata(&dir_path) {
             Ok(metadata) if metadata.is_dir() && !is_symlink_or_reparse(&metadata) => {
-                collect_managed_entries(&dir_path, subdir, &mut actual_entries)?;
+                collect_managed_entries(&dir_path, subdirectory, &mut actual_entries)?;
             }
             Ok(_) => {
                 // A non-directory, symbolic link, or Windows reparse point occupies
                 // `schemas` or `ts`; record it without descending (`CODE-006`).
-                actual_entries.insert((*subdir).to_string(), DiskEntry::NonFile);
+                actual_entries.insert((*subdirectory).to_string(), DiskEntry::NonFile);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(source) => {
@@ -679,11 +689,11 @@ pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
     let mut drift_items = Vec::new();
 
     // Check expected files against on-disk entries (exact case-sensitive key lookup).
-    for (rel_path, expected_bytes) in &bundle.files {
-        match actual_entries.get(rel_path) {
+    for (relative_path, expected_bytes) in &bundle.files {
+        match actual_entries.get(relative_path) {
             None => {
                 drift_items.push(DriftItem {
-                    rel_path: rel_path.clone(),
+                    rel_path: relative_path.clone(),
                     kind: DriftKind::Missing,
                 });
             }
@@ -691,14 +701,14 @@ pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
                 if actual_bytes != expected_bytes {
                     let has_crlf = actual_bytes.windows(2).any(|window| window == b"\r\n");
                     drift_items.push(DriftItem {
-                        rel_path: rel_path.clone(),
+                        rel_path: relative_path.clone(),
                         kind: DriftKind::Modified { has_crlf },
                     });
                 }
             }
             Some(DiskEntry::NonFile) => {
                 drift_items.push(DriftItem {
-                    rel_path: rel_path.clone(),
+                    rel_path: relative_path.clone(),
                     kind: DriftKind::Modified { has_crlf: false },
                 });
             }
@@ -706,10 +716,10 @@ pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
     }
 
     // Detect any stale extra files, unexpected directories, or links inside `schemas/` or `ts/`.
-    for rel_path in actual_entries.keys() {
-        if !bundle.files.contains_key(rel_path) {
+    for relative_path in actual_entries.keys() {
+        if !bundle.files.contains_key(relative_path) {
             drift_items.push(DriftItem {
-                rel_path: rel_path.clone(),
+                rel_path: relative_path.clone(),
                 kind: DriftKind::Extra,
             });
         }
@@ -724,6 +734,7 @@ pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
     })
 }
 
+/// Classified on-disk entry encountered while scanning managed output subdirectories.
 enum DiskEntry {
     File(Vec<u8>),
     NonFile,
@@ -799,12 +810,13 @@ fn remove_symlink_or_reparse(path: &Path, _metadata: &fs::Metadata) -> io::Resul
     fs::remove_file(path)
 }
 
+/// Recursively collects managed directory entries into `entries_by_relative_path` without following links.
 fn collect_managed_entries(
     dir_path: &Path,
-    rel_prefix: &str,
-    entries_by_rel_path: &mut BTreeMap<String, DiskEntry>,
+    relative_prefix: &str,
+    entries_by_relative_path: &mut BTreeMap<String, DiskEntry>,
 ) -> Result<(), XtaskError> {
-    let mut pending_dirs = vec![(dir_path.to_path_buf(), rel_prefix.to_string())];
+    let mut pending_dirs = vec![(dir_path.to_path_buf(), relative_prefix.to_string())];
 
     while let Some((current_dir, current_prefix)) = pending_dirs.pop() {
         let dir_entries = fs::read_dir(&current_dir).map_err(|source| XtaskError::Io {
@@ -825,7 +837,7 @@ fn collect_managed_entries(
                     .map_err(|_| XtaskError::InvalidFilename {
                         path: entry_path.clone(),
                     })?;
-            let rel_path = format!("{current_prefix}/{entry_name}");
+            let relative_path = format!("{current_prefix}/{entry_name}");
             let metadata = fs::symlink_metadata(&entry_path).map_err(|source| XtaskError::Io {
                 path: entry_path.clone(),
                 source,
@@ -833,7 +845,7 @@ fn collect_managed_entries(
 
             if is_symlink_or_reparse(&metadata) {
                 // Never descend into or read through symlinks or Windows reparse points (`CODE-006`).
-                entries_by_rel_path.insert(rel_path, DiskEntry::NonFile);
+                entries_by_relative_path.insert(relative_path, DiskEntry::NonFile);
             } else if metadata.is_dir() {
                 // Record unexpected empty subdirectories so `check` catches them, and descend
                 // into non-empty subdirectories so nested files are reported explicitly.
@@ -843,18 +855,18 @@ fn collect_managed_entries(
                         source,
                     })?;
                 if child_iter.next().is_some() {
-                    pending_dirs.push((entry_path, rel_path));
+                    pending_dirs.push((entry_path, relative_path));
                 } else {
-                    entries_by_rel_path.insert(rel_path, DiskEntry::NonFile);
+                    entries_by_relative_path.insert(relative_path, DiskEntry::NonFile);
                 }
             } else if metadata.is_file() {
                 let file_bytes = fs::read(&entry_path).map_err(|source| XtaskError::Io {
                     path: entry_path.clone(),
                     source,
                 })?;
-                entries_by_rel_path.insert(rel_path, DiskEntry::File(file_bytes));
+                entries_by_relative_path.insert(relative_path, DiskEntry::File(file_bytes));
             } else {
-                entries_by_rel_path.insert(rel_path, DiskEntry::NonFile);
+                entries_by_relative_path.insert(relative_path, DiskEntry::NonFile);
             }
         }
     }
@@ -862,9 +874,10 @@ fn collect_managed_entries(
     Ok(())
 }
 
+/// Prunes stale files, unexpected subdirectories, links, and non-regular entries inside `dir_path`.
 fn prune_stale_in_dir(
     dir_path: &Path,
-    rel_prefix: &str,
+    relative_prefix: &str,
     expected_keys: &BTreeSet<&str>,
     pruned_entries: &mut Vec<String>,
 ) -> Result<(), XtaskError> {
@@ -886,7 +899,7 @@ fn prune_stale_in_dir(
                 .map_err(|_| XtaskError::InvalidFilename {
                     path: entry_path.clone(),
                 })?;
-        let rel_path = format!("{rel_prefix}/{entry_name}");
+        let relative_path = format!("{relative_prefix}/{entry_name}");
         let metadata = fs::symlink_metadata(&entry_path).map_err(|source| XtaskError::Io {
             path: entry_path.clone(),
             source,
@@ -898,17 +911,17 @@ fn prune_stale_in_dir(
                 path: entry_path.clone(),
                 source,
             })?;
-            pruned_entries.push(rel_path);
+            pruned_entries.push(relative_path);
         } else if metadata.is_dir() {
             // None of the expected outputs live in nested subdirectories under `schemas/` or `ts/`.
             remove_dir_tree_safely(&entry_path)?;
-            pruned_entries.push(rel_path);
-        } else if !expected_keys.contains(rel_path.as_str()) {
+            pruned_entries.push(relative_path);
+        } else if !metadata.is_file() || !expected_keys.contains(relative_path.as_str()) {
             fs::remove_file(&entry_path).map_err(|source| XtaskError::Io {
                 path: entry_path.clone(),
                 source,
             })?;
-            pruned_entries.push(rel_path);
+            pruned_entries.push(relative_path);
         }
     }
 
@@ -967,9 +980,10 @@ fn remove_dir_tree_safely(root_dir: &Path) -> Result<(), XtaskError> {
     Ok(())
 }
 
-fn join_rel_path(base_dir: &Path, rel_path: &str) -> PathBuf {
+/// Appends a forward-slash `relative_path` onto `base_dir` using native path separators.
+fn join_relative_path(base_dir: &Path, relative_path: &str) -> PathBuf {
     let mut full_path = base_dir.to_path_buf();
-    for segment in rel_path.split('/') {
+    for segment in relative_path.split('/') {
         full_path.push(segment);
     }
     full_path
@@ -979,6 +993,7 @@ fn join_rel_path(base_dir: &Path, rel_path: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    /// Verifies `normalize_path_for_lstat` strips trailing `.` segments while preserving `.` and verbatim prefixes.
     #[test]
     fn normalize_path_for_lstat_strips_trailing_dot_segments() {
         assert_eq!(normalize_path_for_lstat(Path::new(".")), PathBuf::from("."));

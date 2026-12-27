@@ -6,12 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use scenario_schema::{
-    ConvoyRouteDef, ConvoyRouteId, DepositDef, ErrorCode, EventsSpec, FactoryRules, HexCoord,
-    HexId, MajorPowerDef, MajorPowerId, MinorNationDef, MinorNationId, MobilizationUnitDef,
-    NationEconomyInit, NationId, OobSpec, RoleBindingDef, RoleId, ScenarioBundle,
-    ScenarioBundleHash, ScenarioMeta, SeaZoneDef, SeaZoneId, SideDef, SideId, StaffStageDef,
-    TechSpec, TechTierModifiers, TechTrackId, UnitTypeId, UnitTypesSpec, WeatherSpec,
-    WeatherZoneId, odd_q_neighbors,
+    CanonicalHexOverride, ConvoyRouteDef, ConvoyRouteId, DepositDef, ErrorCode, EventsSpec,
+    FactoryRules, HexCoord, HexDir, HexId, MajorPowerDef, MajorPowerId, MapBundle, MinorNationDef,
+    MinorNationId, MobilizationUnitDef, NationEconomyInit, NationId, OobSpec, RoleBindingDef,
+    RoleId, ScenarioBundle, ScenarioBundleHash, ScenarioMeta, SeaZoneDef, SeaZoneId, SideDef,
+    SideId, StaffStageDef, TechSpec, TechTierModifiers, TechTrackId, UnitTypeId, UnitTypesSpec,
+    WeatherSpec, WeatherZoneId, odd_q_neighbors,
 };
 
 use crate::error::{SimError, SimErrorCode};
@@ -82,9 +82,9 @@ pub(crate) fn supercover_chunk_indices(
 ) -> BTreeSet<usize> {
     let mut visited_chunks = BTreeSet::new();
     let record = |chunks: &mut BTreeSet<usize>, column: i64, row: i64| {
-        if let (Ok(col_u16), Ok(row_u16)) = (u16::try_from(column), u16::try_from(row)) {
+        if let (Ok(column_u16), Ok(row_u16)) = (u16::try_from(column), u16::try_from(row)) {
             chunks.insert(chunk_index_for_coord(
-                HexCoord::new(col_u16, row_u16),
+                HexCoord::new(column_u16, row_u16),
                 chunk_cols,
             ));
         }
@@ -226,6 +226,325 @@ fn compute_initial_next_entity_seq(oob: &OobSpec) -> Result<u64, SimError> {
     }
 }
 
+/// Canonical sorted interning tables and lookup indices built during [`StaticScenario::from_bundle`].
+struct InternTables {
+    nation_table: Vec<NationId>,
+    weather_zone_table: Vec<WeatherZoneId>,
+    sea_zone_table: Vec<SeaZoneId>,
+    nation_to_slot: BTreeMap<NationId, NationSlot>,
+    weather_to_slot: BTreeMap<WeatherZoneId, WeatherZoneSlot>,
+    sea_to_slot: BTreeMap<SeaZoneId, SeaZoneSlot>,
+}
+
+/// Dense static hex arena, city names, Turn-0 overrides, and per-chunk static metadata.
+struct ExpandedHexArena {
+    static_hexes: Vec<StaticHex>,
+    city_names: BTreeMap<HexId, String>,
+    initial_hex_overrides: Vec<InitialHexDynamicOverride>,
+    static_chunk_index: Vec<StaticChunkData>,
+    sea_zone_chunks: BTreeMap<SeaZoneId, BTreeSet<usize>>,
+}
+
+/// Resolved static hex and zone identifiers produced for a single map cell during arena expansion.
+struct ExpandedHexCell<'a> {
+    static_hex: StaticHex,
+    weather_zone_id: &'a WeatherZoneId,
+    sea_zone_id: Option<&'a SeaZoneId>,
+}
+
+/// Encodes a set of hex edge directions into a compact 6-bit direction bitmask.
+fn edge_direction_mask(directions: &BTreeSet<HexDir>) -> u8 {
+    let mut direction_mask = 0u8;
+    for &direction in directions {
+        direction_mask |= hex_dir_bit(direction);
+    }
+    direction_mask
+}
+
+/// Builds sorted nation, weather-zone, and sea-zone intern tables enforcing `u16::MAX` ceilings.
+fn build_intern_tables(bundle: &ScenarioBundle) -> Result<InternTables, SimError> {
+    let mut nation_table: Vec<NationId> = bundle
+        .factions
+        .major_powers
+        .keys()
+        .map(|id| NationId::Major { id: id.clone() })
+        .chain(
+            bundle
+                .factions
+                .minor_nations
+                .keys()
+                .map(|id| NationId::Minor { id: id.clone() }),
+        )
+        .collect();
+    nation_table.sort();
+    if nation_table.len() > usize::from(u16::MAX) {
+        return Err(SimError::new(
+            SimErrorCode::OutOfBounds,
+            "nation intern table exceeds u16::MAX ceiling",
+        ));
+    }
+
+    let weather_zone_table: Vec<WeatherZoneId> = bundle.weather.zones.keys().cloned().collect();
+    if weather_zone_table.len() > usize::from(u16::MAX) {
+        return Err(SimError::new(
+            SimErrorCode::OutOfBounds,
+            "weather zone intern table exceeds u16::MAX ceiling",
+        ));
+    }
+
+    let sea_zone_table: Vec<SeaZoneId> = bundle.map.sea_zones.keys().cloned().collect();
+    if sea_zone_table.len() > usize::from(u16::MAX) {
+        return Err(SimError::new(
+            SimErrorCode::OutOfBounds,
+            "sea zone intern table exceeds u16::MAX ceiling",
+        ));
+    }
+
+    let nation_to_slot = nation_table
+        .iter()
+        .enumerate()
+        .map(|(index, nation)| {
+            let slot = u16::try_from(index).unwrap_or(u16::MAX);
+            (nation.clone(), NationSlot(slot))
+        })
+        .collect();
+    let weather_to_slot = weather_zone_table
+        .iter()
+        .enumerate()
+        .map(|(index, zone)| {
+            let slot = u16::try_from(index).unwrap_or(u16::MAX);
+            (zone.clone(), WeatherZoneSlot(slot))
+        })
+        .collect();
+    let sea_to_slot = sea_zone_table
+        .iter()
+        .enumerate()
+        .map(|(index, zone)| {
+            let slot = u16::try_from(index).unwrap_or(u16::MAX);
+            (zone.clone(), SeaZoneSlot(slot))
+        })
+        .collect();
+
+    Ok(InternTables {
+        nation_table,
+        weather_zone_table,
+        sea_zone_table,
+        nation_to_slot,
+        weather_to_slot,
+        sea_to_slot,
+    })
+}
+
+/// Resolves a single overridden map cell into its static hex, city name, and Turn-0 dynamic seed.
+fn expand_overridden_hex<'a>(
+    hex_id: HexId,
+    hex_override: &'a CanonicalHexOverride,
+    map: &'a MapBundle,
+    tables: &InternTables,
+    city_names: &mut BTreeMap<HexId, String>,
+    initial_hex_overrides: &mut Vec<InitialHexDynamicOverride>,
+) -> Result<ExpandedHexCell<'a>, SimError> {
+    let terrain = hex_override.terrain.unwrap_or(map.default_terrain);
+    let weather_zone_id = hex_override
+        .weather_zone_id
+        .as_ref()
+        .unwrap_or(&map.default_weather_zone);
+    let weather_slot = *tables.weather_to_slot.get(weather_zone_id).ok_or_else(|| {
+        SimError::new(
+            SimErrorCode::InvalidScenario,
+            "hex override weather zone missing from intern table",
+        )
+    })?;
+    let (sea_slot, sea_zone_id) = if terrain.is_sea() {
+        let resolved_sea_id = hex_override
+            .sea_zone_id
+            .as_ref()
+            .or(map.default_sea_zone_id.as_ref());
+        let slot = match resolved_sea_id {
+            Some(zone_id) => Some(*tables.sea_to_slot.get(zone_id).ok_or_else(|| {
+                SimError::new(
+                    SimErrorCode::InvalidScenario,
+                    "hex override sea zone missing from intern table",
+                )
+            })?),
+            None => None,
+        };
+        (slot, resolved_sea_id)
+    } else {
+        (None, None)
+    };
+
+    if let Some(ref city) = hex_override.city_name {
+        city_names.insert(hex_id, city.clone());
+    }
+
+    let owner_slot = match &hex_override.initial_owner {
+        Some(nation) => Some(*tables.nation_to_slot.get(nation).ok_or_else(|| {
+            SimError::new(
+                SimErrorCode::InvalidScenario,
+                "hex initial_owner missing from intern table",
+            )
+        })?),
+        None => None,
+    };
+    if owner_slot.is_some()
+        || hex_override.civilian_factories > 0
+        || hex_override.military_factories > 0
+    {
+        initial_hex_overrides.push(InitialHexDynamicOverride {
+            hex_id,
+            owner: owner_slot,
+            civilian_factories: hex_override.civilian_factories,
+            military_factories: hex_override.military_factories,
+        });
+    }
+
+    Ok(ExpandedHexCell {
+        static_hex: StaticHex {
+            terrain,
+            weather_zone: weather_slot,
+            sea_zone: sea_slot,
+            victory_points: hex_override.victory_points,
+            port_level: hex_override.port_level,
+            airfield_level: hex_override.airfield_level,
+            depot_level: hex_override.depot_level,
+            base_fort_level: hex_override.fort_level,
+            rail: hex_override.rail,
+            road: hex_override.road,
+            river_mask: edge_direction_mask(&hex_override.river_edges),
+            strait_mask: edge_direction_mask(&hex_override.strait_edges),
+        },
+        weather_zone_id,
+        sea_zone_id,
+    })
+}
+
+/// Expands the sparse map overrides into the dense `StaticHex` arena and `16x16` chunk metadata.
+fn expand_dense_hex_arena(
+    map: &MapBundle,
+    tables: &InternTables,
+    chunk_cols: u16,
+    chunk_rows: u16,
+) -> Result<ExpandedHexArena, SimError> {
+    let total_chunks = usize::from(chunk_cols) * usize::from(chunk_rows);
+    let total_hexes = usize::from(map.width) * usize::from(map.height);
+
+    let default_weather_slot = *tables
+        .weather_to_slot
+        .get(&map.default_weather_zone)
+        .ok_or_else(|| {
+            SimError::new(
+                SimErrorCode::InvalidScenario,
+                "default weather zone missing from intern table",
+            )
+        })?;
+    let default_sea_slot = match &map.default_sea_zone_id {
+        Some(zone_id) => Some(*tables.sea_to_slot.get(zone_id).ok_or_else(|| {
+            SimError::new(
+                SimErrorCode::InvalidScenario,
+                "default sea zone missing from intern table",
+            )
+        })?),
+        None => None,
+    };
+
+    let mut static_hexes = Vec::with_capacity(total_hexes);
+    let mut city_names = BTreeMap::new();
+    let mut initial_hex_overrides = Vec::new();
+    let mut static_chunk_index = vec![StaticChunkData::default(); total_chunks];
+    let mut sea_zone_chunks: BTreeMap<SeaZoneId, BTreeSet<usize>> = BTreeMap::new();
+
+    for row in 0..map.height {
+        for column in 0..map.width {
+            let coord = HexCoord::new(column, row);
+            let hex_id = HexId(u32::from(row) * u32::from(map.width) + u32::from(column));
+            let chunk_index = chunk_index_for_coord(coord, chunk_cols);
+
+            let cell = if let Some(hex_override) = map.hex_overrides.get(&hex_id) {
+                expand_overridden_hex(
+                    hex_id,
+                    hex_override,
+                    map,
+                    tables,
+                    &mut city_names,
+                    &mut initial_hex_overrides,
+                )?
+            } else {
+                let terrain = map.default_terrain;
+                let (sea_slot, sea_zone_id) = if terrain.is_sea() {
+                    (default_sea_slot, map.default_sea_zone_id.as_ref())
+                } else {
+                    (None, None)
+                };
+                ExpandedHexCell {
+                    static_hex: StaticHex {
+                        terrain,
+                        weather_zone: default_weather_slot,
+                        sea_zone: sea_slot,
+                        victory_points: 0,
+                        port_level: 0,
+                        airfield_level: 0,
+                        depot_level: 0,
+                        base_fort_level: 0,
+                        rail: false,
+                        road: false,
+                        river_mask: 0,
+                        strait_mask: 0,
+                    },
+                    weather_zone_id: &map.default_weather_zone,
+                    sea_zone_id,
+                }
+            };
+
+            static_hexes.push(cell.static_hex);
+            if let Some(chunk_data) = static_chunk_index.get_mut(chunk_index) {
+                chunk_data
+                    .weather_zones
+                    .insert(cell.weather_zone_id.clone());
+                if let Some(zone_id) = cell.sea_zone_id {
+                    chunk_data.sea_zones.insert(zone_id.clone());
+                    sea_zone_chunks
+                        .entry(zone_id.clone())
+                        .or_default()
+                        .insert(chunk_index);
+                }
+            }
+        }
+    }
+
+    Ok(ExpandedHexArena {
+        static_hexes,
+        city_names,
+        initial_hex_overrides,
+        static_chunk_index,
+        sea_zone_chunks,
+    })
+}
+
+/// Indexes each convoy route into every static chunk touching its ports or sea-zone path.
+fn index_convoy_route_chunks(
+    convoy_routes: &BTreeMap<ConvoyRouteId, ConvoyRouteDef>,
+    sea_zone_chunks: &BTreeMap<SeaZoneId, BTreeSet<usize>>,
+    chunk_cols: u16,
+    static_chunk_index: &mut [StaticChunkData],
+) {
+    for (route_id, route) in convoy_routes {
+        let mut route_chunks = BTreeSet::new();
+        route_chunks.insert(chunk_index_for_coord(route.origin_port, chunk_cols));
+        route_chunks.insert(chunk_index_for_coord(route.dest_port, chunk_cols));
+        for sea_zone_id in &route.sea_zone_path {
+            if let Some(zone_chunks) = sea_zone_chunks.get(sea_zone_id) {
+                route_chunks.extend(zone_chunks.iter().copied());
+            }
+        }
+        for chunk_index in route_chunks {
+            if let Some(chunk_data) = static_chunk_index.get_mut(chunk_index) {
+                chunk_data.convoy_routes.insert(route_id.clone());
+            }
+        }
+    }
+}
+
 /// Immutable `Arc`-shared static scenario substrate and `FowView`-safe pure math kernels (`CINV-1`,
 /// `CINV-2`, `CINV-8`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,253 +606,24 @@ impl StaticScenario {
         })?;
 
         let initial_next_entity_seq = compute_initial_next_entity_seq(&bundle.oob)?;
-
-        // Build canonical sorted interning tables enforcing u16::MAX table ceilings.
-        let mut nation_table: Vec<NationId> = bundle
-            .factions
-            .major_powers
-            .keys()
-            .map(|id| NationId::Major { id: id.clone() })
-            .chain(
-                bundle
-                    .factions
-                    .minor_nations
-                    .keys()
-                    .map(|id| NationId::Minor { id: id.clone() }),
-            )
-            .collect();
-        nation_table.sort();
-        if nation_table.len() > usize::from(u16::MAX) {
-            return Err(SimError::new(
-                SimErrorCode::OutOfBounds,
-                "nation intern table exceeds u16::MAX ceiling",
-            ));
-        }
-
-        let weather_zone_table: Vec<WeatherZoneId> = bundle.weather.zones.keys().cloned().collect();
-        if weather_zone_table.len() > usize::from(u16::MAX) {
-            return Err(SimError::new(
-                SimErrorCode::OutOfBounds,
-                "weather zone intern table exceeds u16::MAX ceiling",
-            ));
-        }
-
-        let sea_zone_table: Vec<SeaZoneId> = bundle.map.sea_zones.keys().cloned().collect();
-        if sea_zone_table.len() > usize::from(u16::MAX) {
-            return Err(SimError::new(
-                SimErrorCode::OutOfBounds,
-                "sea zone intern table exceeds u16::MAX ceiling",
-            ));
-        }
-
-        let nation_to_slot: BTreeMap<NationId, NationSlot> = nation_table
-            .iter()
-            .enumerate()
-            .map(|(index, nation)| {
-                let slot = u16::try_from(index).unwrap_or(u16::MAX);
-                (nation.clone(), NationSlot(slot))
-            })
-            .collect();
-        let weather_to_slot: BTreeMap<&WeatherZoneId, WeatherZoneSlot> = weather_zone_table
-            .iter()
-            .enumerate()
-            .map(|(index, zone)| {
-                let slot = u16::try_from(index).unwrap_or(u16::MAX);
-                (zone, WeatherZoneSlot(slot))
-            })
-            .collect();
-        let sea_to_slot: BTreeMap<&SeaZoneId, SeaZoneSlot> = sea_zone_table
-            .iter()
-            .enumerate()
-            .map(|(index, zone)| {
-                let slot = u16::try_from(index).unwrap_or(u16::MAX);
-                (zone, SeaZoneSlot(slot))
-            })
-            .collect();
+        let intern_tables = build_intern_tables(&bundle)?;
 
         let map_width = bundle.map.width;
         let map_height = bundle.map.height;
         let chunk_cols = map_width.div_ceil(CHUNK_SIZE);
         let chunk_rows = map_height.div_ceil(CHUNK_SIZE);
-        let total_chunks = usize::from(chunk_cols) * usize::from(chunk_rows);
-        let total_hexes = usize::from(map_width) * usize::from(map_height);
-
-        let default_weather_slot = *weather_to_slot
-            .get(&bundle.map.default_weather_zone)
-            .ok_or_else(|| {
-                SimError::new(
-                    SimErrorCode::InvalidScenario,
-                    "default weather zone missing from intern table",
-                )
-            })?;
-        let default_sea_slot = match &bundle.map.default_sea_zone_id {
-            Some(zone_id) => Some(*sea_to_slot.get(zone_id).ok_or_else(|| {
-                SimError::new(
-                    SimErrorCode::InvalidScenario,
-                    "default sea zone missing from intern table",
-                )
-            })?),
-            None => None,
-        };
-
-        let mut static_hexes: Vec<StaticHex> = Vec::with_capacity(total_hexes);
-        let mut city_names: BTreeMap<HexId, String> = BTreeMap::new();
-        let mut initial_hex_overrides: Vec<InitialHexDynamicOverride> = Vec::new();
-        let mut static_chunk_index: Vec<StaticChunkData> =
-            vec![StaticChunkData::default(); total_chunks];
-        let mut sea_zone_chunks: BTreeMap<SeaZoneId, BTreeSet<usize>> = BTreeMap::new();
-
-        for row in 0..map_height {
-            for col in 0..map_width {
-                let coord = HexCoord::new(col, row);
-                let hex_id = HexId(u32::from(row) * u32::from(map_width) + u32::from(col));
-                let chunk_idx = chunk_index_for_coord(coord, chunk_cols);
-
-                let (static_hex, weather_id, sea_id_opt) =
-                    if let Some(hex_override) = bundle.map.hex_overrides.get(&hex_id) {
-                        let terrain = hex_override.terrain.unwrap_or(bundle.map.default_terrain);
-                        let weather_id = hex_override
-                            .weather_zone_id
-                            .as_ref()
-                            .unwrap_or(&bundle.map.default_weather_zone);
-                        let weather_slot = *weather_to_slot.get(weather_id).ok_or_else(|| {
-                            SimError::new(
-                                SimErrorCode::InvalidScenario,
-                                "hex override weather zone missing from intern table",
-                            )
-                        })?;
-                        let (sea_slot, sea_id_opt) = if terrain.is_sea() {
-                            let resolved_sea_id = hex_override
-                                .sea_zone_id
-                                .as_ref()
-                                .or(bundle.map.default_sea_zone_id.as_ref());
-                            let slot = match resolved_sea_id {
-                                Some(id) => Some(*sea_to_slot.get(id).ok_or_else(|| {
-                                    SimError::new(
-                                        SimErrorCode::InvalidScenario,
-                                        "hex override sea zone missing from intern table",
-                                    )
-                                })?),
-                                None => None,
-                            };
-                            (slot, resolved_sea_id)
-                        } else {
-                            (None, None)
-                        };
-
-                        if let Some(ref city) = hex_override.city_name {
-                            city_names.insert(hex_id, city.clone());
-                        }
-
-                        let owner_slot = match &hex_override.initial_owner {
-                            Some(nation) => Some(*nation_to_slot.get(nation).ok_or_else(|| {
-                                SimError::new(
-                                    SimErrorCode::InvalidScenario,
-                                    "hex initial_owner missing from intern table",
-                                )
-                            })?),
-                            None => None,
-                        };
-                        if owner_slot.is_some()
-                            || hex_override.civilian_factories > 0
-                            || hex_override.military_factories > 0
-                        {
-                            initial_hex_overrides.push(InitialHexDynamicOverride {
-                                hex_id,
-                                owner: owner_slot,
-                                civilian_factories: hex_override.civilian_factories,
-                                military_factories: hex_override.military_factories,
-                            });
-                        }
-
-                        let mut river_mask = 0u8;
-                        for &direction in &hex_override.river_edges {
-                            river_mask |= hex_dir_bit(direction);
-                        }
-                        let mut strait_mask = 0u8;
-                        for &direction in &hex_override.strait_edges {
-                            strait_mask |= hex_dir_bit(direction);
-                        }
-
-                        (
-                            StaticHex {
-                                terrain,
-                                weather_zone: weather_slot,
-                                sea_zone: sea_slot,
-                                victory_points: hex_override.victory_points,
-                                port_level: hex_override.port_level,
-                                airfield_level: hex_override.airfield_level,
-                                depot_level: hex_override.depot_level,
-                                base_fort_level: hex_override.fort_level,
-                                rail: hex_override.rail,
-                                road: hex_override.road,
-                                river_mask,
-                                strait_mask,
-                            },
-                            weather_id,
-                            sea_id_opt,
-                        )
-                    } else {
-                        let terrain = bundle.map.default_terrain;
-                        let (sea_slot, sea_id_opt) = if terrain.is_sea() {
-                            (default_sea_slot, bundle.map.default_sea_zone_id.as_ref())
-                        } else {
-                            (None, None)
-                        };
-                        (
-                            StaticHex {
-                                terrain,
-                                weather_zone: default_weather_slot,
-                                sea_zone: sea_slot,
-                                victory_points: 0,
-                                port_level: 0,
-                                airfield_level: 0,
-                                depot_level: 0,
-                                base_fort_level: 0,
-                                rail: false,
-                                road: false,
-                                river_mask: 0,
-                                strait_mask: 0,
-                            },
-                            &bundle.map.default_weather_zone,
-                            sea_id_opt,
-                        )
-                    };
-
-                static_hexes.push(static_hex);
-                if let Some(chunk_data) = static_chunk_index.get_mut(chunk_idx) {
-                    chunk_data.weather_zones.insert(weather_id.clone());
-                    if let Some(sea_zone_id) = sea_id_opt {
-                        chunk_data.sea_zones.insert(sea_zone_id.clone());
-                        sea_zone_chunks
-                            .entry(sea_zone_id.clone())
-                            .or_default()
-                            .insert(chunk_idx);
-                    }
-                }
-            }
-        }
-
-        // Index each convoy route into chunks containing origin_port, dest_port, and every sea-zone hex.
-        for (route_id, route) in &bundle.economy.convoy_routes {
-            let mut route_chunks = BTreeSet::new();
-            route_chunks.insert(chunk_index_for_coord(route.origin_port, chunk_cols));
-            route_chunks.insert(chunk_index_for_coord(route.dest_port, chunk_cols));
-            for sea_zone_id in &route.sea_zone_path {
-                if let Some(zone_chunks) = sea_zone_chunks.get(sea_zone_id) {
-                    route_chunks.extend(zone_chunks.iter().copied());
-                }
-            }
-            for chunk_idx in route_chunks {
-                if let Some(chunk_data) = static_chunk_index.get_mut(chunk_idx) {
-                    chunk_data.convoy_routes.insert(route_id.clone());
-                }
-            }
-        }
+        let mut arena =
+            expand_dense_hex_arena(&bundle.map, &intern_tables, chunk_cols, chunk_rows)?;
+        index_convoy_route_chunks(
+            &bundle.economy.convoy_routes,
+            &arena.sea_zone_chunks,
+            chunk_cols,
+            &mut arena.static_chunk_index,
+        );
 
         let minor_mobilization_forces = bundle.oob.minor_mobilization_forces.clone();
         let initial_turn_setup = InitialTurnSetup {
-            hex_overrides: initial_hex_overrides,
+            hex_overrides: arena.initial_hex_overrides,
             oob: bundle.oob,
             initial_power_roles: bundle.roles.power_roles,
             initial_stockpiles: bundle.economy.initial_stockpiles,
@@ -548,11 +638,11 @@ impl StaticScenario {
             chunk_cols,
             chunk_rows,
             sides: bundle.factions.sides,
-            nation_table,
-            weather_zone_table,
-            sea_zone_table,
-            static_hexes,
-            city_names,
+            nation_table: intern_tables.nation_table,
+            weather_zone_table: intern_tables.weather_zone_table,
+            sea_zone_table: intern_tables.sea_zone_table,
+            static_hexes: arena.static_hexes,
+            city_names: arena.city_names,
             major_power_defs: bundle.factions.major_powers,
             minor_nation_defs: bundle.factions.minor_nations,
             sea_zones: bundle.map.sea_zones,
@@ -565,7 +655,7 @@ impl StaticScenario {
             events: bundle.events,
             minor_mobilization_forces,
             staff_cycle: bundle.roles.staff_cycle,
-            static_chunk_index,
+            static_chunk_index: arena.static_chunk_index,
             initial_turn_setup,
         }))
     }
@@ -862,8 +952,8 @@ impl StaticScenario {
         &self,
         port_hex: HexId,
     ) -> Result<BTreeSet<SeaZoneId>, SimError> {
-        let hex_info = self.static_hex(port_hex)?;
-        if hex_info.port_level == 0 {
+        let port_static = self.static_hex(port_hex)?;
+        if port_static.port_level == 0 {
             return Ok(BTreeSet::new());
         }
         let coord = self.hex_coord(port_hex)?;

@@ -401,6 +401,25 @@ impl WorldState {
         })
     }
 
+    /// Validates `power` exists and resolves its unlocked tier for an optional unit `tech_track`
+    /// (`0` when absent).
+    fn resolve_power_unit_tier(
+        &self,
+        power: &MajorPowerId,
+        tech_track: Option<&TechTrackId>,
+    ) -> Result<u8, SimError> {
+        if !self.diplomacy_weather.major_powers.contains_key(power) {
+            return Err(SimError::new(
+                SimErrorCode::UnknownEntity,
+                "major power does not exist",
+            ));
+        }
+        match tech_track {
+            Some(track) => self.unlocked_tech_tier(power, track),
+            None => Ok(0),
+        }
+    }
+
     /// Convenience wrapper delegating to [`StaticScenario::is_hex_in_airfield_range`] using
     /// `owner_power`'s currently unlocked tech tier.
     ///
@@ -415,23 +434,13 @@ impl WorldState {
         owner_power: &MajorPowerId,
         air_wing_type_id: &UnitTypeId,
     ) -> Result<bool, SimError> {
-        if !self
-            .diplomacy_weather
-            .major_powers
-            .contains_key(owner_power)
-        {
-            return Err(SimError::new(
-                SimErrorCode::UnknownEntity,
-                "owner major power does not exist",
-            ));
-        }
-        let tier = match self.static_scenario.unit_types().air.get(air_wing_type_id) {
-            Some(air_def) => match air_def.tech_track.as_ref() {
-                Some(track) => self.unlocked_tech_tier(owner_power, track)?,
-                None => 0,
-            },
-            None => 0,
-        };
+        let tech_track = self
+            .static_scenario
+            .unit_types()
+            .air
+            .get(air_wing_type_id)
+            .and_then(|air_definition| air_definition.tech_track.as_ref());
+        let tier = self.resolve_power_unit_tier(owner_power, tech_track)?;
         self.static_scenario.is_hex_in_airfield_range(
             airfield_hex,
             target_hex,
@@ -524,19 +533,13 @@ impl WorldState {
         power: &MajorPowerId,
         unit_type_id: &UnitTypeId,
     ) -> Result<EffectiveGroundStats, SimError> {
-        if !self.diplomacy_weather.major_powers.contains_key(power) {
-            return Err(SimError::new(
-                SimErrorCode::UnknownEntity,
-                "major power does not exist",
-            ));
-        }
-        let tier = match self.static_scenario.unit_types().ground.get(unit_type_id) {
-            Some(def) => match def.tech_track.as_ref() {
-                Some(track) => self.unlocked_tech_tier(power, track)?,
-                None => 0,
-            },
-            None => 0,
-        };
+        let tech_track = self
+            .static_scenario
+            .unit_types()
+            .ground
+            .get(unit_type_id)
+            .and_then(|ground_definition| ground_definition.tech_track.as_ref());
+        let tier = self.resolve_power_unit_tier(power, tech_track)?;
         self.static_scenario
             .effective_ground_stats(unit_type_id, tier)
     }
@@ -552,19 +555,13 @@ impl WorldState {
         power: &MajorPowerId,
         unit_type_id: &UnitTypeId,
     ) -> Result<EffectiveNavalStats, SimError> {
-        if !self.diplomacy_weather.major_powers.contains_key(power) {
-            return Err(SimError::new(
-                SimErrorCode::UnknownEntity,
-                "major power does not exist",
-            ));
-        }
-        let tier = match self.static_scenario.unit_types().naval.get(unit_type_id) {
-            Some(def) => match def.tech_track.as_ref() {
-                Some(track) => self.unlocked_tech_tier(power, track)?,
-                None => 0,
-            },
-            None => 0,
-        };
+        let tech_track = self
+            .static_scenario
+            .unit_types()
+            .naval
+            .get(unit_type_id)
+            .and_then(|naval_definition| naval_definition.tech_track.as_ref());
+        let tier = self.resolve_power_unit_tier(power, tech_track)?;
         self.static_scenario
             .effective_naval_stats(unit_type_id, tier)
     }
@@ -580,19 +577,13 @@ impl WorldState {
         power: &MajorPowerId,
         unit_type_id: &UnitTypeId,
     ) -> Result<EffectiveAirStats, SimError> {
-        if !self.diplomacy_weather.major_powers.contains_key(power) {
-            return Err(SimError::new(
-                SimErrorCode::UnknownEntity,
-                "major power does not exist",
-            ));
-        }
-        let tier = match self.static_scenario.unit_types().air.get(unit_type_id) {
-            Some(def) => match def.tech_track.as_ref() {
-                Some(track) => self.unlocked_tech_tier(power, track)?,
-                None => 0,
-            },
-            None => 0,
-        };
+        let tech_track = self
+            .static_scenario
+            .unit_types()
+            .air
+            .get(unit_type_id)
+            .and_then(|air_definition| air_definition.tech_track.as_ref());
+        let tier = self.resolve_power_unit_tier(power, tech_track)?;
         self.static_scenario.effective_air_stats(unit_type_id, tier)
     }
 
