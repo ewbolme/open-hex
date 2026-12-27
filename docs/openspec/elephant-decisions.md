@@ -81,3 +81,14 @@
 - **Main Alternative & Trade-off:** Export all `scenario_schema` enums eagerly in Cut 2 (slightly fewer edits in Cut 3, but bloats Cut 2 ABI surface with dead types).
 - **Affected Contracts / Cuts:** `scenario_schema` (codegen feature only), `sim_core`, `fog_of_war`, `xtask`, `packages/protocol-types`.
 - **How to Revisit:** Cut 3 (`fog_of_war`) naturally adds the remaining `codegen` derives when `FowView`/`RenderSlice` reference them.
+
+### DEC-007 — Align `architecture_brief.md` with Settled `sim_core` `REV-004` Forward-Only Mutations
+- **Authority:** Elephant decision (delegated upfront by user, implementing prior settled human/Elephant `REV-004` override from commit `34e307a`)
+- **Cut:** Cross-cut (`architecture_brief.md`, `sim_core`, `fog_of_war`, `llm_orchestrator`, `turn_engine`)
+- **Impact:** High (cross-cut Stage 2 & mutation contract)
+- **Related Findings:** `sim_core` `REV-004` (supersedes `RSK-045`, `RSK-066`, `RSK-072`, `RSK-119` Stage 2 rollback)
+- **Decision:** Synchronize `docs/openspec/architecture_brief.md` (`CINV-4`, Section 2 Constraints, Section 3 Workspace/Lifecycle Table, and Section 5 `sim_core`/`turn_engine`) to reflect the prior settled `REV-004` override removing `WorldState::try_transact`, `Stage2StagingTx`, and dynamic CoW rollback wrappers in favor of strictly forward-only precondition-checked mutators. Retain map-frozen `Stage2ValidationView` validation with zero map reveals during Stage 2 until Stage 2 finishes and `fog_of_war` refreshes `FowView` once before Stage 3; on unrecoverable Stage 1/2 LLM failure, valid committed Stage 2a actions remain committed while failed analytical memory deltas are discarded and `FallbackPolicy` finishes the turn cleanly.
+- **Rationale:** `sim_core/design.md` §3.2 explicitly noted `architecture_brief.md` `CINV-4` would be aligned after `REV-004`; leaving stale `try_transact` / Stage 2 rollback text in the brief creates false contradictions during `sim_core` Iteration 2 review and downstream Cut 3/7/11 drafting.
+- **Main Alternative & Trade-off:** Keep `architecture_brief.md` unchanged and carry contradiction notes in every cut's triage log. Rejected because inconsistencies must be resolved at the owning design level.
+- **Affected Contracts / Cuts:** `sim_core`, `fog_of_war`, `llm_orchestrator`, `turn_engine`.
+- **How to Revisit:** Re-introducing transactional rollback would require restoring snapshot/CoW support in `sim_core` and reverting `REV-004` in `architecture_brief.md` and `sim_core/design.md`.
