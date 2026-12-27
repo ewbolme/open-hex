@@ -25,9 +25,9 @@ use sim_core::{
     ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirDirectiveKind, AirWingState,
     CampaignAction, CommandNodeId, CommandNodeKind, CommandableEntityRef, ConvoyMissionAssignment,
     ConvoyMissionKind, DiplomaticStatusView, EconomyAction, GroundAction, GroundUnitLocation,
-    GroundUnitState, HexCoord, HexRect, MajorPowerId, NationId, NavalAirAction, PlayableSide,
-    PortShipState, RoleTopology, SafeI64, SideId, StaticScenario, TurnAction, VeterancyXp,
-    WorldState, WorldStateHash, hex_distance,
+    GroundUnitState, HexCoord, HexRect, MAX_JS_SAFE_INT, MajorPowerId, NationId, NavalAirAction,
+    PlayableSide, PortShipState, RoleTopology, SafeI64, SideId, StaticScenario, TurnAction,
+    VeterancyXp, WorldState, WorldStateHash, hex_distance,
 };
 
 /// Minimal contract-faithful ground validator operating strictly over [`ValidationView`] and
@@ -1531,4 +1531,99 @@ fn reference_engine_failed_staging_spawns_do_not_leak_entity_sequence() {
             .contains_key(&valid_unit_id)
     );
     assert_ne!(engine.state_hash(), initial_hash);
+}
+
+/// Regression test (`CODE-022`): verifies `EconomyAction::InvestResearch` accepts reaching exact
+/// `MAX_JS_SAFE_INT` while rejecting any spend pushing `tech_progress_ic` past `MAX_JS_SAFE_INT`
+/// with `ValidationErrorCode::RuleViolation`, preserving `state_hash()` and keeping Stage 2 and
+/// subsequent `FowView` projections unpoisoned (`INV-3`, `INV-5`).
+#[test]
+fn reference_engine_invest_research_rejects_safe_i64_overflow_without_poisoning_views() {
+    let mut world = baseline_world(615);
+    let mut uk_economy = world.economy().stockpiles["uk"].clone();
+    uk_economy.available_ic = 20;
+    world
+        .set_power_economy(&slug("uk"), uk_economy)
+        .expect("seed UK available_ic = 20");
+    world
+        .set_tech_progress_ic(&slug("uk"), &slug("armor"), MAX_JS_SAFE_INT - 5)
+        .expect("seed UK armor tech_progress_ic near MAX_JS_SAFE_INT");
+
+    let mut engine = ReferenceEngine::new(world);
+    engine.begin_stage2().expect("enter Stage 2");
+
+    // 1. Valid neighbor: reaching exact MAX_JS_SAFE_INT succeeds cleanly.
+    let boundary_invest = TurnAction::Economy {
+        action: EconomyAction::InvestResearch {
+            tech_track_id: slug("armor"),
+            ic_spend: SafeI64::new(5).expect("safe"),
+        },
+    };
+    engine
+        .validate_action(&boundary_invest)
+        .expect("investing up to exact MAX_JS_SAFE_INT must validate");
+    engine
+        .apply_action(&boundary_invest)
+        .expect("investing up to exact MAX_JS_SAFE_INT must apply");
+    assert_eq!(
+        engine.world().economy().tech_progress_ic["uk"]["armor"],
+        MAX_JS_SAFE_INT
+    );
+    assert!(engine.stage2_validation_view().is_ok());
+    assert!(engine.fow_view(&slug("allies")).is_ok());
+
+    // 2. Failure case: overflowing past MAX_JS_SAFE_INT fails validation without mutating or poisoning views.
+    let hash_before = engine.state_hash();
+    let stage2_ic_before = engine
+        .stage2_validation_view()
+        .expect("stage2 view before overflow attempt")
+        .as_fow_view()
+        .economy
+        .stockpiles["uk"]
+        .available_ic;
+    let overflow_invest = TurnAction::Economy {
+        action: EconomyAction::InvestResearch {
+            tech_track_id: slug("armor"),
+            ic_spend: SafeI64::new(1).expect("safe"),
+        },
+    };
+
+    let validation_error = engine
+        .validate_action(&overflow_invest)
+        .expect_err("overflowing MAX_JS_SAFE_INT must fail validate_action");
+    assert_eq!(validation_error.code(), ValidationErrorCode::RuleViolation);
+    match engine.apply_action(&overflow_invest) {
+        Err(ApplyActionError::Validation(error)) => {
+            assert_eq!(error.code(), ValidationErrorCode::RuleViolation);
+        }
+        other => panic!(
+            "overflowing MAX_JS_SAFE_INT must return ApplyActionError::Validation(RuleViolation), got {other:?}"
+        ),
+    }
+    assert_eq!(
+        engine.state_hash(),
+        hash_before,
+        "rejected overflow InvestResearch must preserve state_hash"
+    );
+    assert_eq!(
+        engine
+            .stage2_validation_view()
+            .expect("stage2 view must remain valid after rejected overflow")
+            .as_fow_view()
+            .economy
+            .stockpiles["uk"]
+            .available_ic,
+        stage2_ic_before
+    );
+    let post_stage2 = engine
+        .finish_stage2()
+        .expect("finish_stage2 must succeed cleanly after rejected overflow");
+    assert_eq!(
+        post_stage2.economy.tech_progress_ic["uk"]["armor"].get(),
+        MAX_JS_SAFE_INT
+    );
+    assert!(
+        engine.fow_view(&slug("allies")).is_ok(),
+        "fow_view must remain unpoisoned after rejected overflow"
+    );
 }
