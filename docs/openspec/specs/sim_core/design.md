@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-sim_core
 sdd_level: COMPONENT
 sdd_implements: sim_core
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # Design Specification: `sim_core`
@@ -692,19 +692,19 @@ All data-carrying wire enums use internally-tagged structs (`#[serde(tag = "kind
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `Cargo.toml` | `probe` |
-| [ ] | `Cargo.lock` | `probe` |
-| [ ] | `crates/sim_core/Cargo.toml` | `linter, probe` |
-| [ ] | `crates/sim_core/src/lib.rs` | `unit, linter` |
-| [ ] | `crates/scenario_schema/src/lib.rs` | `unit, linter` |
-| [ ] | `crates/scenario_schema/src/validate.rs` | `unit, linter` |
-| [ ] | `crates/scenario_schema/src/types/mod.rs` | `unit, linter` |
-| [ ] | `crates/scenario_schema/src/types/factions.rs` | `unit, linter` |
-| [ ] | `crates/xtask/Cargo.toml` | `linter, probe` |
-| [ ] | `crates/xtask/src/lib.rs` | `unit, linter` |
-| [ ] | `packages/protocol-types/tsconfig.json` | `probe` |
-| [ ] | `packages/protocol-types/generated/schemas/*` | `unit, probe` |
-| [ ] | `packages/protocol-types/generated/ts/*` | `unit, probe` |
+| [x] | `Cargo.toml` | `probe` |
+| [x] | `Cargo.lock` | `probe` |
+| [x] | `crates/sim_core/Cargo.toml` | `linter, probe` |
+| [x] | `crates/sim_core/src/lib.rs` | `unit, linter` |
+| [x] | `crates/scenario_schema/src/lib.rs` | `unit, linter` |
+| [x] | `crates/scenario_schema/src/validate.rs` | `unit, linter` |
+| [x] | `crates/scenario_schema/src/types/mod.rs` | `unit, linter` |
+| [x] | `crates/scenario_schema/src/types/factions.rs` | `unit, linter` |
+| [x] | `crates/xtask/Cargo.toml` | `linter, probe` |
+| [x] | `crates/xtask/src/lib.rs` | `unit, linter` |
+| [x] | `packages/protocol-types/tsconfig.json` | `probe` |
+| [x] | `packages/protocol-types/generated/schemas/*` | `unit, probe` |
+| [x] | `packages/protocol-types/generated/ts/*` | `unit, probe` |
 
 ### 4.2 Invariant & Requirement Coverage Table
 

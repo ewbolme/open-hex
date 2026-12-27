@@ -198,3 +198,14 @@
 - **Main Alternative & Trade-off:** Bump `Cargo.lock` online right now (violates offline hermetic verification scope and changes Cut 1 locked pins without separate approval) or write 40+ repetitive negative error tests for `CODE-007`–`CODE-014` (violates Code Review Policy against excessive test expansion).
 - **Affected Contracts / Cuts:** `sim_core` mutators/checkpoint (`CODE-001`–`CODE-005`), `xtask` internal hygiene (`CODE-032`), workspace `Cargo.toml`/`Cargo.lock` follow-up (`CODE-006`, `CODE-031`).
 - **How to Revisit:** Run `cargo update -p serde -p serde_json` when online and refresh `Cargo.lock` + `design.md` §2.6 pins across workspace.
+
+### DEC-017 — Confirmation 3 & Step 6 Finalization of Cut 2 (`sim_core`) as `VERIFIED`
+- **Authority:** Elephant decision (delegated upfront by user at Confirmation 3 gate)
+- **Cut:** `sim_core`
+- **Impact:** Low (milestone finalization; unblocks Cut 3 `fog_of_war`)
+- **Related Findings:** `sim_core` Code Critic Iter 2 (`APPROVED`, `0` Blockers, `0` Majors, `0` Nits, `0` compacted agents; 100% of 28 authored production files cleanly full-audited across Iter 1–2)
+- **Decision:** Approve Confirmation 3 (`1. Proceed to Finalization`), set `sdd_impl_status: VERIFIED` and mark all 13 §4.1 deliverable checkboxes `[x]` in `docs/openspec/specs/sim_core/design.md`, set `sim_core` status to `Completed` in `docs/openspec/architecture_brief.md` Section 5, unlock `.test_lock.json`, retain `code_critic_report.md` and `test_audit_report.md` on disk, and advance immediately to Cut 3 (`fog_of_war`).
+- **Rationale:** All 51 `sim_core` native tests, 88+16+5 `scenario_schema` tests, 14+3 `xtask` tests (including all 8 Windows NTFS junction tests unsandboxed), 3+5 `wasm32` parity tests, `fmt`, 5x `clippy -D warnings`, `xtask check`, TS 6.0.3 build, Node ESM smoke test, and 7-lens Code Critic Iter 2 passed 100% cleanly.
+- **Main Alternative & Trade-off:** Run optional full-cut Code Critic sweep. Unnecessary because 100% of all 28 authored Cut 2 production files already achieved clean uncompacted `full`-mode audit coverage across Iteration 1 (`18` shard-1 files) and Iteration 2 (`13` shard-1/2 files).
+- **Affected Contracts / Cuts:** Unblocks Cut 3 (`fog_of_war`) and all downstream simulation cuts.
+- **How to Revisit:** Revert `sdd_impl_status` if any regression surfaces during downstream integration.
