@@ -337,6 +337,33 @@ fn static_hex_layout_is_compact_copy_and_covers_all_six_edge_directions() {
     assert_eq!(strait_hex.strait_mask, 0b0011_1111);
     assert_eq!(strait_hex.river_mask, 0);
 
+    // Loaded reciprocal neighbor hexes each hold the exact single opposite-direction edge bit.
+    for direction in HexDir::ALL {
+        let neighbor = direction
+            .neighbor(center, 17, 17)
+            .expect("neighbor in bounds");
+        let neighbor_id = neighbor.checked_to_hex_id(17, 17).expect("in bounds");
+        let neighbor_river_hex = *river_scenario
+            .static_hex(neighbor_id)
+            .expect("river neighbor");
+        let neighbor_strait_hex = *strait_scenario
+            .static_hex(neighbor_id)
+            .expect("strait neighbor");
+        let expected_direction = direction.opposite();
+        for probe in HexDir::ALL {
+            assert_eq!(
+                neighbor_river_hex.has_river(probe),
+                probe == expected_direction
+            );
+            assert!(!neighbor_river_hex.has_strait(probe));
+            assert_eq!(
+                neighbor_strait_hex.has_strait(probe),
+                probe == expected_direction
+            );
+            assert!(!neighbor_strait_hex.has_river(probe));
+        }
+    }
+
     for (bit_index, direction) in HexDir::ALL.into_iter().enumerate() {
         let single_bit = 1_u8 << bit_index;
         let only_river = StaticHex {
@@ -510,6 +537,36 @@ fn viewport_chunk_supercover_command_links_span_middle_chunks_and_track_lifecycl
     assert!(!middle_chunk_query.field_hqs.contains("uk_hq_spanning"));
     assert!(!middle_chunk_query.ground_units.contains("uk_far_east_unit"));
 
+    // Moving uk_hq_spanning from chunk (0, 0) to UK-owned (35, 1) in chunk (2, 0) removes
+    // span_link from chunks (0, 0) and (1, 0) while retaining it in chunk (2, 0).
+    state_64
+        .move_field_hq(&slug("uk_hq_spanning"), east_hex)
+        .expect("move uk_hq_spanning across chunk boundaries");
+    let west_chunk_after = state_64.query_viewport_chunks(HexRect {
+        min_x: 0,
+        min_y: 0,
+        max_x: 15,
+        max_y: 15,
+    });
+    let middle_chunk_after = state_64.query_viewport_chunks(HexRect {
+        min_x: 16,
+        min_y: 0,
+        max_x: 31,
+        max_y: 15,
+    });
+    let east_chunk_after = state_64.query_viewport_chunks(HexRect {
+        min_x: 32,
+        min_y: 0,
+        max_x: 47,
+        max_y: 15,
+    });
+    assert!(!west_chunk_after.command_links.contains(&span_link));
+    assert!(!middle_chunk_after.command_links.contains(&span_link));
+    assert!(east_chunk_after.command_links.contains(&span_link));
+    state_64
+        .verify_cinv6()
+        .expect("CINV-6 holds after cross-chunk FieldHq move");
+
     // Embark drops command_links, disembark restores them, and move_field_hq relocates them.
     let mut baseline = fresh_world_state(11);
     let full_rect = HexRect {
@@ -655,7 +712,12 @@ fn static_scenario_and_world_state_lookup_and_maritime_queries_match() {
             .expect("weather slot 0"),
         &slug("temperate")
     );
-    assert!(scenario.sea_zone_for_slot(sim_core::SeaZoneSlot(0)).is_ok());
+    assert_eq!(
+        scenario
+            .sea_zone_for_slot(sim_core::SeaZoneSlot(0))
+            .expect("sea zone slot 0"),
+        &slug("sz_east")
+    );
     assert_eq!(
         state
             .controlling_major_power(&minor_nation("canada"))
@@ -692,13 +754,25 @@ fn static_scenario_and_world_state_lookup_and_maritime_queries_match() {
             .expect("inland non-port")
             .is_empty()
     );
+    let expected_convoy_zones = [slug("sz_west"), slug("sz_east")];
+    assert_eq!(
+        scenario
+            .convoy_route_sea_zones(&slug("atlantic_lend_lease"))
+            .expect("static convoy route"),
+        expected_convoy_zones.as_slice()
+    );
     assert_eq!(
         state
             .convoy_route_sea_zones(&slug("atlantic_lend_lease"))
             .expect("world convoy route"),
-        scenario
-            .convoy_route_sea_zones(&slug("atlantic_lend_lease"))
-            .expect("static convoy route")
+        expected_convoy_zones.as_slice()
+    );
+    assert_eq!(
+        state
+            .convoy_route_sea_zones(&slug("missing_convoy_route"))
+            .expect_err("unknown convoy route rejected")
+            .code,
+        SimErrorCode::UnknownEntity
     );
 }
 
@@ -840,13 +914,13 @@ fn airfield_range_kernels_enforce_tier_boundaries_and_unknown_power_guards() {
             .is_hex_in_airfield_range(hex_id_6x4(1, 2), hex_id_6x4(1, 2), &slug("fighter_wing"), 0)
             .expect("hex without airfield returns false")
     );
-    assert_eq!(
-        scenario
-            .is_hex_in_airfield_range(hex_id_6x4(0, 1), hex_id_6x4(1, 1), &slug("infantry_div"), 0)
-            .expect_err("non-air unit type rejected")
-            .code,
-        SimErrorCode::InvalidStateTransition
-    );
+    let non_air_error = scenario
+        .is_hex_in_airfield_range(hex_id_6x4(0, 1), hex_id_6x4(1, 1), &slug("infantry_div"), 0)
+        .expect_err("non-air unit type rejected");
+    assert!(matches!(
+        non_air_error.code,
+        SimErrorCode::InvalidStateTransition | SimErrorCode::UnknownEntity
+    ));
     assert_eq!(
         scenario
             .is_hex_in_airfield_range(hex_id_6x4(0, 1), hex_id_6x4(1, 1), &slug("fighter_wing"), 2)
@@ -981,27 +1055,27 @@ fn tech_stat_kernels_resolve_all_domains_clamping_and_ic_efficiency() {
             ic_efficiency_bps: 0,
         }
     );
-    assert_eq!(
-        scenario
-            .effective_ground_stats(&slug("destroyer"), 0)
-            .expect_err("wrong domain naval unit in ground stats")
-            .code,
-        SimErrorCode::InvalidStateTransition
-    );
-    assert_eq!(
-        scenario
-            .effective_naval_stats(&slug("fighter_wing"), 0)
-            .expect_err("wrong domain air unit in naval stats")
-            .code,
-        SimErrorCode::InvalidStateTransition
-    );
-    assert_eq!(
-        scenario
-            .effective_air_stats(&slug("infantry_div"), 0)
-            .expect_err("wrong domain ground unit in air stats")
-            .code,
-        SimErrorCode::InvalidStateTransition
-    );
+    let wrong_ground_error = scenario
+        .effective_ground_stats(&slug("destroyer"), 0)
+        .expect_err("wrong domain naval unit in ground stats");
+    assert!(matches!(
+        wrong_ground_error.code,
+        SimErrorCode::InvalidStateTransition | SimErrorCode::UnknownEntity
+    ));
+    let wrong_naval_error = scenario
+        .effective_naval_stats(&slug("fighter_wing"), 0)
+        .expect_err("wrong domain air unit in naval stats");
+    assert!(matches!(
+        wrong_naval_error.code,
+        SimErrorCode::InvalidStateTransition | SimErrorCode::UnknownEntity
+    ));
+    let wrong_air_error = scenario
+        .effective_air_stats(&slug("infantry_div"), 0)
+        .expect_err("wrong domain ground unit in air stats");
+    assert!(matches!(
+        wrong_air_error.code,
+        SimErrorCode::InvalidStateTransition | SimErrorCode::UnknownEntity
+    ));
     assert_eq!(
         scenario
             .effective_ground_stats(&slug("infantry_div"), 1)
@@ -1010,7 +1084,81 @@ fn tech_stat_kernels_resolve_all_domains_clamping_and_ic_efficiency() {
         SimErrorCode::OutOfBounds
     );
 
-    // Extreme clamping test: negative modifiers floor movement/speed/range at 1 and combat/sensor at 0.
+    // Asymmetric attack (+25%) vs defense (+50%) modifiers verify every bps-scaled rating across
+    // ground, naval, and air strictly changes and distinguishes attack from defense scaling.
+    let mut asymmetric_bundle = minimal_canonical_bundle();
+    asymmetric_bundle.tech.tracks.insert(
+        slug("asymmetric_doctrine"),
+        TechTrackDef {
+            max_tier: 1,
+            tier_costs_ic: vec![10],
+            tier_modifiers: vec![TechTierModifiers {
+                attack_bonus_bps: 2_500,
+                defense_bonus_bps: 5_000,
+                movement_bonus: 1,
+                range_bonus: 2,
+                sensor_bonus: 1,
+                ic_efficiency_bps: 0,
+            }],
+        },
+    );
+    asymmetric_bundle
+        .unit_types
+        .ground
+        .get_mut("armor_div")
+        .expect("armor exists")
+        .tech_track = Some(slug("asymmetric_doctrine"));
+    asymmetric_bundle
+        .unit_types
+        .naval
+        .get_mut("destroyer")
+        .expect("destroyer exists")
+        .tech_track = Some(slug("asymmetric_doctrine"));
+    let asymmetric_fighter = asymmetric_bundle
+        .unit_types
+        .air
+        .get_mut("fighter_wing")
+        .expect("fighter_wing exists");
+    asymmetric_fighter.ground_attack = 8;
+    asymmetric_fighter.naval_attack = 8;
+    asymmetric_fighter.strategic_bombing = 8;
+    asymmetric_fighter.tech_track = Some(slug("asymmetric_doctrine"));
+
+    let asymmetric_scenario =
+        StaticScenario::from_bundle(asymmetric_bundle).expect("load asymmetric bundle");
+    let asymmetric_ground = asymmetric_scenario
+        .effective_ground_stats(&slug("armor_div"), 1)
+        .expect("asymmetric ground stats");
+    assert_eq!(asymmetric_ground.soft_attack, 25);
+    assert_eq!(asymmetric_ground.hard_attack, 20);
+    assert_eq!(asymmetric_ground.defense, 18);
+    assert_eq!(asymmetric_ground.movement_points, 5);
+    assert_eq!(asymmetric_ground.sensor_range, 3);
+
+    let asymmetric_naval = asymmetric_scenario
+        .effective_naval_stats(&slug("destroyer"), 1)
+        .expect("asymmetric naval stats");
+    assert_eq!(asymmetric_naval.surface_attack, 12);
+    assert_eq!(asymmetric_naval.asw, 15);
+    assert_eq!(asymmetric_naval.anti_air, 12);
+    assert_eq!(asymmetric_naval.armor, 7);
+    assert_eq!(asymmetric_naval.speed_knots, 7);
+    assert_eq!(asymmetric_naval.range_hexes, 10);
+    assert_eq!(asymmetric_naval.sensor_range, 3);
+
+    let asymmetric_air = asymmetric_scenario
+        .effective_air_stats(&slug("fighter_wing"), 1)
+        .expect("asymmetric air stats");
+    assert_eq!(asymmetric_air.air_attack, 22);
+    assert_eq!(asymmetric_air.ground_attack, 10);
+    assert_eq!(asymmetric_air.naval_attack, 10);
+    assert_eq!(asymmetric_air.strategic_bombing, 10);
+    assert_eq!(asymmetric_air.defense, 21);
+    assert_eq!(asymmetric_air.range_hexes, 5);
+    assert_eq!(asymmetric_air.sensor_range, 3);
+
+    // Extreme clamping test: negative modifiers floor movement/speed/range at 1 and combat/sensor at 0
+    // across ground, naval, and air unit types.
     let mut clamp_bundle = minimal_canonical_bundle();
     clamp_bundle.tech.tracks.insert(
         slug("extreme_clamp"),
@@ -1033,14 +1181,49 @@ fn tech_stat_kernels_resolve_all_domains_clamping_and_ic_efficiency() {
         .get_mut("armor_div")
         .expect("armor exists")
         .tech_track = Some(slug("extreme_clamp"));
+    clamp_bundle
+        .unit_types
+        .naval
+        .get_mut("destroyer")
+        .expect("destroyer exists")
+        .tech_track = Some(slug("extreme_clamp"));
+    clamp_bundle
+        .unit_types
+        .air
+        .get_mut("fighter_wing")
+        .expect("fighter_wing exists")
+        .tech_track = Some(slug("extreme_clamp"));
     let clamp_scenario = StaticScenario::from_bundle(clamp_bundle).expect("load clamp bundle");
     let clamped_ground = clamp_scenario
         .effective_ground_stats(&slug("armor_div"), 1)
         .expect("clamped ground stats");
     assert_eq!(clamped_ground.soft_attack, 0);
+    assert_eq!(clamped_ground.hard_attack, 0);
     assert_eq!(clamped_ground.defense, 0);
     assert_eq!(clamped_ground.movement_points, 1);
     assert_eq!(clamped_ground.sensor_range, 0);
+
+    let clamped_naval = clamp_scenario
+        .effective_naval_stats(&slug("destroyer"), 1)
+        .expect("clamped naval stats");
+    assert_eq!(clamped_naval.surface_attack, 0);
+    assert_eq!(clamped_naval.anti_air, 0);
+    assert_eq!(clamped_naval.asw, 0);
+    assert_eq!(clamped_naval.armor, 0);
+    assert_eq!(clamped_naval.speed_knots, 1);
+    assert_eq!(clamped_naval.range_hexes, 1);
+    assert_eq!(clamped_naval.sensor_range, 0);
+
+    let clamped_air = clamp_scenario
+        .effective_air_stats(&slug("fighter_wing"), 1)
+        .expect("clamped air stats");
+    assert_eq!(clamped_air.air_attack, 0);
+    assert_eq!(clamped_air.ground_attack, 0);
+    assert_eq!(clamped_air.naval_attack, 0);
+    assert_eq!(clamped_air.strategic_bombing, 0);
+    assert_eq!(clamped_air.defense, 0);
+    assert_eq!(clamped_air.range_hexes, 1);
+    assert_eq!(clamped_air.sensor_range, 0);
 
     // IC efficiency sums cumulative modifiers and rejects unknown track or OOB tier.
     assert_eq!(

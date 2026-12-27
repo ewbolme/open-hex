@@ -84,12 +84,50 @@ fn wasm_stateless_sha256_prng_matches_canonical_binary_oracle() {
     assert_eq!(ai_key.draw_bytes(0), expected_ai);
     assert_eq!(ai_key.draw_u64(0), first_u64_be(&expected_ai));
 
-    let mut draw_cursor = 0_u32;
-    let bps_draw = ai_key
-        .draw_bps(&mut draw_cursor)
-        .expect("wasm bps draw succeeds");
-    assert!(bps_draw < BPS_SCALE);
-    assert!(draw_cursor >= 1);
+    let bps_bound = u64::from(BPS_SCALE);
+    let bps_threshold = u64::MAX - (u64::MAX % bps_bound);
+    let oracle_bps_draw = |mut draw_at: Box<dyn FnMut(u32) -> u64>| -> (u16, u32) {
+        let mut cursor = 0_u32;
+        loop {
+            let sample = draw_at(cursor);
+            cursor = cursor.checked_add(1).expect("oracle cursor advances");
+            if sample < bps_threshold {
+                return (u16::try_from(sample % bps_bound).expect("fits u16"), cursor);
+            }
+        }
+    };
+
+    let sim_bps_key = SimRngKey {
+        match_seed: 123_456,
+        turn: 1,
+        phase_id: SimPhaseId(100),
+        domain_id: SimDomainId::Ground,
+        entity_key: EntityRngKey::Unit(slug("uk_infantry_1")),
+        action_seq: 0,
+    };
+    let (expected_sim_bps, expected_sim_cursor) = oracle_bps_draw(Box::new(|index| {
+        first_u64_be(&reference_sim_rng_bytes(&sim_bps_key, index))
+    }));
+    let mut sim_draw_cursor = 0_u32;
+    assert_eq!(
+        sim_bps_key
+            .draw_bps(&mut sim_draw_cursor)
+            .expect("wasm sim bps draw succeeds"),
+        expected_sim_bps
+    );
+    assert_eq!(sim_draw_cursor, expected_sim_cursor);
+
+    let (expected_ai_bps, expected_ai_cursor) = oracle_bps_draw(Box::new(|index| {
+        first_u64_be(&reference_ai_rng_bytes(&ai_key, index))
+    }));
+    let mut ai_draw_cursor = 0_u32;
+    assert_eq!(
+        ai_key
+            .draw_bps(&mut ai_draw_cursor)
+            .expect("wasm ai bps draw succeeds"),
+        expected_ai_bps
+    );
+    assert_eq!(ai_draw_cursor, expected_ai_cursor);
 }
 
 /// Verifies invalid wire JSON, unsafe integers, tampered `MemoryEnvelope`s, and illegal mutators

@@ -491,7 +491,7 @@ fn capitulation_gauges_and_minor_alignment_enforce_positive_updates_and_bounds()
 fn turn_lifecycle_readiness_and_victory_enforce_transitions_and_isolation() {
     let mut state = fresh_world_state(103);
 
-    // Deplete German ground/TF/air and UK/Canada ground units, then refresh Germany only.
+    // Deplete German ground/TF/air and UK/Canada ground units, verify depleted state, then refresh Germany only.
     state
         .set_ground_unit_mp_and_acted(&slug("germany_armor_1"), 0, true)
         .expect("deplete german armor");
@@ -507,6 +507,30 @@ fn turn_lifecycle_readiness_and_victory_enforce_transitions_and_isolation() {
     state
         .set_ground_unit_mp_and_acted(&slug("uk_infantry_1"), 0, true)
         .expect("deplete uk unit");
+
+    for unit_slug in ["germany_armor_1", "canada_infantry_1", "uk_infantry_1"] {
+        let depleted_unit = &state.entities().ground_units[unit_slug];
+        assert_eq!(depleted_unit.movement_points_remaining, 0);
+        assert!(depleted_unit.has_acted);
+    }
+    let depleted_task_force = &state.entities().task_forces["germany_task_force_1"];
+    assert_eq!(depleted_task_force.movement_points_remaining, 0);
+    assert!(depleted_task_force.has_acted);
+    assert!(state.entities().air_wings["germany_air_wing_1"].has_acted);
+    assert_eq!(
+        state
+            .set_ground_unit_mp_and_acted(&slug("unknown_unit"), 0, true)
+            .expect_err("unknown ground unit rejected")
+            .code,
+        SimErrorCode::UnknownEntity
+    );
+    assert_eq!(
+        state
+            .set_task_force_mp_and_acted(&slug("unknown_task_force"), 0, true)
+            .expect_err("unknown task force rejected")
+            .code,
+        SimErrorCode::UnknownEntity
+    );
 
     state
         .refresh_power_turn_readiness(&slug("germany"))
@@ -641,16 +665,16 @@ fn id_allocators_and_action_seq_skip_collisions_and_guard_u64_max_overflow() {
         .entities
         .port_ships
         .insert(slug("dyn_s_2"), base_ship);
-    let tf_ship =
+    let task_force_ship =
         checkpoint.entities.task_forces["germany_task_force_1"].ships["germany_destroyer_1"]
             .clone();
     checkpoint
         .entities
         .task_forces
         .get_mut("germany_task_force_1")
-        .expect("german tf exists")
+        .expect("german task force exists")
         .ships
-        .insert(slug("dyn_s_3"), tf_ship);
+        .insert(slug("dyn_s_3"), task_force_ship);
     state = WorldState::from_checkpoint(state.static_scenario().clone(), checkpoint)
         .expect("restore collision-seeded checkpoint");
 

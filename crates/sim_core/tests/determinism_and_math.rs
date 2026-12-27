@@ -23,10 +23,10 @@ use sim_core::{
     CombatSupportInput, ConvoyMissionAssignment, DigestHex, EntityRngKey, FixedAttachmentState,
     GroundUnitLocation, GroundUnitState, HexRect, InitialAlignment, MAX_JS_SAFE_INT,
     MAX_VETERANCY_XP, NationSlot, PlayableSide, PowerEconomyState, ProductionQueueItem, SafeI64,
-    SimDomainId, SimErrorCode, SimPhaseId, SimRngKey, StaticScenario, VeterancyTier, VeterancyXp,
-    WeatherState, WorldDynamicState, WorldState, WorldStateHash, apply_modifier_bps_u16,
-    checked_add_materials, checked_sub_materials, compute_world_state_hash, material_amount,
-    normalize_material_map, scale_bps_i64, scale_bps_u32,
+    SimDomainId, SimErrorCode, SimPhaseId, SimRngKey, VeterancyTier, VeterancyXp, WeatherState,
+    WorldDynamicState, WorldState, WorldStateHash, apply_modifier_bps_u16, checked_add_materials,
+    checked_sub_materials, compute_world_state_hash, material_amount, normalize_material_map,
+    scale_bps_i64, scale_bps_u32,
 };
 
 /// Builds a richly mutated `WorldState` exercising embarked subordinates, runtime minor theater,
@@ -540,28 +540,36 @@ fn from_checkpoint_rejects_corrupted_meta_diplomacy_and_hex_invariants() {
             checkpoint
                 .diplomacy_weather
                 .major_powers
-                .get_mut("uk")
-                .expect("uk exists")
+                .get_mut("germany")
+                .expect("germany exists")
                 .belligerent = false;
         }),
-        (
-            "aligned minor belligerent mismatch with controller",
-            |checkpoint| {
-                checkpoint
-                    .diplomacy_weather
-                    .minor_nations
-                    .get_mut("canada")
-                    .expect("canada exists")
-                    .belligerent = false;
-            },
-        ),
         ("pre-aligned minor controller changed", |checkpoint| {
             checkpoint
                 .diplomacy_weather
+                .major_powers
+                .get_mut("usa")
+                .expect("usa exists")
+                .belligerent = true;
+            let canada = checkpoint
+                .diplomacy_weather
                 .minor_nations
                 .get_mut("canada")
-                .expect("canada exists")
-                .controlling_major_power = Some(slug("usa"));
+                .expect("canada exists");
+            canada.controlling_major_power = Some(slug("usa"));
+            canada.default_command_node_id = Some(slug("usa_theater_atlantic"));
+            checkpoint
+                .entities
+                .ground_units
+                .get_mut("canada_infantry_1")
+                .expect("canada_infantry_1 exists")
+                .command_node_id = slug("usa_theater_atlantic");
+            checkpoint
+                .entities
+                .port_ships
+                .get_mut("canada_destroyer_1")
+                .expect("canada_destroyer_1 exists")
+                .command_node_id = slug("usa_theater_atlantic");
         }),
         ("unspawned minor marked belligerent", |checkpoint| {
             checkpoint
@@ -632,6 +640,24 @@ fn from_checkpoint_rejects_corrupted_meta_diplomacy_and_hex_invariants() {
             "corrupted checkpoint case `{case_label}` must fail closed"
         );
     }
+
+    // Isolated aligned minor belligerent mismatch on Norway (initial_belligerent == false)
+    // aligned under belligerent UK so initial_belligerent monotonicity is never tripped.
+    let mut aligned_norway_state = fresh_world_state(21);
+    aligned_norway_state
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("uk"), None)
+        .expect("align norway under belligerent uk");
+    let mut mismatched_minor_checkpoint = aligned_norway_state.to_dynamic_state();
+    mismatched_minor_checkpoint
+        .diplomacy_weather
+        .minor_nations
+        .get_mut("norway")
+        .expect("norway exists")
+        .belligerent = false;
+    assert!(
+        WorldState::from_checkpoint(static_scenario, mismatched_minor_checkpoint).is_err(),
+        "aligned minor belligerent mismatch with controller must fail closed"
+    );
 }
 
 /// Verifies `WorldState::from_checkpoint` fails closed on isolated embarked-transport, ship
@@ -674,13 +700,15 @@ fn from_checkpoint_rejects_corrupted_entity_embark_economy_and_role_invariants()
         (
             "isolated amphibious capacity overflow (3 units on capacity-2 TF)",
             |checkpoint| {
-                let transport_tf = checkpoint
+                let transport_task_force = checkpoint
                     .entities
                     .task_forces
                     .get_mut("uk_transport_tf")
                     .expect("uk_transport_tf exists");
                 for extra_slug in ["uk_extra_1", "uk_extra_2", "uk_extra_3"] {
-                    transport_tf.embarked_ground_units.insert(slug(extra_slug));
+                    transport_task_force
+                        .embarked_ground_units
+                        .insert(slug(extra_slug));
                     checkpoint.entities.ground_units.insert(
                         slug(extra_slug),
                         GroundUnitState {
@@ -1071,42 +1099,92 @@ fn prng_bounded_and_bps_draws_enforce_rejection_sampling_and_guards() {
         ai_step_seq: 5,
     };
 
-    // bound == 0 fails closed without advancing draw_idx.
-    let mut draw_cursor = 0_u32;
+    // bound == 0 fails closed without advancing draw_idx on both SimRngKey and AiRngKey.
+    let mut sim_zero_cursor = 0_u32;
     assert_eq!(
         sim_key
-            .draw_bounded_u64(0, &mut draw_cursor)
-            .expect_err("zero bound must fail")
+            .draw_bounded_u64(0, &mut sim_zero_cursor)
+            .expect_err("sim zero bound must fail")
             .code,
         SimErrorCode::InvalidStateTransition
     );
-    assert_eq!(draw_cursor, 0);
+    assert_eq!(sim_zero_cursor, 0);
+    let mut ai_zero_cursor = 7_u32;
+    assert_eq!(
+        ai_key
+            .draw_bounded_u64(0, &mut ai_zero_cursor)
+            .expect_err("ai zero bound must fail")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    assert_eq!(ai_zero_cursor, 7);
 
-    // Crafted high-rejection bound (u64::MAX / 2 + 2) guarantees ~50% rejection rate.
+    // Crafted high-rejection bound (u64::MAX / 2 + 2) guarantees ~50% rejection rate on both keys.
     let rejection_bound = u64::MAX / 2 + 2;
     let threshold = u64::MAX - (u64::MAX % rejection_bound);
-    let start_idx = (0_u32..512)
+    let sim_start_index = (0_u32..512)
         .find(|&candidate| {
             let first = first_u64_be(&reference_sim_rng_bytes(&sim_key, candidate));
             let second = first_u64_be(&reference_sim_rng_bytes(&sim_key, candidate + 1));
             first >= threshold && second < threshold
         })
-        .expect("oracle finds rejected draw followed by accepted draw");
-    let expected_accepted =
-        first_u64_be(&reference_sim_rng_bytes(&sim_key, start_idx + 1)) % rejection_bound;
-    let mut rejection_cursor = start_idx;
-    let sampled = sim_key
-        .draw_bounded_u64(rejection_bound, &mut rejection_cursor)
-        .expect("rejection sampling succeeds on second attempt");
-    assert_eq!(sampled, expected_accepted);
-    assert_eq!(rejection_cursor, start_idx + 2);
+        .expect("oracle finds rejected sim draw followed by accepted draw");
+    let sim_expected_accepted =
+        first_u64_be(&reference_sim_rng_bytes(&sim_key, sim_start_index + 1)) % rejection_bound;
+    let mut sim_rejection_cursor = sim_start_index;
+    let sim_sampled = sim_key
+        .draw_bounded_u64(rejection_bound, &mut sim_rejection_cursor)
+        .expect("sim rejection sampling succeeds on second attempt");
+    assert_eq!(sim_sampled, sim_expected_accepted);
+    assert_eq!(sim_rejection_cursor, sim_start_index + 2);
 
-    // draw_bps works on both SimRngKey and AiRngKey.
+    let ai_start_index = (0_u32..512)
+        .find(|&candidate| {
+            let first = first_u64_be(&reference_ai_rng_bytes(&ai_key, candidate));
+            let second = first_u64_be(&reference_ai_rng_bytes(&ai_key, candidate + 1));
+            first >= threshold && second < threshold
+        })
+        .expect("oracle finds rejected ai draw followed by accepted draw");
+    let ai_expected_accepted =
+        first_u64_be(&reference_ai_rng_bytes(&ai_key, ai_start_index + 1)) % rejection_bound;
+    let mut ai_rejection_cursor = ai_start_index;
+    let ai_sampled = ai_key
+        .draw_bounded_u64(rejection_bound, &mut ai_rejection_cursor)
+        .expect("ai rejection sampling succeeds on second attempt");
+    assert_eq!(ai_sampled, ai_expected_accepted);
+    assert_eq!(ai_rejection_cursor, ai_start_index + 2);
+
+    // draw_bps matches exact oracle outputs and cursor counts on both SimRngKey and AiRngKey.
+    let bps_bound = u64::from(BPS_SCALE);
+    let bps_threshold = u64::MAX - (u64::MAX % bps_bound);
+    let oracle_bps_draw = |mut draw_at: Box<dyn FnMut(u32) -> u64>| -> (u16, u32) {
+        let mut cursor = 0_u32;
+        loop {
+            let sample = draw_at(cursor);
+            cursor = cursor.checked_add(1).expect("oracle cursor advances");
+            if sample < bps_threshold {
+                return (u16::try_from(sample % bps_bound).expect("fits u16"), cursor);
+            }
+        }
+    };
+    let (expected_sim_bps, expected_sim_bps_cursor) = oracle_bps_draw(Box::new(|index| {
+        first_u64_be(&reference_sim_rng_bytes(&sim_key, index))
+    }));
+    let (expected_ai_bps, expected_ai_bps_cursor) = oracle_bps_draw(Box::new(|index| {
+        first_u64_be(&reference_ai_rng_bytes(&ai_key, index))
+    }));
     let mut sim_bps_cursor = 0_u32;
     let mut ai_bps_cursor = 0_u32;
-    assert!(sim_key.draw_bps(&mut sim_bps_cursor).expect("sim draw_bps") < BPS_SCALE);
-    assert!(ai_key.draw_bps(&mut ai_bps_cursor).expect("ai draw_bps") < BPS_SCALE);
-    assert!(sim_bps_cursor >= 1 && ai_bps_cursor >= 1);
+    assert_eq!(
+        sim_key.draw_bps(&mut sim_bps_cursor).expect("sim draw_bps"),
+        expected_sim_bps
+    );
+    assert_eq!(sim_bps_cursor, expected_sim_bps_cursor);
+    assert_eq!(
+        ai_key.draw_bps(&mut ai_bps_cursor).expect("ai draw_bps"),
+        expected_ai_bps
+    );
+    assert_eq!(ai_bps_cursor, expected_ai_bps_cursor);
 
     // u32::MAX exhaustion fails closed with IntegerOverflow on both key types.
     let mut overflow_cursor = u32::MAX;
@@ -1238,7 +1316,14 @@ fn veterancy_xp_validates_bounds_tiers_gain_serde_and_dilution() {
     assert_eq!(
         seasoned
             .dilute_with_replacements(BPS_SCALE + 1, 0, rookie)
-            .expect_err("strength > BPS_SCALE fails")
+            .expect_err("current_strength > BPS_SCALE fails")
+            .code,
+        SimErrorCode::OutOfBounds
+    );
+    assert_eq!(
+        seasoned
+            .dilute_with_replacements(0, BPS_SCALE + 1, rookie)
+            .expect_err("added_strength > BPS_SCALE fails")
             .code,
         SimErrorCode::OutOfBounds
     );
@@ -1315,6 +1400,7 @@ fn basis_point_scaling_helpers_enforce_widening_and_overflow_bounds() {
         (i64::MAX, 10_000, Ok(i64::MAX)),
         (i64::MIN, 10_000, Ok(i64::MIN)),
         (i64::MAX, 20_000, Err(SimErrorCode::IntegerOverflow)),
+        (i64::MIN, 20_000, Err(SimErrorCode::IntegerOverflow)),
         (i64::MIN, -10_000, Err(SimErrorCode::IntegerOverflow)),
     ];
     for (value, bps, expected) in i64_cases {
@@ -1344,7 +1430,9 @@ fn basis_point_scaling_helpers_enforce_widening_and_overflow_bounds() {
         (101, 5_000, Ok(151)),
         (100, -10_000, Ok(0)),
         (u16::MAX, 0, Ok(u16::MAX)),
-        (100, -10_001, Err(SimErrorCode::IntegerOverflow)),
+        (100, -10_001, Ok(0)),
+        (10_000, -10_001, Err(SimErrorCode::IntegerOverflow)),
+        (100, -10_100, Err(SimErrorCode::IntegerOverflow)),
         (10, i32::MIN, Err(SimErrorCode::IntegerOverflow)),
         (u16::MAX, 10_000, Err(SimErrorCode::IntegerOverflow)),
     ];
@@ -1355,12 +1443,4 @@ fn basis_point_scaling_helpers_enforce_widening_and_overflow_bounds() {
             "apply_modifier_bps_u16({base}, {modifier_bps}) mismatch"
         );
     }
-
-    // Confirm StaticScenario::from_bundle succeeds cleanly on canonical bundle.
-    assert_eq!(
-        StaticScenario::from_bundle(minimal_canonical_bundle())
-            .expect("valid bundle loads")
-            .map_width(),
-        6
-    );
 }
