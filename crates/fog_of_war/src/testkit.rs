@@ -11,9 +11,9 @@ use sim_core::{
     CommandableEntityRef, ConvoyMissionAssignment, ConvoyMissionKind, ConvoyRouteId,
     DiplomaticStatusView, DomainEvent, EconomyAction, GroundAction, GroundUnitLocation,
     GroundUnitState, HexCoord, HexId, HexRect, MajorPowerId, NationId, NavalAirAction,
-    PlayableSide, PortShipState, ProductionQueueItem, RoleTopology, ShipId, SideId, StaticHex,
-    StaticScenario, TaskForceId, TurnAction, UnitId, UnitTypeId, WorldState, WorldStateHash,
-    can_share_friendly_access, hex_distance,
+    PlayableSide, PortShipState, ProductionQueueItem, RoleTopology, SafeI64, ShipId, SideId,
+    StaticHex, StaticScenario, TaskForceId, TurnAction, UnitId, UnitTypeId, WorldState,
+    WorldStateHash, can_share_friendly_access, hex_distance,
 };
 
 use crate::dto::{
@@ -222,6 +222,15 @@ fn validate_active_operational_node(
         ));
     }
     Ok(())
+}
+
+/// Computes `current_progress + spend` when the sum stays within `0..=MAX_JS_SAFE_INT`.
+fn checked_next_tech_progress(current_progress: i64, spend: i64) -> Option<i64> {
+    current_progress
+        .checked_add(spend)
+        .filter(|&total| total >= 0)
+        .and_then(|total| SafeI64::new(total).ok())
+        .map(SafeI64::get)
 }
 
 /// Minimal reference ground-domain validator for [`ReferenceEngine`].
@@ -442,6 +451,15 @@ impl DomainActionValidator for ReferenceEconomyValidator {
                     return Err(ValidationError::new(
                         ValidationErrorCode::InsufficientResources,
                         "active power lacks sufficient available_ic for research",
+                    ));
+                }
+                let current_progress = view
+                    .tech_progress_ic(view.active_power(), tech_track_id)
+                    .unwrap_or(0);
+                if checked_next_tech_progress(current_progress, ic_spend.get()).is_none() {
+                    return Err(ValidationError::new(
+                        ValidationErrorCode::RuleViolation,
+                        "tech progress exceeds JSON-safe 53-bit integer bounds",
                     ));
                 }
                 Ok(())
@@ -1114,6 +1132,24 @@ fn execute_economy_action(
             ic_spend,
         } => {
             let active_power = world.active_power().clone();
+            let spend = ic_spend.get();
+            if spend <= 0 {
+                return Err(FowError::new(
+                    FowErrorCode::SimCoreError,
+                    "research ic_spend must be positive",
+                ));
+            }
+            if !world
+                .static_scenario()
+                .tech()
+                .tracks
+                .contains_key(tech_track_id)
+            {
+                return Err(FowError::new(
+                    FowErrorCode::SimCoreError,
+                    "tech track does not exist in scenario",
+                ));
+            }
             let mut economy = world
                 .economy()
                 .stockpiles
@@ -1122,7 +1158,6 @@ fn execute_economy_action(
                 .ok_or_else(|| {
                     FowError::new(FowErrorCode::UnknownPower, "active power stockpile missing")
                 })?;
-            let spend = ic_spend.get();
             economy.available_ic = economy.available_ic.checked_sub(spend).ok_or_else(|| {
                 FowError::new(FowErrorCode::IntegerOverflow, "available_ic underflow")
             })?;
@@ -1132,9 +1167,10 @@ fn execute_economy_action(
                 .get(&active_power)
                 .and_then(|tracks| tracks.get(tech_track_id).copied())
                 .unwrap_or(0);
-            let next_progress = current_progress.checked_add(spend).ok_or_else(|| {
-                FowError::new(FowErrorCode::IntegerOverflow, "tech_progress_ic overflow")
-            })?;
+            let next_progress =
+                checked_next_tech_progress(current_progress, spend).ok_or_else(|| {
+                    FowError::new(FowErrorCode::IntegerOverflow, "tech_progress_ic overflow")
+                })?;
             world
                 .set_power_economy(&active_power, economy)
                 .map_err(map_sim_core_error)?;
