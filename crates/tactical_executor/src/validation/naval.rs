@@ -34,7 +34,7 @@ struct NavalValidationScope<'a> {
 }
 
 /// Objective payload fields unpacked from [`NavalObjective::AssembleFleet`].
-struct AssembleFleetSpec<'a> {
+struct AssembleFleetParameters<'a> {
     /// Original 0-based mission index in the submitted plan.
     objective_index: u32,
     /// `true` iff sanitizing a fallback `prior_plan`.
@@ -70,6 +70,33 @@ struct NavalDedupClaims {
     naval_units: BTreeSet<UnitId>,
     /// Claimed docked port ship identifiers across `AssembleFleet`.
     port_ships: BTreeSet<ShipId>,
+}
+
+impl NavalDedupClaims {
+    /// Claims `task_force_id` exclusively, returning `DuplicateAssignment` if already claimed.
+    fn claim_task_force(
+        &mut self,
+        task_force_id: &TaskForceId,
+    ) -> Result<(), DegradedObjectiveReason> {
+        if !self.task_forces.insert(task_force_id.clone()) {
+            return Err(DegradedObjectiveReason::DuplicateAssignment);
+        }
+        Ok(())
+    }
+
+    /// Atomically checks and claims both `task_force_id` and `unit_id` without partial claims.
+    fn claim_task_force_and_unit(
+        &mut self,
+        task_force_id: &TaskForceId,
+        unit_id: &UnitId,
+    ) -> Result<(), DegradedObjectiveReason> {
+        if self.task_forces.contains(task_force_id) || self.naval_units.contains(unit_id) {
+            return Err(DegradedObjectiveReason::DuplicateAssignment);
+        }
+        self.task_forces.insert(task_force_id.clone());
+        self.naval_units.insert(unit_id.clone());
+        Ok(())
+    }
 }
 
 /// Constructs a naval-domain [`DegradedObjectiveNote`] for `objective_index`.
@@ -203,60 +230,38 @@ fn validate_embarked_landing_objective(
     Ok(())
 }
 
-/// Validates whole-objective spatial checks and performs per-ship stripping for `AssembleFleet`.
-fn sanitize_assemble_fleet(
+/// Validates whole-objective `ship_ids` cap, bounds, owner control, port access, and adjacent sea zone
+/// for `AssembleFleet`.
+fn validate_assemble_fleet_spatial_and_owner(
     scope: &NavalValidationScope<'_>,
-    claims: &mut NavalDedupClaims,
-    spec: &AssembleFleetSpec<'_>,
-    notes: &mut Vec<DegradedObjectiveNote>,
-) -> Option<NavalObjective> {
-    let objective_index = spec.objective_index;
-    let from_prior_plan = spec.from_prior_plan;
-    if spec.ship_ids.is_empty() || spec.ship_ids.len() > MAX_SHIPS_PER_FLEET {
-        notes.push(naval_note(
-            Some(objective_index),
-            DegradedObjectiveReason::ValidationRejected,
-            from_prior_plan,
-        ));
-        return None;
+    fleet_parameters: &AssembleFleetParameters<'_>,
+) -> Result<(), DegradedObjectiveReason> {
+    if fleet_parameters.ship_ids.is_empty() || fleet_parameters.ship_ids.len() > MAX_SHIPS_PER_FLEET
+    {
+        return Err(DegradedObjectiveReason::ValidationRejected);
     }
 
-    let port_hex_id = match scope.scenario.hex_id(spec.port_hex) {
-        Ok(hex_id) => hex_id,
-        Err(_) => {
-            notes.push(naval_note(
-                Some(objective_index),
-                DegradedObjectiveReason::OutOfBounds,
-                from_prior_plan,
-            ));
-            return None;
-        }
-    };
-    let sea_hex_id = match scope.scenario.hex_id(spec.sea_hex) {
-        Ok(hex_id) => hex_id,
-        Err(_) => {
-            notes.push(naval_note(
-                Some(objective_index),
-                DegradedObjectiveReason::OutOfBounds,
-                from_prior_plan,
-            ));
-            return None;
-        }
-    };
-    if !is_nation_controlled_by_power(scope.view, spec.owner_nation, scope.active_power) {
-        notes.push(naval_note(
-            Some(objective_index),
-            DegradedObjectiveReason::ForeignOwner,
-            from_prior_plan,
-        ));
-        return None;
+    let port_hex_id = scope
+        .scenario
+        .hex_id(fleet_parameters.port_hex)
+        .map_err(|_| DegradedObjectiveReason::OutOfBounds)?;
+    let sea_hex_id = scope
+        .scenario
+        .hex_id(fleet_parameters.sea_hex)
+        .map_err(|_| DegradedObjectiveReason::OutOfBounds)?;
+    if !is_nation_controlled_by_power(
+        scope.view,
+        fleet_parameters.owner_nation,
+        scope.active_power,
+    ) {
+        return Err(DegradedObjectiveReason::ForeignOwner);
     }
 
     let port_valid = validate_friendly_port_hex(
         scope.view,
         scope.scenario,
         scope.active_power,
-        spec.port_hex,
+        fleet_parameters.port_hex,
     )
     .is_ok();
     let sea_adjacent_valid = scope
@@ -264,7 +269,7 @@ fn sanitize_assemble_fleet(
         .static_hex(sea_hex_id)
         .is_ok_and(|sea_static| {
             sea_static.terrain.is_sea()
-                && hex_distance(spec.port_hex, spec.sea_hex) == 1
+                && hex_distance(fleet_parameters.port_hex, fleet_parameters.sea_hex) == 1
                 && sea_static
                     .sea_zone
                     .and_then(|slot| scope.scenario.sea_zone_for_slot(slot).ok())
@@ -276,69 +281,189 @@ fn sanitize_assemble_fleet(
                     })
         });
     if !port_valid || !sea_adjacent_valid {
+        return Err(DegradedObjectiveReason::InvalidSpatialTarget);
+    }
+    Ok(())
+}
+
+/// Validates and claims one docked port ship for `AssembleFleet` at `port_hex`.
+fn validate_assemble_fleet_ship(
+    scope: &NavalValidationScope<'_>,
+    claims: &mut NavalDedupClaims,
+    port_hex: HexCoord,
+    ship_id: &ShipId,
+) -> Result<(), DegradedObjectiveReason> {
+    let port_ship = scope
+        .view
+        .friendly_port_ships
+        .get(ship_id)
+        .ok_or(DegradedObjectiveReason::EntityNotFound)?;
+    if !is_nation_controlled_by_power(scope.view, &port_ship.owner_nation, scope.active_power) {
+        return Err(DegradedObjectiveReason::ForeignOwner);
+    }
+    if !scope.subtree_nodes.contains(&port_ship.command_node_id) {
+        return Err(DegradedObjectiveReason::OutOfSubtree);
+    }
+    if port_ship.port_hex != port_hex {
+        return Err(DegradedObjectiveReason::InvalidSpatialTarget);
+    }
+    if !claims.port_ships.insert(ship_id.clone()) {
+        return Err(DegradedObjectiveReason::DuplicateAssignment);
+    }
+    Ok(())
+}
+
+/// Filters `fleet_parameters.ship_ids`, recording one degraded note per stripped ship entry.
+fn strip_assemble_fleet_ships(
+    scope: &NavalValidationScope<'_>,
+    claims: &mut NavalDedupClaims,
+    fleet_parameters: &AssembleFleetParameters<'_>,
+    notes: &mut Vec<DegradedObjectiveNote>,
+) -> Vec<ShipId> {
+    let mut surviving_ships = Vec::with_capacity(fleet_parameters.ship_ids.len());
+    for ship_id in fleet_parameters.ship_ids {
+        match validate_assemble_fleet_ship(scope, claims, fleet_parameters.port_hex, ship_id) {
+            Ok(()) => surviving_ships.push(ship_id.clone()),
+            Err(reason) => notes.push(naval_note(
+                Some(fleet_parameters.objective_index),
+                reason,
+                fleet_parameters.from_prior_plan,
+            )),
+        }
+    }
+    surviving_ships
+}
+
+/// Validates whole-objective spatial checks and performs per-ship stripping for `AssembleFleet`.
+fn sanitize_assemble_fleet(
+    scope: &NavalValidationScope<'_>,
+    claims: &mut NavalDedupClaims,
+    fleet_parameters: &AssembleFleetParameters<'_>,
+    notes: &mut Vec<DegradedObjectiveNote>,
+) -> Option<NavalObjective> {
+    if let Err(reason) = validate_assemble_fleet_spatial_and_owner(scope, fleet_parameters) {
         notes.push(naval_note(
-            Some(objective_index),
-            DegradedObjectiveReason::InvalidSpatialTarget,
-            from_prior_plan,
+            Some(fleet_parameters.objective_index),
+            reason,
+            fleet_parameters.from_prior_plan,
         ));
         return None;
     }
 
-    let mut surviving_ships = Vec::with_capacity(spec.ship_ids.len());
-    for ship_id in spec.ship_ids {
-        let Some(port_ship) = scope.view.friendly_port_ships.get(ship_id) else {
-            notes.push(naval_note(
-                Some(objective_index),
-                DegradedObjectiveReason::EntityNotFound,
-                from_prior_plan,
-            ));
-            continue;
-        };
-        if !is_nation_controlled_by_power(scope.view, &port_ship.owner_nation, scope.active_power) {
-            notes.push(naval_note(
-                Some(objective_index),
-                DegradedObjectiveReason::ForeignOwner,
-                from_prior_plan,
-            ));
-            continue;
-        }
-        if !scope.subtree_nodes.contains(&port_ship.command_node_id) {
-            notes.push(naval_note(
-                Some(objective_index),
-                DegradedObjectiveReason::OutOfSubtree,
-                from_prior_plan,
-            ));
-            continue;
-        }
-        if port_ship.port_hex != spec.port_hex {
-            notes.push(naval_note(
-                Some(objective_index),
-                DegradedObjectiveReason::InvalidSpatialTarget,
-                from_prior_plan,
-            ));
-            continue;
-        }
-        if !claims.port_ships.insert(ship_id.clone()) {
-            notes.push(naval_note(
-                Some(objective_index),
-                DegradedObjectiveReason::DuplicateAssignment,
-                from_prior_plan,
-            ));
-            continue;
-        }
-        surviving_ships.push(ship_id.clone());
-    }
-
+    let surviving_ships = strip_assemble_fleet_ships(scope, claims, fleet_parameters, notes);
     if surviving_ships.is_empty() {
         return None;
     }
 
     Some(NavalObjective::AssembleFleet {
-        port_hex: spec.port_hex,
+        port_hex: fleet_parameters.port_hex,
         ship_ids: surviving_ships,
-        sea_hex: spec.sea_hex,
-        owner_nation: spec.owner_nation.clone(),
+        sea_hex: fleet_parameters.sea_hex,
+        owner_nation: fleet_parameters.owner_nation.clone(),
     })
+}
+
+/// Validates task-force subtree ownership, convoy route existence, and sea-zone proximity for `ConvoyMission`.
+fn validate_convoy_mission_objective(
+    scope: &NavalValidationScope<'_>,
+    task_force_id: &TaskForceId,
+    route_id: &sim_core::ConvoyRouteId,
+    convoy_kind: ConvoyMissionKind,
+) -> Result<(), DegradedObjectiveReason> {
+    let task_force = require_subtree_task_force(
+        scope.view,
+        scope.active_power,
+        scope.subtree_nodes,
+        task_force_id,
+    )?;
+    let route_zones = scope
+        .scenario
+        .convoy_route_sea_zones(route_id)
+        .map_err(|_| DegradedObjectiveReason::EntityNotFound)?;
+    if matches!(
+        convoy_kind,
+        ConvoyMissionKind::Raid | ConvoyMissionKind::Escort
+    ) {
+        let task_force_hex_id = scope
+            .scenario
+            .hex_id(task_force.sea_hex)
+            .map_err(|_| DegradedObjectiveReason::OutOfBounds)?;
+        let task_force_zone = scope
+            .scenario
+            .static_hex(task_force_hex_id)
+            .ok()
+            .and_then(|static_hex| static_hex.sea_zone)
+            .and_then(|slot| scope.scenario.sea_zone_for_slot(slot).ok())
+            .ok_or(DegradedObjectiveReason::InvalidSpatialTarget)?;
+        let in_or_adjacent_to_route = route_zones.iter().any(|route_zone| {
+            route_zone == task_force_zone
+                || scope
+                    .scenario
+                    .are_sea_zones_adjacent(task_force_zone, route_zone)
+        });
+        if !in_or_adjacent_to_route {
+            return Err(DegradedObjectiveReason::InvalidSpatialTarget);
+        }
+    }
+    Ok(())
+}
+
+/// Validates task-force ownership and coastal land placement of `unit_id` for `EmbarkUnit`.
+fn validate_embark_unit_objective(
+    scope: &NavalValidationScope<'_>,
+    task_force_id: &TaskForceId,
+    unit_id: &UnitId,
+) -> Result<(), DegradedObjectiveReason> {
+    let _ = require_subtree_task_force(
+        scope.view,
+        scope.active_power,
+        scope.subtree_nodes,
+        task_force_id,
+    )?;
+    let unit =
+        require_subtree_ground_unit(scope.view, scope.active_power, scope.subtree_nodes, unit_id)?;
+    let GroundUnitLocationView::LandHex { coord } = unit.location else {
+        return Err(DegradedObjectiveReason::InvalidSpatialTarget);
+    };
+    let unit_hex_id = scope
+        .scenario
+        .hex_id(coord)
+        .map_err(|_| DegradedObjectiveReason::OutOfBounds)?;
+    if !is_coastal_land_hex(scope.scenario, unit_hex_id) {
+        return Err(DegradedObjectiveReason::InvalidSpatialTarget);
+    }
+    Ok(())
+}
+
+/// Validates task-force subtree ownership and sea-hex target for `PatrolOrMove` and `NavalStrike`.
+fn validate_sea_target_task_force_mission(
+    scope: &NavalValidationScope<'_>,
+    task_force_id: &TaskForceId,
+    target_hex: HexCoord,
+) -> Result<(), DegradedObjectiveReason> {
+    let _ = require_subtree_task_force(
+        scope.view,
+        scope.active_power,
+        scope.subtree_nodes,
+        task_force_id,
+    )?;
+    validate_sea_hex(scope.scenario, target_hex)
+}
+
+/// Validates task-force subtree ownership and friendly-access port target for `ReturnToPort`.
+fn validate_return_to_port_objective(
+    scope: &NavalValidationScope<'_>,
+    task_force_id: &TaskForceId,
+    port_hex: HexCoord,
+) -> Result<(), DegradedObjectiveReason> {
+    let _ = require_subtree_task_force(
+        scope.view,
+        scope.active_power,
+        scope.subtree_nodes,
+        task_force_id,
+    )?;
+    let _ = validate_friendly_port_hex(scope.view, scope.scenario, scope.active_power, port_hex)?;
+    Ok(())
 }
 
 /// Validates and deduplicates one non-`AssembleFleet` [`NavalObjective`].
@@ -356,95 +481,23 @@ fn sanitize_task_force_mission(
             task_force_id,
             target_hex,
         } => {
-            let _ = require_subtree_task_force(
-                scope.view,
-                scope.active_power,
-                scope.subtree_nodes,
-                task_force_id,
-            )?;
-            validate_sea_hex(scope.scenario, *target_hex)?;
-            if !claims.task_forces.insert(task_force_id.clone()) {
-                return Err(DegradedObjectiveReason::DuplicateAssignment);
-            }
-            Ok(mission.clone())
+            validate_sea_target_task_force_mission(scope, task_force_id, *target_hex)?;
+            claims.claim_task_force(task_force_id)?;
         }
         NavalObjective::ConvoyMission {
             task_force_id,
             route_id,
             mission: convoy_kind,
         } => {
-            let task_force = require_subtree_task_force(
-                scope.view,
-                scope.active_power,
-                scope.subtree_nodes,
-                task_force_id,
-            )?;
-            let route_zones = scope
-                .scenario
-                .convoy_route_sea_zones(route_id)
-                .map_err(|_| DegradedObjectiveReason::EntityNotFound)?;
-            if matches!(
-                convoy_kind,
-                ConvoyMissionKind::Raid | ConvoyMissionKind::Escort
-            ) {
-                let task_force_hex_id = scope
-                    .scenario
-                    .hex_id(task_force.sea_hex)
-                    .map_err(|_| DegradedObjectiveReason::OutOfBounds)?;
-                let task_force_zone = scope
-                    .scenario
-                    .static_hex(task_force_hex_id)
-                    .ok()
-                    .and_then(|static_hex| static_hex.sea_zone)
-                    .and_then(|slot| scope.scenario.sea_zone_for_slot(slot).ok())
-                    .ok_or(DegradedObjectiveReason::InvalidSpatialTarget)?;
-                let in_or_adjacent_to_route = route_zones.iter().any(|route_zone| {
-                    route_zone == task_force_zone
-                        || scope
-                            .scenario
-                            .are_sea_zones_adjacent(task_force_zone, route_zone)
-                });
-                if !in_or_adjacent_to_route {
-                    return Err(DegradedObjectiveReason::InvalidSpatialTarget);
-                }
-            }
-            if !claims.task_forces.insert(task_force_id.clone()) {
-                return Err(DegradedObjectiveReason::DuplicateAssignment);
-            }
-            Ok(mission.clone())
+            validate_convoy_mission_objective(scope, task_force_id, route_id, *convoy_kind)?;
+            claims.claim_task_force(task_force_id)?;
         }
         NavalObjective::EmbarkUnit {
             task_force_id,
             unit_id,
         } => {
-            let _ = require_subtree_task_force(
-                scope.view,
-                scope.active_power,
-                scope.subtree_nodes,
-                task_force_id,
-            )?;
-            let unit = require_subtree_ground_unit(
-                scope.view,
-                scope.active_power,
-                scope.subtree_nodes,
-                unit_id,
-            )?;
-            let GroundUnitLocationView::LandHex { coord } = unit.location else {
-                return Err(DegradedObjectiveReason::InvalidSpatialTarget);
-            };
-            let unit_hex_id = scope
-                .scenario
-                .hex_id(coord)
-                .map_err(|_| DegradedObjectiveReason::OutOfBounds)?;
-            if !is_coastal_land_hex(scope.scenario, unit_hex_id) {
-                return Err(DegradedObjectiveReason::InvalidSpatialTarget);
-            }
-            if claims.task_forces.contains(task_force_id) || claims.naval_units.contains(unit_id) {
-                return Err(DegradedObjectiveReason::DuplicateAssignment);
-            }
-            claims.task_forces.insert(task_force_id.clone());
-            claims.naval_units.insert(unit_id.clone());
-            Ok(mission.clone())
+            validate_embark_unit_objective(scope, task_force_id, unit_id)?;
+            claims.claim_task_force_and_unit(task_force_id, unit_id)?;
         }
         NavalObjective::DisembarkUnit {
             task_force_id,
@@ -452,12 +505,7 @@ fn sanitize_task_force_mission(
             target_hex,
         } => {
             validate_embarked_landing_objective(scope, task_force_id, unit_id, *target_hex, true)?;
-            if claims.task_forces.contains(task_force_id) || claims.naval_units.contains(unit_id) {
-                return Err(DegradedObjectiveReason::DuplicateAssignment);
-            }
-            claims.task_forces.insert(task_force_id.clone());
-            claims.naval_units.insert(unit_id.clone());
-            Ok(mission.clone())
+            claims.claim_task_force_and_unit(task_force_id, unit_id)?;
         }
         NavalObjective::AmphibiousLanding {
             task_force_id,
@@ -465,36 +513,64 @@ fn sanitize_task_force_mission(
             target_hex,
         } => {
             validate_embarked_landing_objective(scope, task_force_id, unit_id, *target_hex, false)?;
-            if claims.task_forces.contains(task_force_id) || claims.naval_units.contains(unit_id) {
-                return Err(DegradedObjectiveReason::DuplicateAssignment);
-            }
-            claims.task_forces.insert(task_force_id.clone());
-            claims.naval_units.insert(unit_id.clone());
-            Ok(mission.clone())
+            claims.claim_task_force_and_unit(task_force_id, unit_id)?;
         }
         NavalObjective::ReturnToPort {
             task_force_id,
             port_hex,
         } => {
-            let _ = require_subtree_task_force(
-                scope.view,
-                scope.active_power,
-                scope.subtree_nodes,
-                task_force_id,
-            )?;
-            let _ = validate_friendly_port_hex(
-                scope.view,
-                scope.scenario,
-                scope.active_power,
-                *port_hex,
-            )?;
-            if !claims.task_forces.insert(task_force_id.clone()) {
-                return Err(DegradedObjectiveReason::DuplicateAssignment);
-            }
-            Ok(mission.clone())
+            validate_return_to_port_objective(scope, task_force_id, *port_hex)?;
+            claims.claim_task_force(task_force_id)?;
         }
-        NavalObjective::AssembleFleet { .. } => Err(DegradedObjectiveReason::ValidationRejected),
+        NavalObjective::AssembleFleet { .. } => {
+            return Err(DegradedObjectiveReason::ValidationRejected);
+        }
     }
+    Ok(mission.clone())
+}
+
+/// Sanitizes a single naval mission entry and records any degraded notes emitted for it.
+fn sanitize_single_naval_mission(
+    scope: &NavalValidationScope<'_>,
+    claims: &mut NavalDedupClaims,
+    mission: &NavalObjective,
+    objective_index: u32,
+    from_prior_plan: bool,
+    notes: &mut Vec<DegradedObjectiveNote>,
+) -> Option<(NavalObjective, ObjectiveOrigin)> {
+    let sanitized = if let NavalObjective::AssembleFleet {
+        port_hex,
+        ship_ids,
+        sea_hex,
+        owner_nation,
+    } = mission
+    {
+        let fleet_parameters = AssembleFleetParameters {
+            objective_index,
+            from_prior_plan,
+            port_hex: *port_hex,
+            ship_ids,
+            sea_hex: *sea_hex,
+            owner_nation,
+        };
+        sanitize_assemble_fleet(scope, claims, &fleet_parameters, notes)?
+    } else {
+        match sanitize_task_force_mission(scope, claims, mission) {
+            Ok(valid_mission) => valid_mission,
+            Err(reason) => {
+                notes.push(naval_note(Some(objective_index), reason, from_prior_plan));
+                return None;
+            }
+        }
+    };
+    Some((
+        sanitized,
+        ObjectiveOrigin {
+            domain: TacticalDomain::Naval,
+            objective_index,
+            from_prior_plan,
+        },
+    ))
 }
 
 /// Sanitizes a [`NavalMissionPlan`] and determines whether domain-isolated fallback must trigger.
@@ -543,44 +619,16 @@ pub(super) fn sanitize_naval_plan(
 
     for (raw_index, mission) in plan.missions.iter().enumerate() {
         let objective_index = u32::try_from(raw_index).unwrap_or(u32::MAX);
-        if let NavalObjective::AssembleFleet {
-            port_hex,
-            ship_ids,
-            sea_hex,
-            owner_nation,
-        } = mission
-        {
-            let spec = AssembleFleetSpec {
-                objective_index,
-                from_prior_plan,
-                port_hex: *port_hex,
-                ship_ids,
-                sea_hex: *sea_hex,
-                owner_nation,
-            };
-            if let Some(sanitized) = sanitize_assemble_fleet(&scope, &mut claims, &spec, &mut notes)
-            {
-                surviving_missions.push(sanitized);
-                origins.push(ObjectiveOrigin {
-                    domain: TacticalDomain::Naval,
-                    objective_index,
-                    from_prior_plan,
-                });
-            }
-        } else {
-            match sanitize_task_force_mission(&scope, &mut claims, mission) {
-                Ok(sanitized) => {
-                    surviving_missions.push(sanitized);
-                    origins.push(ObjectiveOrigin {
-                        domain: TacticalDomain::Naval,
-                        objective_index,
-                        from_prior_plan,
-                    });
-                }
-                Err(reason) => {
-                    notes.push(naval_note(Some(objective_index), reason, from_prior_plan));
-                }
-            }
+        if let Some((sanitized, origin)) = sanitize_single_naval_mission(
+            &scope,
+            &mut claims,
+            mission,
+            objective_index,
+            from_prior_plan,
+            &mut notes,
+        ) {
+            surviving_missions.push(sanitized);
+            origins.push(origin);
         }
     }
 

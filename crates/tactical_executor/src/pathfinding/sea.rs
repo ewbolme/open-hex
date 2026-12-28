@@ -18,6 +18,9 @@ use super::{SeaGoalMode, reconstruct_hex_path};
 /// Cache key for sea backward Dijkstra distance tables (`(goal, is_adjacent_mode)`).
 pub(super) type SeaBackwardCacheKey = (HexCoord, bool);
 
+/// Min-heap frontier storing `(distance, hex_id)` pairs for sea Dijkstra searches.
+type SeaDistanceHeap = BinaryHeap<Reverse<(u32, HexId)>>;
+
 /// Bundled forward sea A* search inputs keeping helper signatures concise.
 struct SeaForwardSearchContext<'a> {
     /// Shared immutable static scenario.
@@ -25,7 +28,7 @@ struct SeaForwardSearchContext<'a> {
     /// Precomputed deterministic spatial lookup index.
     spatial_index: &'a FowSpatialIndex,
     /// Remaining naval movement points this turn.
-    max_mp: u32,
+    max_movement_points: u32,
     /// Origin sea hex identifier.
     start_hex: HexId,
     /// Origin sea coordinate.
@@ -70,6 +73,56 @@ fn is_sea_goal_satisfied(
     }
 }
 
+/// Returns `true` iff `hex_id` is an in-bounds sea hex without a spotted non-friendly task force.
+fn is_traversable_sea_hex(
+    scenario: &StaticScenario,
+    spatial_index: &FowSpatialIndex,
+    hex_id: HexId,
+) -> bool {
+    scenario
+        .static_hex(hex_id)
+        .is_ok_and(|static_hex| static_hex.terrain.is_sea())
+        && !spatial_index.spotted_task_force_hexes.contains(&hex_id)
+}
+
+/// Relaxes clockwise 6-neighbors around `(current_hex, current_coord)` for forward sea A*.
+fn expand_forward_sea_neighbors(
+    context: &SeaForwardSearchContext<'_>,
+    current_hex: HexId,
+    current_coord: HexCoord,
+    current_g: u32,
+    best_g: &mut BTreeMap<HexId, u32>,
+    parent: &mut BTreeMap<HexId, HexId>,
+    open_heap: &mut BinaryHeap<Reverse<(u32, u32, HexId, u32)>>,
+) {
+    let map_width = context.scenario.map_width();
+    let map_height = context.scenario.map_height();
+    for (_, neighbor_coord) in odd_q_neighbors(current_coord, map_width, map_height) {
+        let Ok(neighbor_hex) = context.scenario.hex_id(neighbor_coord) else {
+            continue;
+        };
+        if neighbor_hex == context.start_hex
+            || !is_traversable_sea_hex(context.scenario, context.spatial_index, neighbor_hex)
+        {
+            continue;
+        }
+        let tentative_g = current_g.saturating_add(1);
+        if tentative_g > context.max_movement_points {
+            continue;
+        }
+        if best_g
+            .get(&neighbor_hex)
+            .is_none_or(|&existing_g| tentative_g < existing_g)
+        {
+            best_g.insert(neighbor_hex, tentative_g);
+            parent.insert(neighbor_hex, current_hex);
+            let h_score = sea_heuristic(neighbor_coord, context.goal, context.mode);
+            let f_score = tentative_g.saturating_add(h_score);
+            open_heap.push(Reverse((f_score, h_score, neighbor_hex, tentative_g)));
+        }
+    }
+}
+
 /// Runs movement-range-bounded clockwise 6-neighbor forward sea A* excluding spotted non-friendly
 /// task forces on every step.
 fn run_forward_sea_astar(context: &SeaForwardSearchContext<'_>) -> SeaForwardOutcome {
@@ -77,13 +130,15 @@ fn run_forward_sea_astar(context: &SeaForwardSearchContext<'_>) -> SeaForwardOut
     let mut parent = BTreeMap::new();
     let mut open_heap: BinaryHeap<Reverse<(u32, u32, HexId, u32)>> = BinaryHeap::new();
 
-    let start_h = sea_heuristic(context.start_coord, context.goal, context.mode);
-    open_heap.push(Reverse((start_h, start_h, context.start_hex, 0_u32)));
+    let start_h_score = sea_heuristic(context.start_coord, context.goal, context.mode);
+    open_heap.push(Reverse((
+        start_h_score,
+        start_h_score,
+        context.start_hex,
+        0_u32,
+    )));
 
-    let map_width = context.scenario.map_width();
-    let map_height = context.scenario.map_height();
     let mut expanded_nodes: usize = 0;
-
     while let Some(Reverse((_, _, current_hex, current_g))) = open_heap.pop() {
         if best_g.get(&current_hex).copied() != Some(current_g) {
             continue;
@@ -113,39 +168,15 @@ fn run_forward_sea_astar(context: &SeaForwardSearchContext<'_>) -> SeaForwardOut
         }
         expanded_nodes += 1;
 
-        for (_, neighbor_coord) in odd_q_neighbors(current_coord, map_width, map_height) {
-            let Ok(neighbor_hex) = context.scenario.hex_id(neighbor_coord) else {
-                continue;
-            };
-            if neighbor_hex == context.start_hex {
-                continue;
-            }
-            let Ok(neighbor_static) = context.scenario.static_hex(neighbor_hex) else {
-                continue;
-            };
-            if !neighbor_static.terrain.is_sea()
-                || context
-                    .spatial_index
-                    .spotted_task_force_hexes
-                    .contains(&neighbor_hex)
-            {
-                continue;
-            }
-            let tentative_g = current_g.saturating_add(1);
-            if tentative_g > context.max_mp {
-                continue;
-            }
-            if best_g
-                .get(&neighbor_hex)
-                .is_none_or(|&existing_g| tentative_g < existing_g)
-            {
-                best_g.insert(neighbor_hex, tentative_g);
-                parent.insert(neighbor_hex, current_hex);
-                let h_score = sea_heuristic(neighbor_coord, context.goal, context.mode);
-                let f_score = tentative_g.saturating_add(h_score);
-                open_heap.push(Reverse((f_score, h_score, neighbor_hex, tentative_g)));
-            }
-        }
+        expand_forward_sea_neighbors(
+            context,
+            current_hex,
+            current_coord,
+            current_g,
+            &mut best_g,
+            &mut parent,
+            &mut open_heap,
+        );
     }
 
     SeaForwardOutcome {
@@ -155,19 +186,16 @@ fn run_forward_sea_astar(context: &SeaForwardSearchContext<'_>) -> SeaForwardOut
     }
 }
 
-/// Computes goal-centered sea backward Dijkstra bounded by `MAX_STRATEGIC_RADIUS_HEXES` and
-/// `MAX_STRATEGIC_SEARCH_NODES`, excluding spotted non-friendly task forces on every step.
-fn compute_sea_backward_dijkstra(
+/// Seeds initial goal vertices for goal-centered sea backward Dijkstra in ascending `HexId` order.
+fn seed_sea_backward_frontier(
     scenario: &StaticScenario,
     spatial_index: &FowSpatialIndex,
     goal: HexCoord,
     goal_hex: HexId,
     mode: SeaGoalMode,
-) -> BTreeMap<HexId, u32> {
+) -> (BTreeMap<HexId, u32>, SeaDistanceHeap) {
     let mut distances = BTreeMap::new();
-    let mut heap: BinaryHeap<Reverse<(u32, HexId)>> = BinaryHeap::new();
-    let map_width = scenario.map_width();
-    let map_height = scenario.map_height();
+    let mut heap = SeaDistanceHeap::new();
 
     match mode {
         SeaGoalMode::ExactHex => {
@@ -180,21 +208,14 @@ fn compute_sea_backward_dijkstra(
             }
         }
         SeaGoalMode::AdjacentSeaHex => {
-            let mut seed_hexes: Vec<HexId> = odd_q_neighbors(goal, map_width, map_height)
-                .filter_map(|(_, neighbor_coord)| {
-                    let neighbor_hex = scenario.hex_id(neighbor_coord).ok()?;
-                    let neighbor_static = scenario.static_hex(neighbor_hex).ok()?;
-                    if neighbor_static.terrain.is_sea()
-                        && !spatial_index
-                            .spotted_task_force_hexes
-                            .contains(&neighbor_hex)
-                    {
-                        Some(neighbor_hex)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
+            let mut seed_hexes: Vec<HexId> =
+                odd_q_neighbors(goal, scenario.map_width(), scenario.map_height())
+                    .filter_map(|(_, neighbor_coord)| {
+                        let neighbor_hex = scenario.hex_id(neighbor_coord).ok()?;
+                        is_traversable_sea_hex(scenario, spatial_index, neighbor_hex)
+                            .then_some(neighbor_hex)
+                    })
+                    .collect();
             seed_hexes.sort();
             for seed_hex in seed_hexes {
                 distances.insert(seed_hex, 0_u32);
@@ -203,11 +224,27 @@ fn compute_sea_backward_dijkstra(
         }
     }
 
+    (distances, heap)
+}
+
+/// Computes goal-centered sea backward Dijkstra bounded by `MAX_STRATEGIC_RADIUS_HEXES` and
+/// `MAX_STRATEGIC_SEARCH_NODES`, excluding spotted non-friendly task forces on every step.
+fn compute_sea_backward_dijkstra(
+    scenario: &StaticScenario,
+    spatial_index: &FowSpatialIndex,
+    goal: HexCoord,
+    goal_hex: HexId,
+    mode: SeaGoalMode,
+) -> BTreeMap<HexId, u32> {
+    let (mut distances, mut heap) =
+        seed_sea_backward_frontier(scenario, spatial_index, goal, goal_hex, mode);
+    let map_width = scenario.map_width();
+    let map_height = scenario.map_height();
     let max_radius = u32::from(MAX_STRATEGIC_RADIUS_HEXES);
     let mut expanded_nodes: usize = 0;
 
-    while let Some(Reverse((current_dist, current_hex))) = heap.pop() {
-        if distances.get(&current_hex).copied() != Some(current_dist) {
+    while let Some(Reverse((current_distance, current_hex))) = heap.pop() {
+        if distances.get(&current_hex).copied() != Some(current_distance) {
             continue;
         }
         if expanded_nodes >= MAX_STRATEGIC_SEARCH_NODES {
@@ -225,28 +262,67 @@ fn compute_sea_backward_dijkstra(
             let Ok(predecessor_hex) = scenario.hex_id(predecessor_coord) else {
                 continue;
             };
-            let Ok(predecessor_static) = scenario.static_hex(predecessor_hex) else {
-                continue;
-            };
-            if !predecessor_static.terrain.is_sea()
-                || spatial_index
-                    .spotted_task_force_hexes
-                    .contains(&predecessor_hex)
-            {
+            if !is_traversable_sea_hex(scenario, spatial_index, predecessor_hex) {
                 continue;
             }
-            let candidate_dist = current_dist.saturating_add(1);
+            let candidate_distance = current_distance.saturating_add(1);
             if distances
                 .get(&predecessor_hex)
-                .is_none_or(|&existing_dist| candidate_dist < existing_dist)
+                .is_none_or(|&existing_distance| candidate_distance < existing_distance)
             {
-                distances.insert(predecessor_hex, candidate_dist);
-                heap.push(Reverse((candidate_dist, predecessor_hex)));
+                distances.insert(predecessor_hex, candidate_distance);
+                heap.push(Reverse((candidate_distance, predecessor_hex)));
             }
         }
     }
 
     distances
+}
+
+/// Selects the best strictly progressing sea hex inside the movement frontier using `backward_distances`.
+fn select_best_sea_frontier_terminal(
+    scenario: &StaticScenario,
+    start_hex: HexId,
+    start_coord: HexCoord,
+    goal: HexCoord,
+    best_g: &BTreeMap<HexId, u32>,
+    backward_distances: &BTreeMap<HexId, u32>,
+) -> Option<HexId> {
+    let start_strategic = backward_distances
+        .get(&start_hex)
+        .copied()
+        .unwrap_or(u32::MAX);
+    let start_hex_distance = hex_distance(start_coord, goal);
+    let start_progress = (start_strategic, start_hex_distance);
+
+    let mut best_terminal: Option<((u32, u32, u32, HexId), HexId)> = None;
+    for (&candidate_hex, &candidate_g) in best_g {
+        if candidate_hex == start_hex {
+            continue;
+        }
+        let Ok(candidate_coord) = scenario.hex_coord(candidate_hex) else {
+            continue;
+        };
+        let candidate_strategic = backward_distances
+            .get(&candidate_hex)
+            .copied()
+            .unwrap_or(u32::MAX);
+        let candidate_hex_distance = hex_distance(candidate_coord, goal);
+        if (candidate_strategic, candidate_hex_distance) >= start_progress {
+            continue;
+        }
+        let rank = (
+            candidate_strategic,
+            candidate_hex_distance,
+            candidate_g,
+            candidate_hex,
+        );
+        if best_terminal.is_none_or(|(best_rank, _)| rank < best_rank) {
+            best_terminal = Some((rank, candidate_hex));
+        }
+    }
+
+    best_terminal.map(|(_, terminal_hex)| terminal_hex)
 }
 
 /// Computes a movement-range-bounded sea path using prebuilt `spatial_index` and optional cached
@@ -287,7 +363,7 @@ pub(super) fn find_bounded_sea_path_indexed(
     let forward_context = SeaForwardSearchContext {
         scenario,
         spatial_index,
-        max_mp: u32::from(task_force.movement_points_remaining),
+        max_movement_points: u32::from(task_force.movement_points_remaining),
         start_hex,
         start_coord,
         goal,
@@ -300,42 +376,18 @@ pub(super) fn find_bounded_sea_path_indexed(
     }
 
     let cache_key = (goal, matches!(mode, SeaGoalMode::AdjacentSeaHex));
-    let backward_dists = backward_cache.entry(cache_key).or_insert_with(|| {
+    let backward_distances = backward_cache.entry(cache_key).or_insert_with(|| {
         compute_sea_backward_dijkstra(scenario, spatial_index, goal, goal_hex, mode)
     });
 
-    let start_strategic = backward_dists.get(&start_hex).copied().unwrap_or(u32::MAX);
-    let start_hex_dist = hex_distance(start_coord, goal);
-    let start_progress = (start_strategic, start_hex_dist);
-
-    let mut best_terminal: Option<((u32, u32, u32, HexId), HexId)> = None;
-    for (&candidate_hex, &candidate_g) in &outcome.best_g {
-        if candidate_hex == start_hex {
-            continue;
-        }
-        let Ok(candidate_coord) = scenario.hex_coord(candidate_hex) else {
-            continue;
-        };
-        let candidate_strategic = backward_dists
-            .get(&candidate_hex)
-            .copied()
-            .unwrap_or(u32::MAX);
-        let candidate_hex_dist = hex_distance(candidate_coord, goal);
-        if (candidate_strategic, candidate_hex_dist) >= start_progress {
-            continue;
-        }
-        let rank = (
-            candidate_strategic,
-            candidate_hex_dist,
-            candidate_g,
-            candidate_hex,
-        );
-        if best_terminal.is_none_or(|(best_rank, _)| rank < best_rank) {
-            best_terminal = Some((rank, candidate_hex));
-        }
-    }
-
-    let (_, terminal_hex) = best_terminal?;
+    let terminal_hex = select_best_sea_frontier_terminal(
+        scenario,
+        start_hex,
+        start_coord,
+        goal,
+        &outcome.best_g,
+        backward_distances,
+    )?;
     reconstruct_hex_path(start_hex, terminal_hex, &outcome.parent, scenario)
 }
 
@@ -354,31 +406,19 @@ fn is_hex_in_convoy_zones(
     })
 }
 
-/// Computes the Phase B `ConvoyMission` (`Raid`/`Escort`) approach path: frontier-first reachable
-/// unblocked on-route hex minimizing `(g_score, hex_id)`, else nearest unblocked route-zone hex
-/// minimizing `(hex_distance, hex_id)` via bounded sea A* (`design.md` §2.3.3 Phase B).
-pub(super) fn find_convoy_approach_path_indexed(
-    view: &FowView,
+/// Runs bounded sea frontier Dijkstra from `start_hex` up to `max_movement_points` and
+/// `MAX_FORWARD_ASTAR_NODES` excluding spotted non-friendly task forces.
+fn run_convoy_frontier_dijkstra(
     scenario: &StaticScenario,
     spatial_index: &FowSpatialIndex,
-    backward_cache: &mut BTreeMap<SeaBackwardCacheKey, BTreeMap<HexId, u32>>,
-    task_force_id: &TaskForceId,
-    route_zones: &[SeaZoneId],
-) -> Option<Vec<HexCoord>> {
-    let task_force = view.friendly_task_forces.get(task_force_id)?;
-    if task_force.movement_points_remaining == 0 {
-        return None;
-    }
-    let start_coord = task_force.sea_hex;
-    let start_hex = scenario.hex_id(start_coord).ok()?;
-    let max_mp = u32::from(task_force.movement_points_remaining);
+    start_hex: HexId,
+    max_movement_points: u32,
+) -> (BTreeMap<HexId, u32>, BTreeMap<HexId, HexId>) {
     let map_width = scenario.map_width();
     let map_height = scenario.map_height();
-
-    // Step 1: Bounded sea frontier Dijkstra checking for any directly reachable unblocked on-route hex.
     let mut best_g = BTreeMap::from([(start_hex, 0_u32)]);
     let mut parent = BTreeMap::new();
-    let mut heap: BinaryHeap<Reverse<(u32, HexId)>> = BinaryHeap::new();
+    let mut heap = SeaDistanceHeap::new();
     heap.push(Reverse((0_u32, start_hex)));
     let mut expanded_nodes: usize = 0;
 
@@ -398,21 +438,13 @@ pub(super) fn find_convoy_approach_path_indexed(
             let Ok(neighbor_hex) = scenario.hex_id(neighbor_coord) else {
                 continue;
             };
-            if neighbor_hex == start_hex {
-                continue;
-            }
-            let Ok(neighbor_static) = scenario.static_hex(neighbor_hex) else {
-                continue;
-            };
-            if !neighbor_static.terrain.is_sea()
-                || spatial_index
-                    .spotted_task_force_hexes
-                    .contains(&neighbor_hex)
+            if neighbor_hex == start_hex
+                || !is_traversable_sea_hex(scenario, spatial_index, neighbor_hex)
             {
                 continue;
             }
             let tentative_g = current_g.saturating_add(1);
-            if tentative_g > max_mp {
+            if tentative_g > max_movement_points {
                 continue;
             }
             if best_g
@@ -426,6 +458,20 @@ pub(super) fn find_convoy_approach_path_indexed(
         }
     }
 
+    (best_g, parent)
+}
+
+/// Step 1 of convoy approach: finds the shortest directly reachable unblocked on-route hex
+/// minimizing `(g_score, hex_id)` within the bounded sea frontier.
+fn find_reachable_convoy_route_path(
+    scenario: &StaticScenario,
+    spatial_index: &FowSpatialIndex,
+    start_hex: HexId,
+    max_movement_points: u32,
+    route_zones: &[SeaZoneId],
+) -> Option<Vec<HexCoord>> {
+    let (best_g, parent) =
+        run_convoy_frontier_dijkstra(scenario, spatial_index, start_hex, max_movement_points);
     let mut best_reachable_on_route: Option<((u32, HexId), HexId)> = None;
     for (&candidate_hex, &candidate_g) in &best_g {
         if candidate_hex == start_hex
@@ -438,11 +484,18 @@ pub(super) fn find_convoy_approach_path_indexed(
             best_reachable_on_route = Some((rank, candidate_hex));
         }
     }
-    if let Some((_, terminal_hex)) = best_reachable_on_route {
-        return reconstruct_hex_path(start_hex, terminal_hex, &parent, scenario);
-    }
+    let (_, terminal_hex) = best_reachable_on_route?;
+    reconstruct_hex_path(start_hex, terminal_hex, &parent, scenario)
+}
 
-    // Step 2: Fallback to nearest unblocked on-route sea hex minimizing `(hex_distance, hex_id)`.
+/// Step 2 of convoy approach: scans `scenario` for the nearest unblocked sea hex inside
+/// `route_zones`, minimizing `(hex_distance(start_coord, candidate), hex_id)`.
+fn find_nearest_unblocked_convoy_route_hex(
+    scenario: &StaticScenario,
+    spatial_index: &FowSpatialIndex,
+    start_coord: HexCoord,
+    route_zones: &[SeaZoneId],
+) -> Option<HexCoord> {
     let mut nearest_route_hex: Option<((u32, HexId), HexCoord)> = None;
     for (raw_index, static_hex) in scenario.static_hexes().iter().enumerate() {
         if !static_hex.terrain.is_sea() {
@@ -473,8 +526,40 @@ pub(super) fn find_convoy_approach_path_indexed(
             nearest_route_hex = Some((rank, candidate_coord));
         }
     }
+    nearest_route_hex.map(|(_, coord)| coord)
+}
 
-    let (_, target_coord) = nearest_route_hex?;
+/// Computes the Phase B `ConvoyMission` (`Raid`/`Escort`) approach path: frontier-first reachable
+/// unblocked on-route hex minimizing `(g_score, hex_id)`, else nearest unblocked route-zone hex
+/// minimizing `(hex_distance, hex_id)` via bounded sea A* (`design.md` §2.3.3 Phase B).
+pub(super) fn find_convoy_approach_path_indexed(
+    view: &FowView,
+    scenario: &StaticScenario,
+    spatial_index: &FowSpatialIndex,
+    backward_cache: &mut BTreeMap<SeaBackwardCacheKey, BTreeMap<HexId, u32>>,
+    task_force_id: &TaskForceId,
+    route_zones: &[SeaZoneId],
+) -> Option<Vec<HexCoord>> {
+    let task_force = view.friendly_task_forces.get(task_force_id)?;
+    if task_force.movement_points_remaining == 0 {
+        return None;
+    }
+    let start_coord = task_force.sea_hex;
+    let start_hex = scenario.hex_id(start_coord).ok()?;
+    let max_movement_points = u32::from(task_force.movement_points_remaining);
+
+    if let Some(direct_route_path) = find_reachable_convoy_route_path(
+        scenario,
+        spatial_index,
+        start_hex,
+        max_movement_points,
+        route_zones,
+    ) {
+        return Some(direct_route_path);
+    }
+
+    let target_coord =
+        find_nearest_unblocked_convoy_route_hex(scenario, spatial_index, start_coord, route_zones)?;
     find_bounded_sea_path_indexed(
         view,
         scenario,

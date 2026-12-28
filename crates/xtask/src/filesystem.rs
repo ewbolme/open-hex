@@ -241,6 +241,31 @@ fn remove_symlink_or_reparse(path: &Path, _metadata: &fs::Metadata) -> io::Resul
     fs::remove_file(path)
 }
 
+/// Reads one UTF-8 directory entry's path, relative path, and `symlink_metadata`.
+fn inspect_directory_entry(
+    parent_dir: &Path,
+    relative_prefix: &str,
+    entry_result: io::Result<fs::DirEntry>,
+) -> Result<(PathBuf, String, fs::Metadata), XtaskError> {
+    let entry = entry_result.map_err(|source| XtaskError::Io {
+        path: parent_dir.to_path_buf(),
+        source,
+    })?;
+    let entry_path = entry.path();
+    let entry_name = entry
+        .file_name()
+        .into_string()
+        .map_err(|_| XtaskError::InvalidFilename {
+            path: entry_path.clone(),
+        })?;
+    let relative_path = format!("{relative_prefix}/{entry_name}");
+    let metadata = fs::symlink_metadata(&entry_path).map_err(|source| XtaskError::Io {
+        path: entry_path.clone(),
+        source,
+    })?;
+    Ok((entry_path, relative_path, metadata))
+}
+
 /// Recursively collects managed directory entries into `entries_by_relative_path` without following links.
 pub(crate) fn collect_managed_entries(
     dir_path: &Path,
@@ -256,23 +281,8 @@ pub(crate) fn collect_managed_entries(
         })?;
 
         for entry_result in dir_entries {
-            let entry = entry_result.map_err(|source| XtaskError::Io {
-                path: current_dir.clone(),
-                source,
-            })?;
-            let entry_path = entry.path();
-            let entry_name =
-                entry
-                    .file_name()
-                    .into_string()
-                    .map_err(|_| XtaskError::InvalidFilename {
-                        path: entry_path.clone(),
-                    })?;
-            let relative_path = format!("{current_prefix}/{entry_name}");
-            let metadata = fs::symlink_metadata(&entry_path).map_err(|source| XtaskError::Io {
-                path: entry_path.clone(),
-                source,
-            })?;
+            let (entry_path, relative_path, metadata) =
+                inspect_directory_entry(&current_dir, &current_prefix, entry_result)?;
 
             if is_symlink_or_reparse(&metadata) {
                 // Never descend into or read through symlinks or Windows reparse points (`CODE-006`).
@@ -280,12 +290,12 @@ pub(crate) fn collect_managed_entries(
             } else if metadata.is_dir() {
                 // Record unexpected empty subdirectories so `check` catches them, and descend
                 // into non-empty subdirectories so nested files are reported explicitly.
-                let mut child_iter =
+                let mut child_entries =
                     fs::read_dir(&entry_path).map_err(|source| XtaskError::Io {
                         path: entry_path.clone(),
                         source,
                     })?;
-                if child_iter.next().is_some() {
+                if child_entries.next().is_some() {
                     pending_dirs.push((entry_path, relative_path));
                 } else {
                     entries_by_relative_path.insert(relative_path, DiskEntry::NonFile);
@@ -318,23 +328,8 @@ pub(crate) fn prune_stale_in_dir(
     })?;
 
     for entry_result in dir_entries {
-        let entry = entry_result.map_err(|source| XtaskError::Io {
-            path: dir_path.to_path_buf(),
-            source,
-        })?;
-        let entry_path = entry.path();
-        let entry_name =
-            entry
-                .file_name()
-                .into_string()
-                .map_err(|_| XtaskError::InvalidFilename {
-                    path: entry_path.clone(),
-                })?;
-        let relative_path = format!("{relative_prefix}/{entry_name}");
-        let metadata = fs::symlink_metadata(&entry_path).map_err(|source| XtaskError::Io {
-            path: entry_path.clone(),
-            source,
-        })?;
+        let (entry_path, relative_path, metadata) =
+            inspect_directory_entry(dir_path, relative_prefix, entry_result)?;
 
         if is_symlink_or_reparse(&metadata) {
             // Unlink symlinks, directory symlinks, and NTFS junctions safely without touching targets (`CODE-005`).

@@ -9,14 +9,14 @@ use std::collections::BTreeSet;
 
 use fog_of_war::FowView;
 use sim_core::{
-    CommandNodeId, CommandNodeKind, DiplomaticStatusView, HexId, MajorPowerId, NationId,
-    RoleArchetype, RoleId, RoleTopology, StaticScenario, can_share_friendly_access,
-    odd_q_neighbors,
+    CommandNodeId, CommandNodeKind, CommandNodeState, DiplomaticStatusView, HexId, MajorPowerId,
+    NationId, PowerRoleTopology, RoleArchetype, RoleId, RoleTopology, StaticScenario,
+    can_share_friendly_access, odd_q_neighbors,
 };
 
 use crate::dto::{
     AirDirectivePlan, DegradedObjectiveNote, FallbackPolicyMode, NavalMissionPlan, OperationalPlan,
-    TacticalDomain, TacticalExecuteRequest,
+    TacticalDomain, TacticalExecuteRequest, TheaterPlanBundle,
 };
 use crate::error::{TacticalError, TacticalErrorCode};
 use crate::{MAX_PLAN_NOTES_BYTES, MAX_PLAN_OBJECTIVES};
@@ -166,85 +166,16 @@ pub(super) fn validate_subplan_header(
             .is_none_or(|text| text.len() <= MAX_PLAN_NOTES_BYTES)
 }
 
-/// Validates root scope (`victor`, `active_power`, `viewing_side`, `RoleTopology` binding) and
-/// derives the cycle-guarded active-power command subtree (`design.md` §2.3.1 #1–#2).
-fn validate_root_scope_and_subtree(
-    view: &FowView,
-    role_topology: &RoleTopology,
+/// Constructs an [`TacticalErrorCode::InvalidScope`] error with a static diagnostic message.
+fn invalid_scope(message: &'static str) -> TacticalError {
+    TacticalError::new(TacticalErrorCode::InvalidScope, message)
+}
+
+/// Enforces `REV-092` `TheaterBranchCommander` role bijection and per-power sparse `RoleId` scoping.
+fn validate_theater_role_binding(
+    power_topology: &PowerRoleTopology,
     request: &TacticalExecuteRequest,
-) -> Result<BTreeSet<CommandNodeId>, TacticalError> {
-    if view.victor.is_some() {
-        return Err(TacticalError::new(
-            TacticalErrorCode::MatchEnded,
-            "cannot validate or execute theater plans after campaign victory",
-        ));
-    }
-
-    if request.major_power_id != view.active_power {
-        return Err(TacticalError::new(
-            TacticalErrorCode::InvalidScope,
-            "request major_power_id does not match active power",
-        ));
-    }
-
-    let power_view = view
-        .diplomacy
-        .major_powers
-        .get(&request.major_power_id)
-        .ok_or_else(|| {
-            TacticalError::new(
-                TacticalErrorCode::InvalidScope,
-                "request major_power_id is absent from diplomatic view",
-            )
-        })?;
-    let active_nation = NationId::Major {
-        id: request.major_power_id.clone(),
-    };
-    let active_status_ok = view
-        .nation_diplomatic_status(&active_nation)
-        .is_some_and(|status| status.spawned && !status.capitulated);
-    if power_view.capitulated || !active_status_ok || power_view.side_id != view.viewing_side {
-        return Err(TacticalError::new(
-            TacticalErrorCode::InvalidScope,
-            "request major power is inactive, capitulated, or mismatches viewing side",
-        ));
-    }
-
-    let power_topology = role_topology
-        .major_powers
-        .get(&request.major_power_id)
-        .ok_or_else(|| {
-            TacticalError::new(
-                TacticalErrorCode::InvalidScope,
-                "request major_power_id is absent from RoleTopology",
-            )
-        })?;
-    if power_topology.side_id != view.viewing_side {
-        return Err(TacticalError::new(
-            TacticalErrorCode::InvalidScope,
-            "RoleTopology major power side_id mismatches viewing side",
-        ));
-    }
-
-    let theater_node = view
-        .friendly_command_nodes
-        .get(&request.theater_command_id)
-        .ok_or_else(|| {
-            TacticalError::new(
-                TacticalErrorCode::InvalidScope,
-                "request theater_command_id does not exist in friendly command nodes",
-            )
-        })?;
-    if theater_node.major_power_id != request.major_power_id
-        || !matches!(theater_node.kind, CommandNodeKind::TheaterBranchCommand)
-    {
-        return Err(TacticalError::new(
-            TacticalErrorCode::InvalidScope,
-            "request theater_command_id must be a same-power TheaterBranchCommand",
-        ));
-    }
-
-    // REV-092 bijection & per-power sparse RoleId scoping.
+) -> Result<(), TacticalError> {
     let bound_roles: Vec<&RoleId> = power_topology
         .roles
         .iter()
@@ -255,62 +186,122 @@ fn validate_root_scope_and_subtree(
         .map(|(role_id, _)| role_id)
         .collect();
     match bound_roles.as_slice() {
-        [bound_role] => {
-            if *bound_role != &request.role_id {
-                return Err(TacticalError::new(
-                    TacticalErrorCode::InvalidScope,
-                    "request role_id does not match TheaterBranchCommander RoleTopology binding",
-                ));
-            }
-        }
-        [] => {
-            if power_topology.roles.contains_key(&request.role_id) {
-                return Err(TacticalError::new(
-                    TacticalErrorCode::InvalidScope,
-                    "sparse theater role_id collides with another role bound for this major power",
-                ));
-            }
-        }
-        _ => {
-            return Err(TacticalError::new(
-                TacticalErrorCode::InvalidScope,
-                "ambiguous multiple TheaterBranchCommander bindings for theater command node",
-            ));
-        }
+        [bound_role] if *bound_role == &request.role_id => Ok(()),
+        [_] => Err(invalid_scope(
+            "request role_id does not match TheaterBranchCommander RoleTopology binding",
+        )),
+        [] if !power_topology.roles.contains_key(&request.role_id) => Ok(()),
+        [] => Err(invalid_scope(
+            "sparse theater role_id collides with another role bound for this major power",
+        )),
+        _ => Err(invalid_scope(
+            "ambiguous multiple TheaterBranchCommander bindings for theater command node",
+        )),
+    }
+}
+
+/// Validates campaign status, active power, viewing side, theater command node, and role authority.
+fn validate_root_authority<'a>(
+    view: &'a FowView,
+    role_topology: &RoleTopology,
+    request: &TacticalExecuteRequest,
+) -> Result<&'a CommandNodeState, TacticalError> {
+    if view.victor.is_some() {
+        return Err(TacticalError::new(
+            TacticalErrorCode::MatchEnded,
+            "cannot validate or execute theater plans after campaign victory",
+        ));
+    }
+    if request.major_power_id != view.active_power {
+        return Err(invalid_scope(
+            "request major_power_id does not match active power",
+        ));
     }
 
-    // Verify theater root's own ancestor chain is acyclic and stays within active power.
-    let mut theater_visited = BTreeSet::from([request.theater_command_id.clone()]);
+    let power_view = view
+        .diplomacy
+        .major_powers
+        .get(&request.major_power_id)
+        .ok_or_else(|| invalid_scope("request major_power_id is absent from diplomatic view"))?;
+    let active_nation = NationId::Major {
+        id: request.major_power_id.clone(),
+    };
+    let active_status_ok = view
+        .nation_diplomatic_status(&active_nation)
+        .is_some_and(|status| status.spawned && !status.capitulated);
+    if power_view.capitulated || !active_status_ok || power_view.side_id != view.viewing_side {
+        return Err(invalid_scope(
+            "request major power is inactive, capitulated, or mismatches viewing side",
+        ));
+    }
+
+    let power_topology = role_topology
+        .major_powers
+        .get(&request.major_power_id)
+        .ok_or_else(|| invalid_scope("request major_power_id is absent from RoleTopology"))?;
+    if power_topology.side_id != view.viewing_side {
+        return Err(invalid_scope(
+            "RoleTopology major power side_id mismatches viewing side",
+        ));
+    }
+
+    let theater_node = view
+        .friendly_command_nodes
+        .get(&request.theater_command_id)
+        .ok_or_else(|| {
+            invalid_scope("request theater_command_id does not exist in friendly command nodes")
+        })?;
+    if theater_node.major_power_id != request.major_power_id
+        || !matches!(theater_node.kind, CommandNodeKind::TheaterBranchCommand)
+    {
+        return Err(invalid_scope(
+            "request theater_command_id must be a same-power TheaterBranchCommand",
+        ));
+    }
+
+    validate_theater_role_binding(power_topology, request)?;
+    Ok(theater_node)
+}
+
+/// Verifies `theater_command_id`'s ancestor chain is acyclic and stays within `active_power`.
+fn validate_theater_ancestors(
+    view: &FowView,
+    theater_command_id: &CommandNodeId,
+    theater_node: &CommandNodeState,
+    active_power: &MajorPowerId,
+) -> Result<(), TacticalError> {
+    let mut visited = BTreeSet::from([theater_command_id.clone()]);
     let mut ancestor_cursor = theater_node.parent.as_ref();
     while let Some(parent_id) = ancestor_cursor {
-        if !theater_visited.insert(parent_id.clone()) {
-            return Err(TacticalError::new(
-                TacticalErrorCode::InvalidScope,
+        if !visited.insert(parent_id.clone()) {
+            return Err(invalid_scope(
                 "cycle detected in theater command node ancestor chain",
             ));
         }
         let parent_node = view.friendly_command_nodes.get(parent_id).ok_or_else(|| {
-            TacticalError::new(
-                TacticalErrorCode::InvalidScope,
-                "theater command node references missing parent command node",
-            )
+            invalid_scope("theater command node references missing parent command node")
         })?;
-        if parent_node.major_power_id != request.major_power_id {
-            return Err(TacticalError::new(
-                TacticalErrorCode::InvalidScope,
+        if &parent_node.major_power_id != active_power {
+            return Err(invalid_scope(
                 "theater command node ancestor chain crosses major power boundary",
             ));
         }
         ancestor_cursor = parent_node.parent.as_ref();
     }
+    Ok(())
+}
 
-    // Discover qualifying FieldHqs strictly within `request.major_power_id` (skipping allied trees).
-    let mut subtree_nodes = BTreeSet::from([request.theater_command_id.clone()]);
+/// Discovers qualifying same-power `FieldHq` descendants whose ancestor chains reach `theater_command_id`.
+fn collect_subtree_field_hqs(
+    view: &FowView,
+    theater_command_id: &CommandNodeId,
+    active_power: &MajorPowerId,
+) -> Result<BTreeSet<CommandNodeId>, TacticalError> {
+    let mut subtree_nodes = BTreeSet::from([theater_command_id.clone()]);
     for (node_id, node) in &view.friendly_command_nodes {
-        if node.major_power_id != request.major_power_id {
-            continue;
-        }
-        if !matches!(node.kind, CommandNodeKind::FieldHq { .. }) {
+        if &node.major_power_id != active_power
+            || !matches!(node.kind, CommandNodeKind::FieldHq { .. })
+        {
             continue;
         }
         let mut visited = BTreeSet::from([node_id.clone()]);
@@ -318,24 +309,19 @@ fn validate_root_scope_and_subtree(
         let mut reaches_theater = false;
         while let Some(parent_id) = cursor {
             if !visited.insert(parent_id.clone()) {
-                return Err(TacticalError::new(
-                    TacticalErrorCode::InvalidScope,
+                return Err(invalid_scope(
                     "cycle detected in active major power FieldHq ancestor chain",
                 ));
             }
             let parent_node = view.friendly_command_nodes.get(parent_id).ok_or_else(|| {
-                TacticalError::new(
-                    TacticalErrorCode::InvalidScope,
-                    "active major power FieldHq references missing parent command node",
-                )
+                invalid_scope("active major power FieldHq references missing parent command node")
             })?;
-            if parent_node.major_power_id != request.major_power_id {
-                return Err(TacticalError::new(
-                    TacticalErrorCode::InvalidScope,
+            if &parent_node.major_power_id != active_power {
+                return Err(invalid_scope(
                     "active major power FieldHq ancestor chain crosses major power boundary",
                 ));
             }
-            if parent_id == &request.theater_command_id {
+            if parent_id == theater_command_id {
                 reaches_theater = true;
                 break;
             }
@@ -345,8 +331,112 @@ fn validate_root_scope_and_subtree(
             subtree_nodes.insert(node_id.clone());
         }
     }
-
     Ok(subtree_nodes)
+}
+
+/// Validates root scope (`victor`, `active_power`, `viewing_side`, `RoleTopology` binding) and
+/// derives the cycle-guarded active-power command subtree (`design.md` §2.3.1 #1–#2).
+fn validate_root_scope_and_subtree(
+    view: &FowView,
+    role_topology: &RoleTopology,
+    request: &TacticalExecuteRequest,
+) -> Result<BTreeSet<CommandNodeId>, TacticalError> {
+    let theater_node = validate_root_authority(view, role_topology, request)?;
+    validate_theater_ancestors(
+        view,
+        &request.theater_command_id,
+        theater_node,
+        &request.major_power_id,
+    )?;
+    collect_subtree_field_hqs(view, &request.theater_command_id, &request.major_power_id)
+}
+
+/// Normalized sanitization outcome shared across operational, air, and naval fallback resolution.
+struct DomainSanitizationOutcome<Plan> {
+    /// Sanitized domain sub-plan when fallback was not triggered.
+    plan: Option<Plan>,
+    /// Original objective origins aligned 1:1 with surviving entries in `plan`.
+    origins: Vec<ObjectiveOrigin>,
+    /// Degraded notes emitted while sanitizing this sub-plan.
+    notes: Vec<DegradedObjectiveNote>,
+    /// `true` iff this sub-plan failed header checks or degraded completely.
+    needs_fallback: bool,
+}
+
+/// Resolved domain plan, objective origins, and fallback flags produced by [`resolve_domain_with_fallback`].
+struct ResolvedDomainPlan<Plan> {
+    /// Surviving current or prior domain sub-plan, or `None` when absent or fallen back.
+    plan: Option<Plan>,
+    /// Original objective origins aligned 1:1 with surviving entries in `plan`.
+    origins: Vec<ObjectiveOrigin>,
+    /// `true` iff fallback activated and no prior sub-plan survived (Hold / no-op).
+    fell_back_to_default: bool,
+    /// `true` iff domain fallback activated via either `RepeatPriorPlan` or default Hold / no-op.
+    fallback_used: bool,
+}
+
+/// Resolves one domain's current sub-plan and optional `RepeatPriorPlan` fallback identically
+/// across operational, air, and naval plans.
+fn resolve_domain_with_fallback<Plan, SelectPlan, SanitizePlan>(
+    request: &TacticalExecuteRequest,
+    select_plan: SelectPlan,
+    mut sanitize_plan: SanitizePlan,
+    degraded_objectives: &mut Vec<DegradedObjectiveNote>,
+) -> ResolvedDomainPlan<Plan>
+where
+    SelectPlan: Fn(&TheaterPlanBundle) -> Option<&Plan>,
+    SanitizePlan: FnMut(&Plan, bool) -> DomainSanitizationOutcome<Plan>,
+{
+    let current_needs_fallback = match &request.plan {
+        None => true,
+        Some(bundle) => match select_plan(bundle) {
+            None => {
+                return ResolvedDomainPlan {
+                    plan: None,
+                    origins: Vec::new(),
+                    fell_back_to_default: false,
+                    fallback_used: false,
+                };
+            }
+            Some(current_plan) => {
+                let sanitized = sanitize_plan(current_plan, false);
+                degraded_objectives.extend(sanitized.notes);
+                if !sanitized.needs_fallback {
+                    return ResolvedDomainPlan {
+                        plan: sanitized.plan,
+                        origins: sanitized.origins,
+                        fell_back_to_default: false,
+                        fallback_used: false,
+                    };
+                }
+                true
+            }
+        },
+    };
+
+    if current_needs_fallback
+        && request.fallback_mode == FallbackPolicyMode::RepeatPriorPlan
+        && let Some(prior_bundle) = &request.prior_plan
+        && let Some(prior_plan) = select_plan(prior_bundle)
+    {
+        let sanitized_prior = sanitize_plan(prior_plan, true);
+        degraded_objectives.extend(sanitized_prior.notes);
+        if !sanitized_prior.needs_fallback {
+            return ResolvedDomainPlan {
+                plan: sanitized_prior.plan,
+                origins: sanitized_prior.origins,
+                fell_back_to_default: false,
+                fallback_used: true,
+            };
+        }
+    }
+
+    ResolvedDomainPlan {
+        plan: None,
+        origins: Vec::new(),
+        fell_back_to_default: true,
+        fallback_used: true,
+    }
 }
 
 /// Evaluates operational-domain sanitization and fallback resolution.
@@ -358,42 +448,33 @@ fn resolve_operational_domain(
     request: &TacticalExecuteRequest,
     degraded_objectives: &mut Vec<DegradedObjectiveNote>,
 ) -> (Option<OperationalPlan>, Vec<ObjectiveOrigin>, bool, bool) {
-    let current_needs_fallback = match &request.plan {
-        None => true,
-        Some(bundle) => match &bundle.operational {
-            None => return (None, Vec::new(), false, false),
-            Some(current_plan) => {
-                let sanitized = sanitize_operational_plan(
-                    view,
-                    scenario,
-                    header,
-                    subtree_nodes,
-                    current_plan,
-                    false,
-                );
-                degraded_objectives.extend(sanitized.notes);
-                if !sanitized.needs_fallback {
-                    return (sanitized.plan, sanitized.origins, false, false);
-                }
-                true
+    let resolved = resolve_domain_with_fallback(
+        request,
+        |bundle| bundle.operational.as_ref(),
+        |plan, from_prior_plan| {
+            let sanitized = sanitize_operational_plan(
+                view,
+                scenario,
+                header,
+                subtree_nodes,
+                plan,
+                from_prior_plan,
+            );
+            DomainSanitizationOutcome {
+                plan: sanitized.plan,
+                origins: sanitized.origins,
+                notes: sanitized.notes,
+                needs_fallback: sanitized.needs_fallback,
             }
         },
-    };
-
-    if current_needs_fallback
-        && request.fallback_mode == FallbackPolicyMode::RepeatPriorPlan
-        && let Some(prior_bundle) = &request.prior_plan
-        && let Some(prior_plan) = &prior_bundle.operational
-    {
-        let sanitized_prior =
-            sanitize_operational_plan(view, scenario, header, subtree_nodes, prior_plan, true);
-        degraded_objectives.extend(sanitized_prior.notes);
-        if !sanitized_prior.needs_fallback {
-            return (sanitized_prior.plan, sanitized_prior.origins, false, true);
-        }
-    }
-
-    (None, Vec::new(), true, true)
+        degraded_objectives,
+    );
+    (
+        resolved.plan,
+        resolved.origins,
+        resolved.fell_back_to_default,
+        resolved.fallback_used,
+    )
 }
 
 /// Evaluates air-domain sanitization and fallback resolution.
@@ -405,36 +486,22 @@ fn resolve_air_domain(
     request: &TacticalExecuteRequest,
     degraded_objectives: &mut Vec<DegradedObjectiveNote>,
 ) -> (Option<AirDirectivePlan>, Vec<ObjectiveOrigin>, bool) {
-    let current_needs_fallback = match &request.plan {
-        None => true,
-        Some(bundle) => match &bundle.air {
-            None => return (None, Vec::new(), false),
-            Some(current_plan) => {
-                let sanitized =
-                    sanitize_air_plan(view, scenario, header, subtree_nodes, current_plan, false);
-                degraded_objectives.extend(sanitized.notes);
-                if !sanitized.needs_fallback {
-                    return (sanitized.plan, sanitized.origins, false);
-                }
-                true
+    let resolved = resolve_domain_with_fallback(
+        request,
+        |bundle| bundle.air.as_ref(),
+        |plan, from_prior_plan| {
+            let sanitized =
+                sanitize_air_plan(view, scenario, header, subtree_nodes, plan, from_prior_plan);
+            DomainSanitizationOutcome {
+                plan: sanitized.plan,
+                origins: sanitized.origins,
+                notes: sanitized.notes,
+                needs_fallback: sanitized.needs_fallback,
             }
         },
-    };
-
-    if current_needs_fallback
-        && request.fallback_mode == FallbackPolicyMode::RepeatPriorPlan
-        && let Some(prior_bundle) = &request.prior_plan
-        && let Some(prior_plan) = &prior_bundle.air
-    {
-        let sanitized_prior =
-            sanitize_air_plan(view, scenario, header, subtree_nodes, prior_plan, true);
-        degraded_objectives.extend(sanitized_prior.notes);
-        if !sanitized_prior.needs_fallback {
-            return (sanitized_prior.plan, sanitized_prior.origins, true);
-        }
-    }
-
-    (None, Vec::new(), true)
+        degraded_objectives,
+    );
+    (resolved.plan, resolved.origins, resolved.fallback_used)
 }
 
 /// Evaluates naval-domain sanitization and fallback resolution.
@@ -446,36 +513,22 @@ fn resolve_naval_domain(
     request: &TacticalExecuteRequest,
     degraded_objectives: &mut Vec<DegradedObjectiveNote>,
 ) -> (Option<NavalMissionPlan>, Vec<ObjectiveOrigin>, bool) {
-    let current_needs_fallback = match &request.plan {
-        None => true,
-        Some(bundle) => match &bundle.naval {
-            None => return (None, Vec::new(), false),
-            Some(current_plan) => {
-                let sanitized =
-                    sanitize_naval_plan(view, scenario, header, subtree_nodes, current_plan, false);
-                degraded_objectives.extend(sanitized.notes);
-                if !sanitized.needs_fallback {
-                    return (sanitized.plan, sanitized.origins, false);
-                }
-                true
+    let resolved = resolve_domain_with_fallback(
+        request,
+        |bundle| bundle.naval.as_ref(),
+        |plan, from_prior_plan| {
+            let sanitized =
+                sanitize_naval_plan(view, scenario, header, subtree_nodes, plan, from_prior_plan);
+            DomainSanitizationOutcome {
+                plan: sanitized.plan,
+                origins: sanitized.origins,
+                notes: sanitized.notes,
+                needs_fallback: sanitized.needs_fallback,
             }
         },
-    };
-
-    if current_needs_fallback
-        && request.fallback_mode == FallbackPolicyMode::RepeatPriorPlan
-        && let Some(prior_bundle) = &request.prior_plan
-        && let Some(prior_plan) = &prior_bundle.naval
-    {
-        let sanitized_prior =
-            sanitize_naval_plan(view, scenario, header, subtree_nodes, prior_plan, true);
-        degraded_objectives.extend(sanitized_prior.notes);
-        if !sanitized_prior.needs_fallback {
-            return (sanitized_prior.plan, sanitized_prior.origins, true);
-        }
-    }
-
-    (None, Vec::new(), true)
+        degraded_objectives,
+    );
+    (resolved.plan, resolved.origins, resolved.fallback_used)
 }
 
 /// Internal entry point returning both [`ValidatedTheaterPlan`] and per-objective provenance for

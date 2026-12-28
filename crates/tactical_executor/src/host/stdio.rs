@@ -4,11 +4,9 @@
 use std::io::{self, BufRead, Write};
 
 use crate::MAX_STDIO_LINE_BYTES;
-use crate::dto::{
-    EngineTransportError, EngineTransportErrorCode, EngineTransportRequest, EngineTransportResponse,
-};
+use crate::dto::{EngineTransportErrorCode, EngineTransportRequest, EngineTransportResponse};
 
-use super::EngineTransportHost;
+use super::{EngineTransportHost, error_response};
 
 /// Result of reading one newline- or EOF-delimited frame bounded by [`MAX_STDIO_LINE_BYTES`].
 enum FramedLine {
@@ -28,21 +26,6 @@ fn stdin_io_error(error: &io::Error) -> io::Error {
 /// Wraps a stdout write/flush I/O error with a static stream-identifying message.
 fn stdout_io_error(error: &io::Error) -> io::Error {
     io::Error::new(error.kind(), "fatal stdio I/O failure while writing stdout")
-}
-
-/// Constructs a static non-reflecting transport error response.
-fn static_error_response(
-    code: EngineTransportErrorCode,
-    message: &'static str,
-) -> EngineTransportResponse {
-    EngineTransportResponse::Error {
-        error: EngineTransportError {
-            code,
-            validation_error: None,
-            fow_error_code: None,
-            message: message.to_owned(),
-        },
-    }
 }
 
 /// Incrementally reads one byte-bounded line without allocating beyond `MAX_STDIO_LINE_BYTES + 1`,
@@ -72,7 +55,7 @@ fn read_bounded_line<R: BufRead>(reader: &mut R) -> io::Result<FramedLine> {
 
         saw_any_byte = true;
         let newline_position = available.iter().position(|&byte| byte == b'\n');
-        let (segment, consume_len, found_newline) = match newline_position {
+        let (segment, consume_length, found_newline) = match newline_position {
             Some(position) => (available.get(..position).unwrap_or(&[]), position + 1, true),
             None => (available, available.len(), false),
         };
@@ -86,7 +69,7 @@ fn read_bounded_line<R: BufRead>(reader: &mut R) -> io::Result<FramedLine> {
             }
         }
 
-        reader.consume(consume_len);
+        reader.consume(consume_length);
 
         if found_newline {
             if oversized {
@@ -134,7 +117,7 @@ pub fn run_stdio_host<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> io:
         let (response, should_exit) = match frame {
             FramedLine::Eof => break,
             FramedLine::Oversized => (
-                static_error_response(
+                error_response(
                     EngineTransportErrorCode::FramingLimitExceeded,
                     "request line exceeded MAX_STDIO_LINE_BYTES framing limit",
                 ),
@@ -142,7 +125,7 @@ pub fn run_stdio_host<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> io:
             ),
             FramedLine::Bytes(raw_bytes) => match std::str::from_utf8(&raw_bytes) {
                 Err(_) => (
-                    static_error_response(
+                    error_response(
                         EngineTransportErrorCode::InvalidRequest,
                         "request line is not valid UTF-8",
                     ),
@@ -151,7 +134,7 @@ pub fn run_stdio_host<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> io:
                 Ok(line_text) => {
                     if line_text.trim().is_empty() {
                         (
-                            static_error_response(
+                            error_response(
                                 EngineTransportErrorCode::InvalidRequest,
                                 "request line must not be blank",
                             ),
@@ -165,7 +148,7 @@ pub fn run_stdio_host<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> io:
                                 (host.handle_request(request), is_shutdown)
                             }
                             Err(_) => (
-                                static_error_response(
+                                error_response(
                                     EngineTransportErrorCode::InvalidRequest,
                                     "malformed EngineTransportRequest JSON",
                                 ),

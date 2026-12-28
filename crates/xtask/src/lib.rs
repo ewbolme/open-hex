@@ -791,14 +791,27 @@ fn write_rust_protocol_abi_from_bundle(
     })
 }
 
-/// Checks `<out_dir>` against a pre-generated [`GeneratedBundle`].
-fn check_generated_from_bundle(
-    out_dir: &Path,
-    bundle: &GeneratedBundle,
-) -> Result<DriftReport, XtaskError> {
-    let normalized_out_dir = normalize_path_for_lstat(out_dir);
-    let mut actual_entries = BTreeMap::new();
+/// Rejects symlink/reparse `<out_dir>` targets and scans all managed subdirectories into a map.
+fn scan_managed_subdirectories(
+    normalized_out_dir: &Path,
+) -> Result<BTreeMap<String, DiskEntry>, XtaskError> {
+    match fs::symlink_metadata(normalized_out_dir) {
+        Ok(metadata) if is_symlink_or_reparse(&metadata) => {
+            return Err(XtaskError::SymlinkRejected {
+                path: normalized_out_dir.to_path_buf(),
+            });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(XtaskError::Io {
+                path: normalized_out_dir.to_path_buf(),
+                source,
+            });
+        }
+    }
 
+    let mut actual_entries = BTreeMap::new();
     for subdirectory in MANAGED_SUBDIRS {
         let dir_path = normalized_out_dir.join(subdirectory);
         match fs::symlink_metadata(&dir_path) {
@@ -817,6 +830,16 @@ fn check_generated_from_bundle(
             }
         }
     }
+    Ok(actual_entries)
+}
+
+/// Checks `<out_dir>` against a pre-generated [`GeneratedBundle`].
+fn check_generated_from_bundle(
+    out_dir: &Path,
+    bundle: &GeneratedBundle,
+) -> Result<DriftReport, XtaskError> {
+    let normalized_out_dir = normalize_path_for_lstat(out_dir);
+    let actual_entries = scan_managed_subdirectories(&normalized_out_dir)?;
 
     let mut drift_items = Vec::new();
     for (relative_path, expected_bytes) in &bundle.files {
@@ -923,8 +946,9 @@ pub fn write_generated(out_dir: &Path) -> Result<CodegenReport, XtaskError> {
 ///
 /// # Errors
 ///
-/// Returns codegen errors, [`XtaskError::InvalidFilename`], or [`XtaskError::Io`] on
-/// unreadable entries.
+/// Returns [`XtaskError::SymlinkRejected`] if `<out_dir>` is a symbolic link or Windows reparse
+/// point, codegen errors, [`XtaskError::InvalidFilename`], or [`XtaskError::Io`] on unreadable
+/// entries.
 pub fn check_generated(out_dir: &Path) -> Result<DriftReport, XtaskError> {
     let bundle = generate_in_memory()?;
     check_generated_from_bundle(out_dir, &bundle)
@@ -1001,6 +1025,7 @@ pub fn check_all_targets(
     Ok((out_report, rust_report))
 }
 
+/// Unit tests verifying `xtask` path normalization helpers.
 #[cfg(test)]
 mod tests {
     use super::*;

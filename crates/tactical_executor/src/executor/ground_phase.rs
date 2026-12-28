@@ -17,6 +17,7 @@ use crate::dto::{
     DegradedObjectiveReason, GroundObjective, OperationalPlan, OperationalPosture,
     TacticalExecuteRequest, TacticalHaltCode, TacticalHaltError,
 };
+use crate::pathfinding::FowSpatialIndex;
 use crate::validation::{ObjectiveOrigin, has_friendly_access_hex, is_nation_controlled_by_power};
 
 use super::{ActionAttemptResult, ExecutionContext, StepControl};
@@ -92,6 +93,29 @@ struct AttackQuery<'a> {
     target_hex: HexCoord,
 }
 
+/// Outcome of attempting a posture- and fuel-legal adjacent `AttackHex` for one ground unit.
+enum AdjacentAttackOutcome {
+    /// No legal adjacent hostile target was available.
+    NoTarget,
+    /// An attack was attempted (committed or validation-rejected), completing this unit's turn.
+    Attempted,
+    /// Execution halted due to victory, overflow, or an engine error.
+    StopRun,
+}
+
+/// Live FoW snapshot of a ready non-embarked ground unit and its resolved objective target.
+#[derive(Clone, Copy)]
+struct GroundUnitLiveSnapshot {
+    /// Current land hex coordinate of the unit.
+    unit_coord: HexCoord,
+    /// Active live target hex coordinate of the assigned objective.
+    target_hex: HexCoord,
+    /// Remaining movement points this turn.
+    movement_points_remaining: u8,
+    /// Current entrenchment level.
+    entrenchment: u8,
+}
+
 /// Result of evaluating legal adjacent hostile `AttackHex` targets for one ground unit.
 enum AttackSelection {
     /// No legal adjacent attack satisfies posture and fuel rules.
@@ -152,6 +176,25 @@ fn collect_ready_subtree_land_units(
     ready_units
 }
 
+/// Validates and applies `EntrenchUnit` for `unit_id`, returning `StopRun` only on a halt or victory.
+fn try_entrench_unit<E: SimulationEngine>(
+    context: &mut ExecutionContext,
+    engine: &mut E,
+    unit_id: &UnitId,
+) -> StepControl {
+    let entrench_action = TurnAction::Ground {
+        action: GroundAction::EntrenchUnit {
+            unit_id: unit_id.clone(),
+        },
+    };
+    match context.try_validate_and_apply(engine, entrench_action, None) {
+        ActionAttemptResult::StopRun => StepControl::StopRun,
+        ActionAttemptResult::Committed | ActionAttemptResult::ValidationRejected => {
+            StepControl::Continue
+        }
+    }
+}
+
 /// Entrenches eligible land units in `unit_ids` (caller guarantees ascending `UnitId` order).
 fn entrench_eligible_units<E: SimulationEngine>(
     context: &mut ExecutionContext,
@@ -175,19 +218,29 @@ fn entrench_eligible_units<E: SimulationEngine>(
         if !is_eligible {
             continue;
         }
-        let entrench_action = TurnAction::Ground {
-            action: GroundAction::EntrenchUnit {
-                unit_id: unit_id.clone(),
-            },
-        };
         if matches!(
-            context.try_validate_and_apply(engine, entrench_action, None),
-            ActionAttemptResult::StopRun
+            try_entrench_unit(context, engine, unit_id),
+            StepControl::StopRun
         ) {
             return StepControl::StopRun;
         }
     }
     StepControl::Continue
+}
+
+/// Entrenches all ready land units not claimed by Phase B `EmbarkUnit` missions.
+fn entrench_unclaimed_ready_units<E: SimulationEngine>(
+    context: &mut ExecutionContext,
+    engine: &mut E,
+    ready_units: &[(UnitId, HexCoord)],
+    embark_claimed_units: &BTreeSet<UnitId>,
+) -> StepControl {
+    let hold_unit_ids: Vec<UnitId> = ready_units
+        .iter()
+        .filter(|(unit_id, _)| !embark_claimed_units.contains(unit_id))
+        .map(|(unit_id, _)| unit_id.clone())
+        .collect();
+    entrench_eligible_units(context, engine, &hold_unit_ids)
 }
 
 /// Returns `true` iff posture rules allow `unit_coord` to attack an adjacent enemy at `enemy_coord`.
@@ -211,6 +264,46 @@ fn posture_allows_attack(
     }
 }
 
+/// Evaluates one adjacent hex as a legal `AttackHex` target, returning its hex identifier and rank score.
+fn score_adjacent_attack_neighbor<E: SimulationEngine>(
+    engine: &E,
+    view: &FowView,
+    spatial_index: &FowSpatialIndex,
+    query: AttackQuery<'_>,
+    neighbor_coord: HexCoord,
+) -> Option<(HexId, (bool, u16, u8))> {
+    if !posture_allows_attack(
+        query.posture,
+        query.objective,
+        query.unit_coord,
+        query.target_hex,
+        neighbor_coord,
+    ) {
+        return None;
+    }
+    let neighbor_hex = engine.static_scenario().hex_id(neighbor_coord).ok()?;
+    let defender_id = spatial_index.spotted_ground_by_hex.get(&neighbor_hex)?;
+    let defender = view.spotted_ground_units.get(defender_id)?;
+    if !can_attack_or_raid(view, &view.active_power, &defender.owner_nation).unwrap_or(false) {
+        return None;
+    }
+
+    let probe_action = TurnAction::Ground {
+        action: GroundAction::AttackHex {
+            attacker_id: query.unit_id.clone(),
+            target_hex: neighbor_coord,
+        },
+    };
+    engine.validate_action(&probe_action).ok()?;
+
+    let candidate_score = (
+        neighbor_coord != query.target_hex,
+        defender.strength_bps,
+        defender.entrenchment,
+    );
+    Some((neighbor_hex, candidate_score))
+}
+
 /// Collects legal adjacent hostile `AttackHex` candidates ranked by
 /// `(is_objective_target DESC, defender.strength_bps ASC, defender.entrenchment ASC)` without
 /// emitting probe noise.
@@ -224,7 +317,8 @@ fn collect_best_adjacent_attack_candidates<E: SimulationEngine>(
     let Some(unit) = view.friendly_ground_units.get(query.unit_id) else {
         return Vec::new();
     };
-    let Ok(stats) = scenario.effective_ground_stats(&unit.unit_type_id, unit.refit_tier) else {
+    let Ok(ground_stats) = scenario.effective_ground_stats(&unit.unit_type_id, unit.refit_tier)
+    else {
         return Vec::new();
     };
     let available_fuel = view
@@ -232,7 +326,7 @@ fn collect_best_adjacent_attack_candidates<E: SimulationEngine>(
         .stockpiles
         .get(&view.active_power)
         .map_or(0, |stockpile| stockpile.fuel.get());
-    if available_fuel < attack_fuel_cost(stats.fuel_use) {
+    if available_fuel < attack_fuel_cost(ground_stats.fuel_use) {
         return Vec::new();
     }
 
@@ -245,43 +339,11 @@ fn collect_best_adjacent_attack_candidates<E: SimulationEngine>(
         scenario.map_width(),
         scenario.map_height(),
     ) {
-        if !posture_allows_attack(
-            query.posture,
-            query.objective,
-            query.unit_coord,
-            query.target_hex,
-            neighbor_coord,
-        ) {
-            continue;
-        }
-        let Ok(neighbor_hex) = scenario.hex_id(neighbor_coord) else {
+        let Some((neighbor_hex, candidate_score)) =
+            score_adjacent_attack_neighbor(engine, view, spatial_index, query, neighbor_coord)
+        else {
             continue;
         };
-        let Some(defender_id) = spatial_index.spotted_ground_by_hex.get(&neighbor_hex) else {
-            continue;
-        };
-        let Some(defender) = view.spotted_ground_units.get(defender_id) else {
-            continue;
-        };
-        if !can_attack_or_raid(view, &view.active_power, &defender.owner_nation).unwrap_or(false) {
-            continue;
-        }
-
-        let probe_action = TurnAction::Ground {
-            action: GroundAction::AttackHex {
-                attacker_id: query.unit_id.clone(),
-                target_hex: neighbor_coord,
-            },
-        };
-        if engine.validate_action(&probe_action).is_err() {
-            continue;
-        }
-
-        let candidate_score = (
-            neighbor_coord != query.target_hex,
-            defender.strength_bps,
-            defender.entrenchment,
-        );
         match best_score {
             None => {
                 best_score = Some(candidate_score);
@@ -301,6 +363,15 @@ fn collect_best_adjacent_attack_candidates<E: SimulationEngine>(
 
     tied_targets.sort_by_key(|(hex_id, _)| *hex_id);
     tied_targets
+}
+
+/// Records an `IntegerOverflow` mid-execution halt and returns [`AttackSelection::Halted`].
+fn record_integer_overflow_halt(context: &mut ExecutionContext) -> AttackSelection {
+    context.halted_error = Some(TacticalHaltError {
+        code: TacticalHaltCode::IntegerOverflow,
+        fow_error_code: None,
+    });
+    AttackSelection::Halted
 }
 
 /// Selects the best adjacent hostile `AttackHex` target, breaking equal-score ties strictly via
@@ -323,16 +394,12 @@ fn select_adjacent_attack_target<E: SimulationEngine>(
         [] => AttackSelection::None,
         [(_, single_coord)] => AttackSelection::Selected(*single_coord),
         multiple_targets => {
-            let Some(next_step_seq) = context
+            let Some(next_ai_step_seq) = context
                 .ai_step_seq
                 .checked_add(1)
-                .filter(|&seq| u32::try_from(seq).is_ok())
+                .filter(|&candidate_step_seq| u32::try_from(candidate_step_seq).is_ok())
             else {
-                context.halted_error = Some(TacticalHaltError {
-                    code: TacticalHaltCode::IntegerOverflow,
-                    fow_error_code: None,
-                });
-                return AttackSelection::Halted;
+                return record_integer_overflow_halt(context);
             };
             let rng_key = AiRngKey {
                 match_seed: request.match_seed.to_u64(),
@@ -345,25 +412,42 @@ fn select_adjacent_attack_target<E: SimulationEngine>(
             let Ok(chosen_raw) =
                 rng_key.draw_bounded_u64(multiple_targets.len() as u64, &mut draw_index)
             else {
-                context.halted_error = Some(TacticalHaltError {
-                    code: TacticalHaltCode::IntegerOverflow,
-                    fow_error_code: None,
-                });
-                return AttackSelection::Halted;
+                return record_integer_overflow_halt(context);
             };
-            context.ai_step_seq = next_step_seq;
+            context.ai_step_seq = next_ai_step_seq;
             let chosen_coord = usize::try_from(chosen_raw)
                 .ok()
                 .and_then(|index| multiple_targets.get(index))
                 .map(|(_, coord)| *coord);
             match chosen_coord {
                 Some(coord) => AttackSelection::Selected(coord),
-                None => {
-                    context.halted_error = Some(TacticalHaltError {
-                        code: TacticalHaltCode::IntegerOverflow,
-                        fow_error_code: None,
-                    });
-                    AttackSelection::Halted
+                None => record_integer_overflow_halt(context),
+            }
+        }
+    }
+}
+
+/// Selects and attempts the best legal adjacent hostile `AttackHex` matching `query`.
+fn try_attack_adjacent<E: SimulationEngine>(
+    context: &mut ExecutionContext,
+    engine: &mut E,
+    request: &TacticalExecuteRequest,
+    query: AttackQuery<'_>,
+) -> AdjacentAttackOutcome {
+    match select_adjacent_attack_target(context, engine, request, query) {
+        AttackSelection::Halted => AdjacentAttackOutcome::StopRun,
+        AttackSelection::None => AdjacentAttackOutcome::NoTarget,
+        AttackSelection::Selected(attack_hex) => {
+            let attack_action = TurnAction::Ground {
+                action: GroundAction::AttackHex {
+                    attacker_id: query.unit_id.clone(),
+                    target_hex: attack_hex,
+                },
+            };
+            match context.try_validate_and_apply(engine, attack_action, None) {
+                ActionAttemptResult::StopRun => AdjacentAttackOutcome::StopRun,
+                ActionAttemptResult::Committed | ActionAttemptResult::ValidationRejected => {
+                    AdjacentAttackOutcome::Attempted
                 }
             }
         }
@@ -396,16 +480,12 @@ fn should_entrench_unit(
         )
 }
 
-/// Assigns explicit and idle ready subtree land units deterministically (`design.md` §2.3.3 Phase C).
-fn assign_ground_units<'a>(
-    view: &FowView,
-    scenario: &StaticScenario,
-    active_power: &MajorPowerId,
+/// Assigns explicitly listed `assigned_units` in `(priority DESC, objective_index ASC)` order.
+fn assign_explicit_ground_objectives<'a>(
     ready_units: &[(UnitId, HexCoord)],
     unit_objectives: &[TrackedGroundObjective<'a>],
-    embark_claimed_units: &BTreeSet<UnitId>,
-) -> (BTreeMap<UnitId, GroundUnitAssignment<'a>>, Vec<UnitId>) {
-    let ready_coords: BTreeMap<&UnitId, HexCoord> = ready_units
+) -> BTreeMap<UnitId, GroundUnitAssignment<'a>> {
+    let ready_coordinates: BTreeMap<&UnitId, HexCoord> = ready_units
         .iter()
         .map(|(unit_id, coord)| (unit_id, *coord))
         .collect();
@@ -417,7 +497,7 @@ fn assign_ground_units<'a>(
     let mut assignments: BTreeMap<UnitId, GroundUnitAssignment<'a>> = BTreeMap::new();
     for tracked in &ordered_objectives {
         for unit_id in tracked.assigned_units() {
-            if ready_coords.contains_key(unit_id) {
+            if ready_coordinates.contains_key(unit_id) {
                 assignments.insert(
                     unit_id.clone(),
                     GroundUnitAssignment {
@@ -428,6 +508,19 @@ fn assign_ground_units<'a>(
             }
         }
     }
+    assignments
+}
+
+/// Assigns explicit and idle ready subtree land units deterministically (`design.md` §2.3.3 Phase C).
+fn assign_ground_units<'a>(
+    view: &FowView,
+    scenario: &StaticScenario,
+    active_power: &MajorPowerId,
+    ready_units: &[(UnitId, HexCoord)],
+    unit_objectives: &[TrackedGroundObjective<'a>],
+    embark_claimed_units: &BTreeSet<UnitId>,
+) -> (BTreeMap<UnitId, GroundUnitAssignment<'a>>, Vec<UnitId>) {
+    let mut assignments = assign_explicit_ground_objectives(ready_units, unit_objectives);
 
     let empty_objectives: Vec<(TrackedGroundObjective<'a>, HexCoord)> = unit_objectives
         .iter()
@@ -470,6 +563,145 @@ fn assign_ground_units<'a>(
     (assignments, unassigned_idle_units)
 }
 
+/// Reads the live active FoW view and snapshots `unit_id` when ready on land with an active target.
+fn read_ready_ground_unit_snapshot<E: SimulationEngine>(
+    context: &mut ExecutionContext,
+    engine: &E,
+    scenario: &StaticScenario,
+    active_power: &MajorPowerId,
+    unit_id: &UnitId,
+    objective: &GroundObjective,
+) -> Result<Option<GroundUnitLiveSnapshot>, StepControl> {
+    let Some(snapshot) = context.read_active_view(engine).map(|view| {
+        let unit = view.friendly_ground_units.get(unit_id)?;
+        if unit.has_acted {
+            return None;
+        }
+        let GroundUnitLocationView::LandHex { coord } = unit.location else {
+            return None;
+        };
+        let target_hex = resolve_active_target_hex(view, scenario, active_power, objective)?;
+        Some(GroundUnitLiveSnapshot {
+            unit_coord: coord,
+            target_hex,
+            movement_points_remaining: unit.movement_points_remaining,
+            entrenchment: unit.entrenchment,
+        })
+    }) else {
+        return Err(StepControl::StopRun);
+    };
+    Ok(snapshot)
+}
+
+/// Attempts bounded land movement for `unit_id` toward `snapshot.target_hex`, returning `Ok(true)` if committed.
+fn try_move_ground_unit_toward_target<E: SimulationEngine>(
+    context: &mut ExecutionContext,
+    engine: &mut E,
+    scenario: &StaticScenario,
+    unit_id: &UnitId,
+    snapshot: GroundUnitLiveSnapshot,
+    assignment: GroundUnitAssignment<'_>,
+    emitted_unreachable_objectives: &mut BTreeSet<u32>,
+) -> Result<bool, StepControl> {
+    if snapshot.unit_coord == snapshot.target_hex {
+        return Ok(false);
+    }
+    let path_option = {
+        let Some(view) = context.read_active_view(engine) else {
+            return Err(StepControl::StopRun);
+        };
+        context.pathfinding_cache.find_bounded_land_path(
+            view,
+            scenario,
+            unit_id,
+            snapshot.target_hex,
+        )
+    };
+    match path_option {
+        Some(path) => {
+            let move_action = TurnAction::Ground {
+                action: GroundAction::MoveUnit {
+                    unit_id: unit_id.clone(),
+                    path,
+                },
+            };
+            let origin_for_note = assignment.is_explicit.then_some(assignment.tracked.origin);
+            match context.try_validate_and_apply(engine, move_action, origin_for_note) {
+                ActionAttemptResult::StopRun => Err(StepControl::StopRun),
+                ActionAttemptResult::Committed => Ok(true),
+                ActionAttemptResult::ValidationRejected => Ok(false),
+            }
+        }
+        None => {
+            if assignment.is_explicit
+                && emitted_unreachable_objectives.insert(assignment.tracked.origin.objective_index)
+            {
+                context.record_degraded_note(
+                    assignment.tracked.origin,
+                    DegradedObjectiveReason::UnreachableTarget,
+                );
+            }
+            Ok(false)
+        }
+    }
+}
+
+/// Runs Step 3 post-move attack follow-up or decoupled stationary entrenchment for `unit_id`.
+fn execute_ground_unit_followup<E: SimulationEngine>(
+    context: &mut ExecutionContext,
+    engine: &mut E,
+    request: &TacticalExecuteRequest,
+    posture: OperationalPosture,
+    unit_id: &UnitId,
+    objective: &GroundObjective,
+    committed_move: bool,
+) -> StepControl {
+    let scenario = engine.static_scenario().clone();
+    let post_snapshot = match read_ready_ground_unit_snapshot(
+        context,
+        engine,
+        &scenario,
+        &request.major_power_id,
+        unit_id,
+        objective,
+    ) {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => return StepControl::Continue,
+        Err(stop) => return stop,
+    };
+
+    if committed_move {
+        match try_attack_adjacent(
+            context,
+            engine,
+            request,
+            AttackQuery {
+                unit_id,
+                unit_coord: post_snapshot.unit_coord,
+                posture,
+                objective,
+                target_hex: post_snapshot.target_hex,
+            },
+        ) {
+            AdjacentAttackOutcome::StopRun => return StepControl::StopRun,
+            AdjacentAttackOutcome::Attempted => return StepControl::Continue,
+            AdjacentAttackOutcome::NoTarget => {}
+        }
+    }
+
+    if should_entrench_unit(
+        posture,
+        objective,
+        post_snapshot.unit_coord,
+        post_snapshot.movement_points_remaining,
+        post_snapshot.entrenchment,
+    ) {
+        return try_entrench_unit(context, engine, unit_id);
+    }
+
+    StepControl::Continue
+}
+
 /// Executes one assigned ground unit's full live turn sequence (attack, or move + post-move
 /// follow-up, or decoupled stationary entrenchment).
 fn execute_single_ground_unit<E: SimulationEngine>(
@@ -486,177 +718,169 @@ fn execute_single_ground_unit<E: SimulationEngine>(
     }
     let scenario = engine.static_scenario().clone();
 
-    let Some(unit_snapshot) = context.read_active_view(engine).map(|view| {
-        let unit = view.friendly_ground_units.get(unit_id)?;
-        if unit.has_acted {
-            return None;
-        }
-        let GroundUnitLocationView::LandHex { coord } = unit.location else {
-            return None;
-        };
-        let target_hex = resolve_active_target_hex(
-            view,
-            &scenario,
-            &request.major_power_id,
-            assignment.tracked.objective,
-        )?;
-        Some((coord, target_hex))
-    }) else {
-        return StepControl::StopRun;
-    };
-    let Some((unit_coord, target_hex)) = unit_snapshot else {
-        return StepControl::Continue;
+    let pre_snapshot = match read_ready_ground_unit_snapshot(
+        context,
+        engine,
+        &scenario,
+        &request.major_power_id,
+        unit_id,
+        assignment.tracked.objective,
+    ) {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => return StepControl::Continue,
+        Err(stop) => return stop,
     };
 
     // Step 1: Attempt legal adjacent AttackHex if posture and fuel allow.
-    match select_adjacent_attack_target(
+    match try_attack_adjacent(
         context,
         engine,
         request,
         AttackQuery {
             unit_id,
-            unit_coord,
+            unit_coord: pre_snapshot.unit_coord,
             posture,
             objective: assignment.tracked.objective,
-            target_hex,
+            target_hex: pre_snapshot.target_hex,
         },
     ) {
-        AttackSelection::Halted => return StepControl::StopRun,
-        AttackSelection::Selected(attack_hex) => {
-            let attack_action = TurnAction::Ground {
-                action: GroundAction::AttackHex {
-                    attacker_id: unit_id.clone(),
-                    target_hex: attack_hex,
-                },
-            };
-            return match context.try_validate_and_apply(engine, attack_action, None) {
-                ActionAttemptResult::StopRun => StepControl::StopRun,
-                ActionAttemptResult::Committed | ActionAttemptResult::ValidationRejected => {
-                    StepControl::Continue
-                }
-            };
-        }
-        AttackSelection::None => {}
+        AdjacentAttackOutcome::StopRun => return StepControl::StopRun,
+        AdjacentAttackOutcome::Attempted => return StepControl::Continue,
+        AdjacentAttackOutcome::NoTarget => {}
     }
 
     // Step 2: Otherwise compute bounded land path and commit MoveUnit when not already at target.
-    let mut committed_move = false;
-    if unit_coord != target_hex {
-        let path_option = {
-            let Some(view) = context.read_active_view(engine) else {
-                return StepControl::StopRun;
-            };
-            context
-                .pathfinding_cache
-                .find_bounded_land_path(view, &scenario, unit_id, target_hex)
-        };
-        match path_option {
-            Some(path) => {
-                let move_action = TurnAction::Ground {
-                    action: GroundAction::MoveUnit {
-                        unit_id: unit_id.clone(),
-                        path,
-                    },
-                };
-                let origin_for_note = assignment.is_explicit.then_some(assignment.tracked.origin);
-                match context.try_validate_and_apply(engine, move_action, origin_for_note) {
-                    ActionAttemptResult::StopRun => return StepControl::StopRun,
-                    ActionAttemptResult::Committed => committed_move = true,
-                    ActionAttemptResult::ValidationRejected => committed_move = false,
-                }
-            }
-            None => {
-                if assignment.is_explicit
-                    && emitted_unreachable_objectives
-                        .insert(assignment.tracked.origin.objective_index)
-                {
-                    context.record_degraded_note(
-                        assignment.tracked.origin,
-                        DegradedObjectiveReason::UnreachableTarget,
-                    );
-                }
-            }
-        }
-    }
+    let committed_move = match try_move_ground_unit_toward_target(
+        context,
+        engine,
+        &scenario,
+        unit_id,
+        pre_snapshot,
+        assignment,
+        emitted_unreachable_objectives,
+    ) {
+        Ok(committed) => committed,
+        Err(stop) => return stop,
+    };
 
     // Step 3: Live FoW adaptation post-move follow-up OR decoupled stationary entrenchment.
-    let Some(post_snapshot) = context.read_active_view(engine).map(|view| {
-        let unit = view.friendly_ground_units.get(unit_id)?;
-        if unit.has_acted {
-            return None;
-        }
-        let GroundUnitLocationView::LandHex { coord } = unit.location else {
-            return None;
-        };
-        let refreshed_target = resolve_active_target_hex(
-            view,
-            &scenario,
-            &request.major_power_id,
-            assignment.tracked.objective,
-        )?;
-        Some((
-            coord,
-            refreshed_target,
-            unit.movement_points_remaining,
-            unit.entrenchment,
-        ))
-    }) else {
-        return StepControl::StopRun;
-    };
-    let Some((current_coord, refreshed_target, remaining_mp, entrenchment)) = post_snapshot else {
-        return StepControl::Continue;
-    };
+    execute_ground_unit_followup(
+        context,
+        engine,
+        request,
+        posture,
+        unit_id,
+        assignment.tracked.objective,
+        committed_move,
+    )
+}
 
-    if committed_move {
-        match select_adjacent_attack_target(
-            context,
-            engine,
-            request,
-            AttackQuery {
-                unit_id,
-                unit_coord: current_coord,
-                posture,
-                objective: assignment.tracked.objective,
-                target_hex: refreshed_target,
-            },
-        ) {
-            AttackSelection::Halted => return StepControl::StopRun,
-            AttackSelection::Selected(followup_target) => {
-                let attack_action = TurnAction::Ground {
-                    action: GroundAction::AttackHex {
-                        attacker_id: unit_id.clone(),
-                        target_hex: followup_target,
+/// Orders assigned units so already-adjacent legal attackers in Offensive/Balanced posture act
+/// first, breaking ties strictly by ascending `UnitId`.
+fn sort_combined_arms_execution_order<E: SimulationEngine>(
+    context: &mut ExecutionContext,
+    engine: &E,
+    scenario: &StaticScenario,
+    active_power: &MajorPowerId,
+    posture: OperationalPosture,
+    assignments: &BTreeMap<UnitId, GroundUnitAssignment<'_>>,
+) -> Result<Vec<UnitId>, StepControl> {
+    let Some(view) = context.read_active_view(engine) else {
+        return Err(StepControl::StopRun);
+    };
+    let prioritize_attackers = matches!(
+        posture,
+        OperationalPosture::Offensive | OperationalPosture::Balanced
+    );
+    let mut execution_order: Vec<(bool, UnitId)> = Vec::with_capacity(assignments.len());
+
+    for (unit_id, &assignment) in assignments {
+        let is_adjacent_attacker = prioritize_attackers
+            && view.friendly_ground_units.get(unit_id).is_some_and(|unit| {
+                let GroundUnitLocationView::LandHex { coord } = unit.location else {
+                    return false;
+                };
+                let Some(target_hex) = resolve_active_target_hex(
+                    view,
+                    scenario,
+                    active_power,
+                    assignment.tracked.objective,
+                ) else {
+                    return false;
+                };
+                !collect_best_adjacent_attack_candidates(
+                    context,
+                    engine,
+                    view,
+                    AttackQuery {
+                        unit_id,
+                        unit_coord: coord,
+                        posture,
+                        objective: assignment.tracked.objective,
+                        target_hex,
                     },
-                };
-                return match context.try_validate_and_apply(engine, attack_action, None) {
-                    ActionAttemptResult::StopRun => StepControl::StopRun,
-                    ActionAttemptResult::Committed | ActionAttemptResult::ValidationRejected => {
-                        StepControl::Continue
-                    }
-                };
-            }
-            AttackSelection::None => {}
-        }
+                )
+                .is_empty()
+            });
+        execution_order.push((!is_adjacent_attacker, unit_id.clone()));
     }
 
-    if should_entrench_unit(
+    execution_order.sort();
+    Ok(execution_order
+        .into_iter()
+        .map(|(_, unit_id)| unit_id)
+        .collect())
+}
+
+/// Runs combined-arms execution over `assignments`, then entrenches remaining idle units under
+/// `Defensive`/`Hold` postures.
+fn execute_assigned_ground_units<E: SimulationEngine>(
+    context: &mut ExecutionContext,
+    engine: &mut E,
+    scenario: &StaticScenario,
+    request: &TacticalExecuteRequest,
+    posture: OperationalPosture,
+    assignments: &BTreeMap<UnitId, GroundUnitAssignment<'_>>,
+    unassigned_idle_units: &[UnitId],
+) -> StepControl {
+    let execution_order = match sort_combined_arms_execution_order(
+        context,
+        engine,
+        scenario,
+        &request.major_power_id,
         posture,
-        assignment.tracked.objective,
-        current_coord,
-        remaining_mp,
-        entrenchment,
+        assignments,
     ) {
-        let entrench_action = TurnAction::Ground {
-            action: GroundAction::EntrenchUnit {
-                unit_id: unit_id.clone(),
-            },
+        Ok(order) => order,
+        Err(stop) => return stop,
+    };
+
+    let mut emitted_unreachable_objectives = BTreeSet::new();
+    for unit_id in execution_order {
+        let Some(&assignment) = assignments.get(&unit_id) else {
+            continue;
         };
         if matches!(
-            context.try_validate_and_apply(engine, entrench_action, None),
-            ActionAttemptResult::StopRun
+            execute_single_ground_unit(
+                context,
+                engine,
+                request,
+                posture,
+                &unit_id,
+                assignment,
+                &mut emitted_unreachable_objectives,
+            ),
+            StepControl::StopRun
         ) {
             return StepControl::StopRun;
         }
+    }
+
+    if matches!(
+        posture,
+        OperationalPosture::Defensive | OperationalPosture::Hold
+    ) {
+        return entrench_eligible_units(context, engine, unassigned_idle_units);
     }
 
     StepControl::Continue
@@ -676,12 +900,12 @@ pub(super) fn execute_ground_phase<E: SimulationEngine>(
     };
 
     if input.ground_hold_fallback {
-        let hold_unit_ids: Vec<UnitId> = ready_units
-            .into_iter()
-            .filter(|(unit_id, _)| !input.embark_claimed_units.contains(unit_id))
-            .map(|(unit_id, _)| unit_id)
-            .collect();
-        return entrench_eligible_units(context, engine, &hold_unit_ids);
+        return entrench_unclaimed_ready_units(
+            context,
+            engine,
+            &ready_units,
+            input.embark_claimed_units,
+        );
     }
 
     let Some(plan) = input.operational else {
@@ -699,12 +923,12 @@ pub(super) fn execute_ground_phase<E: SimulationEngine>(
     if plan.posture == OperationalPosture::Hold
         || (plan.posture == OperationalPosture::Defensive && unit_objectives.is_empty())
     {
-        let hold_unit_ids: Vec<UnitId> = ready_units
-            .into_iter()
-            .filter(|(unit_id, _)| !input.embark_claimed_units.contains(unit_id))
-            .map(|(unit_id, _)| unit_id)
-            .collect();
-        return entrench_eligible_units(context, engine, &hold_unit_ids);
+        return entrench_unclaimed_ready_units(
+            context,
+            engine,
+            &ready_units,
+            input.embark_claimed_units,
+        );
     }
 
     let Some((assignments, unassigned_idle_units)) = context.read_active_view(engine).map(|view| {
@@ -720,76 +944,13 @@ pub(super) fn execute_ground_phase<E: SimulationEngine>(
         return StepControl::StopRun;
     };
 
-    // Combined-arms execution order: already-adjacent legal attackers in Offensive/Balanced first,
-    // ties broken strictly by ascending UnitId.
-    let mut execution_order: Vec<(bool, UnitId)> = Vec::with_capacity(assignments.len());
-    {
-        let Some(view) = context.read_active_view(engine) else {
-            return StepControl::StopRun;
-        };
-        for (unit_id, &assignment) in &assignments {
-            let is_adjacent_attacker =
-                matches!(
-                    plan.posture,
-                    OperationalPosture::Offensive | OperationalPosture::Balanced
-                ) && view.friendly_ground_units.get(unit_id).is_some_and(|unit| {
-                    let GroundUnitLocationView::LandHex { coord } = unit.location else {
-                        return false;
-                    };
-                    let Some(target_hex) = resolve_active_target_hex(
-                        view,
-                        &scenario,
-                        &input.request.major_power_id,
-                        assignment.tracked.objective,
-                    ) else {
-                        return false;
-                    };
-                    !collect_best_adjacent_attack_candidates(
-                        context,
-                        engine,
-                        view,
-                        AttackQuery {
-                            unit_id,
-                            unit_coord: coord,
-                            posture: plan.posture,
-                            objective: assignment.tracked.objective,
-                            target_hex,
-                        },
-                    )
-                    .is_empty()
-                });
-            execution_order.push((!is_adjacent_attacker, unit_id.clone()));
-        }
-    }
-    execution_order.sort();
-
-    let mut emitted_unreachable_objectives = BTreeSet::new();
-    for (_, unit_id) in execution_order {
-        let Some(&assignment) = assignments.get(&unit_id) else {
-            continue;
-        };
-        if matches!(
-            execute_single_ground_unit(
-                context,
-                engine,
-                input.request,
-                plan.posture,
-                &unit_id,
-                assignment,
-                &mut emitted_unreachable_objectives,
-            ),
-            StepControl::StopRun
-        ) {
-            return StepControl::StopRun;
-        }
-    }
-
-    if matches!(
+    execute_assigned_ground_units(
+        context,
+        engine,
+        &scenario,
+        input.request,
         plan.posture,
-        OperationalPosture::Defensive | OperationalPosture::Hold
-    ) {
-        return entrench_eligible_units(context, engine, &unassigned_idle_units);
-    }
-
-    StepControl::Continue
+        &assignments,
+        &unassigned_idle_units,
+    )
 }

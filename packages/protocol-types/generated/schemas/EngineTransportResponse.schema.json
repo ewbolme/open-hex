@@ -1977,7 +1977,7 @@
           "const": "FRAMING_LIMIT_EXCEEDED"
         },
         {
-          "description": "Scenario directory/archive loading, base64 decoding, or engine initialization failed.",
+          "description": "Scenario directory/archive loading or base64 decoding failed.",
           "type": "string",
           "const": "SCENARIO_LOAD_FAILED"
         },

@@ -116,7 +116,7 @@ pub enum EngineTransportErrorCode {
     InvalidRequest,
     /// Request line or base64 `.openhex` payload exceeded configured byte ceilings.
     FramingLimitExceeded,
-    /// Scenario directory/archive loading, base64 decoding, or engine initialization failed.
+    /// Scenario directory/archive loading or base64 decoding failed.
     ScenarioLoadFailed,
     /// Operation is unsupported on this target or host factory (`DirectoryPath` on `wasm32`, `NoEngineFactory`).
     UnsupportedOperation,
