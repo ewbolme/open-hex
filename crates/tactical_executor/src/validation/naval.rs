@@ -63,7 +63,7 @@ pub(super) struct SanitizedNavalPlan {
 
 /// Entity deduplication state maintained strictly after whole-objective spatial validation passes.
 #[derive(Default)]
-struct NavalDedupClaims {
+struct NavalDeduplicationClaims {
     /// Claimed subtree task force identifiers.
     task_forces: BTreeSet<TaskForceId>,
     /// Claimed ground unit identifiers across `EmbarkUnit`, `DisembarkUnit`, and `AmphibiousLanding`.
@@ -72,7 +72,7 @@ struct NavalDedupClaims {
     port_ships: BTreeSet<ShipId>,
 }
 
-impl NavalDedupClaims {
+impl NavalDeduplicationClaims {
     /// Claims `task_force_id` exclusively, returning `DuplicateAssignment` if already claimed.
     fn claim_task_force(
         &mut self,
@@ -289,7 +289,7 @@ fn validate_assemble_fleet_spatial_and_owner(
 /// Validates and claims one docked port ship for `AssembleFleet` at `port_hex`.
 fn validate_assemble_fleet_ship(
     scope: &NavalValidationScope<'_>,
-    claims: &mut NavalDedupClaims,
+    claims: &mut NavalDeduplicationClaims,
     port_hex: HexCoord,
     ship_id: &ShipId,
 ) -> Result<(), DegradedObjectiveReason> {
@@ -316,7 +316,7 @@ fn validate_assemble_fleet_ship(
 /// Filters `fleet_parameters.ship_ids`, recording one degraded note per stripped ship entry.
 fn strip_assemble_fleet_ships(
     scope: &NavalValidationScope<'_>,
-    claims: &mut NavalDedupClaims,
+    claims: &mut NavalDeduplicationClaims,
     fleet_parameters: &AssembleFleetParameters<'_>,
     notes: &mut Vec<DegradedObjectiveNote>,
 ) -> Vec<ShipId> {
@@ -337,7 +337,7 @@ fn strip_assemble_fleet_ships(
 /// Validates whole-objective spatial checks and performs per-ship stripping for `AssembleFleet`.
 fn sanitize_assemble_fleet(
     scope: &NavalValidationScope<'_>,
-    claims: &mut NavalDedupClaims,
+    claims: &mut NavalDeduplicationClaims,
     fleet_parameters: &AssembleFleetParameters<'_>,
     notes: &mut Vec<DegradedObjectiveNote>,
 ) -> Option<NavalObjective> {
@@ -469,7 +469,7 @@ fn validate_return_to_port_objective(
 /// Validates and deduplicates one non-`AssembleFleet` [`NavalObjective`].
 fn sanitize_task_force_mission(
     scope: &NavalValidationScope<'_>,
-    claims: &mut NavalDedupClaims,
+    claims: &mut NavalDeduplicationClaims,
     mission: &NavalObjective,
 ) -> Result<NavalObjective, DegradedObjectiveReason> {
     match mission {
@@ -532,7 +532,7 @@ fn sanitize_task_force_mission(
 /// Sanitizes a single naval mission entry and records any degraded notes emitted for it.
 fn sanitize_single_naval_mission(
     scope: &NavalValidationScope<'_>,
-    claims: &mut NavalDedupClaims,
+    claims: &mut NavalDeduplicationClaims,
     mission: &NavalObjective,
     objective_index: u32,
     from_prior_plan: bool,
@@ -612,7 +612,7 @@ pub(super) fn sanitize_naval_plan(
         active_power: expected_header.major_power_id,
         subtree_nodes,
     };
-    let mut claims = NavalDedupClaims::default();
+    let mut claims = NavalDeduplicationClaims::default();
     let mut surviving_missions = Vec::new();
     let mut origins = Vec::new();
     let mut notes = Vec::new();
