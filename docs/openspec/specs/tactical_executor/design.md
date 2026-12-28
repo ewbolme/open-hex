@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-tactical_executor
 sdd_level: COMPONENT
 sdd_implements: tactical_executor
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # `tactical_executor` Technical Design Specification
@@ -360,14 +360,14 @@ Every wire DTO derives `Debug, Clone, PartialEq, Eq, Serialize, Deserialize` plu
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `Cargo.toml` workspace membership for `crates/tactical_executor` | unit, linter |
-| [ ] | Root `.gitattributes` LF rule for `crates/tactical_executor/src/protocol_abi.rs` (`text eol=lf`) | linter |
-| [ ] | `crates/tactical_executor` canonical Stage 3 plan, `Stage2aDeltaSummary`, `TacticalExecutor`, and `EngineTransport` wire DTOs (`codegen`-gated) | unit, linter |
-| [ ] | `crates/tactical_executor` Rust-side `RoleTopology` / subtree ownership validator and domain-isolated `FallbackPolicy` (`Hold` / `RepeatPriorPlan`) | unit, linter |
-| [ ] | `crates/tactical_executor` movement-range-bounded clockwise 6-neighbor A* (land + sea + goal-centered bounded strategic guidance) and `AiRngKey` tie-breaking | unit, linter |
-| [ ] | `crates/tactical_executor` `TacticalExecutor` trait and `DeterministicTacticalExecutor` (ground combined-arms, live FoW adaptation, Field HQ positioning, naval/air spatial execution) | unit, linter |
-| [ ] | `crates/tactical_executor` `compute_stage2a_delta_summary`, `EngineTransportHost` (`EngineFactory`), and feature-gated `open-hex-stdio-host` binary (`stdio-host`) | unit, linter |
-| [ ] | `crates/xtask` 21-root-DTO codegen + dual Rust/TS `PROTOCOL_ABI_VERSION` sync and regenerated `packages/protocol-types/generated/` | unit, linter |
+| [x] | `Cargo.toml` workspace membership for `crates/tactical_executor` | unit, linter |
+| [x] | Root `.gitattributes` LF rule for `crates/tactical_executor/src/protocol_abi.rs` (`text eol=lf`) | linter |
+| [x] | `crates/tactical_executor` canonical Stage 3 plan, `Stage2aDeltaSummary`, `TacticalExecutor`, and `EngineTransport` wire DTOs (`codegen`-gated) | unit, linter |
+| [x] | `crates/tactical_executor` Rust-side `RoleTopology` / subtree ownership validator and domain-isolated `FallbackPolicy` (`Hold` / `RepeatPriorPlan`) | unit, linter |
+| [x] | `crates/tactical_executor` movement-range-bounded clockwise 6-neighbor A* (land + sea + goal-centered bounded strategic guidance) and `AiRngKey` tie-breaking | unit, linter |
+| [x] | `crates/tactical_executor` `TacticalExecutor` trait and `DeterministicTacticalExecutor` (ground combined-arms, live FoW adaptation, Field HQ positioning, naval/air spatial execution) | unit, linter |
+| [x] | `crates/tactical_executor` `compute_stage2a_delta_summary`, `EngineTransportHost` (`EngineFactory`), and feature-gated `open-hex-stdio-host` binary (`stdio-host`) | unit, linter |
+| [x] | `crates/xtask` 21-root-DTO codegen + dual Rust/TS `PROTOCOL_ABI_VERSION` sync and regenerated `packages/protocol-types/generated/` | unit, linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 
