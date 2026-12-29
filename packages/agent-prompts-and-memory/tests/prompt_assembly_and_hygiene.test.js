@@ -1700,3 +1700,318 @@ describe("Step 5.3 regressions: Prompt hygiene, supply tiers, tight packing, and
     }
   });
 });
+
+/** Tests Step 5.3 Iteration 2 regressions for viewingPlayableSide inversion, null slice power, bucket eviction order, Stage 1 report dropping, and naval anchor sorting (G-2, G-6, INV-1, INV-6; CODE-001, CODE-004, CODE-005, CODE-006, CODE-008). */
+describe("Step 5.3 Iteration 2 regressions: Side inversion, null slice power, bucket priority, report dropping, and naval anchors", () => {
+  /** Mutates `franceEntry` side_id and redacts morale/mobilization when side_id is non-friendly. */
+  function setFranceSideField(franceEntry, sideIdValue, includeSideKey) {
+    if (sideIdValue !== "allies") {
+      franceEntry.morale_bps = null;
+      franceEntry.mobilization_bps = null;
+    }
+    if (includeSideKey) {
+      franceEntry.side_id = sideIdValue;
+    } else {
+      delete franceEntry.side_id;
+    }
+  }
+
+  /** Builds a minimal Stage 3 theater slice with one large frontline unit and one small rear reserve unit. */
+  function createTightFrontlineVsRearSlice(longFieldHqId, frontlineUnitId, rearUnitId) {
+    const templateUnit = createFowView().friendly_ground_units.uk_inf_1;
+    return createMutatedTheaterSlice((slice) => {
+      slice.hexes = [];
+      slice.weather_zones = {};
+      slice.subtree_command_nodes = {
+        theater_west: cloneFixture(slice.subtree_command_nodes.theater_west),
+        [longFieldHqId]: {
+          major_power_id: "britain",
+          kind: { kind: "field_hq", hex: { x: 3, y: 3 } },
+          parent: "theater_west"
+        }
+      };
+      slice.subtree_ground_units = {
+        [frontlineUnitId]: {
+          ...cloneFixture(templateUnit),
+          unit_id: frontlineUnitId,
+          unit_type_id: `armored_${"t".repeat(56)}`,
+          command_node_id: longFieldHqId,
+          strength_bps: 7500
+        },
+        [rearUnitId]: {
+          ...cloneFixture(templateUnit),
+          unit_id: rearUnitId,
+          unit_type_id: "inf",
+          command_node_id: "theater_west",
+          location: { kind: "land_hex", coord: { x: 1, y: 1 } },
+          strength_bps: 10000,
+          veterancy_xp: 0,
+          veterancy_tier: "green",
+          entrenchment: 0,
+          movement_points_remaining: 0,
+          refit_tier: 0,
+          has_acted: false
+        }
+      };
+      slice.subtree_port_ships = {};
+      slice.subtree_task_forces = {};
+      slice.subtree_air_wings = {};
+      slice.allied_in_ao_ground_units = {};
+      slice.friendly_fixed_attachments = {};
+      slice.spotted_ground_units = {};
+      slice.spotted_port_ships = {};
+      slice.spotted_task_forces = {};
+      slice.spotted_air_wings = {};
+      slice.spotted_field_hqs = {};
+      slice.spotted_fixed_attachments = {};
+    });
+  }
+
+  /** Verifies missing or null active_power side_id fails TAINTED_GROUND_TRUTH_FIELD on FowView and TheaterFowSlice instead of inverting viewingPlayableSide. */
+  it("rejects null or undefined active_power side_id before resolving viewingPlayableSide while allowing aligned Allied views (CODE-001)", () => {
+    const topology = createRoleTopology();
+    /** Builds an Allied FowView with france active and cleaned france economy/unit collections. */
+    const buildFranceActiveFow = (sideIdValue, includeSideKey) =>
+      createMutatedFowView((view) => {
+        view.active_power = "france";
+        delete view.diplomacy.pending_decisions.fr_mobilize;
+        delete view.economy.stockpiles.france;
+        delete view.economy.unlocked_tech_tier.france;
+        delete view.economy.tech_progress_ic.france;
+        delete view.economy.production_queue.france;
+        delete view.friendly_command_nodes.fr_high_command;
+        delete view.friendly_command_nodes.fr_theater_south;
+        delete view.friendly_ground_units.fr_inf_1;
+        setFranceSideField(view.diplomacy.major_powers.france, sideIdValue, includeSideKey);
+      });
+    /** Builds an Allied TheaterFowSlice with france active and empty allied-in-AO units. */
+    const buildFranceActiveSlice = (sideIdValue, includeSideKey) =>
+      createMutatedTheaterSlice((slice) => {
+        slice.active_power = "france";
+        delete slice.diplomacy.pending_decisions.fr_mobilize;
+        slice.allied_in_ao_ground_units = {};
+        setFranceSideField(slice.diplomacy.major_powers.france, sideIdValue, includeSideKey);
+      });
+
+    const axisSupportCombatLog = createCombatReportLog();
+    axisSupportCombatLog.reports[0].own_combat_support_summary.attacker_side = "axis";
+    const highCommandSeat = { roleTopology: topology, majorPowerId: "britain", roleId: "uk_hc", stageId: "stage_2b_command" };
+    const operationalSeat = { roleTopology: topology, majorPowerId: "britain", roleId: "uk_west_cmd", stageId: "stage_3_ops" };
+
+    for (const [sideIdValue, includeSideKey] of [[null, true], [undefined, false]]) {
+      assertNonReflectingError(
+        buildHighCommandPrompt({ ...highCommandSeat, fowView: buildFranceActiveFow(sideIdValue, includeSideKey), combatReportLog: axisSupportCombatLog }),
+        "TAINTED_GROUND_TRUTH_FIELD"
+      );
+      assertNonReflectingError(
+        buildOperationalPrompt({ ...operationalSeat, theaterSlice: buildFranceActiveSlice(sideIdValue, includeSideKey), combatReportLog: axisSupportCombatLog }),
+        "TAINTED_GROUND_TRUTH_FIELD"
+      );
+    }
+
+    assert.equal(
+      buildHighCommandPrompt({ ...highCommandSeat, fowView: buildFranceActiveFow("allies", true), combatReportLog: createCombatReportLog() }).ok,
+      true
+    );
+    assert.equal(
+      buildOperationalPrompt({ ...operationalSeat, theaterSlice: buildFranceActiveSlice("allies", true), combatReportLog: createCombatReportLog() }).ok,
+      true
+    );
+  });
+
+  /** Verifies TheaterFowSlice with null major_power_id and a planted allied unit fails TAINTED_GROUND_TRUTH_FIELD immediately. */
+  it("rejects TheaterFowSlice with null major_power_id and planted allied subtree unit as TAINTED_GROUND_TRUTH_FIELD (CODE-004)", () => {
+    const topology = createRoleTopology();
+    const taintedSlice = createMutatedTheaterSlice((slice) => {
+      slice.major_power_id = null;
+      slice.subtree_ground_units.fr_planted = {
+        ...cloneFixture(slice.allied_in_ao_ground_units.fr_inf_1),
+        unit_id: "fr_planted",
+        command_node_id: "theater_west"
+      };
+    });
+
+    assertNonReflectingError(
+      buildOperationalPrompt({
+        roleTopology: topology,
+        majorPowerId: "britain",
+        roleId: "uk_west_cmd",
+        stageId: "stage_3_ops",
+        theaterSlice: taintedSlice
+      }),
+      "TAINTED_GROUND_TRUTH_FIELD"
+    );
+
+    assert.equal(
+      buildOperationalPrompt({
+        roleTopology: topology,
+        majorPowerId: "britain",
+        roleId: "uk_west_cmd",
+        stageId: "stage_3_ops",
+        theaterSlice: createTheaterFowSlice()
+      }).ok,
+      true
+    );
+  });
+
+  /** Verifies Stage 3 budget packing omits Bucket 4 rear reserves whenever Bucket 2 drops an engaged frontline unit. */
+  it("omits Bucket 4 rear reserves whenever Bucket 2 drops an engaged frontline unit into an omission shell (CODE-005)", () => {
+    const longFieldHqId = `hq_${"a".repeat(61)}`;
+    const frontlineUnitId = `uk_front_${"f".repeat(55)}`;
+    const rearUnitId = "uk_r1";
+    const baseInput = {
+      roleTopology: createRoleTopology(),
+      majorPowerId: "britain",
+      roleId: "uk_west_cmd",
+      stageId: "stage_3_ops",
+      theaterSlice: createTightFrontlineVsRearSlice(longFieldHqId, frontlineUnitId, rearUnitId)
+    };
+
+    const generousResult = buildOperationalPrompt(baseInput);
+    assert.equal(generousResult.ok, true);
+    assert.equal(generousResult.value.dynamicContext.includes(frontlineUnitId), true);
+    assert.equal(generousResult.value.dynamicContext.includes(rearUnitId), true);
+    assert.deepEqual(generousResult.value.budgetReport.truncatedBuckets, []);
+
+    const dynamicSegments = generousResult.value.dynamicContext.split("\nBUCKET_");
+    const bucketTwoOmissionShell =
+      "BUCKET_2:\n{\"omitted_count\":2,\"truncation_reason\":\"max_prompt_tokens\"}";
+    const tightCeilingTokens = Math.ceil(
+      utf8ByteLength(
+        `${generousResult.value.staticPrefix}\n${dynamicSegments[0]}\n${bucketTwoOmissionShell}\nBUCKET_${dynamicSegments[2]}\nBUCKET_${dynamicSegments[3]}`
+      ) / 4
+    );
+
+    const packedResult = buildOperationalPrompt({
+      ...baseInput,
+      budgetConfig: { maxPromptTokens: tightCeilingTokens + DEFAULT_RETRY_RESERVE_TOKENS }
+    });
+    assert.equal(packedResult.ok, true);
+    assert.equal(packedResult.value.dynamicContext.includes(frontlineUnitId), false);
+    assert.equal(packedResult.value.dynamicContext.includes(rearUnitId), false);
+    assert.equal(packedResult.value.budgetReport.truncatedBuckets.includes("bucket2"), true);
+    assert.equal(packedResult.value.budgetReport.truncatedBuckets.includes("bucket4"), true);
+  });
+
+  /** Verifies Stage 1 report total-byte capping drops trailing low-severity reports before truncating a higher-severity frontline_assessment. */
+  it("preserves critical Stage 1 frontline_assessment intact when dropping an inactive report under combined byte cap (CODE-006)", () => {
+    const topology = createRoleTopology();
+    const fowView = createFowView();
+    const criticalFrontline = `CRITICAL_FRONT_INTACT_${"C".repeat(128)}`;
+    const inactiveFrontline = `INACTIVE_FRONT_DROP_${"I".repeat(130)}`;
+    const criticalReport = createTheaterStaffReport({
+      theater_command_id: "theater_west",
+      role_id: "uk_west_cmd",
+      sector_status: "critical",
+      frontline_assessment: criticalFrontline,
+      logistics_and_supply_summary: "Supply lines steady.",
+      enemy_activity_summary: "Heavy armored assault.",
+      recommended_priorities: ["Reinforce center"],
+      resource_requests: ["One infantry division"]
+    });
+    const inactiveReport = createTheaterStaffReport({
+      theater_command_id: "theater_east",
+      role_id: "uk_east_cmd",
+      sector_status: "inactive",
+      frontline_assessment: inactiveFrontline,
+      logistics_and_supply_summary: "Quiet sector.",
+      enemy_activity_summary: "No contact.",
+      recommended_priorities: [],
+      resource_requests: []
+    });
+
+    const tightPrompt = buildIntelligencePrompt({
+      roleTopology: topology,
+      majorPowerId: "britain",
+      roleId: "uk_intel",
+      stageId: "stage_2a_intel",
+      fowView,
+      stage1Reports: [criticalReport, inactiveReport],
+      budgetConfig: { maxStage1ReportBytes: 4_096, maxStage1ReportsTotalBytes: 550 }
+    });
+    assert.equal(tightPrompt.ok, true);
+    const retainedReports = extractJsonObjectsContainingKey(
+      tightPrompt.value.dynamicContext,
+      "frontline_assessment"
+    );
+    assert.equal(retainedReports.length, 1);
+    assert.equal(retainedReports[0].theater_command_id, "theater_west");
+    assert.equal(retainedReports[0].frontline_assessment, criticalFrontline);
+    assert.ok(utf8ByteLength(JSON.stringify(retainedReports)) <= 550);
+
+    const generousPrompt = buildIntelligencePrompt({
+      roleTopology: topology,
+      majorPowerId: "britain",
+      roleId: "uk_intel",
+      stageId: "stage_2a_intel",
+      fowView,
+      stage1Reports: [criticalReport, inactiveReport],
+      budgetConfig: { maxStage1ReportBytes: 4_096, maxStage1ReportsTotalBytes: 2_048 }
+    });
+    assert.equal(generousPrompt.ok, true);
+    const generousReports = extractJsonObjectsContainingKey(
+      generousPrompt.value.dynamicContext,
+      "frontline_assessment"
+    );
+    assert.equal(generousReports.length, 2);
+    assert.equal(generousReports[0].frontline_assessment, criticalFrontline);
+    assert.equal(generousReports[1].frontline_assessment, inactiveFrontline);
+  });
+
+  /** Verifies naval-only Stage 3 prompts anchor spotted enemy sorting to friendly task forces when no ground units or Field HQs exist. */
+  it("sorts spotted enemy task forces by proximity to friendly task forces in naval-only theaters (CODE-008)", () => {
+    const topology = createRoleTopology();
+    /** Builds a naval-only TheaterFowSlice with one friendly task force and two spotted enemy task forces. */
+    const buildNavalOnlySlice = (friendlySeaHex) =>
+      createMutatedTheaterSlice((slice) => {
+        const friendlyTemplate = cloneFixture(slice.subtree_task_forces.uk_tf_1);
+        const spottedTemplate = cloneFixture(slice.spotted_task_forces.ger_tf_1);
+        slice.subtree_command_nodes = {
+          theater_west: cloneFixture(slice.subtree_command_nodes.theater_west)
+        };
+        slice.subtree_ground_units = {};
+        slice.subtree_port_ships = {};
+        slice.subtree_air_wings = {};
+        slice.allied_in_ao_ground_units = {};
+        slice.friendly_fixed_attachments = {};
+        slice.spotted_ground_units = {};
+        slice.spotted_port_ships = {};
+        slice.spotted_air_wings = {};
+        slice.spotted_field_hqs = {};
+        slice.spotted_fixed_attachments = {};
+        slice.subtree_task_forces = {
+          uk_tf_1: { ...friendlyTemplate, sea_hex: friendlySeaHex }
+        };
+        slice.spotted_task_forces = {
+          tf_z: { ...cloneFixture(spottedTemplate), task_force_id: "tf_z", sea_hex: { x: 5, y: 6 } },
+          tf_a: { ...cloneFixture(spottedTemplate), task_force_id: "tf_a", sea_hex: { x: 18, y: 18 } }
+        };
+      });
+
+    const nearZuluResult = buildOperationalPrompt({
+      roleTopology: topology,
+      majorPowerId: "britain",
+      roleId: "uk_west_cmd",
+      stageId: "stage_3_ops",
+      theaterSlice: buildNavalOnlySlice({ x: 5, y: 5 })
+    });
+    assert.equal(nearZuluResult.ok, true);
+    assert.ok(
+      nearZuluResult.value.dynamicContext.indexOf("tf_z") <
+        nearZuluResult.value.dynamicContext.indexOf("tf_a")
+    );
+
+    const nearAlphaResult = buildOperationalPrompt({
+      roleTopology: topology,
+      majorPowerId: "britain",
+      roleId: "uk_west_cmd",
+      stageId: "stage_3_ops",
+      theaterSlice: buildNavalOnlySlice({ x: 18, y: 17 })
+    });
+    assert.equal(nearAlphaResult.ok, true);
+    assert.ok(
+      nearAlphaResult.value.dynamicContext.indexOf("tf_a") <
+        nearAlphaResult.value.dynamicContext.indexOf("tf_z")
+    );
+  });
+});

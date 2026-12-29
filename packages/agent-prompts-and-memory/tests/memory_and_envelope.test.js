@@ -1343,3 +1343,203 @@ describe("Step 5.3 regressions: Null containers, escaped surrogates, fallback gu
     );
   });
 });
+
+/** Tests Step 5.3 Iteration 2 regressions for malformed primitive narrative/ID fields and empty strategicNotes compaction semantics (G-5, INV-1, INV-4, INV-5; CODE-003, CODE-007). */
+describe("Step 5.3 Iteration 2 regressions: Malformed memory primitives and empty strategicNotes update modes", () => {
+  /** Verifies null, undefined, and numeric values in required narrative/ID memory fields return structured errors without throwing TypeError or emitting NaN. */
+  it("returns structured errors without TypeError or NaN scores on null, undefined, or numeric required memory fields (CODE-003)", () => {
+    const fowView = createFowView({ turn: 3 });
+    const topology = createRoleTopology();
+    const firstBrief = createIntelligenceOutput().sector_briefs[0];
+    const firstSighting = createIntelMemoryBank().sightings[0];
+
+    const malformedCases = [
+      {
+        label: "null strategic_intel_summary",
+        invoke: () =>
+          applyIntelligenceAnalyticalUpdate(
+            createIntelMemoryBank(),
+            createIntelligenceOutput({ turn: 3, strategic_intel_summary: null })
+          )
+      },
+      {
+        label: "numeric sector_briefs threat_summary",
+        invoke: () =>
+          applyIntelligenceAnalyticalUpdate(
+            createIntelMemoryBank(),
+            createIntelligenceOutput({
+              turn: 3,
+              sector_briefs: [{ ...firstBrief, threat_summary: 42 }]
+            })
+          )
+      },
+      {
+        label: "null standingDirectives national_intent",
+        invoke: () =>
+          applyStrategicMemoryUpdate(createStrategicMemoryBank(), {
+            side_id: "allies",
+            major_power_id: "britain",
+            turn: 3,
+            standingDirectives: createStandingDirectivesSnapshot({
+              turn: 3,
+              national_intent: null
+            })
+          })
+      },
+      {
+        label: "undefined highCommandDirectives national_intent",
+        invoke: () =>
+          applyStrategicMemoryUpdate(createStrategicMemoryBank(), {
+            side_id: "allies",
+            major_power_id: "britain",
+            turn: 3,
+            roleTopology: topology,
+            highCommandDirectives: {
+              national_intent: undefined,
+              theater_directives: []
+            }
+          })
+      },
+      {
+        label: "null directive_history theater_directives",
+        invoke: () =>
+          applyStrategicMemoryUpdate(
+            createStrategicMemoryBank({
+              directive_history: [
+                createStandingDirectivesSnapshot({ turn: 1, theater_directives: null })
+              ]
+            }),
+            { side_id: "allies", major_power_id: "britain", turn: 3 }
+          )
+      },
+      {
+        label: "null sighting entity_kind",
+        invoke: () =>
+          syncIntelSightingsFromFowView(
+            createIntelMemoryBank({
+              sightings: [{ ...firstSighting, entity_kind: null }]
+            }),
+            fowView
+          )
+      }
+    ];
+
+    for (const malformedCase of malformedCases) {
+      const outcome = malformedCase.invoke();
+      assert.equal(outcome.ok, false, `Expected structured failure for ${malformedCase.label}`);
+      assert.equal(typeof outcome.error.code, "string");
+      assert.ok(outcome.error.message.length > 0);
+    }
+
+    const validAnalytical = applyIntelligenceAnalyticalUpdate(
+      createIntelMemoryBank(),
+      createIntelligenceOutput({ turn: 3 })
+    );
+    const validStrategic = applyStrategicMemoryUpdate(createStrategicMemoryBank(), {
+      side_id: "allies",
+      major_power_id: "britain",
+      turn: 3,
+      standingDirectives: createStandingDirectivesSnapshot({ turn: 3 })
+    });
+    const validSightings = syncIntelSightingsFromFowView(createIntelMemoryBank(), fowView);
+    assert.equal(validAnalytical.ok, true);
+    assert.equal(validStrategic.ok, true);
+    assert.equal(validSightings.ok, true);
+    assert.equal(
+      validSightings.value.sightings.every((entry) => Number.isFinite(entry.priority_score)),
+      true
+    );
+  });
+
+  /** Verifies notes-only updates with empty strategicNotes evict strategic_notes before directive_history under a tight byte cap. */
+  it("evicts strategic_notes before directive_history on notes-only updates with empty strategicNotes under byte cap (CODE-007)", () => {
+    const denseNotesBank = createStrategicMemoryBank({
+      directive_history: [
+        createStandingDirectivesSnapshot({ turn: 1, national_intent: "KEEP_HISTORY_TURN_1" }),
+        createStandingDirectivesSnapshot({ turn: 2, national_intent: "KEEP_HISTORY_TURN_2" })
+      ],
+      strategic_notes: Array.from({ length: 30 }, (_unused, index) => ({
+        id: `t2_high_command_${String(index).padStart(12, "0")}`,
+        turn_recorded: 2,
+        author_archetype: "high_command",
+        topic: `note_topic_${String(index).padStart(2, "0")}`,
+        priority: (index % 5) + 1,
+        summary: `NOTE_BODY_${index}_` + "N".repeat(280)
+      }))
+    });
+
+    const emptyNotesUpdate = applyStrategicMemoryUpdate(
+      denseNotesBank,
+      { side_id: "allies", major_power_id: "britain", turn: 4, strategicNotes: [] },
+      { maxStrategicBankBytes: MIN_STRATEGIC_BANK_BYTES }
+    );
+    assert.equal(emptyNotesUpdate.ok, true);
+    assert.ok(utf8ByteLength(JSON.stringify(emptyNotesUpdate.value)) <= MIN_STRATEGIC_BANK_BYTES);
+    assert.deepEqual(emptyNotesUpdate.value.directive_history, denseNotesBank.directive_history);
+    assert.ok(emptyNotesUpdate.value.strategic_notes.length < denseNotesBank.strategic_notes.length);
+
+    const nonEmptyNotesNeighbor = applyStrategicMemoryUpdate(
+      denseNotesBank,
+      {
+        side_id: "allies",
+        major_power_id: "britain",
+        turn: 4,
+        strategicNotes: [
+          {
+            author_archetype: "high_command",
+            note: { topic: "fresh_note", priority: 5, summary: "Retain top-priority guidance." }
+          }
+        ]
+      },
+      { maxStrategicBankBytes: MIN_STRATEGIC_BANK_BYTES }
+    );
+    assert.equal(nonEmptyNotesNeighbor.ok, true);
+    assert.deepEqual(
+      nonEmptyNotesNeighbor.value.directive_history,
+      denseNotesBank.directive_history
+    );
+  });
+
+  /** Verifies directives-only updates passing empty strategicNotes leave pre-existing strategic_notes untouched under maxStrategicEntries. */
+  it("preserves all pre-existing strategic_notes pre-compaction on directives-only updates passing empty strategicNotes (CODE-007)", () => {
+    const threeNotesBank = createStrategicMemoryBank({
+      strategic_notes: Array.from({ length: 3 }, (_unused, index) => ({
+        id: `t2_high_command_${String(index).padStart(12, "0")}`,
+        turn_recorded: 2,
+        author_archetype: "high_command",
+        topic: `existing_note_${index}`,
+        priority: 3 + (index % 3),
+        summary: `Existing note summary ${index}.`
+      }))
+    });
+    const turnFourDirectives = createStandingDirectivesSnapshot({ turn: 4 });
+
+    const withEmptyNotes = applyStrategicMemoryUpdate(
+      threeNotesBank,
+      {
+        side_id: "allies",
+        major_power_id: "britain",
+        turn: 4,
+        standingDirectives: turnFourDirectives,
+        strategicNotes: []
+      },
+      { maxStrategicEntries: 1 }
+    );
+    assert.equal(withEmptyNotes.ok, true);
+    assert.equal(withEmptyNotes.value.strategic_notes.length, 3);
+    assert.deepEqual(withEmptyNotes.value.strategic_notes, threeNotesBank.strategic_notes);
+
+    const withoutNotesField = applyStrategicMemoryUpdate(
+      threeNotesBank,
+      {
+        side_id: "allies",
+        major_power_id: "britain",
+        turn: 4,
+        standingDirectives: turnFourDirectives
+      },
+      { maxStrategicEntries: 1 }
+    );
+    assert.equal(withoutNotesField.ok, true);
+    assert.deepEqual(withoutNotesField.value.strategic_notes, threeNotesBank.strategic_notes);
+  });
+});

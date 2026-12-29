@@ -350,3 +350,34 @@ describe("G-3 / INV-2 / INV-6: resolveStaffCyclePlan", () => {
     );
   });
 });
+
+/** Tests Step 5.3 Iteration 2 regressions for command_tree identifier validation in resolveStaffCyclePlan (G-3, INV-2, INV-6; CODE-014). */
+describe("Step 5.3 Iteration 2 regressions: Command tree identifier validation", () => {
+  /** Verifies resolveStaffCyclePlan rejects invalid command_tree keys with UNKNOWN_ROLE_OR_POWER while accepting canonical IDs. */
+  it("rejects uppercase and empty command_tree keys with UNKNOWN_ROLE_OR_POWER while accepting theater_west (CODE-014)", () => {
+    for (const invalidNodeKey of ["Theater_1", ""]) {
+      const topology = createRoleTopology();
+      topology.major_powers.britain.command_tree.uk_high_command.children.push(invalidNodeKey);
+      topology.major_powers.britain.command_tree[invalidNodeKey] = {
+        kind: "theater_branch_command",
+        parent: "uk_high_command",
+        children: []
+      };
+      topology.major_powers.britain.roles.uk_extra_cmd = {
+        archetype: "theater_branch_commander",
+        command_node_id: invalidNodeKey
+      };
+      assertNonReflectingError(
+        resolveStaffCyclePlan(topology, "britain"),
+        "UNKNOWN_ROLE_OR_POWER"
+      );
+    }
+
+    const validResult = resolveStaffCyclePlan(createRoleTopology(), "britain");
+    assert.equal(validResult.ok, true);
+    assert.equal(
+      validResult.value.stages[0].seats.some((seat) => seat.commandNodeId === "theater_west"),
+      true
+    );
+  });
+});

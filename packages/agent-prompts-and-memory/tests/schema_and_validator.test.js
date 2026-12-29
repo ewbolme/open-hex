@@ -1083,3 +1083,76 @@ describe("Step 5.3 regressions: Schema cycles, nullable projection, non-JSON con
     assert.equal(validateAgainstJsonSchema({ type: "integer", minimum: 0 }, 5).ok, true);
   });
 });
+
+/** Tests Step 5.3 Iteration 2 regressions for deep schema projection bounds and untyped numeric NaN/Infinity validation (G-3, INV-2, INV-6; CODE-002, CODE-009). */
+describe("Step 5.3 Iteration 2 regressions: Deep schema projection depth and non-finite numeric bounds", () => {
+  /** Verifies deeply nested closed and optional object schemas project cleanly and deep const arrays never throw RangeError. */
+  it("projects 16-level closed and 9-level optional object schemas cleanly and guards 31-level const arrays without throwing RangeError (CODE-002)", () => {
+    /** Builds a closed object schema nested `levels` deep with optional or required `next` links. */
+    const buildNestedObjectSchema = (levels, requireChild) => {
+      let currentSchema = { type: "string" };
+      for (let level = 0; level < levels; level += 1) {
+        currentSchema = {
+          type: "object",
+          properties: { next: currentSchema },
+          required: requireChild ? ["next"] : [],
+          additionalProperties: false
+        };
+      }
+      return currentSchema;
+    };
+
+    /** Wraps `1` inside `levels` nested single-element arrays. */
+    const buildNestedSingleElementArrays = (levels) => {
+      let currentValue = 1;
+      for (let level = 0; level < levels; level += 1) {
+        currentValue = [currentValue];
+      }
+      return currentValue;
+    };
+
+    const sixteenLevelClosed = projectProviderStructuredOutputSchema(
+      buildNestedObjectSchema(16, true)
+    );
+    assert.equal(sixteenLevelClosed.ok, true);
+    assertProviderProjectionInvariants(sixteenLevelClosed.value);
+
+    const nineLevelOptional = projectProviderStructuredOutputSchema(
+      buildNestedObjectSchema(9, false)
+    );
+    assert.equal(nineLevelOptional.ok, true);
+    assertProviderProjectionInvariants(nineLevelOptional.value);
+
+    const deepConstResult = projectProviderStructuredOutputSchema({
+      const: buildNestedSingleElementArrays(31)
+    });
+    if (deepConstResult.ok) {
+      assertProviderProjectionInvariants(deepConstResult.value);
+    } else {
+      assertNonReflectingError(deepConstResult, "INVALID_CONFIGURATION");
+    }
+
+    const shallowNeighbor = projectProviderStructuredOutputSchema(
+      buildNestedObjectSchema(2, true)
+    );
+    assert.equal(shallowNeighbor.ok, true);
+    assertProviderProjectionInvariants(shallowNeighbor.value);
+  });
+
+  /** Verifies untyped minimum/maximum numeric schemas reject NaN and Infinity while accepting finite numbers. */
+  it("rejects NaN and Infinity on untyped minimum and maximum schemas with SCHEMA_VALIDATION_FAILED while accepting 5 (CODE-009)", () => {
+    const nonFiniteCases = [
+      { schema: { minimum: 0, maximum: 10 }, candidate: Number.NaN },
+      { schema: { minimum: 0 }, candidate: Number.POSITIVE_INFINITY },
+      { schema: { maximum: 10 }, candidate: Number.NEGATIVE_INFINITY }
+    ];
+    for (const nonFiniteCase of nonFiniteCases) {
+      assertNonReflectingError(
+        validateAgainstJsonSchema(nonFiniteCase.schema, nonFiniteCase.candidate),
+        "SCHEMA_VALIDATION_FAILED"
+      );
+    }
+
+    assert.equal(validateAgainstJsonSchema({ minimum: 0, maximum: 10 }, 5).ok, true);
+  });
+});

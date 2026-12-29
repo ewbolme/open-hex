@@ -295,3 +295,265 @@ describe("INV-7: Static browser-safety and dependency-isolation linter (CODE-016
     }
   });
 });
+
+/** Tests Step 5.3 Iteration 2 regressions for import traversal evasion, runtime evasion patterns, and remaining lint.mjs branches (INV-7; CODE-010, CODE-011, CODE-012). */
+describe("Step 5.3 Iteration 2 regressions: Import traversal, runtime evasions, and full linter branch coverage (CODE-010–CODE-012)", () => {
+  /** Verifies relative parent escapes, protocol-types traversal, and backslash specifiers fail while valid imports pass. */
+  it("rejects escaping relative imports, protocol-types path traversal, and backslash specifiers while allowing clean imports (CODE-010)", async () => {
+    const lintModule = await loadLintModule();
+    const specifierCases = [
+      { label: "parent escape into scripts", sourceCode: 'import "../scripts/lint.mjs";', expectViolation: true },
+      { label: "nested relative traversal escape", sourceCode: 'import "./../../other.js";', expectViolation: true },
+      { label: "protocol-types parent traversal", sourceCode: 'import "@open-hex/protocol-types/../other";', expectViolation: true },
+      { label: "protocol-types backslash specifier", sourceCode: 'import "@open-hex/protocol-types\\\\bad";', expectViolation: true },
+      { label: "clean local relative import", sourceCode: 'import "./results.js";', expectViolation: false },
+      {
+        label: "clean protocol-types schema subpath import",
+        sourceCode: 'import "@open-hex/protocol-types/schemas/TurnAction.schema.json";',
+        expectViolation: false
+      }
+    ];
+
+    for (const specifierCase of specifierCases) {
+      const violations = lintModule.scanSourceForForbiddenUsage(
+        specifierCase.sourceCode,
+        "src/sample.ts"
+      );
+      assert.equal(
+        violations.length > 0,
+        specifierCase.expectViolation,
+        `Unexpected violation count (${violations.length}) for ${specifierCase.label}`
+      );
+    }
+  });
+
+  /** Verifies indirect constructor, nested/assignment/default destructuring, global aliasing, Buffer, node triple-slash, and timers fail. */
+  it("rejects indirect constructor, global destructuring variants, global aliasing, Buffer, node references, and timers (CODE-011)", async () => {
+    const lintModule = await loadLintModule();
+    const evasionCases = [
+      {
+        label: "indirect constructor variable invocation",
+        sourceCode: 'const C = (() => {}).constructor; C("return 1")();',
+        expectViolation: true
+      },
+      {
+        label: "constructor accessed through Function.prototype.call",
+        sourceCode: '(() => {}).constructor.call(null, "return 1")();',
+        expectViolation: true
+      },
+      {
+        label: "tagged template constructor invocation",
+        sourceCode: "(() => {}).constructor`return 1`();",
+        expectViolation: true
+      },
+      {
+        label: "nested destructuring from globalThis",
+        sourceCode: "const { navigator: { sendBeacon: send } } = globalThis;",
+        expectViolation: true
+      },
+      {
+        label: "assignment destructuring from globalThis",
+        sourceCode: "let run; ({ eval: run } = globalThis);",
+        expectViolation: true
+      },
+      {
+        label: "parameter default destructuring from globalThis",
+        sourceCode: "function probe({ fetch: net } = globalThis) { return net(url); }",
+        expectViolation: true
+      },
+      {
+        label: "globalThis aliasing",
+        sourceCode: "const host = globalThis;",
+        expectViolation: true
+      },
+      {
+        label: "Node Buffer usage",
+        sourceCode: 'Buffer.from("x");',
+        expectViolation: true
+      },
+      {
+        label: "triple-slash Node types reference",
+        sourceCode: '/// <reference types="node" />\nexport const ready = true;',
+        expectViolation: true
+      },
+      {
+        label: "function-callback setTimeout timer",
+        sourceCode: "setTimeout(callback, 10);",
+        expectViolation: true
+      },
+      {
+        label: "clean pure array join helper",
+        sourceCode: 'export const summary = ["alpha", "beta"].join(":");',
+        expectViolation: false
+      },
+      {
+        label: "clean method call named fetch",
+        sourceCode: 'export const cachedEntry = cacheStore.fetch("key");',
+        expectViolation: false
+      }
+    ];
+
+    for (const evasionCase of evasionCases) {
+      const violations = lintModule.scanSourceForForbiddenUsage(
+        evasionCase.sourceCode,
+        "src/sample.ts"
+      );
+      assert.equal(
+        violations.length > 0,
+        evasionCase.expectViolation,
+        `Unexpected violation count (${violations.length}) for ${evasionCase.label}`
+      );
+    }
+  });
+
+  /** Verifies remaining AST branches in scanSourceForForbiddenUsage reject export-star, require, import types, brackets, getBuiltinModule, and string timers. */
+  it("covers export-star, CommonJS require, type import, global bracket access, getBuiltinModule, and string timer AST branches (CODE-012)", async () => {
+    const lintModule = await loadLintModule();
+    const astBranchCases = [
+      { label: "export-star from node:fs", sourceCode: 'export * from "node:fs";', expectViolation: true },
+      { label: "CommonJS import-equals require", sourceCode: 'import moduleHandle = require("node:fs");', expectViolation: true },
+      { label: "type import from node:fs", sourceCode: 'type FileHandle = import("node:fs").FileHandle;', expectViolation: true },
+      { label: "bracket access on globalThis", sourceCode: 'const networkCall = globalThis["fetch"];', expectViolation: true },
+      { label: "process.getBuiltinModule access", sourceCode: 'const builtin = process.getBuiltinModule("fs");', expectViolation: true },
+      { label: "string-argument setTimeout", sourceCode: 'setTimeout("alert(1)", 0);', expectViolation: true },
+      { label: "clean local type import", sourceCode: 'export type ResultAlias = import("./results.js").PromptMemoryResult;', expectViolation: false }
+    ];
+
+    for (const astCase of astBranchCases) {
+      const violations = lintModule.scanSourceForForbiddenUsage(astCase.sourceCode, "src/sample.ts");
+      assert.equal(
+        violations.length > 0,
+        astCase.expectViolation,
+        `Unexpected violation count (${violations.length}) for ${astCase.label}`
+      );
+    }
+  });
+
+  /** Verifies filesystem, dist, and manifest branches in lintPackage fail closed while a clean package passes. */
+  it("covers dist-only declarations, dist eval, missing/empty src, invalid manifests, and dependency checks (CODE-012)", async () => {
+    const lintModule = await loadLintModule();
+    const minimalPackageFiles = {
+      "src/index.ts": "export const ready = true;\n",
+      "dist/index.js": "export const ready = true;\n"
+    };
+    const filesystemBranchCases = [
+      {
+        label: "dist containing only .d.ts files",
+        layout: {
+          files: {
+            "src/index.ts": "export const ready = true;\n",
+            "dist/index.d.ts": "export declare const ready: boolean;\n"
+          }
+        },
+        expectOk: false
+      },
+      {
+        label: "forbidden eval inside dist/index.js",
+        layout: { files: { "src/index.ts": "export const ready = true;\n", "dist/index.js": "eval(untrustedCode);\n" } },
+        expectOk: false
+      },
+      { label: "missing src directory", layout: { files: { "dist/index.js": "export const ready = true;\n" } }, expectOk: false },
+      { label: "empty src directory", layout: { emptyDirectories: ["src"], files: { "dist/index.js": "export const ready = true;\n" } }, expectOk: false },
+      {
+        label: "missing package.json",
+        layout: { files: minimalPackageFiles },
+        beforeLint: (packageDirectory) => fs.unlinkSync(path.join(packageDirectory, "package.json")),
+        expectOk: false
+      },
+      { label: "invalid JSON package.json", layout: { manifestText: "{malformed-json", files: minimalPackageFiles }, expectOk: false },
+      { label: "non-object manifest root", layout: { manifestText: "[]", files: minimalPackageFiles }, expectOk: false },
+      {
+        label: "extra and wrong-version dependencies",
+        layout: {
+          manifestText: JSON.stringify({ dependencies: { "@open-hex/protocol-types": "^1.0.0", lodash: "^4.0.0" } }),
+          files: minimalPackageFiles
+        },
+        expectOk: false
+      },
+      {
+        label: "non-empty optionalDependencies",
+        layout: {
+          manifestText: JSON.stringify({
+            dependencies: { "@open-hex/protocol-types": "workspace:*" },
+            optionalDependencies: { fsevents: "^2.0.0" }
+          }),
+          files: minimalPackageFiles
+        },
+        expectOk: false
+      },
+      { label: "clean valid package neighbor", layout: { files: minimalPackageFiles }, expectOk: true }
+    ];
+
+    for (const branchCase of filesystemBranchCases) {
+      const report = withTemporaryPackage(branchCase.layout, (packageDirectory) => {
+        if (branchCase.beforeLint) {
+          branchCase.beforeLint(packageDirectory);
+        }
+        return lintModule.lintPackage(packageDirectory);
+      });
+      assert.equal(report.ok, branchCase.expectOk, `Unexpected ok status for ${branchCase.label}`);
+      assert.equal(report.violations.length === 0, branchCase.expectOk, `Unexpected violations for ${branchCase.label}`);
+    }
+  });
+
+  /** Verifies lintPackage fails closed with a symbolic-link violation when src/ contains a directory junction or symlink. */
+  it("fails closed with a symbolic-link violation on a directory junction inside src/ (CODE-012)", async () => {
+    const lintModule = await loadLintModule();
+    const externalTargetDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), "open-hex-lint-junction-target-")
+    );
+    try {
+      const junctionReport = withTemporaryPackage(
+        {
+          files: {
+            "src/index.ts": "export const ready = true;\n",
+            "dist/index.js": "export const ready = true;\n"
+          }
+        },
+        (packageDirectory) => {
+          const linkedPath = path.join(packageDirectory, "src/linked_external");
+          let restoreLstatSync = null;
+          try {
+            fs.symlinkSync(
+              externalTargetDirectory,
+              linkedPath,
+              process.platform === "win32" ? "junction" : "dir"
+            );
+          } catch (symlinkError) {
+            if (symlinkError && symlinkError.code === "EPERM") {
+              // Restricted Windows sandboxes block reparse points; fall back to stubbing lstatSync for linkedPath.
+              fs.mkdirSync(linkedPath);
+              const originalLstatSync = fs.lstatSync;
+              const resolvedLinkedPath = path.resolve(linkedPath);
+              fs.lstatSync = (targetPath, options) => {
+                if (path.resolve(String(targetPath)) === resolvedLinkedPath) {
+                  return { isSymbolicLink: () => true, isDirectory: () => false, isFile: () => false };
+                }
+                return originalLstatSync.call(fs, targetPath, options);
+              };
+              restoreLstatSync = () => {
+                fs.lstatSync = originalLstatSync;
+              };
+            } else {
+              throw symlinkError;
+            }
+          }
+          try {
+            return lintModule.lintPackage(packageDirectory);
+          } finally {
+            if (restoreLstatSync !== null) {
+              restoreLstatSync();
+            }
+          }
+        }
+      );
+      assert.equal(junctionReport.ok, false);
+      assert.equal(
+        junctionReport.violations.some((violation) => violation.includes("symbolic links")),
+        true
+      );
+    } finally {
+      fs.rmSync(externalTargetDirectory, { recursive: true, force: true });
+    }
+  });
+});

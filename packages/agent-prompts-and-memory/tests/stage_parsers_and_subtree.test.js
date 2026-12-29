@@ -955,3 +955,82 @@ describe("Step 5.3 regressions: Escaped surrogates, Stage 3 bounds/minor custody
     );
   });
 });
+
+/** Tests Step 5.3 Iteration 2 regressions for strict Stage 3 capitulation root precondition checks (G-4, INV-3; CODE-013). */
+describe("Step 5.3 Iteration 2 regressions: Strict major-power capitulation checks", () => {
+  /** Verifies null or undefined major-power capitulated flag fails closed on empty and relocate_field_hq Stage 3 plans while false passes. */
+  it("rejects null and undefined capitulated flag on empty and relocate_field_hq plans while accepting false (CODE-013)", () => {
+    const topology = createRoleTopology();
+    const emptyPlanRaw = JSON.stringify(
+      createTheaterOperationalOutput({
+        plan_bundle: { operational: null, air: null, naval: null }
+      })
+    );
+    const relocateOutput = createTheaterOperationalOutput();
+    relocateOutput.plan_bundle.operational.objectives = [
+      { kind: "relocate_field_hq", command_node_id: "hq_west_1", target_hex: { x: 3, y: 4 } }
+    ];
+    relocateOutput.plan_bundle.air = null;
+    relocateOutput.plan_bundle.naval = null;
+    const relocatePlanRaw = JSON.stringify(relocateOutput);
+
+    /** Sets or deletes `britain.capitulated` on a cloned view for root-precondition checks. */
+    const applyCapitulatedFlag = (view, capitulatedValue) => {
+      if (capitulatedValue === undefined) {
+        delete view.diplomacy.major_powers.britain.capitulated;
+      } else {
+        view.diplomacy.major_powers.britain.capitulated = capitulatedValue;
+      }
+      return view;
+    };
+
+    const invalidCases = [
+      { planRaw: emptyPlanRaw, capitulatedValue: null },
+      { planRaw: emptyPlanRaw, capitulatedValue: undefined },
+      { planRaw: relocatePlanRaw, capitulatedValue: null },
+      { planRaw: relocatePlanRaw, capitulatedValue: undefined }
+    ];
+    for (const invalidCase of invalidCases) {
+      const contexts = [
+        {
+          roleTopology: topology,
+          expectedScope: WEST_THEATER_SCOPE,
+          fowView: applyCapitulatedFlag(createFowView(), invalidCase.capitulatedValue)
+        },
+        {
+          roleTopology: topology,
+          expectedScope: WEST_THEATER_SCOPE,
+          theaterSlice: applyCapitulatedFlag(createTheaterFowSlice(), invalidCase.capitulatedValue)
+        }
+      ];
+      for (const stage3Context of contexts) {
+        const result = parseAndValidateTheaterOperationalOutput(invalidCase.planRaw, stage3Context);
+        assert.equal(result.ok, false);
+        assert.ok(
+          ["SUBTREE_OWNERSHIP_VIOLATION", "TAINTED_GROUND_TRUTH_FIELD"].includes(result.error.code),
+          `Unexpected error code ${result.error.code}`
+        );
+        assertNonReflectingError(result, result.error.code);
+      }
+    }
+
+    for (const validPlanRaw of [emptyPlanRaw, relocatePlanRaw]) {
+      assert.equal(
+        parseAndValidateTheaterOperationalOutput(validPlanRaw, {
+          roleTopology: topology,
+          expectedScope: WEST_THEATER_SCOPE,
+          fowView: applyCapitulatedFlag(createFowView(), false)
+        }).ok,
+        true
+      );
+      assert.equal(
+        parseAndValidateTheaterOperationalOutput(validPlanRaw, {
+          roleTopology: topology,
+          expectedScope: WEST_THEATER_SCOPE,
+          theaterSlice: applyCapitulatedFlag(createTheaterFowSlice(), false)
+        }).ok,
+        true
+      );
+    }
+  });
+});
