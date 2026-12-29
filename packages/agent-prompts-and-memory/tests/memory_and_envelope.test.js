@@ -1028,3 +1028,318 @@ describe("G-5 / INV-5: computeSha256Hex, sealMemoryEnvelope, and unsealMemoryEnv
     }
   });
 });
+
+/** Tests Step 5.3 regressions for null memory containers, escaped surrogates, fallback guards, strategic compaction, and bank_kind isolation (G-5, INV-1, INV-4, INV-5; CODE-003, CODE-005, CODE-008, CODE-011, CODE-027). */
+describe("Step 5.3 regressions: Null containers, escaped surrogates, fallback guards, strategic compaction, and bank_kind isolation", () => {
+  /** Verifies null memory bank containers return structured errors instead of throwing TypeError. */
+  it("returns structured errors without throwing TypeError on null memory bank containers (CODE-003)", () => {
+    const fowView = createFowView({ turn: 3 });
+    const intelligenceOutput = createIntelligenceOutput({ turn: 3 });
+    const strategicUpdate = { side_id: "allies", major_power_id: "britain", turn: 3 };
+
+    const nullContainerResults = [
+      applyIntelligenceAnalyticalUpdate(createIntelMemoryBank({ analytical: null }), intelligenceOutput),
+      syncIntelSightingsFromFowView(createIntelMemoryBank({ sightings: null }), fowView),
+      applyStrategicMemoryUpdate(createStrategicMemoryBank({ directive_history: [null] }), strategicUpdate)
+    ];
+    for (const result of nullContainerResults) {
+      assert.equal(result.ok, false);
+      assert.equal(typeof result.error.code, "string");
+      assert.ok(result.error.message.length > 0);
+    }
+
+    assert.equal(applyIntelligenceAnalyticalUpdate(createIntelMemoryBank(), intelligenceOutput).ok, true);
+    assert.equal(syncIntelSightingsFromFowView(createIntelMemoryBank(), fowView).ok, true);
+    assert.equal(applyStrategicMemoryUpdate(createStrategicMemoryBank(), strategicUpdate).ok, true);
+  });
+
+  /** Verifies unsealMemoryEnvelope rejects JSON-escaped lone surrogates in signed payloads while unsealing valid Unicode escapes. */
+  it("rejects validly signed MemoryEnvelope payloads containing JSON-escaped lone surrogates while accepting valid escapes (CODE-005)", () => {
+    const intelScope = { side_id: "allies", major_power_id: "britain", bank_kind: "intel", maxTurn: 3 };
+    const templateBank = createIntelMemoryBank({
+      last_updated_turn: 3,
+      analytical: { ...createIntelMemoryBank().analytical, strategic_intel_summary: "SURROGATE_SLOT" }
+    });
+    const buildSignedEnvelope = (payloadText) => ({
+      memory_schema_version: MEMORY_SCHEMA_VERSION,
+      side_id: "allies",
+      major_power_id: "britain",
+      turn_updated: 3,
+      bank_kind: "intel",
+      payload_utf8: payloadText,
+      payload_digest: nodeSha256Hex(payloadText)
+    });
+
+    const loneSurrogatePayload = JSON.stringify(templateBank).replace("SURROGATE_SLOT", "\\ud800");
+    assertNonReflectingError(
+      unsealMemoryEnvelope(buildSignedEnvelope(loneSurrogatePayload), intelScope),
+      "INVALID_JSON"
+    );
+
+    const validUnicodePayload = JSON.stringify(templateBank).replace("SURROGATE_SLOT", "\\u00e9");
+    const validResult = unsealMemoryEnvelope(buildSignedEnvelope(validUnicodePayload), intelScope);
+    assert.equal(validResult.ok, true);
+    assert.equal(validResult.value.analytical.strategic_intel_summary, "\u00e9");
+  });
+
+  /** Verifies synthesizeFallbackStandingDirectives enforces diplomacy side alignment, surrogate checks, and theater uniqueness. */
+  it("rejects opposing-side or missing diplomacy power, lone surrogates, and duplicate theaters in synthesizeFallbackStandingDirectives (CODE-008)", () => {
+    const topology = createRoleTopology();
+    const buildFranceOnlyAlliedFow = (excludeBritain) => {
+      const view = createFowView({ turn: 5 });
+      view.active_power = "france";
+      if (excludeBritain) {
+        delete view.diplomacy.major_powers.britain;
+      } else {
+        view.diplomacy.major_powers.britain.side_id = "axis";
+        view.diplomacy.major_powers.britain.morale_bps = null;
+        view.diplomacy.major_powers.britain.mobilization_bps = null;
+      }
+      delete view.diplomacy.minor_nations.belgium;
+      view.diplomacy.pending_decisions = { fr_mobilize: "france" };
+      view.economy = {
+        stockpiles: { france: view.economy.stockpiles.france },
+        unlocked_tech_tier: { france: view.economy.unlocked_tech_tier.france },
+        tech_progress_ic: { france: view.economy.tech_progress_ic.france },
+        production_queue: { france: [] },
+        convoy_interdiction_bps: { atlantic_north: 1200 }
+      };
+      view.hexes = [];
+      view.friendly_command_nodes = {
+        fr_high_command: view.friendly_command_nodes.fr_high_command,
+        fr_theater_south: view.friendly_command_nodes.fr_theater_south
+      };
+      view.friendly_ground_units = { fr_inf_1: view.friendly_ground_units.fr_inf_1 };
+      view.friendly_port_ships = {};
+      view.friendly_task_forces = {};
+      view.friendly_air_wings = {};
+      view.friendly_fixed_attachments = {};
+      return view;
+    };
+
+    const duplicatedDirective = createStandingDirectivesSnapshot().theater_directives[0];
+    const invalidFallbackCases = [
+      {
+        bank: createStrategicMemoryBank(),
+        fowView: buildFranceOnlyAlliedFow(false),
+        expectedCode: "CROSS_FACTION_ISOLATION_VIOLATION"
+      },
+      {
+        bank: createStrategicMemoryBank(),
+        fowView: buildFranceOnlyAlliedFow(true),
+        expectedCode: "CROSS_FACTION_ISOLATION_VIOLATION"
+      },
+      {
+        bank: createStrategicMemoryBank({
+          active_standing_directives: createStandingDirectivesSnapshot({
+            national_intent: "Unpaired\uD800surrogate"
+          })
+        }),
+        fowView: createFowView({ turn: 5 }),
+        expectedCode: "INVALID_JSON"
+      },
+      {
+        bank: createStrategicMemoryBank({
+          active_standing_directives: createStandingDirectivesSnapshot({
+            theater_directives: [duplicatedDirective, duplicatedDirective]
+          })
+        }),
+        fowView: createFowView({ turn: 5 }),
+        expectedCode: "SCHEMA_VALIDATION_FAILED"
+      }
+    ];
+
+    for (const fallbackCase of invalidFallbackCases) {
+      assertNonReflectingError(
+        synthesizeFallbackStandingDirectives(
+          fallbackCase.bank,
+          fallbackCase.fowView,
+          topology,
+          "britain",
+          "high_command_timeout"
+        ),
+        fallbackCase.expectedCode
+      );
+    }
+
+    assert.equal(
+      synthesizeFallbackStandingDirectives(
+        createStrategicMemoryBank(),
+        createFowView({ turn: 5 }),
+        topology,
+        "britain",
+        "high_command_timeout"
+      ).ok,
+      true
+    );
+  });
+
+  /** Verifies applyStrategicMemoryUpdate truncates synthesized default directives and trims history when active is null. */
+  it("truncates synthesized default theater directives to maxEntryTextBytes and trims oversized directive_history when active is null (CODE-011)", () => {
+    const emptyActiveBank = createStrategicMemoryBank({
+      active_standing_directives: null,
+      directive_history: [
+        createStandingDirectivesSnapshot({ turn: 1, national_intent: "HISTORY_TURN_1" }),
+        createStandingDirectivesSnapshot({ turn: 1, national_intent: "HISTORY_TURN_1B" }),
+        createStandingDirectivesSnapshot({ turn: 2, national_intent: "HISTORY_TURN_2" }),
+        createStandingDirectivesSnapshot({ turn: 2, national_intent: "HISTORY_TURN_2B" })
+      ],
+      strategic_notes: []
+    });
+
+    const truncatedDefaults = applyStrategicMemoryUpdate(
+      emptyActiveBank,
+      {
+        side_id: "allies",
+        major_power_id: "britain",
+        turn: 3,
+        roleTopology: createRoleTopology(),
+        highCommandDirectives: { national_intent: "Hold all fronts.", theater_directives: [] }
+      },
+      { maxEntryTextBytes: 40, maxDirectiveHistoryEntries: 2 }
+    );
+    assert.equal(truncatedDefaults.ok, true);
+    assert.equal(truncatedDefaults.value.active_standing_directives.theater_directives.length, 2);
+    for (const directive of truncatedDefaults.value.active_standing_directives.theater_directives) {
+      assert.ok(utf8ByteLength(directive.objectives_summary) <= 40);
+      assert.equal(directive.objectives_summary.isWellFormed(), true);
+    }
+    assert.ok(truncatedDefaults.value.directive_history.length <= 2);
+
+    const defaultCapResult = applyStrategicMemoryUpdate(emptyActiveBank, {
+      side_id: "allies",
+      major_power_id: "britain",
+      turn: 3,
+      roleTopology: createRoleTopology(),
+      highCommandDirectives: { national_intent: "Hold all fronts.", theater_directives: [] }
+    });
+    assert.equal(defaultCapResult.ok, true);
+    assert.equal(
+      defaultCapResult.value.active_standing_directives.theater_directives[0].objectives_summary,
+      "Hold current positions and defend assigned theater sector."
+    );
+  });
+
+  /** Verifies sealMemoryEnvelope enforces StrategicMemoryBank entry counts, text caps, and priority-sorted note eviction. */
+  it("enforces entry counts, text byte limits, and priority-sorted note eviction when sealing StrategicMemoryBank (CODE-011)", () => {
+    const strategicScope = { side_id: "allies", major_power_id: "britain", bank_kind: "strategic", maxTurn: 3 };
+    const oversizedBank = createStrategicMemoryBank({
+      last_updated_turn: 3,
+      active_standing_directives: createStandingDirectivesSnapshot({
+        turn: 3,
+        national_intent: "N".repeat(120)
+      }),
+      directive_history: [
+        createStandingDirectivesSnapshot({ turn: 1, national_intent: "HIST_1" }),
+        createStandingDirectivesSnapshot({ turn: 1, national_intent: "HIST_2" }),
+        createStandingDirectivesSnapshot({ turn: 2, national_intent: "HIST_3" }),
+        createStandingDirectivesSnapshot({ turn: 2, national_intent: "HIST_4" })
+      ],
+      strategic_notes: [
+        {
+          id: "t2_high_command_000000000001",
+          turn_recorded: 2,
+          author_archetype: "high_command",
+          topic: "low_priority_first",
+          priority: 1,
+          summary: "L".repeat(120)
+        },
+        {
+          id: "t2_high_command_000000000002",
+          turn_recorded: 2,
+          author_archetype: "high_command",
+          topic: "medium_priority_middle",
+          priority: 2,
+          summary: "M".repeat(120)
+        },
+        {
+          id: "t2_high_command_000000000003",
+          turn_recorded: 2,
+          author_archetype: "high_command",
+          topic: "high_priority_last",
+          priority: 5,
+          summary: "H".repeat(120)
+        }
+      ]
+    });
+
+    const sealedCapped = sealMemoryEnvelope(oversizedBank, 3, {
+      maxStrategicEntries: 1,
+      maxDirectiveHistoryEntries: 2,
+      maxEntryTextBytes: 48
+    });
+    assert.equal(sealedCapped.ok, true);
+    const unsealedCapped = unsealMemoryEnvelope(sealedCapped.value, strategicScope);
+    assert.equal(unsealedCapped.ok, true);
+    assert.equal(unsealedCapped.value.directive_history.length, 2);
+    assert.equal(unsealedCapped.value.strategic_notes.length, 1);
+    assert.equal(unsealedCapped.value.strategic_notes[0].topic, "high_priority_last");
+    assert.ok(utf8ByteLength(unsealedCapped.value.strategic_notes[0].summary) <= 48);
+    assert.ok(utf8ByteLength(unsealedCapped.value.active_standing_directives.national_intent) <= 48);
+
+    const bytePressureBank = createStrategicMemoryBank({
+      last_updated_turn: 3,
+      strategic_notes: Array.from({ length: 40 }, (_unused, index) => ({
+        id: `t3_high_command_${String(index).padStart(12, "0")}`,
+        turn_recorded: 3,
+        author_archetype: "high_command",
+        topic: index === 0 ? "low_priority_index_zero" : index === 39 ? "high_priority_trailing" : `mid_note_${index}`,
+        priority: index === 0 ? 1 : index === 39 ? 5 : 3,
+        summary: "S".repeat(300)
+      }))
+    });
+    const sealedPressure = sealMemoryEnvelope(bytePressureBank, 3, {
+      maxStrategicBankBytes: MIN_STRATEGIC_BANK_BYTES
+    });
+    assert.equal(sealedPressure.ok, true);
+    const unsealedPressure = unsealMemoryEnvelope(sealedPressure.value, strategicScope);
+    assert.equal(unsealedPressure.ok, true);
+    assert.equal(
+      unsealedPressure.value.strategic_notes.some((entry) => entry.topic === "high_priority_trailing"),
+      true
+    );
+    assert.equal(
+      unsealedPressure.value.strategic_notes.some((entry) => entry.topic === "low_priority_index_zero"),
+      false
+    );
+  });
+
+  /** Verifies mismatched bank_kind fails closed across intel and strategic memory APIs while matching kinds pass. */
+  it("rejects mismatched bank_kind across intel and strategic memory functions while accepting matching kinds (CODE-027)", () => {
+    const fowView = createFowView({ turn: 3 });
+    const intelligenceOutput = createIntelligenceOutput({ turn: 3 });
+    const topology = createRoleTopology();
+    const strategicUpdate = { side_id: "allies", major_power_id: "britain", turn: 3 };
+
+    const mismatchedKindResults = [
+      syncIntelSightingsFromFowView(createIntelMemoryBank({ bank_kind: "strategic" }), fowView),
+      applyIntelligenceAnalyticalUpdate(createIntelMemoryBank({ bank_kind: "strategic" }), intelligenceOutput),
+      applyStrategicMemoryUpdate(createStrategicMemoryBank({ bank_kind: "intel" }), strategicUpdate),
+      synthesizeFallbackStandingDirectives(
+        createStrategicMemoryBank({ bank_kind: "intel" }),
+        fowView,
+        topology,
+        "britain",
+        "timeout"
+      )
+    ];
+
+    for (const result of mismatchedKindResults) {
+      assert.equal(result.ok, false);
+      assert.ok(
+        result.error.code === "CROSS_FACTION_ISOLATION_VIOLATION" ||
+          result.error.code === "MEMORY_SCOPE_MISMATCH",
+        `Unexpected error code ${result.error.code}`
+      );
+      assertNonReflectingError(result, result.error.code);
+    }
+
+    assert.equal(syncIntelSightingsFromFowView(createIntelMemoryBank(), fowView).ok, true);
+    assert.equal(applyIntelligenceAnalyticalUpdate(createIntelMemoryBank(), intelligenceOutput).ok, true);
+    assert.equal(applyStrategicMemoryUpdate(createStrategicMemoryBank(), strategicUpdate).ok, true);
+    assert.equal(
+      synthesizeFallbackStandingDirectives(createStrategicMemoryBank(), fowView, topology, "britain", "timeout").ok,
+      true
+    );
+  });
+});

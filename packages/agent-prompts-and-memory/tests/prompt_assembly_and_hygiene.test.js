@@ -1315,3 +1315,388 @@ describe("G-6 / INV-1: CINV-2 taint, canary, cross-faction, and FieldHq cycle is
     );
   });
 });
+
+/** Tests Step 5.3 regressions for prompt CINV-2 redaction, null containers, supply tiers, tight packing, and bucket completeness (G-2, G-6, INV-1, INV-6; CODE-001, CODE-003, CODE-004, CODE-012, CODE-013, CODE-014). */
+describe("Step 5.3 regressions: Prompt hygiene, supply tiers, tight packing, and bucket completeness", () => {
+  /** Verifies non-friendly FowHexView with missing or non-visible visibility rejects fort_level while visible neighbors pass. */
+  it("rejects non-friendly FowHexView with undefined, null, or non-visible visibility carrying fort_level while allowing visible hexes (CODE-001)", () => {
+    const topology = createRoleTopology();
+    const buildWithVisibility = (visibilityValue, includeKey = true) =>
+      buildHighCommandPrompt({
+        roleTopology: topology,
+        majorPowerId: "britain",
+        roleId: "uk_hc",
+        stageId: "stage_2b_command",
+        fowView: createMutatedFowView((view) => {
+          const enemyHex = {
+            hex_id: 85,
+            coord: { x: 5, y: 4 },
+            owner: { kind: "major", id: "germany" },
+            supply_level: null,
+            infra_damage: null,
+            air_interdiction: null,
+            fort_level: 2,
+            civilian_factories: null,
+            military_factories: null,
+            mine_developed: null
+          };
+          if (includeKey) {
+            enemyHex.visibility = visibilityValue;
+          }
+          view.hexes[1] = enemyHex;
+        })
+      });
+
+    const invalidVisibilityCases = [
+      { visibility: undefined, includeKey: true, tokens: [] },
+      { visibility: undefined, includeKey: false, tokens: [] },
+      { visibility: null, includeKey: true, tokens: [] },
+      { visibility: "UNSEEN", includeKey: true, tokens: ["UNSEEN"] }
+    ];
+    for (const visibilityCase of invalidVisibilityCases) {
+      assertNonReflectingError(
+        buildWithVisibility(visibilityCase.visibility, visibilityCase.includeKey),
+        "TAINTED_GROUND_TRUTH_FIELD",
+        visibilityCase.tokens
+      );
+    }
+
+    for (const visibleState of ["transient", "persistent"]) {
+      assert.equal(buildWithVisibility(visibleState, true).ok, true);
+    }
+  });
+
+  /** Verifies missing or null required prompt containers fail with structured errors instead of throwing TypeError. */
+  it("returns structured errors without throwing TypeError on missing or null required prompt containers (CODE-003)", () => {
+    const topology = createRoleTopology();
+    const fowView = createFowView();
+    const malformedInvocations = [
+      () =>
+        buildHighCommandPrompt({
+          roleTopology: topology,
+          majorPowerId: "britain",
+          roleId: "uk_hc",
+          stageId: "stage_2b_command",
+          fowView: createFowView({ spotted_ground_units: null })
+        }),
+      () =>
+        buildHighCommandPrompt({
+          roleTopology: topology,
+          majorPowerId: "britain",
+          roleId: "uk_hc",
+          stageId: "stage_2b_command",
+          fowView: createFowView({ viewing_side: undefined })
+        }),
+      () =>
+        buildHighCommandPrompt({
+          roleTopology: topology,
+          majorPowerId: "britain",
+          roleId: "uk_hc",
+          stageId: "stage_2b_command",
+          fowView,
+          strategicBank: createStrategicMemoryBank({ directive_history: [null] })
+        }),
+      () =>
+        buildIntelligencePrompt({
+          roleTopology: topology,
+          majorPowerId: "britain",
+          roleId: "uk_intel",
+          stageId: "stage_2a_intel",
+          fowView,
+          stage1Reports: [null]
+        }),
+      () =>
+        buildOperationalPrompt({
+          roleTopology: topology,
+          majorPowerId: "britain",
+          roleId: "uk_west_cmd",
+          stageId: "stage_3_ops",
+          fowView,
+          sectorBrief: { side_id: "allies", major_power_id: "britain", turn: 3, brief: null }
+        }),
+      () =>
+        buildOperationalPrompt({
+          roleTopology: topology,
+          majorPowerId: "britain",
+          roleId: "uk_west_cmd",
+          stageId: "stage_3_ops",
+          fowView,
+          retryFeedback: createRetryFeedback({ errors: null })
+        })
+    ];
+
+    for (const invokeBuilder of malformedInvocations) {
+      const result = invokeBuilder();
+      assert.equal(result.ok, false);
+      assert.equal(typeof result.error.code, "string");
+      assert.ok(result.error.message.length > 0);
+    }
+
+    const validOperational = buildOperationalPrompt({
+      roleTopology: topology,
+      majorPowerId: "britain",
+      roleId: "uk_west_cmd",
+      stageId: "stage_3_ops",
+      fowView,
+      sectorBrief: {
+        side_id: "allies",
+        major_power_id: "britain",
+        turn: 3,
+        brief: createIntelligenceOutput().sector_briefs[0]
+      },
+      retryFeedback: createRetryFeedback()
+    });
+    assert.equal(validOperational.ok, true);
+  });
+
+  /** Verifies national supply_distribution classifies friendly hexes on 0..=100 thresholds (good >= 70, moderate >= 30, low < 30). */
+  it("classifies national supply_distribution as good, moderate, and low using 0..=100 supply_level thresholds (CODE-004)", () => {
+    const supplyLevels = [100, 70, 69, 30, 29, 0];
+    const hexCoords = [
+      { x: 2, y: 2 },
+      { x: 2, y: 3 },
+      { x: 3, y: 2 },
+      { x: 3, y: 3 },
+      { x: 3, y: 4 },
+      { x: 4, y: 4 }
+    ];
+    const fowWithSupplyBands = createMutatedFowView((view) => {
+      view.hexes = supplyLevels.map((supplyLevel, index) => ({
+        hex_id: 40 + index,
+        coord: hexCoords[index],
+        visibility: "persistent",
+        owner: { kind: "major", id: "britain" },
+        supply_level: supplyLevel,
+        infra_damage: 0,
+        air_interdiction: 0,
+        fort_level: 0,
+        civilian_factories: 0,
+        military_factories: 0,
+        mine_developed: false
+      }));
+    });
+
+    const promptResult = buildHighCommandPrompt({
+      roleTopology: createRoleTopology(),
+      majorPowerId: "britain",
+      roleId: "uk_hc",
+      stageId: "stage_2b_command",
+      fowView: fowWithSupplyBands
+    });
+    assert.equal(promptResult.ok, true);
+
+    const aggregates = extractJsonObjectsContainingKey(
+      promptResult.value.dynamicContext,
+      "supply_distribution"
+    );
+    const westAggregate = aggregates.find((entry) => entry.theater_command_id === "theater_west");
+    assert.ok(westAggregate);
+    assert.deepEqual(westAggregate.supply_distribution, { good: 2, moderate: 2, low: 2 });
+  });
+
+  /** Verifies tight-ceiling Attempt 2 succeeds under super-additive newline token overhead while preserving Buckets 1–4 prefix. */
+  it("preserves Buckets 1–4 prefix on tight-ceiling Attempt 2 under super-additive newline token overhead (CODE-012)", () => {
+    const superAdditiveEstimator = (text) =>
+      Math.ceil(utf8ByteLength(text) / 4) + 5 * (text.split("\n").length - 1);
+    const baseInput = {
+      roleTopology: createRoleTopology(),
+      majorPowerId: "britain",
+      roleId: "uk_hc",
+      stageId: "stage_2b_command",
+      fowView: createFowView(),
+      strategicBank: createStrategicMemoryBank()
+    };
+    const retryFeedback = createRetryFeedback({
+      role_id: "uk_hc",
+      phase: "strategic",
+      theater_command_id: null,
+      errors: [
+        {
+          code: "DISALLOWED_ACTION_FOR_ROLE",
+          path: "$.strategic_actions[0]",
+          summary: "First action is outside the High Command strategic action partition."
+        },
+        {
+          code: "SCHEMA_VALIDATION_FAILED",
+          path: "$.standing_directives.theater_directives[0]",
+          summary: "Standing directive missing required posture guidance field for theater."
+        },
+        {
+          code: "SCHEMA_VALIDATION_FAILED",
+          path: "$.strategic_notes[0].priority",
+          summary: "Strategic memory note priority must be an integer within 1..=5."
+        }
+      ]
+    });
+
+    const baselineAttemptOne = buildHighCommandPrompt({
+      ...baseInput,
+      budgetConfig: { maxPromptTokens: 20_000, retryReserveTokens: 512, estimateTokens: superAdditiveEstimator }
+    });
+    const baselineRetry = buildHighCommandPrompt({
+      ...baseInput,
+      retryFeedback,
+      budgetConfig: { maxPromptTokens: 20_000, retryReserveTokens: 512, estimateTokens: superAdditiveEstimator }
+    });
+    assert.equal(baselineAttemptOne.ok, true);
+    assert.equal(baselineRetry.ok, true);
+
+    const exactAttemptOneTokens = baselineAttemptOne.value.budgetReport.estimatedTotalTokens;
+    const exactRetryTokens = baselineRetry.value.budgetReport.bucketTokens.retryFeedback;
+    const tightBudgetConfig = {
+      maxPromptTokens: exactAttemptOneTokens + exactRetryTokens,
+      retryReserveTokens: exactRetryTokens,
+      estimateTokens: superAdditiveEstimator
+    };
+
+    const attemptOne = buildHighCommandPrompt({ ...baseInput, budgetConfig: tightBudgetConfig });
+    const attemptTwo = buildHighCommandPrompt({
+      ...baseInput,
+      retryFeedback,
+      budgetConfig: tightBudgetConfig
+    });
+
+    assert.equal(attemptOne.ok, true);
+    assert.equal(attemptTwo.ok, true);
+    assert.ok(attemptTwo.value.budgetReport.estimatedTotalTokens <= tightBudgetConfig.maxPromptTokens);
+    assert.ok(
+      superAdditiveEstimator(`${attemptTwo.value.staticPrefix}\n${attemptTwo.value.dynamicContext}`) <=
+        tightBudgetConfig.maxPromptTokens
+    );
+    assert.equal(attemptTwo.value.dynamicContext.startsWith(attemptOne.value.dynamicContext), true);
+  });
+
+  /** Verifies tight Bucket 1 budget succeeds without failing PROMPT_BUDGET_INSUFFICIENT due to empty Bucket 2–4 shells. */
+  it("succeeds on a tight Bucket 1 budget without failing on empty Bucket 2–4 shells (CODE-013)", () => {
+    const baseInput = {
+      roleTopology: createRoleTopology(),
+      majorPowerId: "britain",
+      roleId: "uk_civilian",
+      stageId: "stage_2b_command",
+      fowView: createFowView(),
+      strategicBank: createStrategicMemoryBank(),
+      stage1Reports: [createTheaterStaffReport()]
+    };
+    const baseline = buildCivilianLeadershipPrompt(baseInput);
+    assert.equal(baseline.ok, true);
+
+    const tightBucketOneBudget =
+      baseline.value.budgetReport.estimatedStaticPrefixTokens +
+      baseline.value.budgetReport.bucketTokens.bucket1 +
+      DEFAULT_RETRY_RESERVE_TOKENS +
+      40;
+
+    const packed = buildCivilianLeadershipPrompt({
+      ...baseInput,
+      budgetConfig: { maxPromptTokens: tightBucketOneBudget }
+    });
+    assert.equal(packed.ok, true);
+    assert.ok(packed.value.budgetReport.estimatedTotalTokens <= tightBucketOneBudget);
+  });
+
+  /** Verifies tight Bucket 2 budget retains Bucket 2 items without empty Bucket 3–4 shells displacing Bucket 2. */
+  it("retains Bucket 2 items under tight headroom without empty Bucket 3–4 shells displacing Bucket 2 (CODE-013)", () => {
+    const baseInput = {
+      roleTopology: createRoleTopology(),
+      majorPowerId: "britain",
+      roleId: "uk_civilian",
+      stageId: "stage_2b_command",
+      fowView: createFowView(),
+      strategicBank: createStrategicMemoryBank(),
+      stage1Reports: [createTheaterStaffReport()]
+    };
+    const baseline = buildCivilianLeadershipPrompt(baseInput);
+    assert.equal(baseline.ok, true);
+
+    const tightBucketTwoBudget =
+      baseline.value.budgetReport.estimatedStaticPrefixTokens +
+      baseline.value.budgetReport.bucketTokens.bucket1 +
+      baseline.value.budgetReport.bucketTokens.bucket2 +
+      DEFAULT_RETRY_RESERVE_TOKENS +
+      20;
+
+    const packed = buildCivilianLeadershipPrompt({
+      ...baseInput,
+      budgetConfig: { maxPromptTokens: tightBucketTwoBudget }
+    });
+    assert.equal(packed.ok, true);
+    assert.ok(packed.value.budgetReport.estimatedTotalTokens <= tightBucketTwoBudget);
+    assert.equal(packed.value.budgetReport.truncatedBuckets.includes("bucket2"), false);
+    assert.ok(packed.value.dynamicContext.includes("theater_west"));
+  });
+
+  /** Verifies Civilian Leadership and High Command include sightings 16..19 in Bucket 4 secondary_sightings while excluding analytical. */
+  it("includes secondary_sightings 16..19 in Bucket 4 for Civilian Leadership and High Command while excluding intelBank.analytical (CODE-014)", () => {
+    const templateSighting = createIntelMemoryBank().sightings[0];
+    const twentySightingsBank = createIntelMemoryBank({
+      sightings: Array.from({ length: 20 }, (_unused, index) => ({
+        ...templateSighting,
+        entity_id: `ger_sighting_${String(index).padStart(2, "0")}`,
+        priority_score: 900 - index
+      }))
+    });
+
+    const rolePrompts = [
+      buildCivilianLeadershipPrompt({
+        roleTopology: createRoleTopology(),
+        majorPowerId: "britain",
+        roleId: "uk_civilian",
+        stageId: "stage_2b_command",
+        fowView: createFowView(),
+        intelBank: twentySightingsBank
+      }),
+      buildHighCommandPrompt({
+        roleTopology: createRoleTopology(),
+        majorPowerId: "britain",
+        roleId: "uk_hc",
+        stageId: "stage_2b_command",
+        fowView: createFowView(),
+        intelBank: twentySightingsBank
+      })
+    ];
+
+    for (const promptResult of rolePrompts) {
+      assert.equal(promptResult.ok, true);
+      const dynamicText = promptResult.value.dynamicContext;
+      assert.ok(dynamicText.includes("\"secondary_sightings\""));
+      for (const expectedId of ["ger_sighting_16", "ger_sighting_17", "ger_sighting_18", "ger_sighting_19"]) {
+        assert.ok(dynamicText.includes(expectedId));
+      }
+      assert.equal(dynamicText.includes("INTEL_BANK_SUMMARY_TURN_2"), false);
+    }
+  });
+
+  /** Verifies Stage 1 report and Stage 3 operational prompts include own_diplomacy_summary in Bucket 1. */
+  it("includes own_diplomacy_summary in Bucket 1 for Stage 1 report and Stage 3 operational prompts (CODE-014)", () => {
+    const topology = createRoleTopology();
+    const fowView = createFowView();
+    const theaterPrompts = [
+      buildReportPrompt({
+        roleTopology: topology,
+        majorPowerId: "britain",
+        roleId: "uk_west_cmd",
+        stageId: "stage_1_report",
+        fowView
+      }),
+      buildOperationalPrompt({
+        roleTopology: topology,
+        majorPowerId: "britain",
+        roleId: "uk_west_cmd",
+        stageId: "stage_3_ops",
+        theaterSlice: createTheaterFowSlice()
+      })
+    ];
+
+    for (const promptResult of theaterPrompts) {
+      assert.equal(promptResult.ok, true);
+      const bucketOneSection = promptResult.value.dynamicContext.split("\nBUCKET_2:")[0];
+      const diplomacyHolders = extractJsonObjectsContainingKey(
+        bucketOneSection,
+        "own_diplomacy_summary"
+      );
+      assert.equal(diplomacyHolders.length, 1);
+      assert.ok(Object.hasOwn(diplomacyHolders[0].own_diplomacy_summary, "britain"));
+      assert.ok(Object.hasOwn(diplomacyHolders[0].own_diplomacy_summary, "germany"));
+    }
+  });
+});

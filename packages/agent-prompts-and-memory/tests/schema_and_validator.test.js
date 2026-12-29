@@ -926,3 +926,160 @@ describe("G-3 / INV-2: validateAgainstJsonSchema", () => {
     }
   });
 });
+
+/** Tests Step 5.3 regressions for cyclic schemas, nullable projection, non-JSON const/enum, and open-schema bounds (G-3, INV-2, INV-6; CODE-002, CODE-009, CODE-010, CODE-026). */
+describe("Step 5.3 regressions: Schema cycles, nullable projection, non-JSON const/enum, and open-schema bounds", () => {
+  /** Verifies cyclic JS schema graphs and prototype-polluting const schemas fail closed with INVALID_CONFIGURATION. */
+  it("rejects cyclic JS schemas and prototype-polluting const schemas with INVALID_CONFIGURATION without throwing (CODE-002)", () => {
+    const cyclicAnyOf = {};
+    cyclicAnyOf.anyOf = [cyclicAnyOf];
+
+    const cyclicItems = { type: "array" };
+    cyclicItems.items = cyclicItems;
+
+    const cyclicTarget = {};
+    cyclicTarget.self = cyclicTarget;
+    const cyclicConst = { const: cyclicTarget };
+
+    const cyclicDefinition = { type: "array" };
+    cyclicDefinition.items = cyclicDefinition;
+    const cyclicDefsSchema = {
+      $ref: "#/$defs/CyclicLoop",
+      $defs: { CyclicLoop: cyclicDefinition }
+    };
+
+    const pollutingConstSchema = JSON.parse("{\"const\":{\"__proto__\":{\"polluted\":true}}}");
+
+    const invalidSchemas = [
+      cyclicAnyOf,
+      cyclicItems,
+      cyclicConst,
+      cyclicDefsSchema,
+      pollutingConstSchema
+    ];
+    for (const invalidSchema of invalidSchemas) {
+      assertNonReflectingError(
+        validateAgainstJsonSchema(invalidSchema, {}),
+        "INVALID_CONFIGURATION"
+      );
+      assertNonReflectingError(
+        projectProviderStructuredOutputSchema(invalidSchema),
+        "INVALID_CONFIGURATION"
+      );
+    }
+
+    const validAcyclicSchema = {
+      type: "object",
+      properties: { label: { const: "active" } },
+      required: ["label"],
+      additionalProperties: false
+    };
+    assert.equal(validateAgainstJsonSchema(validAcyclicSchema, { label: "active" }).ok, true);
+    assert.equal(projectProviderStructuredOutputSchema(validAcyclicSchema).ok, true);
+  });
+
+  /** Verifies provider projection preserves null acceptance and inner constraints on optional enums and nullable containers. */
+  it("projects optional enums and nullable array or object containers while preserving null and inner constraints (CODE-009)", () => {
+    const optionalEnumSchema = {
+      type: "object",
+      properties: { mode: { type: "string", enum: ["fast", "slow"] } },
+      required: [],
+      additionalProperties: false
+    };
+    const projectedEnum = projectProviderStructuredOutputSchema(optionalEnumSchema);
+    assert.equal(projectedEnum.ok, true);
+    assert.equal(validateAgainstJsonSchema(projectedEnum.value, { mode: "fast" }).ok, true);
+    assert.equal(validateAgainstJsonSchema(projectedEnum.value, { mode: null }).ok, true);
+    assertNonReflectingError(
+      validateAgainstJsonSchema(projectedEnum.value, { mode: "unexpected" }),
+      "SCHEMA_VALIDATION_FAILED"
+    );
+
+    const nullableArraySchema = { type: ["array", "null"], items: { type: "string" } };
+    const projectedArray = projectProviderStructuredOutputSchema(nullableArraySchema);
+    assert.equal(projectedArray.ok, true);
+    assert.equal(validateAgainstJsonSchema(projectedArray.value, ["alpha"]).ok, true);
+    assert.equal(validateAgainstJsonSchema(projectedArray.value, null).ok, true);
+    assertNonReflectingError(
+      validateAgainstJsonSchema(projectedArray.value, [42]),
+      "SCHEMA_VALIDATION_FAILED"
+    );
+
+    const nullableObjectSchema = {
+      type: ["object", "null"],
+      properties: { name: { type: "string" } },
+      required: ["name"],
+      additionalProperties: false
+    };
+    const projectedObject = projectProviderStructuredOutputSchema(nullableObjectSchema);
+    assert.equal(projectedObject.ok, true);
+    assert.equal(validateAgainstJsonSchema(projectedObject.value, { name: "west" }).ok, true);
+    assert.equal(validateAgainstJsonSchema(projectedObject.value, null).ok, true);
+    assertNonReflectingError(
+      validateAgainstJsonSchema(projectedObject.value, { name: "west", extra: true }),
+      "SCHEMA_VALIDATION_FAILED"
+    );
+  });
+
+  /** Verifies bare schema-valued additionalProperties without type object fails closed with INVALID_CONFIGURATION. */
+  it("rejects bare schema-valued additionalProperties with INVALID_CONFIGURATION while projecting closed objects (CODE-009)", () => {
+    assertNonReflectingError(
+      projectProviderStructuredOutputSchema({ additionalProperties: { type: "string" } }),
+      "INVALID_CONFIGURATION"
+    );
+
+    const closedObjectSchema = {
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"],
+      additionalProperties: false
+    };
+    assert.equal(projectProviderStructuredOutputSchema(closedObjectSchema).ok, true);
+  });
+
+  /** Verifies NaN, Infinity, undefined, and objects with undefined properties fail const and enum validation. */
+  it("rejects NaN, Infinity, undefined, and undefined-valued object properties against const and enum schemas (CODE-010)", () => {
+    const invalidCases = [
+      { schema: { const: null }, candidate: Number.NaN },
+      { schema: { const: null }, candidate: Number.POSITIVE_INFINITY },
+      { schema: { const: null }, candidate: undefined },
+      { schema: { enum: [null, "alpha"] }, candidate: Number.NaN },
+      { schema: { enum: [null, "alpha"] }, candidate: Number.POSITIVE_INFINITY },
+      { schema: { enum: [null, "alpha"] }, candidate: undefined },
+      { schema: { const: { count: 1 } }, candidate: { count: 1, extra: undefined } }
+    ];
+    for (const invalidCase of invalidCases) {
+      assertNonReflectingError(
+        validateAgainstJsonSchema(invalidCase.schema, invalidCase.candidate),
+        "SCHEMA_VALIDATION_FAILED"
+      );
+    }
+
+    assert.equal(validateAgainstJsonSchema({ const: null }, null).ok, true);
+    assert.equal(validateAgainstJsonSchema({ enum: [null, "alpha"] }, "alpha").ok, true);
+    assert.equal(validateAgainstJsonSchema({ const: { count: 1 } }, { count: 1 }).ok, true);
+  });
+
+  /** Verifies open schema enforces MAX_JSON_DEPTH and invalid non-numeric keyword bounds fail closed. */
+  it("rejects over-deep candidates on open schema and non-numeric minimum keyword bounds (CODE-026)", () => {
+    const buildNestedChain = (depthLevels) => {
+      let currentNode = {};
+      for (let level = 1; level < depthLevels; level += 1) {
+        currentNode = { child: currentNode };
+      }
+      return currentNode;
+    };
+
+    assert.equal(validateAgainstJsonSchema({}, buildNestedChain(MAX_JSON_DEPTH)).ok, true);
+    assertNonReflectingError(
+      validateAgainstJsonSchema({}, buildNestedChain(MAX_JSON_DEPTH + 1)),
+      "SCHEMA_VALIDATION_FAILED"
+    );
+
+    assertNonReflectingError(
+      validateAgainstJsonSchema({ type: "integer", minimum: "bad" }, 5),
+      "INVALID_CONFIGURATION"
+    );
+    assert.equal(validateAgainstJsonSchema({ type: "integer", minimum: 0 }, 5).ok, true);
+  });
+});

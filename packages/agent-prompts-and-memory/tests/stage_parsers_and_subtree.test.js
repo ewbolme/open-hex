@@ -796,3 +796,162 @@ describe("G-4 / INV-3: parseAndValidateTheaterOperationalOutput", () => {
     }
   });
 });
+
+/** Tests Step 5.3 regressions for escaped lone surrogates, Stage 3 bounds and minor custody, and Stage 2 action paths (G-3, G-4, INV-2, INV-3; CODE-005, CODE-006, CODE-007, CODE-015). */
+describe("Step 5.3 regressions: Escaped surrogates, Stage 3 bounds/minor custody, and Stage 2 action error paths", () => {
+  /** Verifies JSON-escaped lone surrogates inside narrative fields fail INVALID_JSON across all four Stage 1–3 parsers. */
+  it("rejects JSON-escaped lone surrogates across all four Stage 1–3 parsers while accepting valid Unicode escapes (CODE-005)", () => {
+    const topology = createRoleTopology();
+    const stage3Context = {
+      roleTopology: topology,
+      expectedScope: WEST_THEATER_SCOPE,
+      fowView: createFowView()
+    };
+    const parserCases = [
+      {
+        templateJson: JSON.stringify(createTheaterStaffReport({ frontline_assessment: "SURROGATE_SLOT" })),
+        invokeParser: (rawJson) => parseTheaterStaffReport(rawJson, WEST_THEATER_SCOPE)
+      },
+      {
+        templateJson: JSON.stringify(createIntelligenceOutput({ strategic_intel_summary: "SURROGATE_SLOT" })),
+        invokeParser: (rawJson) => parseIntelligenceOfficeOutput(rawJson, INTEL_SCOPE, topology)
+      },
+      {
+        templateJson: JSON.stringify(createCivilianLeadershipOutput({ policy_summary: "SURROGATE_SLOT" })),
+        invokeParser: (rawJson) => parseAndTranslateStage2Output(rawJson, CIVILIAN_SCOPE, topology)
+      },
+      {
+        templateJson: JSON.stringify(createTheaterOperationalOutput({ commander_summary: "SURROGATE_SLOT" })),
+        invokeParser: (rawJson) => parseAndValidateTheaterOperationalOutput(rawJson, stage3Context)
+      }
+    ];
+
+    for (const parserCase of parserCases) {
+      assertNonReflectingError(
+        parserCase.invokeParser(parserCase.templateJson.replace("SURROGATE_SLOT", "\\ud800")),
+        "INVALID_JSON"
+      );
+      assertNonReflectingError(
+        parserCase.invokeParser(parserCase.templateJson.replace("SURROGATE_SLOT", "\\udfff")),
+        "INVALID_JSON"
+      );
+      assert.equal(
+        parserCase.invokeParser(parserCase.templateJson.replace("SURROGATE_SLOT", "\\u00e9")).ok,
+        true
+      );
+    }
+  });
+
+  /** Verifies Stage 3 rejects null fowView and invalid fowView map dimensions without throwing TypeError. */
+  it("returns structured errors without throwing on null fowView or invalid fowView map dimensions when mapBounds is omitted (CODE-006)", () => {
+    const topology = createRoleTopology();
+    const emptyPlanRaw = JSON.stringify(
+      createTheaterOperationalOutput({
+        plan_bundle: { operational: null, air: null, naval: null }
+      })
+    );
+
+    const invalidContexts = [
+      { roleTopology: topology, expectedScope: WEST_THEATER_SCOPE, fowView: null },
+      { roleTopology: topology, expectedScope: WEST_THEATER_SCOPE, fowView: createFowView({ map_width: 0 }) },
+      { roleTopology: topology, expectedScope: WEST_THEATER_SCOPE, fowView: createFowView({ map_width: undefined }) },
+      { roleTopology: topology, expectedScope: WEST_THEATER_SCOPE, fowView: createFowView({ map_height: 70_000 }) }
+    ];
+    for (const invalidContext of invalidContexts) {
+      const result = parseAndValidateTheaterOperationalOutput(emptyPlanRaw, invalidContext);
+      assert.equal(result.ok, false);
+      assert.equal(typeof result.error.code, "string");
+      assert.ok(result.error.message.length > 0);
+    }
+
+    const validResult = parseAndValidateTheaterOperationalOutput(emptyPlanRaw, {
+      roleTopology: topology,
+      expectedScope: WEST_THEATER_SCOPE,
+      fowView: createFowView({ map_width: 20, map_height: 20 })
+    });
+    assert.equal(validResult.ok, true);
+  });
+
+  /** Verifies assemble_fleet rejects unspawned or capitulated controlled minor nations while accepting active ones. */
+  it("rejects assemble_fleet for unspawned or capitulated minor nations while accepting active controlled minors (CODE-007)", () => {
+    const topology = createRoleTopology();
+    const minorFleetOutput = createTheaterOperationalOutput();
+    minorFleetOutput.plan_bundle.naval.missions = [
+      {
+        kind: "assemble_fleet",
+        port_hex: { x: 1, y: 2 },
+        ship_ids: ["uk_dd_1"],
+        sea_hex: { x: 0, y: 2 },
+        owner_nation: { kind: "minor", id: "belgium" }
+      }
+    ];
+    const rawFleetOutput = JSON.stringify(minorFleetOutput);
+
+    const activeMinorFow = createFowView();
+    assert.equal(
+      parseAndValidateTheaterOperationalOutput(rawFleetOutput, {
+        roleTopology: topology,
+        expectedScope: WEST_THEATER_SCOPE,
+        fowView: activeMinorFow
+      }).ok,
+      true
+    );
+
+    const unspawnedMinorFow = createFowView();
+    unspawnedMinorFow.diplomacy.minor_nations.belgium.spawned = false;
+    assertNonReflectingError(
+      parseAndValidateTheaterOperationalOutput(rawFleetOutput, {
+        roleTopology: topology,
+        expectedScope: WEST_THEATER_SCOPE,
+        fowView: unspawnedMinorFow
+      }),
+      "SUBTREE_OWNERSHIP_VIOLATION"
+    );
+
+    const capitulatedMinorFow = createFowView();
+    capitulatedMinorFow.diplomacy.minor_nations.belgium.capitulated = true;
+    assertNonReflectingError(
+      parseAndValidateTheaterOperationalOutput(rawFleetOutput, {
+        roleTopology: topology,
+        expectedScope: WEST_THEATER_SCOPE,
+        fowView: capitulatedMinorFow
+      }),
+      "SUBTREE_OWNERSHIP_VIOLATION"
+    );
+  });
+
+  /** Verifies Stage 2 malformed TurnAction diagnostics report full $.strategic_actions[index] paths. */
+  it("prefixes malformed Stage 2 TurnAction error details with $.strategic_actions[index] (CODE-015)", () => {
+    const topology = createRoleTopology();
+    const validFirstAction = createCivilianLeadershipOutput().strategic_actions[0];
+    const malformedOutput = createCivilianLeadershipOutput({
+      strategic_actions: [
+        validFirstAction,
+        { domain: "economy", action: { kind: "develop_mine", hex: { x: -1, y: 0 } } }
+      ]
+    });
+
+    const malformedResult = parseAndTranslateStage2Output(
+      JSON.stringify(malformedOutput),
+      CIVILIAN_SCOPE,
+      topology
+    );
+    assertNonReflectingError(malformedResult, "SCHEMA_VALIDATION_FAILED");
+    assert.ok(malformedResult.error.details.length > 0);
+    assert.equal(
+      malformedResult.error.details.every((detail) => detail.path.startsWith("$.strategic_actions[1]")),
+      true
+    );
+
+    const validNeighborOutput = createCivilianLeadershipOutput({
+      strategic_actions: [
+        validFirstAction,
+        { domain: "economy", action: { kind: "develop_mine", hex: { x: 2, y: 2 } } }
+      ]
+    });
+    assert.equal(
+      parseAndTranslateStage2Output(JSON.stringify(validNeighborOutput), CIVILIAN_SCOPE, topology).ok,
+      true
+    );
+  });
+});
