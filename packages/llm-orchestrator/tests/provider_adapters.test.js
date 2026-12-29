@@ -706,3 +706,91 @@ describe("Provider adapter Code Critic regressions (CODE-001, CODE-022, CODE-071
     assert.equal(capturedHeaders[1].get("authorization"), "Bearer sk-bearer-only-key");
   });
 });
+
+/** Repair Round 2 regressions (G-3, INV-2, CODE-005, CODE-017): malformed proxy error payloads and Content-Length stripping. */
+describe("Provider adapter Repair Round 2 regressions (CODE-005, CODE-017)", () => {
+  /** CODE-005: Verifies proxy error responses with non-primitive message or non-string code fail closed without TypeError or retryable degradation. */
+  test("handles malformed X-OpenHex-Proxy-Error message and code payloads without throwing TypeError or becoming retryable", async () => {
+    const secretCanary = "sk-proxy-error-canary-005";
+    const proxyErrorCases = [
+      {
+        label: "non-primitive message object with null toString",
+        body: { error: { code: "PROXY_ORIGIN_FORBIDDEN", message: { toString: null }, retryable: false } },
+        expectedCode: "PROXY_ORIGIN_FORBIDDEN",
+        expectedRetryable: false
+      },
+      {
+        label: "numeric error code with retryable true",
+        body: { error: { code: 12345, message: "bad code", retryable: true } },
+        expectedCode: null,
+        expectedRetryable: false
+      },
+      {
+        label: "valid neighbor string code and scrubbed message",
+        body: {
+          error: {
+            code: "PROXY_ORIGIN_FORBIDDEN",
+            message: `Forbidden origin carrying ${secretCanary}`,
+            retryable: false
+          }
+        },
+        expectedCode: "PROXY_ORIGIN_FORBIDDEN",
+        expectedRetryable: false,
+        verifyScrubbed: true
+      }
+    ];
+
+    for (const errorCase of proxyErrorCases) {
+      const adapterResult = createHttpProviderAdapter(
+        createProviderProfile("openai_compatible", { apiKey: secretCanary }),
+        {
+          proxyUrl: "/api/llm/proxy",
+          fetchFn: async () =>
+            createJsonHttpResponse(403, errorCase.body, { "x-openhex-proxy-error": "1" })
+        }
+      );
+      assert.equal(adapterResult.ok, true, errorCase.label);
+      const outcome = await adapterResult.value.invokeStructured(createAdapterCallRequest());
+      assert.equal(outcome.ok, false, errorCase.label);
+      assert.equal(typeof outcome.error.code, "string", errorCase.label);
+      assert.equal(outcome.error.retryable, errorCase.expectedRetryable, errorCase.label);
+      if (errorCase.expectedCode !== null) {
+        assert.equal(outcome.error.code, errorCase.expectedCode, errorCase.label);
+      }
+      if (errorCase.verifyScrubbed) {
+        assert.equal(outcome.error.message.includes("[REDACTED]"), true, errorCase.label);
+        assertNoSecretLeaked(errorCase.label, outcome.error.message, [secretCanary]);
+      }
+    }
+  });
+
+  /** CODE-017: Verifies profile.extraHeaders strips Content-Length from outbound fetch headers while forwarding allowed custom headers. */
+  test("strips Content-Length from profile.extraHeaders while forwarding allowed custom trace headers", async () => {
+    let capturedHeaders = null;
+    const adapterResult = createHttpProviderAdapter(
+      createProviderProfile("openai_compatible", {
+        extraHeaders: {
+          "Content-Length": "999999",
+          "X-Custom-Trace": "trace-ok"
+        }
+      }),
+      {
+        fetchFn: async (_url, init) => {
+          capturedHeaders = new Headers(init.headers);
+          return createJsonHttpResponse(200, {
+            model: "gpt-4o",
+            choices: [{ finish_reason: "stop", message: { content: '{"status":"ok"}' } }],
+            usage: { prompt_tokens: 10, completion_tokens: 5 }
+          });
+        }
+      }
+    );
+    assert.equal(adapterResult.ok, true);
+
+    const outcome = await adapterResult.value.invokeStructured(createAdapterCallRequest());
+    assert.equal(outcome.ok, true);
+    assert.ok(capturedHeaders);
+    assert.equal(capturedHeaders.get("content-length"), null);
+    assert.equal(capturedHeaders.get("x-custom-trace"), "trace-ok");
+  });
+});

@@ -583,3 +583,92 @@ describe("StdioEngineTransport Code Critic regressions (CODE-008, CODE-057, CODE
     }
   });
 });
+
+/** Repair Round 2 regressions (G-5, INV-7, CODE-007, CODE-009): non-primitive ABI version and process exit listener leak on crash. */
+describe("StdioEngineTransport Repair Round 2 regressions (CODE-007, CODE-009)", () => {
+  /** CODE-007: Verifies non-primitive startup abi_version resolves cleanly to ABI_VERSION_MISMATCH without TypeError. */
+  test("resolves ABI_VERSION_MISMATCH without throwing TypeError on non-primitive startup abi_version", async () => {
+    const temporary = createTemporaryDirectory("stdio-code007");
+    try {
+      const nonPrimitiveAbiScriptPath = path.join(temporary.directoryPath, "non_primitive_abi_host.mjs");
+      const scriptSource = [
+        `let buffer = "";`,
+        `process.stdin.setEncoding("utf8");`,
+        `process.stdin.on("data", (chunk) => {`,
+        `  buffer += chunk;`,
+        `  if (!buffer.includes("\\n")) return;`,
+        `  process.stdout.write(JSON.stringify({ kind: "abi_version", abi_version: { toString: null } }) + "\\n");`,
+        `});`,
+        `setTimeout(() => process.exit(0), 5000).unref();`
+      ].join("\n");
+      fs.writeFileSync(nonPrimitiveAbiScriptPath, scriptSource, "utf8");
+
+      const mismatchResult = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [nonPrimitiveAbiScriptPath],
+        startupTimeoutMs: 3_000
+      });
+      assert.equal(mismatchResult.ok, false);
+      assert.equal(mismatchResult.error.code, "ABI_VERSION_MISMATCH");
+      assert.equal(mismatchResult.error.retryable, false);
+
+      const validScriptPath = writeFakeStdioHostScript(temporary.directoryPath, "valid_abi_neighbor");
+      const validResult = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [validScriptPath],
+        startupTimeoutMs: 3_000
+      });
+      assert.equal(validResult.ok, true);
+      await validResult.value.shutdown();
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-009: Verifies unexpected child crash detaches process exit listeners without requiring shutdown(). */
+  test("detaches process exit listener upon unexpected child crash without calling shutdown()", async () => {
+    const temporary = createTemporaryDirectory("stdio-code009");
+    try {
+      const baselineExitListeners = process.listenerCount("exit");
+      const crashScriptPath = writeFakeStdioHostScript(temporary.directoryPath, "crash_on_second");
+      const crashTransportResult = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [crashScriptPath],
+        installSignalHandlers: false,
+        startupTimeoutMs: 3_000,
+        requestTimeoutMs: 3_000
+      });
+      assert.equal(crashTransportResult.ok, true);
+      assert.equal(process.listenerCount("exit"), baselineExitListeners + 1);
+
+      try {
+        const failedSummary = await crashTransportResult.value.getStateSummary();
+        assert.equal(failedSummary.ok, false);
+        assert.equal(failedSummary.error.code, "ENGINE_PROCESS_CRASHED");
+        assert.equal(crashTransportResult.value.isPoisoned, true);
+
+        await waitUntil(() => process.listenerCount("exit") === baselineExitListeners, 500);
+        assert.equal(process.listenerCount("exit"), baselineExitListeners);
+      } finally {
+        await crashTransportResult.value.shutdown();
+      }
+
+      const healthyScriptPath = writeFakeStdioHostScript(temporary.directoryPath, "healthy_exit_neighbor");
+      const healthyTransportResult = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [healthyScriptPath],
+        installSignalHandlers: false,
+        startupTimeoutMs: 3_000
+      });
+      assert.equal(healthyTransportResult.ok, true);
+      try {
+        assert.equal(process.listenerCount("exit"), baselineExitListeners + 1);
+      } finally {
+        await healthyTransportResult.value.shutdown();
+      }
+      assert.equal(process.listenerCount("exit"), baselineExitListeners);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+});

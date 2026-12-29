@@ -19,6 +19,12 @@ import {
   invokeCapturedCli,
   resolveBuiltStdioHostBinary
 } from "./test_env_helpers.js";
+import {
+  createEmptyStrategicMemoryBank,
+  sealMemoryEnvelope
+} from "../../agent-prompts-and-memory/dist/index.js";
+import { tryCreateDirectoryLink } from "./test_env_helpers.js";
+import { resolveCliPath } from "../dist/node/cli_runtime.js";
 
 /** G-6 & INV-2: run subcommand modes, archive loading, cancellation, and benchmark threshold Exit 3. */
 describe("open-hex-cli run modes, archive loading, and benchmark Exit 3 (G-6, INV-2)", () => {
@@ -667,6 +673,175 @@ describe("open-hex-cli run and replay Code Critic regressions (CODE-002, CODE-00
       }
 
       const validNeighbor = await invokeCapturedCli(["replay", "--session", validSessionPath, "--engine-bin", engineBin]);
+      assert.equal(validNeighbor.exitCode, 0);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+});
+
+/** Repair Round 2 regressions (G-6, INV-2, CODE-006, CODE-012): trailing-separator symlinked scenarios and deep session validation branches. */
+describe("open-hex-cli Repair Round 2 regressions (CODE-006, CODE-012)", () => {
+  /** CODE-006: Verifies symlink/junction scenario paths with trailing slash or /. exit 2 with SCENARIO_ARCHIVE_ERROR while real directories exit 0. */
+  test("rejects symlinked scenario directories including trailing slash and /. variants with Exit 2 SCENARIO_ARCHIVE_ERROR", async () => {
+    const temporary = createTemporaryDirectory("cli-code006");
+    try {
+      const realScenarioDirectory = writeMinimalLandScenarioDirectory(
+        path.join(temporary.directoryPath, "real_scenario")
+      );
+      const linkedScenarioDirectory = path.join(temporary.directoryPath, "linked_scenario");
+      const engineBin = resolveBuiltStdioHostBinary();
+
+      const canonicalRealPath = path.resolve(realScenarioDirectory);
+      const trailingNormalizationVariants = [
+        `${realScenarioDirectory}/`,
+        `${realScenarioDirectory}/.`,
+        ...(path.sep !== "/"
+          ? [`${realScenarioDirectory}${path.sep}`, `${realScenarioDirectory}${path.sep}.`]
+          : [])
+      ];
+      for (const candidatePath of trailingNormalizationVariants) {
+        assert.equal(
+          resolveCliPath(temporary.directoryPath, candidatePath),
+          canonicalRealPath,
+          candidatePath
+        );
+      }
+
+      if (tryCreateDirectoryLink(realScenarioDirectory, linkedScenarioDirectory)) {
+        const symlinkVariants = [
+          linkedScenarioDirectory,
+          `${linkedScenarioDirectory}/`,
+          `${linkedScenarioDirectory}/.`,
+          ...(path.sep !== "/"
+            ? [`${linkedScenarioDirectory}${path.sep}`, `${linkedScenarioDirectory}${path.sep}.`]
+            : [])
+        ];
+        for (const candidatePath of symlinkVariants) {
+          const inspectRun = await invokeCapturedCli([
+            "inspect", "--scenario", candidatePath, "--side", "allies", "--engine-bin", engineBin, "--json"
+          ]);
+          assert.equal(inspectRun.exitCode, 2, candidatePath);
+          assert.equal(
+            inspectRun.stderrText.includes("SCENARIO_ARCHIVE_ERROR"),
+            true,
+            `${candidatePath}: ${inspectRun.stderrText}`
+          );
+        }
+      }
+
+      const validNeighbor = await invokeCapturedCli([
+        "inspect", "--scenario", realScenarioDirectory, "--side", "allies", "--engine-bin", engineBin, "--json"
+      ]);
+      assert.equal(validNeighbor.exitCode, 0);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-012: Verifies negative branches of validateScopedMemoryEnvelope, validateStaffDispatches, and validateRoleTelemetry exit 2 while valid session exits 0. */
+  test("rejects invalid sealedMemories envelopes, staffDispatches, and roleTelemetry branches with Exit 2", async () => {
+    const temporary = createTemporaryDirectory("cli-code012");
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const validSessionPath = path.join(temporary.directoryPath, "valid_mock.session.json");
+      const engineBin = resolveBuiltStdioHostBinary();
+
+      const mockRun = await invokeCapturedCli([
+        "run", "--scenario", scenarioDirectory, "--mode", "mock", "--turns", "1",
+        "--session", validSessionPath, "--engine-bin", engineBin
+      ]);
+      assert.equal(mockRun.exitCode, 0);
+
+      const validSession = JSON.parse(fs.readFileSync(validSessionPath, "utf8"));
+      assert.ok(validSession.sealedMemories.uk.intelEnvelope !== null);
+      assert.ok(validSession.staffDispatches.length >= 1);
+      assert.ok(validSession.roleTelemetry.length >= 1);
+
+      const foreignPowerBank = createEmptyStrategicMemoryBank("axis", "germany", 0);
+      const wrongSideBank = createEmptyStrategicMemoryBank("axis", "uk", 0);
+      assert.equal(foreignPowerBank.ok && wrongSideBank.ok, true);
+      const foreignPowerEnvelope = sealMemoryEnvelope(foreignPowerBank.value, 0);
+      const wrongSideEnvelope = sealMemoryEnvelope(wrongSideBank.value, 0);
+      assert.equal(foreignPowerEnvelope.ok && wrongSideEnvelope.ok, true);
+
+      const negativeBranchCases = [
+        {
+          label: "swapped bank_kind on sealedMemories.uk.strategicEnvelope",
+          mutate(sessionClone) {
+            sessionClone.sealedMemories.uk.strategicEnvelope = structuredClone(
+              sessionClone.sealedMemories.uk.intelEnvelope
+            );
+          }
+        },
+        {
+          label: "cross-faction major_power_id mismatch inside sealedMemories.uk.strategicEnvelope",
+          mutate(sessionClone) {
+            sessionClone.sealedMemories.uk.strategicEnvelope = foreignPowerEnvelope.value;
+          }
+        },
+        {
+          label: "side_id mismatch inside sealedMemories.uk.strategicEnvelope",
+          mutate(sessionClone) {
+            sessionClone.sealedMemories.uk.strategicEnvelope = wrongSideEnvelope.value;
+          }
+        },
+        {
+          label: "extra unexpected key inside staffDispatches entry",
+          mutate(sessionClone) {
+            sessionClone.staffDispatches[0] = {
+              ...sessionClone.staffDispatches[0],
+              unexpectedDispatchKey: true
+            };
+          }
+        },
+        {
+          label: "invalid fallbackCause inside roleTelemetry entry",
+          mutate(sessionClone) {
+            sessionClone.roleTelemetry[0] = {
+              ...sessionClone.roleTelemetry[0],
+              fallbackCause: "invented_fallback_cause"
+            };
+          }
+        },
+        {
+          label: "non-hex schemaHash inside roleTelemetry entry",
+          mutate(sessionClone) {
+            sessionClone.roleTelemetry[0] = {
+              ...sessionClone.roleTelemetry[0],
+              schemaHash: "not-a-valid-hex-digest"
+            };
+          }
+        },
+        {
+          label: "negative latencyMs inside roleTelemetry entry",
+          mutate(sessionClone) {
+            sessionClone.roleTelemetry[0] = {
+              ...sessionClone.roleTelemetry[0],
+              latencyMs: -10
+            };
+          }
+        }
+      ];
+
+      for (let i = 0; i < negativeBranchCases.length; i += 1) {
+        const branchCase = negativeBranchCases[i];
+        const mutatedSession = structuredClone(validSession);
+        branchCase.mutate(mutatedSession);
+        const casePath = path.join(temporary.directoryPath, `code012_${i}.session.json`);
+        fs.writeFileSync(casePath, JSON.stringify(mutatedSession), "utf8");
+        const replayRun = await invokeCapturedCli(["replay", "--session", casePath, "--engine-bin", engineBin]);
+        assert.equal(replayRun.exitCode, 2, branchCase.label);
+        assert.equal(
+          replayRun.stderrText.includes("Session error:"),
+          true,
+          `${branchCase.label}: ${replayRun.stderrText}`
+        );
+      }
+
+      const validNeighbor = await invokeCapturedCli([
+        "replay", "--session", validSessionPath, "--engine-bin", engineBin
+      ]);
       assert.equal(validNeighbor.exitCode, 0);
     } finally {
       temporary.cleanup();

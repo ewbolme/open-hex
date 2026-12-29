@@ -206,3 +206,164 @@ describe("Node FS storage adapter Code Critic regressions (CODE-049, CODE-050, C
     }
   });
 });
+
+/** Compares two filesystem paths canonically across POSIX and Windows case rules. */
+function storagePathsEqual(leftPath, rightPath) {
+  const resolvedLeft = path.resolve(String(leftPath));
+  const resolvedRight = path.resolve(String(rightPath));
+  if (process.platform === "win32") {
+    return resolvedLeft.toLowerCase() === resolvedRight.toLowerCase();
+  }
+  return resolvedLeft === resolvedRight;
+}
+
+/** Repair Round 2 regressions (G-5, INV-7, CODE-010, CODE-011, CODE-023): non-regular reads, directory fsync codes, and listKeys lstat errors. */
+describe("Node FS storage adapter Repair Round 2 regressions (CODE-010, CODE-011, CODE-023)", () => {
+  /** CODE-010: Verifies non-regular FIFO entries fail closed with STORAGE_IO_ERROR prior to readFile while regular files read cleanly. */
+  test("rejects non-regular FIFO storage entries without calling readFile while regular files read cleanly", async () => {
+    const temporary = createTemporaryDirectory("storage-code010");
+    try {
+      const canonicalRoot = fs.realpathSync(temporary.directoryPath);
+      const adapterResult = createNodeFsStorageAdapter(canonicalRoot);
+      assert.equal(adapterResult.ok, true);
+      const storage = adapterResult.value;
+      const regularPayload = new TextEncoder().encode('{"regular":true}');
+
+      assert.equal((await storage.writeBytesAtomic("fifo_target.json", regularPayload)).ok, true);
+      assert.equal((await storage.writeBytesAtomic("regular_neighbor.json", regularPayload)).ok, true);
+
+      const fifoTargetPath = path.join(canonicalRoot, "fifo_target.json");
+      const originalLstatSync = fs.lstatSync;
+      const originalReadFile = fs.promises.readFile;
+      let readFileAttempted = false;
+
+      fs.lstatSync = function wrappedLstatSync(candidatePath, ...additionalArguments) {
+        if (storagePathsEqual(candidatePath, fifoTargetPath)) {
+          return {
+            isSymbolicLink: () => false,
+            isDirectory: () => false,
+            isFile: () => false,
+            isFIFO: () => true
+          };
+        }
+        return originalLstatSync.call(this, candidatePath, ...additionalArguments);
+      };
+      fs.promises.readFile = function wrappedReadFile(candidatePath, ...additionalArguments) {
+        if (storagePathsEqual(candidatePath, fifoTargetPath)) {
+          readFileAttempted = true;
+        }
+        return originalReadFile.call(this, candidatePath, ...additionalArguments);
+      };
+
+      try {
+        const fifoRead = await storage.readBytes("fifo_target.json");
+        assert.equal(fifoRead.ok, false);
+        assert.equal(fifoRead.error.code, "STORAGE_IO_ERROR");
+        assert.equal(readFileAttempted, false);
+
+        const neighborRead = await storage.readBytes("regular_neighbor.json");
+        assert.equal(neighborRead.ok, true);
+        assert.deepEqual(Buffer.from(neighborRead.value), Buffer.from(regularPayload));
+      } finally {
+        fs.lstatSync = originalLstatSync;
+        fs.promises.readFile = originalReadFile;
+      }
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-011: Verifies directory fsync rejects non-allowlisted EIO with STORAGE_IO_ERROR while allowing EINVAL and ENOTSUP. */
+  test("fails atomic writes on non-allowlisted directory fsync EIO while allowing EINVAL and ENOTSUP", async () => {
+    const temporary = createTemporaryDirectory("storage-code011");
+    try {
+      const canonicalRoot = fs.realpathSync(temporary.directoryPath);
+      const adapterResult = createNodeFsStorageAdapter(canonicalRoot);
+      assert.equal(adapterResult.ok, true);
+      const storage = adapterResult.value;
+      const payload = new TextEncoder().encode('{"durable":true}');
+
+      const originalOpen = fs.promises.open;
+      let injectedSyncErrorCode = "EIO";
+      fs.promises.open = async function wrappedOpen(candidatePath, flags, ...additionalArguments) {
+        if (flags === "r" && storagePathsEqual(candidatePath, canonicalRoot)) {
+          const codeToThrow = injectedSyncErrorCode;
+          return {
+            async sync() {
+              const syncError = new Error(`mock directory sync ${codeToThrow}`);
+              syncError.code = codeToThrow;
+              throw syncError;
+            },
+            async close() {}
+          };
+        }
+        return await originalOpen.call(this, candidatePath, flags, ...additionalArguments);
+      };
+
+      try {
+        injectedSyncErrorCode = "EIO";
+        const ioFaultWrite = await storage.writeBytesAtomic("io_fault.json", payload);
+        assert.equal(ioFaultWrite.ok, false);
+        assert.equal(ioFaultWrite.error.code, "STORAGE_IO_ERROR");
+
+        for (const allowlistedCode of ["EINVAL", "ENOTSUP"]) {
+          injectedSyncErrorCode = allowlistedCode;
+          const allowlistedWrite = await storage.writeBytesAtomic(
+            `allowlisted_${allowlistedCode.toLowerCase()}.json`,
+            payload
+          );
+          assert.equal(allowlistedWrite.ok, true, allowlistedCode);
+        }
+      } finally {
+        fs.promises.open = originalOpen;
+      }
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-023: Verifies listKeys fails closed on EACCES lstat errors while skipping disappeared ENOENT entries. */
+  test("fails listKeys closed on EACCES lstat error while skipping disappeared ENOENT entries", async () => {
+    const temporary = createTemporaryDirectory("storage-code023");
+    try {
+      const canonicalRoot = fs.realpathSync(temporary.directoryPath);
+      const adapterResult = createNodeFsStorageAdapter(canonicalRoot);
+      assert.equal(adapterResult.ok, true);
+      const storage = adapterResult.value;
+      const payload = new TextEncoder().encode('{"listed":true}');
+
+      assert.equal((await storage.writeBytesAtomic("persisted.json", payload)).ok, true);
+      assert.equal((await storage.writeBytesAtomic("healthy.json", payload)).ok, true);
+
+      const persistedPath = path.join(canonicalRoot, "persisted.json");
+      const originalLstatSync = fs.lstatSync;
+      let injectedLstatCode = "EACCES";
+
+      fs.lstatSync = function wrappedLstatSync(candidatePath, ...additionalArguments) {
+        if (storagePathsEqual(candidatePath, persistedPath)) {
+          const statError = new Error(`mock lstat ${injectedLstatCode}`);
+          statError.code = injectedLstatCode;
+          throw statError;
+        }
+        return originalLstatSync.call(this, candidatePath, ...additionalArguments);
+      };
+
+      try {
+        injectedLstatCode = "EACCES";
+        const permissionDeniedList = await storage.listKeys();
+        assert.equal(permissionDeniedList.ok, false);
+        assert.equal(permissionDeniedList.error.code, "STORAGE_IO_ERROR");
+
+        injectedLstatCode = "ENOENT";
+        const disappearedFileList = await storage.listKeys();
+        assert.equal(disappearedFileList.ok, true);
+        assert.equal(disappearedFileList.value.includes("healthy.json"), true);
+        assert.equal(disappearedFileList.value.includes("persisted.json"), false);
+      } finally {
+        fs.lstatSync = originalLstatSync;
+      }
+    } finally {
+      temporary.cleanup();
+    }
+  });
+});

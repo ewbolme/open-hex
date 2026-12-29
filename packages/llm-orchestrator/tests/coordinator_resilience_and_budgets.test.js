@@ -1007,3 +1007,112 @@ describe("Resilience Code Critic regressions (CODE-014)", () => {
     assert.equal(outcomeB.value.fallbackSummary.byCause.outage_short_circuit, 0);
   });
 });
+
+/** Repair Round 2 regression (G-2, INV-7, CODE-003): concurrent HTTP-reachable seat must not clear OPEN trippedTurnKey. */
+describe("Resilience Repair Round 2 regressions (CODE-003)", () => {
+  /** CODE-003: Verifies an in-flight HTTP-reachable seat settling after OPEN trip keeps same-turn seats short-circuited while next turn probes HALF_OPEN. */
+  test("keeps same-turn 3rd seat short-circuited after concurrent HTTP-reachable completion and closes on next-turn HALF_OPEN probe", async () => {
+    const runtimeState = createProviderRuntimeState();
+    const config = createRuntimeConfig({
+      providers: { mock_primary: createProviderProfile("mock", { maxConcurrency: 4 }) },
+      limits: { maxTransportRetries: 0, maxSemanticRetries: 0, outageConsecutiveFailures: 1 }
+    });
+
+    let markEastEntered;
+    const eastEntered = new Promise((resolve) => {
+      markEastEntered = resolve;
+    });
+    let markWestTripped;
+    const westTripped = new Promise((resolve) => {
+      markWestTripped = resolve;
+    });
+    let markBothInitialSeatsSettled;
+    const bothInitialSeatsSettled = new Promise((resolve) => {
+      markBothInitialSeatsSettled = resolve;
+    });
+
+    const baseTransport = createThreeTheaterZeroStrategicTransport();
+    const gatedTransport = {
+      ...baseTransport,
+      async getTheaterFowSlice(majorPowerId, theaterCommandId, sideId, aoMarginHexes) {
+        if (theaterCommandId === "theater_north") {
+          await bothInitialSeatsSettled;
+        }
+        return await baseTransport.getTheaterFowSlice(
+          majorPowerId,
+          theaterCommandId,
+          sideId,
+          aoMarginHexes
+        );
+      }
+    };
+
+    let turnOneHttpCalls = 0;
+    const { adapter: turnOneAdapter } = createHappyPathMockProvider({
+      async onRequest(request) {
+        turnOneHttpCalls += 1;
+        if (request.correlation.role_id === "uk_west_cmd") {
+          await eastEntered;
+          return {
+            ok: false,
+            error: { code: "PROVIDER_TRANSIENT_ERROR", message: "503", retryable: true }
+          };
+        }
+        if (request.correlation.role_id === "uk_east_cmd") {
+          markEastEntered();
+          await westTripped;
+          return { ok: true, value: createLlmResponse("{malformed-json") };
+        }
+        return undefined;
+      }
+    });
+
+    const turnOneOutcome = await runMajorPowerTurn({
+      matchId: "match_code003_breaker",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config,
+      transport: gatedTransport,
+      providers: { mock_primary: turnOneAdapter },
+      providerRuntimeState: runtimeState,
+      onTelemetry(record) {
+        if (
+          record.correlation.stage_id === "stage_1_report" &&
+          record.correlation.role_id === "uk_west_cmd"
+        ) {
+          markWestTripped();
+        }
+        if (
+          record.correlation.stage_id === "stage_1_report" &&
+          record.correlation.role_id === "uk_east_cmd"
+        ) {
+          markBothInitialSeatsSettled();
+        }
+      }
+    });
+    assert.equal(turnOneOutcome.ok, true);
+    assert.equal(turnOneHttpCalls, 2);
+    const northStage1Record = turnOneOutcome.value.roleTelemetry.find(
+      (record) =>
+        record.correlation.stage_id === "stage_1_report" &&
+        record.correlation.role_id === "uk_north_cmd"
+    );
+    assert.ok(northStage1Record);
+    assert.equal(northStage1Record.fallbackCause, "outage_short_circuit");
+    assert.equal(northStage1Record.attempts, 0);
+
+    const { adapter: nextTurnAdapter, seenRequests: nextTurnRequests } =
+      createHappyPathMockProvider();
+    const turnTwoOutcome = await runMajorPowerTurn({
+      matchId: "match_code003_breaker",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config,
+      transport: createMockEngineTransport({ initialTurn: 2 }),
+      providers: { mock_primary: nextTurnAdapter },
+      providerRuntimeState: runtimeState
+    });
+    assert.equal(turnTwoOutcome.ok, true);
+    assert.equal(turnTwoOutcome.value.fallbackSummary.fallbackRoleSeats, 0);
+    assert.equal(turnTwoOutcome.value.fallbackSummary.byCause.outage_short_circuit, 0);
+    assert.ok(nextTurnRequests.length >= 4);
+  });
+});

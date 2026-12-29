@@ -15,6 +15,9 @@ import {
   assertNoSecretLeaked,
   sendRawHttpRequest
 } from "./test_env_helpers.js";
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
+import { handleProxyLlmRequest } from "../dist/node/launcher_proxy.js";
 
 /** Builds the 6 browser-to-proxy correlation headers matching a `CorrelationContext`. */
 function buildCorrelationHeaders(correlation) {
@@ -711,5 +714,135 @@ describe("Launcher proxy Code Critic regressions (CODE-052, CODE-053, CODE-054, 
     } finally {
       await launcher.value.close();
     }
+  });
+});
+
+/** Builds a minimal mock IncomingMessage and ServerResponse pair for direct handleProxyLlmRequest tests. */
+function createDirectProxyIo(headers, bodyText) {
+  const mockRequest = Readable.from([Buffer.from(bodyText, "utf8")]);
+  mockRequest.method = "POST";
+  mockRequest.headers = headers;
+  mockRequest.complete = false;
+  mockRequest.socket = { destroy() {} };
+  mockRequest.once("end", () => {
+    mockRequest.complete = true;
+  });
+
+  const mockResponse = new EventEmitter();
+  mockResponse.writableEnded = false;
+  mockResponse.destroyed = false;
+  mockResponse.closed = false;
+  mockResponse.statusCode = 0;
+  mockResponse.writtenHeaders = {};
+  mockResponse.bodyText = "";
+  mockResponse.writeHead = (statusCode, responseHeaders) => {
+    mockResponse.statusCode = statusCode;
+    mockResponse.writtenHeaders = responseHeaders ?? {};
+    return mockResponse;
+  };
+  mockResponse.end = (chunk, callback) => {
+    if (typeof chunk === "string") {
+      mockResponse.bodyText += chunk;
+    } else if (Buffer.isBuffer(chunk)) {
+      mockResponse.bodyText += chunk.toString("utf8");
+    }
+    mockResponse.writableEnded = true;
+    if (typeof callback === "function") {
+      callback();
+    }
+    return mockResponse;
+  };
+  return { mockRequest, mockResponse };
+}
+
+/** Repair Round 2 regression (G-4, INV-6, CODE-022): array-valued Origin and Sec-Fetch-Site headers must fail closed with 403. */
+describe("Launcher proxy Repair Round 2 regressions (CODE-022)", () => {
+  /** CODE-022: Verifies array-valued Origin or Sec-Fetch-Site headers fail closed with HTTP 403 while single-value headers succeed. */
+  test("rejects array-valued Origin and Sec-Fetch-Site headers with HTTP 403 while allowing valid single-value headers", async () => {
+    const boundPort = 41731;
+    const correlation = createCorrelationContext();
+    const requestBody = JSON.stringify({
+      targetUrl: "https://api.openai.com/v1/chat/completions",
+      headers: { Authorization: "Bearer secret" },
+      body: { model: "gpt-4o" },
+      correlation
+    });
+    const baseLowerHeaders = {
+      host: `127.0.0.1:${boundPort}`,
+      origin: `http://127.0.0.1:${boundPort}`,
+      "sec-fetch-site": "same-origin",
+      "content-type": "application/json; charset=utf-8",
+      "x-openhex-correlation-match-id": correlation.match_id,
+      "x-openhex-correlation-turn-seq": String(correlation.turn_seq),
+      "x-openhex-correlation-major-power-id": correlation.major_power_id,
+      "x-openhex-correlation-stage-id": correlation.stage_id,
+      "x-openhex-correlation-role-id": correlation.role_id,
+      "x-openhex-correlation-attempt": String(correlation.attempt)
+    };
+
+    const arrayHeaderCases = [
+      {
+        label: "array-valued origin header",
+        headers: {
+          ...baseLowerHeaders,
+          origin: [`http://127.0.0.1:${boundPort}`, "https://evil.example"]
+        }
+      },
+      {
+        label: "array-valued sec-fetch-site header",
+        headers: {
+          ...baseLowerHeaders,
+          "sec-fetch-site": ["same-origin", "cross-site"]
+        }
+      }
+    ];
+
+    for (const headerCase of arrayHeaderCases) {
+      let fetchCalls = 0;
+      const { mockRequest, mockResponse } = createDirectProxyIo(headerCase.headers, requestBody);
+      await handleProxyLlmRequest(mockRequest, mockResponse, {
+        boundPort,
+        callTimeoutMs: 5_000,
+        proxyMaxRequestBytes: 1_048_576,
+        proxyMaxResponseBytes: 1_048_576,
+        fetchFn: async () => {
+          fetchCalls += 1;
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          });
+        },
+        shutdownSignal: new AbortController().signal
+      });
+      assert.equal(mockResponse.statusCode, 403, headerCase.label);
+      assert.equal(
+        JSON.parse(mockResponse.bodyText).error.code,
+        "PROXY_ORIGIN_FORBIDDEN",
+        headerCase.label
+      );
+      assert.equal(fetchCalls, 0, headerCase.label);
+    }
+
+    let neighborFetchCalls = 0;
+    const { mockRequest: validRequest, mockResponse: validResponse } = createDirectProxyIo(
+      baseLowerHeaders,
+      requestBody
+    );
+    await handleProxyLlmRequest(validRequest, validResponse, {
+      boundPort,
+      callTimeoutMs: 5_000,
+      proxyMaxRequestBytes: 1_048_576,
+      proxyMaxResponseBytes: 1_048_576,
+      fetchFn: async () => {
+        neighborFetchCalls += 1;
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        });
+      },
+      shutdownSignal: new AbortController().signal
+    });
+    assert.equal(validResponse.statusCode, 200);
+    assert.equal(neighborFetchCalls, 1);
   });
 });

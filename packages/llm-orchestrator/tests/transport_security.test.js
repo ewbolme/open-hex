@@ -10,6 +10,8 @@ import { scrubSecrets, validateOutboundUrl } from "../dist/browser/index.js";
 import { createHttpProviderAdapter } from "../dist/browser/index.js";
 import { createCorrelationContext, createProviderProfile } from "./config_fixtures.js";
 import { assertNoSecretLeaked } from "./test_env_helpers.js";
+import { buildScrubContextFromConfig, buildScrubContextFromProfile } from "../dist/browser/security.js";
+import { createRuntimeConfig } from "./config_fixtures.js";
 
 /** G-3 & INV-2: outbound URL validation and longest-first secret redaction. */
 describe("validateOutboundUrl and scrubSecrets (G-3, INV-2)", () => {
@@ -269,5 +271,79 @@ describe("Transport security Code Critic regressions (CODE-015, CODE-016, CODE-0
     assertNoSecretLeaked("query rejection message", canaryQueryResult.error.message, [
       "CANARY_QUERY_TOKEN_74"
     ]);
+  });
+});
+
+/** Repair Round 2 regression (INV-2, CODE-001): RFC 9110 OWS-trimmed wire tokens in profile and config scrub contexts. */
+describe("Transport security Repair Round 2 regressions (CODE-001)", () => {
+  /** CODE-001: Verifies buildScrubContextFromProfile and buildScrubContextFromConfig redact OWS-trimmed Gemini apiKey and colliding non-scheme auth headers. */
+  test("redacts OWS-trimmed Gemini apiKey and colliding non-scheme auth headers while preserving non-secret text", () => {
+    const geminiProfile = createProviderProfile("gemini", {
+      providerId: "gemini_primary",
+      apiKey: "  gem-ows-secret-98765 \t"
+    });
+    const collidingAuthProfile = createProviderProfile("openai_compatible", {
+      providerId: "openai_colliding",
+      apiKey: undefined,
+      extraHeaders: {
+        "x-api-key": "  hdr-ows-secret-43210  "
+      }
+    });
+    const secondaryAuthProfile = createProviderProfile("openai_compatible", {
+      providerId: "openai_secondary",
+      apiKey: undefined,
+      extraHeaders: {
+        "x-api-key": "secondary-header-secret-55555"
+      }
+    });
+
+    const geminiProfileContext = buildScrubContextFromProfile(geminiProfile);
+    const collidingProfileContext = buildScrubContextFromProfile(collidingAuthProfile, {
+      headers: { "x-api-key": "override-header-secret-11111" }
+    });
+    const combinedConfigContext = buildScrubContextFromConfig(
+      createRuntimeConfig({
+        providers: {
+          gemini_primary: geminiProfile,
+          openai_colliding: collidingAuthProfile,
+          openai_secondary: secondaryAuthProfile
+        },
+        powerProviderMap: { britain: "gemini_primary" }
+      })
+    );
+
+    const owsRedactionCases = [
+      {
+        label: "buildScrubContextFromProfile OWS-trimmed Gemini apiKey",
+        context: geminiProfileContext,
+        rawText: "upstream rejected token gem-ows-secret-98765 during dispatch",
+        forbidden: ["gem-ows-secret-98765"]
+      },
+      {
+        label: "buildScrubContextFromConfig OWS-trimmed Gemini apiKey",
+        context: combinedConfigContext,
+        rawText: "config diagnostic echoed gem-ows-secret-98765 without padding",
+        forbidden: ["gem-ows-secret-98765"]
+      },
+      {
+        label: "buildScrubContextFromProfile colliding OWS-trimmed x-api-key header",
+        context: collidingProfileContext,
+        rawText: "upstream logged hdr-ows-secret-43210 and override-header-secret-11111",
+        forbidden: ["hdr-ows-secret-43210", "override-header-secret-11111"]
+      },
+      {
+        label: "buildScrubContextFromConfig colliding OWS-trimmed x-api-key header",
+        context: combinedConfigContext,
+        rawText: "upstream logged hdr-ows-secret-43210 and secondary-header-secret-55555",
+        forbidden: ["hdr-ows-secret-43210", "secondary-header-secret-55555"]
+      }
+    ];
+    for (const redactionCase of owsRedactionCases) {
+      const scrubbedText = scrubSecrets(redactionCase.rawText, redactionCase.context);
+      assertNoSecretLeaked(redactionCase.label, scrubbedText, redactionCase.forbidden);
+    }
+
+    const neighborText = scrubSecrets("routine status healthy turn 1", combinedConfigContext);
+    assert.equal(neighborText, "routine status healthy turn 1");
   });
 });

@@ -857,3 +857,171 @@ describe("Coordinator lifecycle Code Critic regressions (CODE-003, CODE-012, COD
     assert.equal(westStage1.redactedSummary.includes("Western approaches are heavily contested."), true);
   });
 });
+
+/** Repair Round 2 regressions (G-2, INV-1, INV-3): Stage 1 MATCH_ENDED short-circuit and Stage 3 $.theater_slice CINV-2 isolation. */
+describe("Coordinator lifecycle Repair Round 2 regressions (CODE-002, CODE-018)", () => {
+  /** CODE-002: Verifies Stage 1 getTheaterFowSlice MATCH_ENDED skips beginStage2, finishStage2, and endTurn cleanly. */
+  test("short-circuits before beginStage2, finishStage2, and endTurn when Stage 1 getTheaterFowSlice returns MATCH_ENDED", async () => {
+    const matchEndedTransport = createMockEngineTransport({
+      handlers: {
+        getTheaterFowSlice() {
+          return {
+            ok: false,
+            error: {
+              code: "ENGINE_TRANSPORT_ERROR",
+              causeCode: "FOW_ERROR",
+              fowErrorCode: "MATCH_ENDED",
+              message: "Match already ended.",
+              retryable: false
+            }
+          };
+        }
+      }
+    });
+    const outcome = await runMajorPowerTurn({
+      matchId: "match_stage1_ended",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: matchEndedTransport,
+      providers: { mock_primary: createHappyPathMockProvider().adapter }
+    });
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.value.matchEnded, true);
+    assert.equal(outcome.value.endTurnResult, null);
+
+    const beginStage2Calls = matchEndedTransport.calls.filter(
+      (entry) => entry.method === "beginStage2"
+    ).length;
+    const finishStage2Calls = matchEndedTransport.calls.filter(
+      (entry) => entry.method === "finishStage2"
+    ).length;
+    const endTurnCalls = matchEndedTransport.calls.filter(
+      (entry) => entry.method === "endTurn"
+    ).length;
+    assert.equal(beginStage2Calls, 0);
+    assert.equal(finishStage2Calls, 0);
+    assert.equal(endTurnCalls, 0);
+
+    const healthyTransport = createMockEngineTransport();
+    const healthyOutcome = await runMajorPowerTurn({
+      matchId: "match_stage1_healthy",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: healthyTransport,
+      providers: { mock_primary: createHappyPathMockProvider().adapter }
+    });
+    assert.equal(healthyOutcome.ok, true);
+    assert.equal(healthyOutcome.value.matchEnded, false);
+    assert.equal(
+      healthyTransport.calls.filter((entry) => entry.method === "beginStage2").length,
+      1
+    );
+  });
+
+  /** CODE-018: Verifies Stage 3 $.theater_slice CINV-2 violation fails closed without semantic retry while LLM header hallucinations still retry. */
+  test("fails closed on Stage 3 $.theater_slice CINV-2 violation on first attempt while retrying LLM header hallucinations", async () => {
+    let stage3ProviderCalls = 0;
+    let stage3ResponseEmitted = false;
+    let postResponseNodeReads = 0;
+    let triggerParityMismatch = false;
+    let sliceFetchCount = 0;
+
+    const baseTransport = createMockEngineTransport({ topologyVariant: "sparse" });
+    const parityFaultTransport = {
+      ...baseTransport,
+      async getTheaterFowSlice(majorPowerId, theaterCommandId, sideId, aoMarginHexes) {
+        sliceFetchCount += 1;
+        const sliceResult = await baseTransport.getTheaterFowSlice(
+          majorPowerId,
+          theaterCommandId,
+          sideId,
+          aoMarginHexes
+        );
+        if (sliceFetchCount === 2 && sliceResult.ok) {
+          const instrumentedSlice = { ...sliceResult.value };
+          Object.defineProperty(instrumentedSlice, "theater_node_id", {
+            enumerable: true,
+            configurable: true,
+            get() {
+              if (stage3ResponseEmitted) {
+                postResponseNodeReads += 1;
+                if (postResponseNodeReads === 2) {
+                  triggerParityMismatch = true;
+                }
+              }
+              return theaterCommandId;
+            }
+          });
+          Object.defineProperty(instrumentedSlice, "viewing_side", {
+            enumerable: true,
+            configurable: true,
+            get() {
+              if (triggerParityMismatch) {
+                triggerParityMismatch = false;
+                return "axis";
+              }
+              return "allies";
+            }
+          });
+          return { ok: true, value: instrumentedSlice };
+        }
+        return sliceResult;
+      }
+    };
+
+    const { adapter: parityAdapter } = createHappyPathMockProvider({
+      onRequest(request) {
+        if (request.correlation.stage_id === "stage_3_ops") {
+          stage3ProviderCalls += 1;
+          stage3ResponseEmitted = true;
+          postResponseNodeReads = 0;
+          return { ok: true, value: createLlmResponse(createRoleJsonPayload("theater_operational")) };
+        }
+        return undefined;
+      }
+    });
+
+    const parityOutcome = await runMajorPowerTurn({
+      matchId: "match_stage3_theater_slice_cinv2",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({ limits: { maxSemanticRetries: 1 } }),
+      transport: parityFaultTransport,
+      providers: { mock_primary: parityAdapter }
+    });
+    assert.equal(parityOutcome.ok, false);
+    assert.equal(parityOutcome.error.code, "CINV2_ISOLATION_VIOLATION");
+    assert.equal(stage3ProviderCalls, 1);
+
+    let neighborStage3Calls = 0;
+    const { adapter: neighborAdapter } = createHappyPathMockProvider({
+      onRequest(request) {
+        if (request.correlation.stage_id === "stage_3_ops") {
+          neighborStage3Calls += 1;
+          if (neighborStage3Calls === 1) {
+            return {
+              ok: true,
+              value: createLlmResponse(
+                createRoleJsonPayload("theater_operational", {
+                  side_id: "axis",
+                  major_power_id: "germany"
+                })
+              )
+            };
+          }
+          return { ok: true, value: createLlmResponse(createRoleJsonPayload("theater_operational")) };
+        }
+        return undefined;
+      }
+    });
+    const neighborOutcome = await runMajorPowerTurn({
+      matchId: "match_stage3_header_retry_neighbor",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({ limits: { maxSemanticRetries: 1 } }),
+      transport: createMockEngineTransport({ topologyVariant: "sparse" }),
+      providers: { mock_primary: neighborAdapter }
+    });
+    assert.equal(neighborOutcome.ok, true);
+    assert.equal(neighborStage3Calls, 2);
+    assert.equal(neighborOutcome.value.fallbackSummary.fallbackRoleSeats, 0);
+  });
+});

@@ -612,3 +612,131 @@ describe("WasmEngineTransport Code Critic regressions (CODE-024, CODE-025, CODE-
     }
   });
 });
+
+/** Repair Round 2 regressions (G-5, INV-7, CODE-004, CODE-020): shutdown during initWasm recovery and packScenarioDir rejections. */
+describe("WasmEngineTransport Repair Round 2 regressions (CODE-004, CODE-020)", () => {
+  /** CODE-004: Verifies shutdown() while initWasm({ forceFreshInstance: true }) is pending skips restoreSession and frees the fresh instance. */
+  test("skips restoreSession and frees fresh instance when shutdown() races with pending recovery initWasm", async () => {
+    let markFreshInitStarted;
+    const freshInitStarted = new Promise((resolve) => {
+      markFreshInitStarted = resolve;
+    });
+    let resolveFreshInitGate;
+    const freshInitGate = new Promise((resolve) => {
+      resolveFreshInitGate = resolve;
+    });
+
+    const baseMock = createMockWasmBridgeModule({
+      onRequest(request, instanceIndex) {
+        if (instanceIndex === 0 && request.op === "get_state_summary") {
+          throw new WebAssembly.RuntimeError("trap");
+        }
+        return undefined;
+      }
+    });
+    const gatedWasmModule = {
+      async initWasm(initOptions) {
+        if (initOptions?.forceFreshInstance) {
+          markFreshInitStarted();
+          await freshInitGate;
+        }
+        return await baseMock.wasmModule.initWasm(initOptions);
+      }
+    };
+
+    let restoreCalls = 0;
+    const transportResult = await createWasmEngineTransport({
+      wasmModule: gatedWasmModule,
+      async restoreSession(freshTransport) {
+        restoreCalls += 1;
+        return await freshTransport.getStateSummary();
+      }
+    });
+    assert.equal(transportResult.ok, true);
+    const transport = transportResult.value;
+
+    const trappedCallPromise = transport.getStateSummary();
+    await freshInitStarted;
+    const shutdownPromise = transport.shutdown();
+    resolveFreshInitGate();
+
+    const [trappedOutcome, shutdownOutcome] = await Promise.all([
+      trappedCallPromise,
+      shutdownPromise
+    ]);
+    assert.equal(shutdownOutcome.ok, true);
+    assert.equal(trappedOutcome.ok, false);
+    assert.equal(trappedOutcome.error.code, "ENGINE_TRANSPORT_ERROR");
+    assert.equal(restoreCalls, 0);
+    assert.equal(baseMock.createdInstances.length, 2);
+    assert.equal(baseMock.createdInstances[0].freeCount, 0);
+    assert.equal(baseMock.createdInstances[1].freeCount, 1);
+
+    let neighborRestoreCalls = 0;
+    const neighborMock = createMockWasmBridgeModule({
+      onRequest(request, instanceIndex) {
+        if (instanceIndex === 0 && request.op === "get_state_summary") {
+          throw new WebAssembly.RuntimeError("trap");
+        }
+        return undefined;
+      }
+    });
+    const neighborTransport = await createWasmEngineTransport({
+      wasmModule: neighborMock.wasmModule,
+      async restoreSession(freshTransport) {
+        neighborRestoreCalls += 1;
+        return await freshTransport.getStateSummary();
+      }
+    });
+    assert.equal(neighborTransport.ok, true);
+    try {
+      const recoveredOutcome = await neighborTransport.value.getStateSummary();
+      assert.equal(recoveredOutcome.ok, false);
+      assert.equal(recoveredOutcome.error.code, "WASM_RUNTIME_RECOVERED");
+      assert.equal(neighborRestoreCalls, 1);
+    } finally {
+      await neighborTransport.value.shutdown();
+    }
+  });
+
+  /** CODE-020: Verifies unexpected packScenarioDir rejections resolve to SCENARIO_ARCHIVE_ERROR without rejecting initMatch. */
+  test("resolves SCENARIO_ARCHIVE_ERROR when packScenarioDir rejects unexpectedly while valid bytes succeed", async () => {
+    const rejectingMock = createMockWasmBridgeModule();
+    const rejectingTransport = await createWasmEngineTransport({
+      wasmModule: rejectingMock.wasmModule,
+      async packScenarioDir() {
+        throw new Error("unexpected zip rejection");
+      }
+    });
+    assert.equal(rejectingTransport.ok, true);
+    try {
+      const initOutcome = await rejectingTransport.value.initMatch(
+        { kind: "directory_path", path: "/virtual/rejecting-scenario" },
+        DEFAULT_MATCH_SEED
+      );
+      assert.equal(initOutcome.ok, false);
+      assert.equal(initOutcome.error.code, "SCENARIO_ARCHIVE_ERROR");
+      assert.equal(initOutcome.error.retryable, false);
+    } finally {
+      await rejectingTransport.value.shutdown();
+    }
+
+    const neighborMock = createMockWasmBridgeModule();
+    const neighborTransport = await createWasmEngineTransport({
+      wasmModule: neighborMock.wasmModule,
+      async packScenarioDir() {
+        return { ok: true, value: new Uint8Array([0x50, 0x4b, 0x03, 0x04]) };
+      }
+    });
+    assert.equal(neighborTransport.ok, true);
+    try {
+      const neighborOutcome = await neighborTransport.value.initMatch(
+        { kind: "directory_path", path: "/virtual/valid-scenario" },
+        DEFAULT_MATCH_SEED
+      );
+      assert.equal(neighborOutcome.ok, true);
+    } finally {
+      await neighborTransport.value.shutdown();
+    }
+  });
+});
