@@ -19,7 +19,7 @@ const SCANNED_FILE_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".js", ".mjs", "
 /** Compiled JavaScript extensions required to exist under `dist/`. */
 const COMPILED_JS_EXTENSIONS = new Set([".js", ".mjs", ".cjs"]);
 
-/** Runtime, dynamic-execution, network, and Node-host identifiers forbidden by INV-7. */
+/** Runtime, dynamic-execution, network, timer, global-root, and Node-host identifiers forbidden by INV-7. */
 const FORBIDDEN_RUNTIME_IDENTIFIERS = new Set([
   "eval",
   "Function",
@@ -35,7 +35,15 @@ const FORBIDDEN_RUNTIME_IDENTIFIERS = new Set([
   "importScripts",
   "process",
   "getBuiltinModule",
-  "require"
+  "require",
+  "Buffer",
+  "globalThis",
+  "window",
+  "self",
+  "global",
+  "navigator",
+  "setTimeout",
+  "setInterval"
 ]);
 
 /** Global host roots whose properties/brackets are checked against forbidden runtime identifiers. */
@@ -70,14 +78,68 @@ function isPlainObject(value) {
   return prototype === Object.prototype || prototype === null;
 }
 
-/** Reports whether a static module specifier matches the strict INV-7 allowlist. */
-function isAllowedModuleSpecifier(specifier) {
-  return (
-    specifier.startsWith("./") ||
-    specifier.startsWith("../") ||
-    specifier === "@open-hex/protocol-types" ||
-    specifier.startsWith("@open-hex/protocol-types/")
-  );
+/** Verifies a relative POSIX module specifier stays strictly inside the source file's allowed root directory. */
+function isAllowedRelativeSpecifier(specifier, relativePath) {
+  if (specifier.includes("//")) {
+    return false;
+  }
+  const normalizedFilePath = path.posix
+    .normalize(relativePath.replaceAll("\\", "/"))
+    .replace(/^\/+/, "");
+  const rootDirectory = normalizedFilePath.startsWith("src/")
+    ? "src"
+    : normalizedFilePath.startsWith("dist/")
+      ? "dist"
+      : null;
+  const fileDirectory = path.posix.dirname(normalizedFilePath);
+  const startSegments = fileDirectory === "." ? [] : fileDirectory.split("/");
+  const minimumDepth = rootDirectory !== null ? 1 : 0;
+  const currentSegments = [...startSegments];
+
+  for (const segment of specifier.split("/")) {
+    if (segment === ".") {
+      continue;
+    }
+    if (segment.length === 0) {
+      return false;
+    }
+    if (segment === "..") {
+      if (currentSegments.length <= minimumDepth) {
+        return false;
+      }
+      currentSegments.pop();
+    } else {
+      currentSegments.push(segment);
+    }
+  }
+  return currentSegments.length > minimumDepth;
+}
+
+/** Reports whether a static module specifier matches the strict INV-7 allowlist without traversal or backslashes. */
+function isAllowedModuleSpecifier(specifier, relativePath) {
+  if (
+    typeof specifier !== "string" ||
+    specifier.length === 0 ||
+    specifier.includes("\\") ||
+    specifier.includes("\0")
+  ) {
+    return false;
+  }
+  if (specifier === "@open-hex/protocol-types") {
+    return true;
+  }
+  if (specifier.startsWith("@open-hex/protocol-types/")) {
+    const subpath = specifier.slice("@open-hex/protocol-types/".length);
+    const segments = subpath.split("/");
+    return (
+      subpath.length > 0 &&
+      segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..")
+    );
+  }
+  if (specifier.startsWith("./") || specifier.startsWith("../")) {
+    return isAllowedRelativeSpecifier(specifier, relativePath);
+  }
+  return false;
 }
 
 /** Selects the TypeScript parser `ScriptKind` from a file path's lowercased extension. */
@@ -225,59 +287,122 @@ function inspectCallOrNewExpression(node, relativePath, violations) {
   }
 }
 
-/** Inspects destructuring declarations from a global root (e.g., `const { eval: run } = globalThis`). */
-function inspectGlobalRootDestructuring(node, relativePath, violations) {
-  if (!ts.isObjectBindingPattern(node.name) || !node.initializer) {
-    return;
-  }
-  if (!isGlobalRootExpression(node.initializer)) {
-    return;
-  }
-  for (const element of node.name.elements) {
-    let propertyKey = null;
-    if (element.propertyName) {
-      if (ts.isIdentifier(element.propertyName) || ts.isStringLiteral(element.propertyName)) {
-        propertyKey = element.propertyName.text;
-      } else if (ts.isComputedPropertyName(element.propertyName)) {
-        propertyKey = extractStaticStringKey(element.propertyName.expression);
-      }
-    } else if (ts.isIdentifier(element.name)) {
-      propertyKey = element.name.text;
+/** Extracts a static property key name from a binding or object-literal property name node. */
+function extractBindingPropertyKey(propertyName, fallbackName) {
+  if (propertyName) {
+    if (ts.isIdentifier(propertyName) || ts.isStringLiteral(propertyName)) {
+      return propertyName.text;
     }
+    if (ts.isComputedPropertyName(propertyName)) {
+      return extractStaticStringKey(propertyName.expression);
+    }
+    return null;
+  }
+  return fallbackName && ts.isIdentifier(fallbackName) ? fallbackName.text : null;
+}
+
+/** Recursively inspects nested object binding patterns destructured from a global host root. */
+function inspectNestedObjectBindingPattern(bindingPattern, relativePath, violations) {
+  for (const element of bindingPattern.elements) {
+    const propertyKey = extractBindingPropertyKey(element.propertyName, element.name);
     if (propertyKey !== null && FORBIDDEN_RUNTIME_IDENTIFIERS.has(propertyKey)) {
       violations.push(
         `${relativePath}: forbidden global destructuring of "${propertyKey}" detected`
       );
     }
+    if (ts.isObjectBindingPattern(element.name)) {
+      inspectNestedObjectBindingPattern(element.name, relativePath, violations);
+    }
   }
 }
 
-/** Inspects one TypeScript AST node for INV-7 forbidden imports, runtime execution, or network APIs. */
-function inspectAstNode(node, relativePath, violations) {
-  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-    if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      const specifier = node.moduleSpecifier.text;
-      if (!isAllowedModuleSpecifier(specifier)) {
-        violations.push(`${relativePath}: disallowed module specifier "${specifier}"`);
+/** Recursively inspects object-literal assignment destructuring targets from a global host root. */
+function inspectNestedObjectAssignmentPattern(objectLiteral, relativePath, violations) {
+  for (const property of objectLiteral.properties) {
+    if (ts.isPropertyAssignment(property)) {
+      const propertyKey = extractBindingPropertyKey(property.name, null);
+      if (propertyKey !== null && FORBIDDEN_RUNTIME_IDENTIFIERS.has(propertyKey)) {
+        violations.push(
+          `${relativePath}: forbidden global assignment destructuring of "${propertyKey}" detected`
+        );
+      }
+      const targetExpression = unwrapExpression(property.initializer);
+      if (ts.isObjectLiteralExpression(targetExpression)) {
+        inspectNestedObjectAssignmentPattern(targetExpression, relativePath, violations);
+      }
+    } else if (ts.isShorthandPropertyAssignment(property)) {
+      const propertyKey = property.name.text;
+      if (FORBIDDEN_RUNTIME_IDENTIFIERS.has(propertyKey)) {
+        violations.push(
+          `${relativePath}: forbidden global assignment destructuring of "${propertyKey}" detected`
+        );
       }
     }
-  } else if (ts.isExternalModuleReference(node)) {
-    violations.push(`${relativePath}: forbidden CommonJS import-require detected`);
-  } else if (ts.isImportTypeNode(node)) {
-    if (
-      ts.isLiteralTypeNode(node.argument) &&
-      ts.isStringLiteral(node.argument.literal) &&
-      !isAllowedModuleSpecifier(node.argument.literal.text)
-    ) {
-      violations.push(
-        `${relativePath}: disallowed type import specifier "${node.argument.literal.text}"`
-      );
+  }
+}
+
+/** Inspects destructuring declarations, parameter defaults, and assignment patterns from a global root. */
+function inspectGlobalRootDestructuring(node, relativePath, violations) {
+  if (
+    (ts.isVariableDeclaration(node) || ts.isParameter(node)) &&
+    ts.isObjectBindingPattern(node.name) &&
+    node.initializer &&
+    isGlobalRootExpression(node.initializer)
+  ) {
+    inspectNestedObjectBindingPattern(node.name, relativePath, violations);
+    return;
+  }
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    isGlobalRootExpression(node.right)
+  ) {
+    const target = unwrapExpression(node.left);
+    if (ts.isObjectLiteralExpression(target)) {
+      inspectNestedObjectAssignmentPattern(target, relativePath, violations);
     }
-  } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-    inspectCallOrNewExpression(node, relativePath, violations);
-  } else if (ts.isPropertyAccessExpression(node)) {
+  }
+}
+
+/** Inspects import, export, CommonJS require, and type-import nodes against the strict specifier allowlist. */
+function inspectModuleReferenceNode(node, relativePath, violations) {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    if (!node.moduleSpecifier) {
+      return;
+    }
+    if (!ts.isStringLiteral(node.moduleSpecifier)) {
+      violations.push(`${relativePath}: non-literal module specifier is forbidden`);
+      return;
+    }
+    const specifier = node.moduleSpecifier.text;
+    if (!isAllowedModuleSpecifier(specifier, relativePath)) {
+      violations.push(`${relativePath}: disallowed module specifier "${specifier}"`);
+    }
+    return;
+  }
+  if (ts.isExternalModuleReference(node)) {
+    violations.push(`${relativePath}: forbidden CommonJS import-require detected`);
+    return;
+  }
+  if (ts.isImportTypeNode(node)) {
+    if (!ts.isLiteralTypeNode(node.argument) || !ts.isStringLiteral(node.argument.literal)) {
+      violations.push(`${relativePath}: non-literal type import specifier is forbidden`);
+      return;
+    }
+    const specifier = node.argument.literal.text;
+    if (!isAllowedModuleSpecifier(specifier, relativePath)) {
+      violations.push(`${relativePath}: disallowed type import specifier "${specifier}"`);
+    }
+  }
+}
+
+/** Inspects property and element accesses for `.constructor`, `getBuiltinModule`, and global-root lookups. */
+function inspectPropertyOrElementAccess(node, relativePath, violations) {
+  if (ts.isPropertyAccessExpression(node)) {
     const propertyName = node.name.text;
-    if (propertyName === "getBuiltinModule") {
+    if (propertyName === "constructor") {
+      violations.push(`${relativePath}: forbidden .constructor access detected`);
+    } else if (propertyName === "getBuiltinModule") {
       violations.push(`${relativePath}: forbidden getBuiltinModule access detected`);
     } else if (
       FORBIDDEN_RUNTIME_IDENTIFIERS.has(propertyName) &&
@@ -285,19 +410,61 @@ function inspectAstNode(node, relativePath, violations) {
     ) {
       violations.push(`${relativePath}: forbidden global property access "${propertyName}" detected`);
     }
-  } else if (ts.isElementAccessExpression(node)) {
-    const bracketKey = extractStaticStringKey(node.argumentExpression);
-    if (bracketKey === "getBuiltinModule") {
-      violations.push(`${relativePath}: forbidden getBuiltinModule bracket access detected`);
-    } else if (
-      bracketKey !== null &&
-      FORBIDDEN_RUNTIME_IDENTIFIERS.has(bracketKey) &&
-      isGlobalRootExpression(node.expression)
-    ) {
-      violations.push(`${relativePath}: forbidden global bracket access "${bracketKey}" detected`);
+    return;
+  }
+  const bracketKey = extractStaticStringKey(node.argumentExpression);
+  if (bracketKey === "constructor") {
+    violations.push(`${relativePath}: forbidden ["constructor"] bracket access detected`);
+  } else if (bracketKey === "getBuiltinModule") {
+    violations.push(`${relativePath}: forbidden getBuiltinModule bracket access detected`);
+  } else if (isGlobalRootExpression(node.expression)) {
+    violations.push(
+      bracketKey !== null
+        ? `${relativePath}: forbidden global bracket access "${bracketKey}" detected`
+        : `${relativePath}: forbidden computed global bracket access detected`
+    );
+  }
+}
+
+/** Inspects triple-slash `typeReferenceDirectives` and `referencedFiles` on a parsed TypeScript source file. */
+function inspectTripleSlashDirectives(sourceFile, relativePath, violations) {
+  for (const typeDirective of sourceFile.typeReferenceDirectives ?? []) {
+    violations.push(
+      `${relativePath}: forbidden triple-slash type reference "${typeDirective.fileName}" detected`
+    );
+  }
+  for (const fileReference of sourceFile.referencedFiles ?? []) {
+    if (!isAllowedModuleSpecifier(fileReference.fileName, relativePath)) {
+      violations.push(
+        `${relativePath}: disallowed triple-slash file reference "${fileReference.fileName}" detected`
+      );
     }
-  } else if (ts.isVariableDeclaration(node)) {
+  }
+}
+
+/** Inspects one TypeScript AST node for INV-7 forbidden imports, runtime execution, or network APIs. */
+function inspectAstNode(node, relativePath, violations) {
+  if (
+    ts.isImportDeclaration(node) ||
+    ts.isExportDeclaration(node) ||
+    ts.isExternalModuleReference(node) ||
+    ts.isImportTypeNode(node)
+  ) {
+    inspectModuleReferenceNode(node, relativePath, violations);
+  } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+    inspectCallOrNewExpression(node, relativePath, violations);
+  } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    inspectPropertyOrElementAccess(node, relativePath, violations);
+  } else if (
+    ts.isVariableDeclaration(node) ||
+    ts.isParameter(node) ||
+    ts.isBinaryExpression(node)
+  ) {
     inspectGlobalRootDestructuring(node, relativePath, violations);
+  } else if (ts.isBindingElement(node)) {
+    if (extractBindingPropertyKey(node.propertyName, node.name) === "constructor") {
+      violations.push(`${relativePath}: forbidden constructor destructuring detected`);
+    }
   } else if (ts.isIdentifier(node)) {
     if (
       FORBIDDEN_RUNTIME_IDENTIFIERS.has(node.text) &&
@@ -312,7 +479,7 @@ function inspectAstNode(node, relativePath, violations) {
 
 /**
  * Parses `sourceCode` using TypeScript's real AST parser and returns all INV-7 browser-safety,
- * import-allowlist, dynamic-execution, and network-API violations found.
+ * import-allowlist, dynamic-execution, triple-slash reference, and network-API violations found.
  *
  * @param {string} sourceCode - Raw JavaScript or TypeScript file text.
  * @param {string} [relativePath="src/sample.ts"] - Relative path used for parser mode and violation reporting.
@@ -327,6 +494,7 @@ export function scanSourceForForbiddenUsage(sourceCode, relativePath = "src/samp
     true,
     resolveScriptKind(relativePath)
   );
+  inspectTripleSlashDirectives(sourceFile, relativePath, violations);
   inspectAstNode(sourceFile, relativePath, violations);
   return violations;
 }

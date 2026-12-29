@@ -32,20 +32,25 @@ import type {
   ValidatedStage2ActionPartition
 } from "./types.js";
 
-/** Ordered list of all four fixed v1 staff role archetypes. */
-export const ALL_ROLE_ARCHETYPES: readonly RoleArchetype[] = [
+/** Frozen ordered list of all four fixed v1 staff role archetypes. */
+export const ALL_ROLE_ARCHETYPES: readonly RoleArchetype[] = Object.freeze([
   "civilian_leadership",
   "intelligence_office",
   "high_command",
   "theater_branch_commander"
-];
+]);
 
-/** Set of the three national-level role archetypes. */
-export const NATIONAL_ROLE_ARCHETYPES = new Set<RoleArchetype>([
+/** Private unexported national-archetype set isolating internal authorization checks from external mutation. */
+const INTERNAL_NATIONAL_ROLE_ARCHETYPES: ReadonlySet<RoleArchetype> = new Set<RoleArchetype>([
   "civilian_leadership",
   "intelligence_office",
   "high_command"
 ]);
+
+/** Set of the three national-level role archetypes. */
+export const NATIONAL_ROLE_ARCHETYPES: ReadonlySet<RoleArchetype> = new Set<RoleArchetype>(
+  INTERNAL_NATIONAL_ROLE_ARCHETYPES
+);
 
 /** Monotonic numeric rank for `StaffStagePhase` (`report < strategic < operational`). */
 const PHASE_ORDER: Readonly<Record<StaffStagePhase, number>> = {
@@ -78,11 +83,17 @@ export const DEFAULT_STAGE2_ACTION_PARTITION: Stage2ActionPartition = deepFreeze
   theater_branch_commander: []
 });
 
+/** Private unexported 14-kind legal Stage 2 action catalog isolating internal partition checks from external mutation. */
+const INTERNAL_LEGAL_STAGE2_ACTION_CATALOG: ReadonlySet<Stage2ActionKind> =
+  new Set<Stage2ActionKind>([
+    ...DEFAULT_STAGE2_ACTION_PARTITION.civilian_leadership,
+    ...DEFAULT_STAGE2_ACTION_PARTITION.high_command
+  ]);
+
 /** Complete 14-kind legal Stage 2 strategic action catalog (`domain:kind`). */
-export const LEGAL_STAGE2_ACTION_CATALOG = new Set<Stage2ActionKind>([
-  ...DEFAULT_STAGE2_ACTION_PARTITION.civilian_leadership,
-  ...DEFAULT_STAGE2_ACTION_PARTITION.high_command
-]);
+export const LEGAL_STAGE2_ACTION_CATALOG: ReadonlySet<Stage2ActionKind> = new Set<Stage2ActionKind>(
+  INTERNAL_LEGAL_STAGE2_ACTION_CATALOG
+);
 
 /**
  * Reports whether `(archetype, phase)` is a compatible v1 role/stage combination
@@ -101,7 +112,7 @@ export function isArchetypeCompatibleWithPhase(
     return archetype === "theater_branch_commander";
   }
   if (phase === "strategic") {
-    return NATIONAL_ROLE_ARCHETYPES.has(archetype);
+    return INTERNAL_NATIONAL_ROLE_ARCHETYPES.has(archetype);
   }
   return false;
 }
@@ -173,7 +184,7 @@ function validateArchetypeActionList(
     const actionKind = rawActions[index];
     if (
       typeof actionKind !== "string" ||
-      !LEGAL_STAGE2_ACTION_CATALOG.has(actionKind as Stage2ActionKind)
+      !INTERNAL_LEGAL_STAGE2_ACTION_CATALOG.has(actionKind as Stage2ActionKind)
     ) {
       return singleDetailError(
         "INVALID_ACTION_PARTITION",
@@ -427,20 +438,23 @@ function validateStaffCycleStages(staffCycle: unknown): PromptMemoryResult<void>
   return okResult(undefined);
 }
 
-/** Validates a major power's strategic `command_tree` root, acyclicity, and active theater cap. */
-function validateCommandTreeNodes(
+/** Validates all `command_tree` identifier keys and root `national_high_command` node integrity. */
+function validateCommandTreeKeysAndRoot(
   commandTree: Record<string, unknown>,
   rootId: CommandNodeId
-): PromptMemoryResult<CommandNodeId[]> {
+): PromptMemoryResult<readonly CommandNodeId[]> {
   const commandNodeIds = Object.keys(commandTree);
   for (let index = 0; index < commandNodeIds.length; index += 1) {
-    if (isPrototypePollutingKey(commandNodeIds[index]!)) {
+    if (
+      isPrototypePollutingKey(commandNodeIds[index]!) ||
+      !isValidIdentifier(commandNodeIds[index]!)
+    ) {
       return singleDetailError(
         "UNKNOWN_ROLE_OR_POWER",
-        "Command tree contains a forbidden reserved key.",
+        "Command tree contains an invalid or reserved command node key.",
         "$.major_powers.command_tree",
         "UNKNOWN_ROLE_OR_POWER",
-        "Command tree keys must not use reserved names."
+        "Command tree keys must be valid non-reserved protocol identifiers."
       );
     }
   }
@@ -459,6 +473,20 @@ function validateCommandTreeNodes(
       "Root node must exist with kind national_high_command and parent null."
     );
   }
+
+  return okResult(commandNodeIds);
+}
+
+/** Validates a major power's strategic `command_tree` root, acyclicity, and active theater cap. */
+function validateCommandTreeNodes(
+  commandTree: Record<string, unknown>,
+  rootId: CommandNodeId
+): PromptMemoryResult<CommandNodeId[]> {
+  const keysCheck = validateCommandTreeKeysAndRoot(commandTree, rootId);
+  if (!keysCheck.ok) {
+    return keysCheck;
+  }
+  const commandNodeIds = keysCheck.value;
 
   const activeTheaterIds: CommandNodeId[] = [];
   for (let index = 0; index < commandNodeIds.length; index += 1) {
@@ -599,7 +627,7 @@ function validateSingleRoleBinding(
   }
 
   const archetype = binding.archetype as RoleArchetype;
-  if (NATIONAL_ROLE_ARCHETYPES.has(archetype)) {
+  if (INTERNAL_NATIONAL_ROLE_ARCHETYPES.has(archetype)) {
     if (binding.command_node_id !== rootId) {
       return invalidRoleBinding(
         "National role must bind strictly to national_high_command.",

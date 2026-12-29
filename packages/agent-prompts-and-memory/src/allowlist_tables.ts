@@ -49,18 +49,24 @@ function objectOf(
   return { kind: "object", properties };
 }
 
-/** Constructs a tagged-union allowlist descriptor and registers nullable variant properties out-of-band. */
+/** Constructs a tagged-union allowlist descriptor and registers variant nullable/optional properties out-of-band. */
 function taggedUnionOf(
   discriminator: string,
   variants: Readonly<Record<string, Readonly<Record<string, ProtocolAllowlistNode>>>>,
-  variantNullables?: Readonly<Record<string, readonly string[]>>
+  variantMetadata?: Readonly<Record<string, ObjectAllowlistMetadataOptions>>
 ): ProtocolAllowlistNode {
-  if (variantNullables !== undefined) {
-    for (const variantKey of Object.keys(variantNullables)) {
+  if (variantMetadata !== undefined) {
+    for (const variantKey of Object.keys(variantMetadata)) {
       const variantProperties = variants[variantKey];
-      const nullableKeys = variantNullables[variantKey];
-      if (variantProperties !== undefined && nullableKeys !== undefined && nullableKeys.length > 0) {
-        NULLABLE_PROPERTY_SETS.set(variantProperties, new Set(nullableKeys));
+      const metadata = variantMetadata[variantKey];
+      if (variantProperties === undefined || metadata === undefined) {
+        continue;
+      }
+      if (metadata.nullable && metadata.nullable.length > 0) {
+        NULLABLE_PROPERTY_SETS.set(variantProperties, new Set(metadata.nullable));
+      }
+      if (metadata.optional && metadata.optional.length > 0) {
+        OPTIONAL_PROPERTY_SETS.set(variantProperties, new Set(metadata.optional));
       }
     }
   }
@@ -133,7 +139,10 @@ const MAJOR_POWER_PUBLIC_NODE = objectOf(
     morale_bps: PRIMITIVE,
     side_id: PRIMITIVE
   },
-  { nullable: ["mobilization_bps", "morale_bps"] }
+  {
+    nullable: ["mobilization_bps", "morale_bps"],
+    optional: ["mobilization_bps", "morale_bps"]
+  }
 );
 
 /** Allowlist descriptor for `MinorNationPublicView`. */
@@ -152,6 +161,13 @@ const MINOR_NATION_PUBLIC_NODE = objectOf(
   },
   {
     nullable: [
+      "alignment",
+      "controlling_major_power",
+      "default_command_node_id",
+      "mobilization_bps",
+      "morale_bps"
+    ],
+    optional: [
       "alignment",
       "controlling_major_power",
       "default_command_node_id",
@@ -233,6 +249,16 @@ const FOW_HEX_NODE = objectOf(
       "mine_developed",
       "owner",
       "supply_level"
+    ],
+    optional: [
+      "air_interdiction",
+      "civilian_factories",
+      "fort_level",
+      "infra_damage",
+      "military_factories",
+      "mine_developed",
+      "owner",
+      "supply_level"
     ]
   }
 );
@@ -251,7 +277,7 @@ const COMMAND_NODE_STATE_NODE = objectOf(
     major_power_id: PRIMITIVE,
     parent: PRIMITIVE
   },
-  { nullable: ["parent"] }
+  { nullable: ["parent"], optional: ["parent"] }
 );
 
 /** Allowlist descriptor for tagged union `GroundUnitLocationView`. */
@@ -319,7 +345,7 @@ const DETAILED_TASK_FORCE_NODE = objectOf(
     ships: arrayOf(DETAILED_SHIP_NODE),
     task_force_id: PRIMITIVE
   },
-  { nullable: ["convoy_mission"] }
+  { nullable: ["convoy_mission"], optional: ["convoy_mission"] }
 );
 
 /** Allowlist descriptor for `ActiveAirDirectiveView`. */
@@ -344,7 +370,7 @@ const DETAILED_AIR_WING_NODE = objectOf(
     veterancy_tier: PRIMITIVE,
     veterancy_xp: PRIMITIVE
   },
-  { nullable: ["directive"] }
+  { nullable: ["directive"], optional: ["directive"] }
 );
 
 /** Allowlist descriptor for `FixedAttachmentView`. */
@@ -476,10 +502,10 @@ const FILTERED_DOMAIN_EVENT_NODE = taggedUnionOf(
     }
   },
   {
-    hex_captured: ["old_owner"],
-    minor_aligned: ["command_node_id"],
-    minor_spawned: ["command_node_id"],
-    surprise_encounter: ["halting_hex"]
+    hex_captured: { nullable: ["old_owner"], optional: ["old_owner"] },
+    minor_aligned: { nullable: ["command_node_id"], optional: ["command_node_id"] },
+    minor_spawned: { nullable: ["command_node_id"], optional: ["command_node_id"] },
+    surprise_encounter: { nullable: ["halting_hex"], optional: ["halting_hex"] }
   }
 );
 
@@ -515,7 +541,10 @@ const COMBAT_REPORT_NODE = objectOf(
     shore_bombardment_applied: PRIMITIVE,
     turn: PRIMITIVE
   },
-  { nullable: ["own_combat_support_summary"] }
+  {
+    nullable: ["own_combat_support_summary"],
+    optional: ["own_combat_support_summary"]
+  }
 );
 
 /** Frozen recursive allowlist tables for the five audited `@open-hex/protocol-types` input DTOs. */
@@ -550,7 +579,7 @@ export const PROTOCOL_INPUT_ALLOWLIST_TABLES: Readonly<
       viewing_side: PRIMITIVE,
       weather_zones: recordOf(PRIMITIVE)
     },
-    { nullable: ["combat_support", "victor"] }
+    { nullable: ["combat_support", "victor"], optional: ["combat_support", "victor"] }
   ),
   TheaterFowSlice: objectOf(
     {
@@ -580,7 +609,7 @@ export const PROTOCOL_INPUT_ALLOWLIST_TABLES: Readonly<
       viewing_side: PRIMITIVE,
       weather_zones: recordOf(PRIMITIVE)
     },
-    { nullable: ["ao_bounds", "victor"] }
+    { nullable: ["ao_bounds", "victor"], optional: ["ao_bounds", "victor"] }
   ),
   TurnEventLog: objectOf({
     entries: arrayOf(
@@ -828,7 +857,7 @@ export const STRATEGIC_MEMORY_UPDATE_ALLOWLIST: ProtocolAllowlistNode = deepFree
                   kind: PRIMITIVE,
                   parent: PRIMITIVE
                 },
-                { nullable: ["parent"] }
+                { nullable: ["parent"], optional: ["parent"] }
               )
             ),
             national_high_command: PRIMITIVE,

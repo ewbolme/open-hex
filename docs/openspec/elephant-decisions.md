@@ -716,6 +716,17 @@
 - **Affected Contracts / Cuts:** `agent_prompts_and_memory` (Step 5 repair round + delta Code Critic Iteration 2).
 - **How to Revisit:** Independently re-audited by fresh delta `sdd_egm_synthesizer_code_critic` Iteration 2.
 
+### DEC-052 — Cut 6 (`agent_prompts_and_memory`) Step 5 Code Critic Iteration 2 Triage (`CODE-001`–`CODE-016`)
+- **Authority:** Elephant decision (delegated upfront by user — Step 5 Executive Triage under Code Review Policy)
+- **Cut:** `agent_prompts_and_memory` (`packages/agent-prompts-and-memory`)
+- **Impact:** Medium-High (resolves 25/30 Iteration 1 findings cleanly — with `contract_readability` and `prompt_governance` passing 100% — and accepts all 16 Iteration 2 findings: `3` 🔴 Blockers, `11` 🟡 Majors, `2` 🟢 Nits across `resolveViewingPlayableSide` `side_id` validation, `pruneUnreachableDefinitions` `RangeError` regression, primitive nullability & memory string/array guards, `auditTheaterFowSlice` `major_power_id` sentinel aliasing, `packTrailingBuckets` priority draining, `sortAndCapStage1Reports` report popping before frontline truncation, empty `strategicNotes: []` compaction mode, air/naval proximity anchors, type-less numeric bound `NaN`/`Infinity` checks, `lint.mjs` `../` escape / AST evasion / table-driven branch coverage, Stage 3 `capitulated !== false` & `default:` guards, and `validateCommandTreeNodes` `isValidIdentifier` + frozen topology sets)
+- **Related Findings:** `agent_prompts_and_memory` `code_critic_report.md` Iteration 2 (`CHANGES_REQUESTED`: `3` 🔴 Blockers `CODE-001`–`CODE-003`, `11` 🟡 Majors `CODE-004`–`CODE-014`, `2` 🟢 Nits `CODE-015`–`CODE-016`; `25/30` Iter 1 findings `RESOLVED`, `5` `PARTIAL`; `0` compactions; all 24/24 production files cleanly full-audited across Iterations 1–2)
+- **Decision:** Accepted all 16 findings (`CODE-001`–`CODE-016`) with compact, table-driven strictly-additive Red regression tests (`0` edits to existing 116 passing tests) followed by a single-pass fresh `sdd_egm_green_implementer` repair round and delta Code Critic Iteration 3 re-audit.
+- **Rationale:** Every Iteration 2 finding closes a genuine security, crash-safety, priority-correctness, or AST-linter bypass gap (including one `RangeError` regression from Iter 1 `CODE-002` and two `[EARLIER-ROUND MISS]` items `CODE-013`/`CODE-014`) in small surgical edits while preserving Iter 2's clean `contract_readability` and `prompt_governance` passes.
+- **Main Alternative & Trade-off:** Defer `CODE-012` additional linter branch tests or `CODE-015`–`CODE-016` defense-in-depth Nits. Declined under Code Review Policy because compact table-driven tests and one-line defense-in-depth guards close all 16 items in a single fast pass.
+- **Affected Contracts / Cuts:** `agent_prompts_and_memory` (Step 5 Iter 2 repair round + delta Code Critic Iteration 3).
+- **How to Revisit:** Independently re-audited by fresh delta `sdd_egm_synthesizer_code_critic` Iteration 3.
+
 
 
 

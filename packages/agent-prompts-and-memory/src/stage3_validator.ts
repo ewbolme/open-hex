@@ -692,9 +692,13 @@ function validateGroundObjective(
         "relocate_field_hq must target an active in-subtree FieldHq."
       );
     }
+    return okResult(undefined);
   }
 
-  return okResult(undefined);
+  return subtreeViolation(
+    `${objectivePath}.kind`,
+    "Unrecognized ground objective kind."
+  );
 }
 
 /** Validates ground `OperationalPlan` caps, coordinates, unit ownership, and Field HQ targets. */
@@ -943,6 +947,11 @@ function validateSingleNavalMission(
         effectiveMapBounds,
         missionPath
       );
+    default:
+      return subtreeViolation(
+        `${missionPath}.kind`,
+        "Unrecognized naval objective kind."
+      );
   }
 }
 
@@ -1010,8 +1019,8 @@ export function validateStage3OperationalPlan(
   if (
     activeView.victor !== null ||
     activeView.active_power !== context.expectedScope.major_power_id ||
-    powerView === undefined ||
-    powerView.capitulated
+    !isPlainObject(powerView) ||
+    powerView.capitulated !== false
   ) {
     return subtreeViolation(
       "$",

@@ -8,7 +8,10 @@
 import type {
   CommandNodeId,
   CommandNodeState,
+  DetailedAirWingView,
   DetailedGroundUnitView,
+  DetailedPortShipView,
+  DetailedTaskForceView,
   FowDiplomacyView,
   FowHexView,
   FowView,
@@ -965,14 +968,21 @@ function buildAlliedInAoSummary(theaterSlice: TheaterFowSlice | undefined): Reco
   return summaryEntries;
 }
 
-/** Builds Bucket 3 air, naval, allied-in-AO, supply, and weather sections for theater roles. */
-function buildTheaterBucketThreeSections(
+/** Filtered subtree air wings, task forces, port ships, and their anchor hex coordinates. */
+interface SubtreeAirAndNavalAssets {
+  readonly airWings: DetailedAirWingView[];
+  readonly taskForces: DetailedTaskForceView[];
+  readonly portShips: DetailedPortShipView[];
+  readonly anchorCoordinates: HexCoord[];
+}
+
+/** Filters subtree-controlled air wings, task forces, and port ships once and collects their hex anchors. */
+function collectSubtreeAirAndNavalAssets(
   input: BuildRolePromptInput,
   activeView: FowView | TheaterFowSlice,
   subtreeIds: ReadonlySet<CommandNodeId>,
-  majorPowerId: MajorPowerId,
-  sideId: SideId
-): BucketSection[] {
+  majorPowerId: MajorPowerId
+): SubtreeAirAndNavalAssets {
   const theaterSlice = input.theaterSlice;
   const rawAirWings = theaterSlice ? theaterSlice.subtree_air_wings : input.fowView!.friendly_air_wings;
   const rawTaskForces = theaterSlice
@@ -982,37 +992,47 @@ function buildTheaterBucketThreeSections(
     ? theaterSlice.subtree_port_ships
     : input.fowView!.friendly_port_ships;
 
+  const airWings = filterSubtreeControlledEntities(
+    rawAirWings,
+    subtreeIds,
+    majorPowerId,
+    activeView.diplomacy
+  );
+  const taskForces = filterSubtreeControlledEntities(
+    rawTaskForces,
+    subtreeIds,
+    majorPowerId,
+    activeView.diplomacy
+  );
+  const portShips = filterSubtreeControlledEntities(
+    rawPortShips,
+    subtreeIds,
+    majorPowerId,
+    activeView.diplomacy
+  );
+  return {
+    airWings,
+    taskForces,
+    portShips,
+    anchorCoordinates: [
+      ...airWings.map((airWing) => airWing.airfield_hex),
+      ...taskForces.map((taskForce) => taskForce.sea_hex),
+      ...portShips.map((portShip) => portShip.port_hex)
+    ]
+  };
+}
+
+/** Builds Bucket 3 air, naval, allied-in-AO, supply, and weather sections for theater roles. */
+function buildTheaterBucketThreeSections(
+  theaterSlice: TheaterFowSlice | undefined,
+  activeView: FowView | TheaterFowSlice,
+  airAndNavalAssets: SubtreeAirAndNavalAssets,
+  sideId: SideId
+): BucketSection[] {
   return [
-    {
-      key: "subtree_air_wings",
-      kind: "list",
-      items: filterSubtreeControlledEntities(
-        rawAirWings,
-        subtreeIds,
-        majorPowerId,
-        activeView.diplomacy
-      )
-    },
-    {
-      key: "subtree_task_forces",
-      kind: "list",
-      items: filterSubtreeControlledEntities(
-        rawTaskForces,
-        subtreeIds,
-        majorPowerId,
-        activeView.diplomacy
-      )
-    },
-    {
-      key: "subtree_port_ships",
-      kind: "list",
-      items: filterSubtreeControlledEntities(
-        rawPortShips,
-        subtreeIds,
-        majorPowerId,
-        activeView.diplomacy
-      )
-    },
+    { key: "subtree_air_wings", kind: "list", items: airAndNavalAssets.airWings },
+    { key: "subtree_task_forces", kind: "list", items: airAndNavalAssets.taskForces },
+    { key: "subtree_port_ships", kind: "list", items: airAndNavalAssets.portShips },
     {
       key: "allied_in_ao_summary",
       kind: "list",
@@ -1100,9 +1120,16 @@ export function buildTheaterBuckets(
     subtreeResult.value.fieldHqNodeIds,
     true
   );
+  const airAndNavalAssets = collectSubtreeAirAndNavalAssets(
+    input,
+    activeView,
+    subtreeIds,
+    input.majorPowerId
+  );
   const friendlyAnchorCoordinates: HexCoord[] = [
     ...partitionedUnits.anchorCoordinates,
-    ...fieldHqSummary.anchorCoordinates
+    ...fieldHqSummary.anchorCoordinates,
+    ...airAndNavalAssets.anchorCoordinates
   ];
 
   const bucketTwoSections: BucketSection[] = [
@@ -1121,10 +1148,9 @@ export function buildTheaterBuckets(
     bucket3: {
       label: "BUCKET_3:",
       sections: buildTheaterBucketThreeSections(
-        input,
+        theaterSlice,
         activeView,
-        subtreeIds,
-        input.majorPowerId,
+        airAndNavalAssets,
         powerTopology.side_id
       ),
       omittedCount: 0

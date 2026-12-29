@@ -80,6 +80,32 @@ function collectReachableDefinitionNames(rootSchema: JsonSchemaObject): Set<stri
   return reachable;
 }
 
+/** Prunes unreachable `$defs` directly on a freshly constructed root schema object in sorted key order. */
+function pruneUnreachableDefinitionsInPlace(
+  targetSchema: Record<string, unknown>
+): JsonSchemaObject {
+  if (!isPlainObject(targetSchema.$defs)) {
+    return targetSchema;
+  }
+
+  const reachable = collectReachableDefinitionNames(targetSchema);
+  const prunedDefinitions: Record<string, unknown> = {};
+  const sortedNames = Object.keys(targetSchema.$defs).sort(compareCodePoints);
+  for (let index = 0; index < sortedNames.length; index += 1) {
+    const definitionName = sortedNames[index]!;
+    if (reachable.has(definitionName)) {
+      prunedDefinitions[definitionName] = targetSchema.$defs[definitionName];
+    }
+  }
+
+  if (Object.keys(prunedDefinitions).length > 0) {
+    targetSchema.$defs = prunedDefinitions;
+  } else {
+    delete targetSchema.$defs;
+  }
+  return targetSchema;
+}
+
 /**
  * Returns a defensive clone of `rootSchema` with all unreachable `$defs` pruned transitively
  * and remaining `$defs` keys sorted in UTF-16 code-point order.
@@ -92,26 +118,7 @@ export function pruneUnreachableDefinitions(
   rootSchema: JsonSchemaObject
 ): JsonSchemaObject {
   const cloned = cloneJsonValue(rootSchema) as Record<string, unknown>;
-  if (!isPlainObject(cloned.$defs)) {
-    return cloned;
-  }
-
-  const reachable = collectReachableDefinitionNames(cloned);
-  const prunedDefinitions: Record<string, unknown> = {};
-  const sortedNames = Object.keys(cloned.$defs).sort(compareCodePoints);
-  for (let index = 0; index < sortedNames.length; index += 1) {
-    const definitionName = sortedNames[index]!;
-    if (reachable.has(definitionName)) {
-      prunedDefinitions[definitionName] = cloned.$defs[definitionName];
-    }
-  }
-
-  if (Object.keys(prunedDefinitions).length > 0) {
-    cloned.$defs = prunedDefinitions;
-  } else {
-    delete cloned.$defs;
-  }
-  return cloned;
+  return pruneUnreachableDefinitionsInPlace(cloned);
 }
 
 /** Recursively strips verbose `description` and `title` annotations with cycle and depth bounds. */
@@ -472,6 +479,24 @@ function projectContainerTypeUnionNode(
   return okResult(projected);
 }
 
+/** Clones an embedded `type`, `const`, or `enum` value safely without letting `RangeError` escape. */
+function cloneEmbeddedProjectionValue(
+  sourceValue: unknown,
+  nodePath: string
+): PromptMemoryResult<unknown> {
+  try {
+    return okResult(cloneJsonValue(sourceValue));
+  } catch {
+    return singleDetailError(
+      "INVALID_CONFIGURATION",
+      "Schema embedded value exceeds maximum nesting depth during provider projection.",
+      nodePath,
+      "SCHEMA_DEPTH_EXCEEDED",
+      "Embedded value inside type, const, or enum exceeds MAX_JSON_DEPTH."
+    );
+  }
+}
+
 /** Projects a primitive, enum, const, or `anyOf` schema node into the strict provider subset. */
 function projectPrimitiveOrAnyOfNode(
   schemaNode: Record<string, unknown>,
@@ -482,12 +507,24 @@ function projectPrimitiveOrAnyOfNode(
   const projected: Record<string, unknown> = {};
   copyOptionalAnnotations(schemaNode, projected);
   if (Object.hasOwn(schemaNode, "type")) {
-    projected.type = cloneJsonValue(schemaNode.type);
+    const clonedType = cloneEmbeddedProjectionValue(schemaNode.type, `${nodePath}.type`);
+    if (!clonedType.ok) {
+      return clonedType;
+    }
+    projected.type = clonedType.value;
   }
   if (Object.hasOwn(schemaNode, "const")) {
-    projected.enum = [cloneJsonValue(schemaNode.const)];
+    const clonedConst = cloneEmbeddedProjectionValue(schemaNode.const, `${nodePath}.const`);
+    if (!clonedConst.ok) {
+      return clonedConst;
+    }
+    projected.enum = [clonedConst.value];
   } else if (Array.isArray(schemaNode.enum)) {
-    projected.enum = cloneJsonValue(schemaNode.enum);
+    const clonedEnum = cloneEmbeddedProjectionValue(schemaNode.enum, `${nodePath}.enum`);
+    if (!clonedEnum.ok) {
+      return clonedEnum;
+    }
+    projected.enum = clonedEnum.value;
   }
 
   if (Array.isArray(schemaNode.anyOf)) {
@@ -688,6 +725,7 @@ export function projectProviderStructuredOutputSchema(
     }
   }
 
-  const pruned = pruneUnreachableDefinitions(rootProjected.value);
+  // `rootProjected.value` is already freshly constructed; prune `$defs` without re-running depth-32 cloning.
+  const pruned = pruneUnreachableDefinitionsInPlace(rootProjected.value);
   return okResult(deepFreeze(pruned));
 }

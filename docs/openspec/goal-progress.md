@@ -1,24 +1,24 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 6 (`agent_prompts_and_memory`) Step 5 Green Repair Complete (`116/116` Tests PASS, `TEST_LOCK_VERIFIED`, AST `lint` PASS, `xtask check` PASS); Preparing Delta Code Critic Iteration 2
-- **Timestamp:** 2026-12-29T04:18:00-06:00 (`2026-12-29T10:18:00Z`)
-- **Branch:** `goal-mode` (Cut 6 starting revision `0dc0896`; additive Red `7888525`)
+- **Status:** ACTIVE — Cut 6 (`agent_prompts_and_memory`) Step 5 Round 2 Repairs Complete (`133/133` Tests PASS + Real Windows Junction PASS, `TEST_LOCK_VERIFIED`, AST `lint` PASS, `xtask check` PASS); Running Delta Code Critic Iteration 3
+- **Timestamp:** 2026-12-29T05:27:30-06:00 (`2026-12-29T11:27:30Z`)
+- **Branch:** `goal-mode` (Cut 6 starting revision `0dc0896`; Iter 2 additive Red `7fbae26`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 6 (`agent_prompts_and_memory`) Starting Revision:** `0dc0896`
 - **Last Completed Cut:** Cut 5 `tactical_executor` (`VERIFIED` @ `0dc0896`; `95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask`, Code Critic Iter 2 `APPROVED` + `CODE-019` `PASS`)
 - **Current Cut:** Cut 6 `agent_prompts_and_memory` (depends on `sim_core`, `fog_of_war`, `tactical_executor` — all `VERIFIED`)
-- **Current Phase:** `/sdd-egm-build agent_prompts_and_memory` Step 5 (Delta Code Critic Swarm Iter 2)
-- **Test Lock State:** SEALED (`LOCK_DIGEST = ea3d278735abb09fe9daec8eb78922524ecd9fdbbec2046b9838adf0959522eb`, `LOCK_COMMIT = 7888525c990bf6f10ae39cc6baf37442cdc4b7da`, 7 files under `packages/agent-prompts-and-memory/tests`)
+- **Current Phase:** `/sdd-egm-build agent_prompts_and_memory` Step 5 (Delta Code Critic Swarm Iteration 3)
+- **Test Lock State:** SEALED (`LOCK_DIGEST = 4852ec9d6c2cd530c05e809e11281b80ae9c613252fdee8a9e3b00539f3c3b07`, `LOCK_COMMIT = 7fbae26310d0d05e81b4c97ad3e342c30e3ac412`, 7 files under `packages/agent-prompts-and-memory/tests`)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-051`; next ID **`DEC-052`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-052`; next ID **`DEC-053`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T04:17:29-06:00` (`2026-12-29T10:17:29Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: **`78.4%` remaining** (`0.78430`), resets `2026-12-31T22:00:39Z`
-  - `gemini-5h`: **`14.1%` remaining** (`0.14143`), resets `2026-12-29T10:38:26Z`
+- **Checked At:** `2026-12-29T05:26:59-06:00` (`2026-12-29T11:26:59Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: **`71.8%` remaining** (`0.71816`), resets `2026-12-31T22:00:39Z`
+  - `gemini-5h`: **`75.7%` remaining** (`0.75705`), resets `2026-12-29T15:38:26Z`
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 
@@ -76,8 +76,9 @@
 
 ---
 
-## Exact Next Action
+## Exact Next Action (On Wake at `2026-12-29T10:39:30Z`)
 
-1. Run **Quota Guard** before `/sdd-egm-build agent_prompts_and_memory` Step 2 (`C:\Users\ericw\.gemini\bin\agy usage --json`, `BypassSandbox: true`).
-2. Execute `/sdd-egm-build agent_prompts_and_memory` Steps 1–6 (Red Phase -> Step 3 Test Rigor Audit -> Confirmation 1 & `.test_lock.json` snapshot -> Step 4 Green Implementation & offline verification -> Confirmation 2 -> Step 5 Code Critic Swarm & repairs -> Confirmation 3 -> Step 6 `VERIFIED` finalization). Carry forward all 8 `[DEFERRED_TO_IMPLEMENTATION]` engineering notes (`REV-025`–`REV-029`, `REV-056`–`REV-058`) into Red/Green prompts.
-3. Proceed directly into **Cut 7 (`llm_orchestrator`)** to deliver the **first interactive/playable CLI land-only vertical slice** (driving `open-hex-stdio-host` over `EngineTransport`), and then continue through Cuts 8–17 and final end-to-end playable MVP verification.
+1. Run **Quota Guard** (`C:\Users\ericw\.gemini\bin\agy usage --json`, `BypassSandbox: true`). Confirm every pool is `> 10%` (`gemini-5h` should be refreshed to `100%`).
+2. Dispatch `sdd_egm_synthesizer_code_critic` Iteration 2 over all 17 modified/new Cut 6 files using the pre-built scratch artifacts (`code_read_plan_iter2.json`, `repair.diff`, `step5_test_additions.diff`, `diff_index.md`, `symbol_directory.md`, `prior_code_critic_context_iter2.md`).
+3. On `APPROVED`, execute Confirmation 3 + Step 6 Finalization for Cut 6 (`sdd_impl_status: VERIFIED`, all 7 §4.1 deliverables `[x]`, `architecture_brief.md` Cut 6 `Completed`, unlock `.test_lock.json`, concordance lint + workspace health, commit & push).
+4. Proceed directly into **Cut 7 (`llm_orchestrator`)** (`/sdd-egm-draft-and-discuss` -> `/sdd-egm-review` -> `/sdd-egm-build`) to deliver the **first playable CLI land-only vertical slice**, then continue sequentially through Cuts 8–17 and final end-to-end playable MVP verification.

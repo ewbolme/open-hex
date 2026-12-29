@@ -893,12 +893,15 @@ function validateCandidateBoundsAndKeys(
   }
 }
 
-/** Validates numeric keywords (`format`, `minimum`, `maximum`) on a number candidate. */
+/** Validates numeric keywords (`format`, `minimum`, `maximum`) on a finite number candidate. */
 function validateNumberConstraints(
   schemaNode: Record<string, unknown>,
   candidate: number,
   path: string
 ): InternalValidationOutcome {
+  if (!Number.isFinite(candidate)) {
+    return candidateFail(path, "INVALID_NUMBER", "Numeric value must be a finite JSON number.");
+  }
   if (typeof schemaNode.format === "string" && !matchesIntegerFormat(candidate, schemaNode.format)) {
     return candidateFail(path, "FORMAT_MISMATCH", "Numeric value is outside the declared integer format range.");
   }

@@ -51,6 +51,12 @@ import {
   validateTheaterDirectivesStructure
 } from "./memory_compaction.js";
 import {
+  validateAnalyticalPayloadStructure,
+  validateSightingsEntriesStructure,
+  validateStandingDirectivesSnapshotStructure,
+  validateStrategicNotesStructure
+} from "./memory_validation.js";
+import {
   canonicalJsonStringify,
   cloneJsonValue,
   compareCodePoints,
@@ -267,7 +273,7 @@ function collectFriendlyAnchorHexSet(fowView: FowView): ReadonlySet<number> {
   return buildHexCoordSet(coords);
 }
 
-/** Validates turn monotonicity and per-entry sighting turn ranges for sightings synchronization. */
+/** Validates turn monotonicity and per-entry sighting structure and turn ranges for sightings synchronization. */
 function validateIntelSightingsTurns(
   bank: IntelMemoryBank,
   currentTurn: number
@@ -288,25 +294,7 @@ function validateIntelSightingsTurns(
     );
   }
 
-  for (let index = 0; index < bank.sightings.length; index += 1) {
-    const existing = bank.sightings[index]!;
-    if (
-      !isSafeUint32(existing.first_seen_turn) ||
-      !isSafeUint32(existing.last_seen_turn) ||
-      existing.first_seen_turn > existing.last_seen_turn ||
-      existing.last_seen_turn > currentTurn
-    ) {
-      return singleDetailError(
-        "SCHEMA_VALIDATION_FAILED",
-        "Existing sighting entry violates turn range invariants.",
-        `$.sightings[${index}]`,
-        "TURN_ORDER_VIOLATION",
-        "Sighting must satisfy first_seen_turn <= last_seen_turn <= fowView.turn."
-      );
-    }
-  }
-
-  return okResult(undefined);
+  return validateSightingsEntriesStructure(bank.sightings, currentTurn);
 }
 
 /** Audits bank, `bank_kind`, `fowView`, cross-faction alignment, and turn monotonicity for sightings sync. */
@@ -622,7 +610,7 @@ function validateAnalyticalUpdateInputs(
     );
   }
 
-  return okResult(undefined);
+  return validateAnalyticalPayloadStructure(output, "$.intelligence_output");
 }
 
 /**
@@ -759,6 +747,36 @@ function auditStrategicMemoryBankBase(bank: StrategicMemoryBank): PromptMemoryRe
   return okResult(undefined);
 }
 
+/** Validates pre-existing active directives, history snapshots, and notes on a `StrategicMemoryBank`. */
+function validateExistingStrategicBankEntries(
+  bank: StrategicMemoryBank
+): PromptMemoryResult<void> {
+  if (bank.active_standing_directives !== null) {
+    const preExistingCheck = validateStandingDirectivesSnapshotStructure(
+      bank.active_standing_directives,
+      "$.strategic_bank.active_standing_directives"
+    );
+    if (!preExistingCheck.ok) {
+      return preExistingCheck;
+    }
+  }
+
+  for (let index = 0; index < bank.directive_history.length; index += 1) {
+    const archivedCheck = validateStandingDirectivesSnapshotStructure(
+      bank.directive_history[index]!,
+      `$.strategic_bank.directive_history[${index}]`
+    );
+    if (!archivedCheck.ok) {
+      return archivedCheck;
+    }
+  }
+
+  return validateStrategicNotesStructure(
+    bank.strategic_notes,
+    "$.strategic_bank.strategic_notes"
+  );
+}
+
 /** Audits bank, update payload, nested scopes, turn monotonicity, and optional `roleTopology`. */
 function validateStrategicUpdatePreconditions(
   bank: StrategicMemoryBank,
@@ -804,14 +822,9 @@ function validateStrategicUpdatePreconditions(
     return nestedScopeCheck;
   }
 
-  if (bank.active_standing_directives !== null) {
-    const preExistingCheck = validateTheaterDirectivesStructure(
-      bank.active_standing_directives.theater_directives,
-      "$.strategic_bank.active_standing_directives.theater_directives"
-    );
-    if (!preExistingCheck.ok) {
-      return preExistingCheck;
-    }
+  const existingEntriesCheck = validateExistingStrategicBankEntries(bank);
+  if (!existingEntriesCheck.ok) {
+    return existingEntriesCheck;
   }
 
   if (
@@ -856,9 +869,9 @@ function buildFromStandingDirectivesSnapshot(
       "standingDirectives.turn must equal update.turn."
     );
   }
-  const structureCheck = validateTheaterDirectivesStructure(
-    incoming.theater_directives,
-    "$.update.standingDirectives.theater_directives"
+  const structureCheck = validateStandingDirectivesSnapshotStructure(
+    incoming,
+    "$.update.standingDirectives"
   );
   if (!structureCheck.ok) {
     return structureCheck;
@@ -890,6 +903,15 @@ function reconcileHighCommandDirectives(
   activeTheaterIds: readonly CommandNodeId[],
   maxText: number
 ): PromptMemoryResult<StandingDirectivesSnapshot> {
+  if (typeof incoming.national_intent !== "string") {
+    return singleDetailError(
+      "SCHEMA_VALIDATION_FAILED",
+      "highCommandDirectives national_intent must be a string.",
+      "$.update.highCommandDirectives.national_intent",
+      "INVALID_NATIONAL_INTENT",
+      "Expected a string for highCommandDirectives.national_intent."
+    );
+  }
   const structureCheck = validateTheaterDirectivesStructure(
     incoming.theater_directives,
     "$.update.highCommandDirectives.theater_directives"
@@ -1054,10 +1076,7 @@ function resolveStrategicCompactionMode(
   if (hasDirectivesUpdate) {
     return "directives_only";
   }
-  if (hasNotesUpdate) {
-    return "notes_only";
-  }
-  return "combined";
+  return "notes_only";
 }
 
 /**
@@ -1110,10 +1129,10 @@ export function applyStrategicMemoryUpdate(
   let nextStrategicNotes: StrategicMemoryNote[] = bank.strategic_notes.map((note) =>
     cloneJsonValue(note)
   );
-  if (update.strategicNotes !== undefined) {
+  if (hasNotesUpdate) {
     const mergedNotes = mergeUpdatedStrategicNotes(
       bank.strategic_notes,
-      update.strategicNotes,
+      update.strategicNotes!,
       update.turn,
       configResult.value
     );
@@ -1218,9 +1237,9 @@ function buildCarriedForwardDirectives(
   turn: number,
   fallbackReason: string
 ): PromptMemoryResult<StandingDirectivesSnapshot> {
-  const priorStructureCheck = validateTheaterDirectivesStructure(
-    priorActive.theater_directives,
-    "$.strategic_bank.active_standing_directives.theater_directives"
+  const priorStructureCheck = validateStandingDirectivesSnapshotStructure(
+    priorActive,
+    "$.strategic_bank.active_standing_directives"
   );
   if (!priorStructureCheck.ok) {
     return priorStructureCheck;

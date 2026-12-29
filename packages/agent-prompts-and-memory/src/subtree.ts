@@ -17,6 +17,7 @@ import {
   compareCodePoints,
   getOwnProperty,
   isPlainObject,
+  isValidIdentifier,
   okResult,
   singleDetailError
 } from "./results.js";
@@ -126,7 +127,7 @@ export function isActiveNationControlledByMajorPower(
  *
  * @param view - View header exposing `viewing_side`, `active_side`, `active_power`, and `diplomacy`.
  * @returns Resolved `"allies" | "axis"` `PlayableSide` on success, or `TAINTED_GROUND_TRUTH_FIELD`
- * when `active_side` is invalid or `active_power` is absent from `diplomacy.major_powers`.
+ * when `viewing_side`, `active_side`, or `active_power`'s diplomacy `side_id` is missing or invalid.
  */
 export function resolveViewingPlayableSide(view: {
   readonly viewing_side: SideId;
@@ -134,6 +135,16 @@ export function resolveViewingPlayableSide(view: {
   readonly active_power: MajorPowerId;
   readonly diplomacy: FowDiplomacyView;
 }): PromptMemoryResult<PlayableSide> {
+  if (!isValidIdentifier(view.viewing_side)) {
+    return singleDetailError(
+      "TAINTED_GROUND_TRUTH_FIELD",
+      "Viewing side on view is missing or invalid.",
+      "$.viewing_side",
+      "INVALID_VIEWING_SIDE",
+      "Unable to resolve viewingPlayableSide without a valid viewing_side identifier."
+    );
+  }
+
   if (view.active_side !== "allies" && view.active_side !== "axis") {
     return singleDetailError(
       "TAINTED_GROUND_TRUTH_FIELD",
@@ -165,6 +176,16 @@ export function resolveViewingPlayableSide(view: {
       "$.active_power",
       "MISSING_ACTIVE_POWER",
       "Unable to resolve viewingPlayableSide without an active_power diplomacy entry."
+    );
+  }
+
+  if (!isValidIdentifier(activePowerEntry.side_id)) {
+    return singleDetailError(
+      "TAINTED_GROUND_TRUTH_FIELD",
+      "Active power side_id is missing or invalid.",
+      "$.diplomacy.major_powers",
+      "INVALID_ACTIVE_POWER_SIDE",
+      "Unable to resolve viewingPlayableSide without a valid active_power side_id."
     );
   }
 

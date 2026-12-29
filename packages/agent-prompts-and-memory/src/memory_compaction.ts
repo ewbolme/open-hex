@@ -18,11 +18,11 @@ import {
   DEFAULT_MAX_STRATEGIC_ENTRIES,
   INTEL_BANK_FRAMING_RESERVE_BYTES,
   MAX_MEMORY_PAYLOAD_BYTES,
-  MAX_THEATERS_PER_POWER,
   MIN_INTEL_ANALYTICAL_BYTES,
   MIN_INTEL_SIGHTINGS_BYTES,
   MIN_STRATEGIC_BANK_BYTES
 } from "./constants.js";
+import { validateTheaterDirectivesStructure } from "./memory_validation.js";
 import {
   cloneJsonValue,
   compareCodePoints,
@@ -252,61 +252,7 @@ export function validateIntelBankTurnOrdering(
   return okResult(undefined);
 }
 
-/**
- * Verifies `theater_directives` is an array of plain objects within `MAX_THEATERS_PER_POWER`
- * containing zero duplicate `theater_command_id` entries.
- *
- * @param directives - Candidate array of `TheaterDirectiveEntry` items.
- * @param path - Canonical error path prefix for diagnostics.
- * @returns `ok: true` when valid, or `SCHEMA_VALIDATION_FAILED` on cap or duplicate violations.
- */
-export function validateTheaterDirectivesStructure(
-  directives: readonly TheaterDirectiveEntry[],
-  path: string
-): PromptMemoryResult<void> {
-  if (!Array.isArray(directives)) {
-    return singleDetailError(
-      "SCHEMA_VALIDATION_FAILED",
-      "theater_directives must be an array.",
-      path,
-      "INVALID_THEATER_DIRECTIVES",
-      "Expected an array of TheaterDirectiveEntry objects."
-    );
-  }
-  if (directives.length > MAX_THEATERS_PER_POWER) {
-    return singleDetailError(
-      "SCHEMA_VALIDATION_FAILED",
-      "theater_directives exceeds MAX_THEATERS_PER_POWER.",
-      path,
-      "MAX_THEATERS_EXCEEDED",
-      "Standing directives exceed the maximum allowed number of theaters per power."
-    );
-  }
-  const seenTheaters = new Set<string>();
-  for (let index = 0; index < directives.length; index += 1) {
-    const entry = directives[index];
-    if (!isPlainObject(entry) || typeof entry.theater_command_id !== "string") {
-      return singleDetailError(
-        "SCHEMA_VALIDATION_FAILED",
-        "theater_directives contains a malformed entry.",
-        `${path}[${index}]`,
-        "INVALID_THEATER_DIRECTIVE",
-        "Every theater_directives entry must be an object with a string theater_command_id."
-      );
-    }
-    if (seenTheaters.has(entry.theater_command_id)) {
-      return singleDetailError(
-        "SCHEMA_VALIDATION_FAILED",
-        "theater_directives contains duplicate theater_command_id entries.",
-        `${path}[${index}].theater_command_id`,
-        "DUPLICATE_THEATER_DIRECTIVE",
-        "Duplicate theater_command_id inside standing directives."
-      );
-    }
-    seenTheaters.add(entry.theater_command_id);
-  }
-  return okResult(undefined);
-}
+export { validateTheaterDirectivesStructure };
 
 /**
  * Verifies internal turn-ordering invariants and active directive bounds on a `StrategicMemoryBank`.

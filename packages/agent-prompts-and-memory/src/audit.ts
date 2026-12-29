@@ -49,6 +49,14 @@ import type {
 /** Closed set of canonical `HexVisibility` string literals. */
 const VALID_HEX_VISIBILITIES = new Set<string>(["unseen", "transient", "persistent"]);
 
+/** Explicit ownership scope enforcing either side-only or side-plus-controlling-power isolation. */
+type EntityOwnershipScope =
+  | { readonly kind: "side_only" }
+  | { readonly kind: "major_power"; readonly majorPowerId: MajorPowerId };
+
+/** Reusable side-only ownership scope for full-map friendly or allied-in-AO collections. */
+const SIDE_ONLY_SCOPE: EntityOwnershipScope = { kind: "side_only" };
+
 /** Creates a non-reflecting `TAINTED_GROUND_TRUTH_FIELD` error at a canonical path. */
 function taintedError(
   path: string,
@@ -94,17 +102,14 @@ function inspectObjectProperties(
       if (isOptional) {
         continue;
       }
-      if (childNode.kind !== "primitive") {
-        return taintedError(
-          `${path}.${key}`,
-          "NULL_CONTAINER",
-          "Required container value is missing or undefined."
-        );
-      }
-      continue;
+      return taintedError(
+        `${path}.${key}`,
+        "NULL_CONTAINER",
+        "Required field is missing or undefined."
+      );
     }
 
-    const childAllowNull = childNode.kind === "primitive" ? true : isNullable;
+    const childAllowNull = isNullable;
     const propertyResult = inspectAllowlistValue(
       propertyValue,
       childNode,
@@ -230,10 +235,10 @@ function inspectAllowlistValue(
   activeAncestors: Set<object>
 ): PromptMemoryResult<void> {
   if (current === null || current === undefined) {
-    if (allowNull && (current === null || node.kind === "primitive")) {
+    if (allowNull && current === null) {
       return okResult(undefined);
     }
-    return taintedError(path, "NULL_CONTAINER", "Required container value is missing or null.");
+    return taintedError(path, "NULL_CONTAINER", "Required value is missing or null.");
   }
 
   if (node.kind === "primitive") {
@@ -492,12 +497,12 @@ function auditHexViews(
   return okResult(undefined);
 }
 
-/** Verifies every entity in a record map satisfies `viewingSide` and optional controlling-power ownership. */
+/** Verifies every entity in a record map satisfies `viewingSide` and explicit `ownershipScope`. */
 function auditNationOwnedMap(
   recordMap: unknown,
   diplomacy: FowDiplomacyView,
   viewingSide: SideId,
-  requiredMajorPowerId: MajorPowerId | null,
+  ownershipScope: EntityOwnershipScope,
   path: string
 ): PromptMemoryResult<void> {
   if (!isPlainObject(recordMap)) {
@@ -517,8 +522,9 @@ function auditNationOwnedMap(
       );
     }
     if (
-      requiredMajorPowerId !== null &&
-      !isNationControlledByMajorPower(ownerNation, requiredMajorPowerId, diplomacy)
+      ownershipScope.kind === "major_power" &&
+      (!isValidIdentifier(ownershipScope.majorPowerId) ||
+        !isNationControlledByMajorPower(ownerNation, ownershipScope.majorPowerId, diplomacy))
     ) {
       return taintedError(
         path,
@@ -530,19 +536,19 @@ function auditNationOwnedMap(
   return okResult(undefined);
 }
 
-/** Verifies every task force and all nested ships satisfy `viewingSide` and optional controlling-power ownership. */
+/** Verifies every task force and all nested ships satisfy `viewingSide` and explicit `ownershipScope`. */
 function auditTaskForceMap(
   taskForces: unknown,
   diplomacy: FowDiplomacyView,
   viewingSide: SideId,
-  requiredMajorPowerId: MajorPowerId | null,
+  ownershipScope: EntityOwnershipScope,
   path: string
 ): PromptMemoryResult<void> {
   const outerCheck = auditNationOwnedMap(
     taskForces,
     diplomacy,
     viewingSide,
-    requiredMajorPowerId,
+    ownershipScope,
     path
   );
   if (!outerCheck.ok) {
@@ -561,8 +567,13 @@ function auditTaskForceMap(
       const shipOwnerNation = ship.owner_nation as NationId;
       if (
         !isNationOnSide(shipOwnerNation, viewingSide, diplomacy) ||
-        (requiredMajorPowerId !== null &&
-          !isNationControlledByMajorPower(shipOwnerNation, requiredMajorPowerId, diplomacy))
+        (ownershipScope.kind === "major_power" &&
+          (!isValidIdentifier(ownershipScope.majorPowerId) ||
+            !isNationControlledByMajorPower(
+              shipOwnerNation,
+              ownershipScope.majorPowerId,
+              diplomacy
+            )))
       ) {
         return taintedError(
           path,
@@ -575,13 +586,13 @@ function auditTaskForceMap(
   return okResult(undefined);
 }
 
-/** Verifies a command-node or fixed-attachment map belongs strictly to `viewingSide` and optional `requiredMajorPowerId`. */
+/** Verifies a command-node or fixed-attachment map belongs strictly to `viewingSide` and explicit `ownershipScope`. */
 function auditPowerOwnedMap(
   recordMap: unknown,
   powerFieldName: "major_power_id" | "owner_power",
   diplomacy: FowDiplomacyView,
   viewingSide: SideId,
-  requiredMajorPowerId: MajorPowerId | null,
+  ownershipScope: EntityOwnershipScope,
   path: string
 ): PromptMemoryResult<void> {
   if (!isPlainObject(recordMap)) {
@@ -598,7 +609,9 @@ function auditPowerOwnedMap(
     if (
       powerView === undefined ||
       powerView.side_id !== viewingSide ||
-      (requiredMajorPowerId !== null && powerId !== requiredMajorPowerId)
+      (ownershipScope.kind === "major_power" &&
+        (!isValidIdentifier(ownershipScope.majorPowerId) ||
+          powerId !== ownershipScope.majorPowerId))
     ) {
       return taintedError(
         path,
@@ -643,35 +656,35 @@ function auditFriendlyFowCollections(fowView: FowView): PromptMemoryResult<void>
       "major_power_id",
       fowView.diplomacy,
       fowView.viewing_side,
-      null,
+      SIDE_ONLY_SCOPE,
       "$.fow_view.friendly_command_nodes"
     ),
     auditNationOwnedMap(
       fowView.friendly_ground_units,
       fowView.diplomacy,
       fowView.viewing_side,
-      null,
+      SIDE_ONLY_SCOPE,
       "$.fow_view.friendly_ground_units"
     ),
     auditNationOwnedMap(
       fowView.friendly_port_ships,
       fowView.diplomacy,
       fowView.viewing_side,
-      null,
+      SIDE_ONLY_SCOPE,
       "$.fow_view.friendly_port_ships"
     ),
     auditTaskForceMap(
       fowView.friendly_task_forces,
       fowView.diplomacy,
       fowView.viewing_side,
-      null,
+      SIDE_ONLY_SCOPE,
       "$.fow_view.friendly_task_forces"
     ),
     auditNationOwnedMap(
       fowView.friendly_air_wings,
       fowView.diplomacy,
       fowView.viewing_side,
-      null,
+      SIDE_ONLY_SCOPE,
       "$.fow_view.friendly_air_wings"
     ),
     auditPowerOwnedMap(
@@ -679,7 +692,7 @@ function auditFriendlyFowCollections(fowView: FowView): PromptMemoryResult<void>
       "owner_power",
       fowView.diplomacy,
       fowView.viewing_side,
-      null,
+      SIDE_ONLY_SCOPE,
       "$.fow_view.friendly_fixed_attachments"
     )
   ];
@@ -758,6 +771,10 @@ export function auditFowView(
 
 /** Runs semantic ownership audits across all subtree, allied-in-AO, attachment, and hex collections in `TheaterFowSlice`. */
 function auditTheaterSliceCollections(theaterSlice: TheaterFowSlice): PromptMemoryResult<void> {
+  const subtreePowerScope: EntityOwnershipScope = {
+    kind: "major_power",
+    majorPowerId: theaterSlice.major_power_id
+  };
   const checks: readonly PromptMemoryResult<void>[] = [
     auditHexViews(
       theaterSlice.hexes,
@@ -769,7 +786,7 @@ function auditTheaterSliceCollections(theaterSlice: TheaterFowSlice): PromptMemo
       theaterSlice.allied_in_ao_ground_units,
       theaterSlice.diplomacy,
       theaterSlice.viewing_side,
-      null,
+      SIDE_ONLY_SCOPE,
       "$.theater_slice.allied_in_ao_ground_units"
     ),
     auditPowerOwnedMap(
@@ -777,7 +794,7 @@ function auditTheaterSliceCollections(theaterSlice: TheaterFowSlice): PromptMemo
       "owner_power",
       theaterSlice.diplomacy,
       theaterSlice.viewing_side,
-      null,
+      SIDE_ONLY_SCOPE,
       "$.theater_slice.friendly_fixed_attachments"
     ),
     auditPowerOwnedMap(
@@ -785,35 +802,35 @@ function auditTheaterSliceCollections(theaterSlice: TheaterFowSlice): PromptMemo
       "major_power_id",
       theaterSlice.diplomacy,
       theaterSlice.viewing_side,
-      theaterSlice.major_power_id,
+      subtreePowerScope,
       "$.theater_slice.subtree_command_nodes"
     ),
     auditNationOwnedMap(
       theaterSlice.subtree_ground_units,
       theaterSlice.diplomacy,
       theaterSlice.viewing_side,
-      theaterSlice.major_power_id,
+      subtreePowerScope,
       "$.theater_slice.subtree_ground_units"
     ),
     auditNationOwnedMap(
       theaterSlice.subtree_port_ships,
       theaterSlice.diplomacy,
       theaterSlice.viewing_side,
-      theaterSlice.major_power_id,
+      subtreePowerScope,
       "$.theater_slice.subtree_port_ships"
     ),
     auditTaskForceMap(
       theaterSlice.subtree_task_forces,
       theaterSlice.diplomacy,
       theaterSlice.viewing_side,
-      theaterSlice.major_power_id,
+      subtreePowerScope,
       "$.theater_slice.subtree_task_forces"
     ),
     auditNationOwnedMap(
       theaterSlice.subtree_air_wings,
       theaterSlice.diplomacy,
       theaterSlice.viewing_side,
-      theaterSlice.major_power_id,
+      subtreePowerScope,
       "$.theater_slice.subtree_air_wings"
     )
   ];
@@ -831,8 +848,8 @@ function auditTheaterSliceCollections(theaterSlice: TheaterFowSlice): PromptMemo
  *
  * @param theaterSlice - Theater-scoped Fog-of-War projection to verify.
  * @returns Deterministically resolved `{ viewingPlayableSide }` on success, or
- * `TAINTED_GROUND_TRUTH_FIELD` on non-allowlisted keys, null containers, invalid `viewing_side`
- * or `visibility`, or foreign subtree/allied entities.
+ * `TAINTED_GROUND_TRUTH_FIELD` on non-allowlisted keys, null containers, invalid `viewing_side`,
+ * `major_power_id`, or `visibility`, or foreign subtree/allied entities.
  */
 export function auditTheaterFowSlice(
   theaterSlice: TheaterFowSlice
@@ -854,6 +871,17 @@ export function auditTheaterFowSlice(
       "$.theater_slice.viewing_side",
       "INVALID_VIEWING_SIDE",
       "TheaterFowSlice viewing_side must be a valid side identifier."
+    );
+  }
+
+  if (
+    typeof theaterSlice.major_power_id !== "string" ||
+    !isValidIdentifier(theaterSlice.major_power_id)
+  ) {
+    return taintedError(
+      "$.theater_slice.major_power_id",
+      "INVALID_MAJOR_POWER_ID",
+      "TheaterFowSlice major_power_id must be a valid major power identifier."
     );
   }
 

@@ -319,11 +319,18 @@ function runReverseReportCappingPass(
   }
 }
 
+/** Measures the minimum serialized UTF-8 byte floor of `reports` with empty `frontline_assessment` fields. */
+function measureReportsWithoutFrontlineBytes(reports: readonly MutableStage1Report[]): number {
+  const flooredReports = reports.map((report) => ({ ...report, frontline_assessment: "" }));
+  return utf8ByteLength(JSON.stringify(flooredReports));
+}
+
 /**
  * Sorts Stage 1 theater staff reports by `sector_status` severity DESC then `theater_command_id`
  * code-point ASC and enforces both per-report and combined UTF-8 byte caps without mutating `reports`.
  * Preserves `theater_command_id`, `sector_status`, and `frontline_assessment` ahead of secondary
- * details before truncating lower-priority trailing reports on UTF-8 code-point boundaries.
+ * details, dropping unfittable trailing low-severity reports before truncating surviving
+ * `frontline_assessment` text on UTF-8 code-point boundaries.
  *
  * @param reports - Audited Stage 1 theater staff reports to project into Stage 2 Bucket 2.
  * @param maxPerReportBytes - Positive UTF-8 byte cap applied to each individual serialized report.
@@ -344,6 +351,14 @@ export function sortAndCapStage1Reports(
   }
 
   runReverseReportCappingPass(sorted, maxTotalBytes, false);
+
+  while (
+    sorted.length > 0 &&
+    measureReportsWithoutFrontlineBytes(sorted) > maxTotalBytes
+  ) {
+    sorted.pop();
+  }
+
   runReverseReportCappingPass(sorted, maxTotalBytes, true);
 
   while (sorted.length > 0 && utf8ByteLength(JSON.stringify(sorted)) > maxTotalBytes) {
@@ -465,7 +480,8 @@ function packTrailingBuckets(
     if (packedResult.value.text !== null) {
       assembledParts.push(packedResult.value.text);
       bucketTokenCounts[index] = packedResult.value.tokens;
-    } else if (bucket.omittedCount > 0) {
+    }
+    if (bucket.omittedCount > 0) {
       budgetExhaustedByHigherPriority = true;
     }
   }
