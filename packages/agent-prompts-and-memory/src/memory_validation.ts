@@ -265,6 +265,7 @@ export function validateAnalyticalPayloadStructure(
   basePath: string
 ): PromptMemoryResult<void> {
   if (
+    !isPlainObject(output) ||
     typeof output.strategic_intel_summary !== "string" ||
     typeof output.estimated_enemy_spare_resources !== "string" ||
     !isStringArray(output.inferred_enemy_priorities)

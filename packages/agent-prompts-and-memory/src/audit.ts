@@ -249,6 +249,17 @@ function inspectAllowlistValue(
         "Expected a primitive value rather than a structured container."
       );
     }
+    if (
+      typeof current !== "string" &&
+      typeof current !== "boolean" &&
+      !(typeof current === "number" && Number.isFinite(current))
+    ) {
+      return taintedError(
+        path,
+        "INVALID_PRIMITIVE",
+        "Expected a finite JSON primitive value."
+      );
+    }
     return okResult(undefined);
   }
 

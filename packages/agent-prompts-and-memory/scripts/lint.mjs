@@ -58,6 +58,15 @@ const GLOBAL_ROOT_IDENTIFIERS = new Set([
 /** Timer functions whose string-typed first argument performs implicit dynamic code evaluation. */
 const STRING_EVAL_TIMERS = new Set(["setTimeout", "setInterval"]);
 
+/** Property keys forbidden in any destructuring binding or assignment target regardless of source expression. */
+const FORBIDDEN_DESTRUCTURED_PROPERTY_KEYS = new Set(["constructor", "getBuiltinModule"]);
+
+/** Maximum recursion depth when statically folding concatenated or templated string keys. */
+const MAX_STATIC_KEY_DEPTH = 64;
+
+/** Maximum recursion depth when inspecting destructuring assignment target patterns. */
+const MAX_ASSIGNMENT_PATTERN_DEPTH = 64;
+
 /** Compares two strings strictly in UTF-16 code-point order. */
 function compareCodePoints(left, right) {
   if (left < right) {
@@ -115,13 +124,16 @@ function isAllowedRelativeSpecifier(specifier, relativePath) {
   return currentSegments.length > minimumDepth;
 }
 
-/** Reports whether a static module specifier matches the strict INV-7 allowlist without traversal or backslashes. */
+/** Reports whether a static module specifier matches the strict INV-7 allowlist without traversal, URL encodings, or backslashes. */
 function isAllowedModuleSpecifier(specifier, relativePath) {
   if (
     typeof specifier !== "string" ||
     specifier.length === 0 ||
     specifier.includes("\\") ||
-    specifier.includes("\0")
+    specifier.includes("\0") ||
+    specifier.includes("%") ||
+    specifier.includes("?") ||
+    specifier.includes("#")
   ) {
     return false;
   }
@@ -166,11 +178,36 @@ function unwrapExpression(expression) {
   return current;
 }
 
-/** Extracts a static string key from a string literal or no-substitution template expression. */
-function extractStaticStringKey(expression) {
+/** Extracts a static string key by folding string literals, `+` concatenations, and static template spans. */
+function extractStaticStringKey(expression, depth = 0) {
+  if (!expression || depth > MAX_STATIC_KEY_DEPTH) {
+    return null;
+  }
   const unwrapped = unwrapExpression(expression);
   if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
     return unwrapped.text;
+  }
+  if (
+    ts.isBinaryExpression(unwrapped) &&
+    unwrapped.operatorToken.kind === ts.SyntaxKind.PlusToken
+  ) {
+    const leftText = extractStaticStringKey(unwrapped.left, depth + 1);
+    if (leftText === null) {
+      return null;
+    }
+    const rightText = extractStaticStringKey(unwrapped.right, depth + 1);
+    return rightText === null ? null : leftText + rightText;
+  }
+  if (ts.isTemplateExpression(unwrapped)) {
+    let combined = unwrapped.head.text;
+    for (const templateSpan of unwrapped.templateSpans) {
+      const spanText = extractStaticStringKey(templateSpan.expression, depth + 1);
+      if (spanText === null) {
+        return null;
+      }
+      combined += spanText + templateSpan.literal.text;
+    }
+    return combined;
   }
   return null;
 }
@@ -341,6 +378,48 @@ function inspectNestedObjectAssignmentPattern(objectLiteral, relativePath, viola
   }
 }
 
+/** Recursively inspects a destructuring assignment target for forbidden `constructor` or `getBuiltinModule` keys. */
+function inspectAssignmentTargetPattern(expression, relativePath, violations, depth = 0) {
+  if (!expression || depth > MAX_ASSIGNMENT_PATTERN_DEPTH) {
+    return;
+  }
+  const target = unwrapExpression(expression);
+  if (ts.isObjectLiteralExpression(target)) {
+    for (const property of target.properties) {
+      if (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
+        const propertyKey = extractBindingPropertyKey(property.name, null);
+        if (propertyKey !== null && FORBIDDEN_DESTRUCTURED_PROPERTY_KEYS.has(propertyKey)) {
+          violations.push(
+            `${relativePath}: forbidden ${propertyKey} assignment destructuring detected`
+          );
+        }
+        if (ts.isPropertyAssignment(property)) {
+          inspectAssignmentTargetPattern(property.initializer, relativePath, violations, depth + 1);
+        }
+      } else if (ts.isSpreadAssignment(property)) {
+        inspectAssignmentTargetPattern(property.expression, relativePath, violations, depth + 1);
+      }
+    }
+    return;
+  }
+  if (ts.isArrayLiteralExpression(target)) {
+    for (const element of target.elements) {
+      if (ts.isSpreadElement(element)) {
+        inspectAssignmentTargetPattern(element.expression, relativePath, violations, depth + 1);
+      } else if (!ts.isOmittedExpression(element)) {
+        inspectAssignmentTargetPattern(element, relativePath, violations, depth + 1);
+      }
+    }
+    return;
+  }
+  if (
+    ts.isBinaryExpression(target) &&
+    target.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  ) {
+    inspectAssignmentTargetPattern(target.left, relativePath, violations, depth + 1);
+  }
+}
+
 /** Inspects destructuring declarations, parameter defaults, and assignment patterns from a global root. */
 function inspectGlobalRootDestructuring(node, relativePath, violations) {
   if (
@@ -455,15 +534,21 @@ function inspectAstNode(node, relativePath, violations) {
     inspectCallOrNewExpression(node, relativePath, violations);
   } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
     inspectPropertyOrElementAccess(node, relativePath, violations);
-  } else if (
-    ts.isVariableDeclaration(node) ||
-    ts.isParameter(node) ||
-    ts.isBinaryExpression(node)
-  ) {
+  } else if (ts.isVariableDeclaration(node) || ts.isParameter(node)) {
     inspectGlobalRootDestructuring(node, relativePath, violations);
+  } else if (ts.isBinaryExpression(node)) {
+    inspectGlobalRootDestructuring(node, relativePath, violations);
+    if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      inspectAssignmentTargetPattern(node.left, relativePath, violations);
+    }
+  } else if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
+    if (!ts.isVariableDeclarationList(node.initializer)) {
+      inspectAssignmentTargetPattern(node.initializer, relativePath, violations);
+    }
   } else if (ts.isBindingElement(node)) {
-    if (extractBindingPropertyKey(node.propertyName, node.name) === "constructor") {
-      violations.push(`${relativePath}: forbidden constructor destructuring detected`);
+    const bindingKey = extractBindingPropertyKey(node.propertyName, node.name);
+    if (bindingKey !== null && FORBIDDEN_DESTRUCTURED_PROPERTY_KEYS.has(bindingKey)) {
+      violations.push(`${relativePath}: forbidden ${bindingKey} destructuring detected`);
     }
   } else if (ts.isIdentifier(node)) {
     if (

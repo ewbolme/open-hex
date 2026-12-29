@@ -832,12 +832,15 @@ function configFail(
   return { ok: false, isConfigError: true, details: [{ path, code, summary }] };
 }
 
-/** Recursively enforces `MAX_JSON_DEPTH`, acyclicity, and prototype-key safety even on open schemas. */
+/** Recursively enforces finite numbers, `MAX_JSON_DEPTH`, acyclicity, and prototype-key safety even on open schemas. */
 function validateCandidateBoundsAndKeys(
   current: unknown,
   containerDepth: number,
   activeAncestors: Set<object>
 ): InternalValidationOutcome {
+  if (typeof current === "number" && !Number.isFinite(current)) {
+    return candidateFail("$", "INVALID_NUMBER", "Numeric value must be a finite JSON number.");
+  }
   if (current === null || typeof current !== "object") {
     return { ok: true };
   }
