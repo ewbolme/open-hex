@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-agent_prompts_and_memory
 sdd_level: COMPONENT
 sdd_implements: agent_prompts_and_memory
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # `agent_prompts_and_memory` Technical Design Specification
@@ -543,13 +543,13 @@ All `parse*` entrypoints reject `!rawJson.isWellFormed()` (`INVALID_JSON`) and `
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `packages/agent-prompts-and-memory/package.json` | linter |
-| [ ] | `packages/agent-prompts-and-memory/tsconfig.json` | linter |
-| [ ] | Role Output Schemas, Provider Projections & Pure-TS Draft 2020-12 Validator (`@open-hex/agent-prompts-and-memory`) | unit, linter |
-| [ ] | Staff-Cycle Resolver & Write-Disjoint Stage 2 Action Partitioner | unit, linter |
-| [ ] | Static-Prefix-First Role Prompt Builders & Priority-Bucketed Token Packer | unit, linter |
-| [ ] | Stage 1–3 Output Parsers, Stage 2 Translator & Pre-Move Stage 3 Subtree Validator | unit, linter |
-| [ ] | Dual-Layer `IntelMemoryBank`, `StrategicMemoryBank`, Fallback Standing-Order Synthesizer & `MemoryEnvelope` SHA-256 Codec | unit, linter |
+| [x] | `packages/agent-prompts-and-memory/package.json` | linter |
+| [x] | `packages/agent-prompts-and-memory/tsconfig.json` | linter |
+| [x] | Role Output Schemas, Provider Projections & Pure-TS Draft 2020-12 Validator (`@open-hex/agent-prompts-and-memory`) | unit, linter |
+| [x] | Staff-Cycle Resolver & Write-Disjoint Stage 2 Action Partitioner | unit, linter |
+| [x] | Static-Prefix-First Role Prompt Builders & Priority-Bucketed Token Packer | unit, linter |
+| [x] | Stage 1–3 Output Parsers, Stage 2 Translator & Pre-Move Stage 3 Subtree Validator | unit, linter |
+| [x] | Dual-Layer `IntelMemoryBank`, `StrategicMemoryBank`, Fallback Standing-Order Synthesizer & `MemoryEnvelope` SHA-256 Codec | unit, linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 

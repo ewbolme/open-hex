@@ -390,10 +390,10 @@ The following shared `WorldState` fields span multiple Rust simulation cuts via 
 * **Upholds:** CINV-1, CINV-2, CINV-4, CINV-6
 
 ### Cut: `agent_prompts_and_memory`
-* **Target Spec:** `docs/openspec/specs/agent_prompts_and_memory/spec.md`
+* **Target Spec:** `docs/openspec/specs/agent_prompts_and_memory/design.md`
 * **Core Role:** Owns TypeScript role-generic prompt builders, Rust-generated structured JSON output schemas and Stage 2 `TurnAction` translation (consuming `packages/protocol-types`), subtree target authorization, write-disjoint Stage 2a/2b schema partitioning, priority-bucketed token-budgeted `FowView` context projection, and versioned bounded persistent memory banks (`IntelMemoryBank` with composite-priority sightings eviction + `StrategicMemoryBank`) over a configurable staff-cycle topology.
 * **Archetype:** `module`
-* **Status:** Proposed
+* **Status:** Completed
 * **Depends on:** `sim_core`, `fog_of_war`, `tactical_executor`
 * **Data Boundaries:** Consumes strictly generated JSON Schemas and TypeScript DTOs emitted by Build Pipeline Step 2 (`crates/xtask` from `sim_core`, `fog_of_war`, and `tactical_executor`) into the zero-WASM workspace package `packages/protocol-types` (zero direct Rust crate linking; `RSK-037`, `RSK-039`, `RSK-079`), including `fog_of_war`'s `FowView` (with command-tree ownership and `TheaterFowSlice` per `RSK-047`), `fog_of_war::SimulationEngine::role_topology()`, Stage 2 strategic-order and Stage 3 plan schemas, prior-turn standing High Command directives (including synthesized/carried-forward fallback summaries), and exact-match `memory_schema_version`-tagged faction-scoped `sim_core::MemoryEnvelope` DTOs (`RSK-077`; persisted by `match_protocol`); emits assembled role prompts over a configurable staff-cycle topology (default 3-stage: Stage 1 -> Stage 2a -> Stage 2b -> Stage 3) using structured JSON data blocks, parsed/validated Stage 2 `TurnAction` DTOs and Stage 3 plan DTOs, and updated deterministically compacted memory deltas (with zero network I/O and no unused v1 Theater/Branch persistent memory toggle).
 * **Key Capabilities:**
