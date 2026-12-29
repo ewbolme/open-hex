@@ -1119,6 +1119,22 @@
 - **Affected Contracts / Cuts:** Completes Cut 8 (`economy_and_production`); unblocks Cut 11 (`turn_engine`) once Cuts 9–10 land; advances goal execution immediately to Cut 9 (`campaign_and_events`).
 - **How to Revisit:** Deduplicate `MaintenanceTargetRef<'a>` opportunistically if `crates/economy_and_production` is touched during Cut 11 `turn_engine` integration.
 
+### DEC-079 — Cut 9 (`campaign_and_events`) Initial Architecture, Diplomatic Constants, Capitulation Cleanup & Victory Tiebreak
+- **Authority:** Elephant decision (delegated upfront by user across `/sdd-egm-draft-and-discuss campaign_and_events` Stages 1–3 promotion)
+- **Cut:** `campaign_and_events` (`crates/campaign_and_events`; zero edits to Cuts 1–8 crates or `packages/**`)
+- **Impact:** High (establishes Cut 9's pure-Rust diplomacy, declarative event engine, minor alignment/spawning, capitulation cleanup, and victory evaluation contracts consumed by Cut 11 `turn_engine` and Cut 13 `standard_ai` without altering any `sim_core`, `fog_of_war`, or `PROTOCOL_ABI_VERSION` wire DTOs)
+- **Related Findings:** `architecture_brief.md` `CINV-1`, `CINV-2`, `CINV-4`, `CINV-6`, `RSK-011`, `RSK-040`, `RSK-071`, `RSK-075`, `RSK-076`, `RSK-121`, `RSK-133`
+- **Decision:**
+  1. **Composable Pure-Rust Entrypoints Matching Frozen `sim_core` & `fog_of_war`:** Expose `CampaignActionValidator` (`DomainActionValidator`), `execute_campaign_action` (all 3 `CampaignAction` variants, zero `action_seq` mutation), `campaign_date_for_turn` (exact proleptic Gregorian checked arithmetic matching Cut 4), `evaluate_condition`, `evaluate_campaign_events` (`300`), `resolve_expired_pending_decisions` (`310`), `evaluate_capitulations` (`320`), and `evaluate_victory` (`330`), emitting `Vec<DomainEvent>` for `turn_engine` cross-cut reconciliation without coupling Cut 9 to Cuts 4, 8, or 10.
+  2. **Linear Diplomatic Influence & `MAX_THEATERS_PER_POWER` Fallback:** Fix `INFLUENCE_BPS_PER_IC = 50` (`0.5%`/IC) and `MINOR_ALIGNMENT_JOIN_THRESHOLD_BPS = 10_000` (auto-aligning + mobilizing dormant `OobSpec::minor_mobilization_forces` upon reaching 100%). When aligning/spawning a minor nation, pass `target_command_node = None` to `sim_core::align_or_spawn_minor_nation` to create dedicated `minor_theater_<slug>` / `minor_role_<slug>` whenever `controlling_major_power` has `< MAX_THEATERS_PER_POWER` theaters, falling back to `Some(lowest_theater_node_id)` when at the ceiling so theater caps never deadlock war entry or scripted spawns.
+  3. **Capitulation Predicate, Major-Power Cascade & `CINV-6` Cleanup:** Capitulate spawned non-capitulated nations when (a) their `capital_hex` is occupied by an opposing `PlayableSide` nation AND `morale_bps <= def.capitulation_threshold_bps`, or (b) `belligerent == true && morale_bps == 0`. When a `MajorPower` capitulates, cascade capitulation to its active aligned minors in the same atomic batch, destroy ground units/task forces/port ships/air wings/fixed attachments/Field HQs and clear pending decisions BEFORE calling `sim_core::capitulate_nation` (guaranteeing `ensure_no_cross_power_embarked_units` and `verify_cinv6()`), and transfer remaining owned hexes to the conquering major power emitting `DomainEvent::HexCaptured` + `DomainEvent::NationCapitulated`.
+  4. **Deterministic Victory Evaluation & `max_rounds` Tiebreak:** Award permanent one-way `PlayableSide` victory on `EventEffect::TriggerVictory`, total opposing major-power capitulation, or end-of-round `turn >= max_rounds` controlled land-hex VP comparison (awarding exact VP ties to `PlayableSide::Allies` as defending coalition under frozen `Option<PlayableSide>`).
+- **Rationale:** Fits frozen `scenario_schema`, `sim_core`, and `fog_of_war` 1:1 with zero upstream churn, preserves `CINV-1`/`CINV-2`/`CINV-4`/`CINV-6`, prevents cross-power embarkation deadlocks during capitulation, and gives `turn_engine` clean composable hooks.
+- **Main Alternative & Trade-off:** Leave capitulated nations' remaining territory owned by the dead nation, or fail closed on `MAX_THEATERS_PER_POWER` during war declaration on a neutral minor. Declined both: dead-nation territory bricks supply/construction, and failing war declarations on theater cap creates fragile gameplay deadlocks.
+- **Affected Contracts / Cuts:** `campaign_and_events` (Cut 9), `turn_engine` (Cut 11), `standard_ai` (Cut 13).
+- **How to Revisit:** Subject to full 7-lens Goldfish Design Review (`/sdd-egm-review campaign_and_events`) before `/sdd-egm-build campaign_and_events`.
+
+
 
 
 

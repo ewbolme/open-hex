@@ -1,25 +1,25 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 8 (`economy_and_production`) **COMPLETED & VERIFIED (`VERIFIED`)** (`87/87` native tests [`5` unit + `82` integration], `2/2` `wasm32-unknown-unknown` bit-parity tests, `0` warnings on native & `wasm32` clippy, `xtask check` PASS, Code Critic Iter 2 `APPROVED` `0/0/1`, `16/16` Iter 1 findings `RESOLVED`, `15/15` production files cleanly full-audited, `0` compactions, `.test_lock.json` unlocked). Advancing to **Cut 9 (`campaign_and_events`)** `/sdd-egm-draft-and-discuss campaign_and_events`.
-- **Timestamp:** 2026-12-29T16:57:00-06:00 (`2026-12-29T22:57:00Z`)
+- **Status:** ACTIVE — Cut 9 (`campaign_and_events`) `/sdd-egm-draft-and-discuss` completed & promoted (`design.md`, `DEC-079`, concordance lint `0`, workspace health `PASS`). Starting `/sdd-egm-review campaign_and_events` Goldfish Design Review Iteration 1.
+- **Timestamp:** 2026-12-29T17:04:00-06:00 (`2026-12-29T23:04:00Z`)
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Last Completed Cut:** Cut 8 `economy_and_production` (`VERIFIED`; `87/87` native + `2/2` `wasm32` tests, `0` clippy warnings native/`wasm32`, `xtask check` PASS, Code Critic Iter 2 `APPROVED` `0/0/1`, `15/15` files clean full-audited)
-- **Current Cut:** Cut 9 `campaign_and_events` (depends on `sim_core`, `fog_of_war` — both `VERIFIED`)
-- **Current Phase:** `/sdd-egm-draft-and-discuss campaign_and_events` (starting after Cut 8 finalization commit & push)
+- **Last Completed Cut:** Cut 8 `economy_and_production` (`VERIFIED` @ `0bf3425`; `87/87` native + `2/2` `wasm32` tests, `0` clippy warnings native/`wasm32`, `xtask check` PASS, Code Critic Iter 2 `APPROVED` `0/0/1`, `15/15` files clean full-audited)
+- **Current Cut:** Cut 9 `campaign_and_events` (starting revision `0bf3425`; depends on `sim_core`, `fog_of_war` — both `VERIFIED`)
+- **Current Phase:** `/sdd-egm-review campaign_and_events` — Goldfish Design Review Iteration 1 (`InitialFindingIdSeed: 1`)
 - **Active Workers:** None
 - **Test Lock State:** UNLOCKED (no active test lock)
-- **Last Local Commit:** Pending Cut 8 finalization commit (prior `b180d71` synced to `origin/goal-mode`)
+- **Last Local Commit:** Pending Cut 9 initial design commit (prior `0bf3425` synced to `origin/goal-mode`)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-078`; next ID **`DEC-079`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-079`; next ID **`DEC-080`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T16:55:43-06:00` (`2026-12-29T22:55:43Z`) — **OK (ALL POOLS > 10%)**
-  - `gemini-5h`: **`57.43%` remaining** (`0.57427`), resets `2026-12-30T01:38:26Z`
-  - `gemini-weekly`: **`21.33%` remaining** (`0.21332`), resets `2026-12-31T22:00:39Z`
+- **Checked At:** `2026-12-29T17:01:35-06:00` (`2026-12-29T23:01:35Z`) — **OK (ALL POOLS > 10%)**
+  - `gemini-5h`: **`55.96%` remaining** (`0.55956`), resets `2026-12-30T01:38:26Z`
+  - `gemini-weekly`: **`20.72%` remaining** (`0.20719`), resets `2026-12-31T22:00:39Z`
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 
@@ -37,7 +37,7 @@
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | **Completed & Verified (`VERIFIED`)** | `packages/agent-prompts-and-memory` (`c87bc85`; `138/138` unit + `12/12` junction tests) |
 | 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | **Completed & Verified (`VERIFIED`)** *(first playable CLI land-only vertical slice)* | `packages/llm-orchestrator` (`e8896e6`; `185/185` unit + `46/46` Windows NTFS junction tests + live offline CLI probe PASS, Code Critic Iter 3 `APPROVED` `0/0/3`, native Gemini `DEC-057`) |
 | 8 | `economy_and_production` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/economy_and_production` (`DEC-070`–`DEC-078`; `87/87` native + `2/2` `wasm32`, `0` clippy warnings, Code Critic Iter 2 `APPROVED` `0/0/1`, `15/15` files clean full-audited) |
-| 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | **In Progress — Starting `/sdd-egm-draft-and-discuss`** | `docs/openspec/specs/campaign_and_events/` |
+| 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | **In Progress — `/sdd-egm-review` Iter 1** | `docs/openspec/specs/campaign_and_events/design.md` (`DEC-079`; promoted, lint `0`, health `PASS`) |
 | 10 | `naval_and_air_ops` | `sim_core`, `fog_of_war`, `ground_and_supply` | Pending | `docs/openspec/specs/naval_and_air_ops/` |
 | 11 | `turn_engine` | `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops` | Pending | `docs/openspec/specs/turn_engine/` |
 | 12 | `match_protocol` | `turn_engine` | Pending | `docs/openspec/specs/match_protocol/` |
@@ -64,6 +64,5 @@
 
 ## Exact Next Action
 
-1. Commit & push Cut 8 (`economy_and_production`) Step 6 Finalization (`VERIFIED`).
-2. Re-read `sdd-egm-draft-and-discuss/SKILL.md` and run `/sdd-egm-draft-and-discuss campaign_and_events` (inspecting all upstream `sim_core` and `fog_of_war` diplomacy/campaign/event/victory contracts first so Cut 9 aligns 100% with frozen Cuts 1–8 with zero upstream churn).
-3. Run `/sdd-egm-review campaign_and_events` -> `/sdd-egm-build campaign_and_events`, and continue sequentially through Cuts 10–17 and final end-to-end MVP verification.
+1. Commit & push Cut 9 (`campaign_and_events`) initial `design.md` + `DEC-079` + `goal-progress.md`.
+2. Run `/sdd-egm-review campaign_and_events` (7-lens Goldfish Design Review Swarm Iteration 1 -> triage/remediate -> re-review until converged) -> `/sdd-egm-build campaign_and_events` -> continue sequentially through Cuts 10–17 and final end-to-end MVP verification.
