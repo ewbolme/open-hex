@@ -62,6 +62,9 @@ export const DEFAULT_CALL_TIMEOUT_MS = 60_000;
 /** Hard ceiling on `callTimeoutMs` keeping requests under Node 22 fetch 300s timers (`RSK-138`). */
 export const MAX_CALL_TIMEOUT_MS = 290_000;
 
+/** Maximum signed 32-bit timer delay in milliseconds safe for `setTimeout` without overflow. */
+export const MAX_INT32_TIMEOUT_MS = 2_147_483_647;
+
 /** Default wall-clock ceiling per major power turn in milliseconds (`RSK-089`). */
 export const DEFAULT_POWER_TURN_TIMEOUT_MS = 300_000;
 
@@ -174,7 +177,7 @@ export const TRANSIENT_HTTP_STATUS_SET: ReadonlySet<number> = new Set([
 ]);
 
 /** Set of lowercase query parameter names treated as secret tokens during URL scrubbing. */
-export const SECRET_QUERY_PARAM_SET: ReadonlySet<string> = new Set([
+export const SECRET_QUERY_PARAMETER_SET: ReadonlySet<string> = new Set([
   "key",
   "api_key",
   "apikey",

@@ -35,7 +35,17 @@ export type WireRequestDispatcher = (
   request: EngineTransportRequest
 ) => Promise<OrchestratorResult<EngineTransportResponse>>;
 
-/** Maps a Cut 5 wire `EngineTransportError` to a structured `OrchestratorError`. */
+/**
+ * Maps a validated Cut 5 wire `EngineTransportError` to a structured `OrchestratorError`.
+ *
+ * Maps `ABI_MISMATCH` to `ABI_VERSION_MISMATCH`, `VALIDATION_FAILED` to
+ * `ACTION_VALIDATION_FAILED`, `SCENARIO_LOAD_FAILED` to `SCENARIO_ARCHIVE_ERROR`, and all
+ * other wire codes to `ENGINE_TRANSPORT_ERROR`, preserving optional `validationError` and
+ * `fowErrorCode` metadata when present.
+ *
+ * @param wireError - Structured Cut 5 wire error payload from an engine error envelope.
+ * @returns Non-retryable `OrchestratorError` with `causeCode` set to `wireError.code`.
+ */
 export function mapWireEngineError(wireError: EngineTransportError): OrchestratorError {
   const message =
     typeof wireError.message === "string" && wireError.message.length > 0
@@ -43,8 +53,12 @@ export function mapWireEngineError(wireError: EngineTransportError): Orchestrato
       : `Engine transport returned error code ${wireError.code}.`;
   const extras = {
     causeCode: wireError.code,
-    ...(wireError.validation_error !== null ? { validationError: wireError.validation_error } : {}),
-    ...(wireError.fow_error_code !== null ? { fowErrorCode: wireError.fow_error_code } : {})
+    ...(wireError.validation_error !== null && wireError.validation_error !== undefined
+      ? { validationError: wireError.validation_error }
+      : {}),
+    ...(wireError.fow_error_code !== null && wireError.fow_error_code !== undefined
+      ? { fowErrorCode: wireError.fow_error_code }
+      : {})
   };
 
   if (wireError.code === "ABI_MISMATCH") {
@@ -59,18 +73,35 @@ export function mapWireEngineError(wireError: EngineTransportError): Orchestrato
   return { code: "ENGINE_TRANSPORT_ERROR", message, retryable: false, ...extras };
 }
 
-/** Validates that a parsed JSON value is a structurally sound `EngineTransportResponse`. */
+/**
+ * Validates that a parsed JSON value is a structurally sound `EngineTransportResponse`
+ * envelope, including verifying that `kind: "error"` envelopes carry a plain `error`
+ * object with a string `code`.
+ *
+ * @param rawResponse - Untrusted parsed JSON response from a WASM or stdio engine host.
+ * @returns Validated `EngineTransportResponse`, or `ENGINE_TRANSPORT_ERROR` if malformed.
+ */
 export function validateWireResponseEnvelope(
-  parsed: unknown
+  rawResponse: unknown
 ): OrchestratorResult<EngineTransportResponse> {
-  if (!isPlainObject(parsed) || typeof parsed.kind !== "string") {
+  if (!isPlainObject(rawResponse) || typeof rawResponse.kind !== "string") {
     return errorResult(
       "ENGINE_TRANSPORT_ERROR",
       "Engine returned a malformed response envelope without a string kind.",
       false
     );
   }
-  return okResult(parsed as unknown as EngineTransportResponse);
+  if (
+    rawResponse.kind === "error" &&
+    (!isPlainObject(rawResponse.error) || typeof rawResponse.error.code !== "string")
+  ) {
+    return errorResult(
+      "ENGINE_TRANSPORT_ERROR",
+      "Engine returned a malformed error response envelope without a structured error code.",
+      false
+    );
+  }
+  return okResult(rawResponse as unknown as EngineTransportResponse);
 }
 
 /** Asserts that `response.kind === expectedKind` or maps wire errors cleanly. */
@@ -224,7 +255,8 @@ export function buildEngineTransportRpcMethods(
       if (
         dispatched.value.kind === "error" &&
         dispatched.value.error.code === "VALIDATION_FAILED" &&
-        dispatched.value.error.validation_error !== null
+        dispatched.value.error.validation_error !== null &&
+        dispatched.value.error.validation_error !== undefined
       ) {
         return okResult({
           valid: false,

@@ -5,20 +5,13 @@
  */
 
 import { synthesizeFallbackStandingDirectives } from "@open-hex/agent-prompts-and-memory";
-import { errorResult, okResult } from "./shared_helpers.js";
+import { errorResult, isCinv2PromptMemoryError, okResult } from "./shared_helpers.js";
 import type {
   FallbackPolicy,
   FallbackPolicyMode,
   OrchestratorResult,
   TheaterFallbackResolution
 } from "./types.js";
-
-/** Cut 6 error codes representing `CINV-2` isolation or taint violations. */
-const CINV2_ERROR_CODES: ReadonlySet<string> = new Set([
-  "TAINTED_GROUND_TRUTH_FIELD",
-  "CROSS_FACTION_ISOLATION_VIOLATION",
-  "MEMORY_SCOPE_MISMATCH"
-]);
 
 /**
  * Creates the built-in deterministic Cut 7 `FallbackPolicy` (`"hold"` or `"repeat_prior_plan"`).
@@ -50,7 +43,7 @@ export function createDefaultFallbackPolicy(
         input.reasonSummary
       );
       if (!synthesized.ok) {
-        const mappedCode = CINV2_ERROR_CODES.has(synthesized.error.code)
+        const mappedCode = isCinv2PromptMemoryError(synthesized.error)
           ? "CINV2_ISOLATION_VIOLATION"
           : "ENGINE_TRANSPORT_ERROR";
         return errorResult(mappedCode, synthesized.error.message, false);

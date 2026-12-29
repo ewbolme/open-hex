@@ -1,6 +1,6 @@
 /**
  * TypeScript Compiler API AST-based browser-hygiene and split-package boundary
- * linter for `@open-hex/llm-orchestrator` (`design.md` §2.2.1, §4.3.1, `INV-5`, `REV-075`).
+ * linter for `@open-hex/llm-orchestrator` (`design.md` §2.2.1, §4.3.1, `REV-075`).
  *
  * Exports `scanSourceForForbiddenUsage` and `lintPackage` without import-time side effects.
  */
@@ -37,14 +37,14 @@ const FORBIDDEN_BROWSER_IDENTIFIERS = new Set([
   "exports"
 ]);
 
-/** Global host roots checked for forbidden property/bracket lookups and destructuring. */
+/** Global host roots restricted to direct non-computed static property accesses. */
 const GLOBAL_ROOT_IDENTIFIERS = new Set(["globalThis", "window", "self", "global"]);
 
 /** Timer functions whose string-typed first argument performs implicit dynamic evaluation. */
 const STRING_EVAL_TIMERS = new Set(["setTimeout", "setInterval"]);
 
-/** Property keys forbidden in any destructuring binding or assignment target regardless of source. */
-const FORBIDDEN_DESTRUCTURED_PROPERTY_KEYS = new Set(["constructor", "getBuiltinModule"]);
+/** Property keys forbidden in destructuring bindings, assignments, or reflection lookups. */
+const FORBIDDEN_REFLECTION_OR_DESTRUCTURED_KEYS = new Set(["constructor", "getBuiltinModule"]);
 
 /** Exact workspace runtime packages permitted as static imports from browser modules. */
 const ALLOWED_STATIC_BARE_PACKAGES = new Set([
@@ -61,6 +61,7 @@ const MAX_STATIC_KEY_DEPTH = 64;
 /** Maximum recursion depth when inspecting destructuring assignment targets. */
 const MAX_ASSIGNMENT_PATTERN_DEPTH = 64;
 
+// Standalone pre-build copy of shared_helpers utilities so lint.mjs can run before `tsc` compiles dist/.
 /** Compares two strings strictly in UTF-16 code-point order. */
 function compareCodePoints(left, right) {
   if (left < right) {
@@ -235,6 +236,15 @@ function isGlobalRootExpression(expression) {
   return false;
 }
 
+/** Reports whether a global root identifier appears strictly as a direct non-computed static property base. */
+function isDirectStaticPropertyAccessOnGlobalRoot(identifierNode) {
+  const parent = identifierNode.parent;
+  if (!parent || !ts.isPropertyAccessExpression(parent) || parent.expression !== identifierNode) {
+    return false;
+  }
+  return !GLOBAL_ROOT_IDENTIFIERS.has(parent.name.text);
+}
+
 /** Reports whether an expression is syntactically a string or string-template expression. */
 function isStringLikeExpression(expression) {
   const unwrapped = unwrapExpression(expression);
@@ -306,7 +316,56 @@ function extractBindingPropertyKey(propertyName, fallbackName) {
   return fallbackName && ts.isIdentifier(fallbackName) ? fallbackName.text : null;
 }
 
-/** Inspects call and `new` expressions for dynamic `import()`, `.constructor()`, and string timers. */
+/** Reports whether `callee` targets `Reflect.get` or `Object.getOwnPropertyDescriptor`. */
+function isForbiddenReflectionCallee(callee) {
+  let receiverExpression = null;
+  let methodName = null;
+  if (ts.isPropertyAccessExpression(callee)) {
+    receiverExpression = unwrapExpression(callee.expression);
+    methodName = callee.name.text;
+  } else if (ts.isElementAccessExpression(callee)) {
+    receiverExpression = unwrapExpression(callee.expression);
+    methodName = extractStaticStringKey(callee.argumentExpression);
+  }
+  if (receiverExpression === null || methodName === null) {
+    return false;
+  }
+  const rootName = ts.isIdentifier(receiverExpression)
+    ? receiverExpression.text
+    : ts.isPropertyAccessExpression(receiverExpression) &&
+        isGlobalRootExpression(receiverExpression.expression)
+      ? receiverExpression.name.text
+      : null;
+  return (
+    (rootName === "Reflect" && methodName === "get") ||
+    (rootName === "Object" && methodName === "getOwnPropertyDescriptor")
+  );
+}
+
+/** Inspects `Reflect.get` and `Object.getOwnPropertyDescriptor` calls for forbidden keys. */
+function inspectReflectionCall(node, callee, relativePath, violations) {
+  if (!ts.isCallExpression(node) || !isForbiddenReflectionCallee(callee)) {
+    return;
+  }
+  const keyArgument = node.arguments[1];
+  const staticKey = keyArgument ? extractStaticStringKey(keyArgument) : null;
+  if (
+    staticKey !== null &&
+    (FORBIDDEN_REFLECTION_OR_DESTRUCTURED_KEYS.has(staticKey) ||
+      FORBIDDEN_BROWSER_IDENTIFIERS.has(staticKey))
+  ) {
+    violations.push(
+      `${relativePath}: forbidden reflective property lookup "${staticKey}" detected`
+    );
+    return;
+  }
+  const targetArgument = node.arguments[0];
+  if (staticKey === null && targetArgument && isGlobalRootExpression(targetArgument)) {
+    violations.push(`${relativePath}: forbidden dynamic reflective lookup on global root detected`);
+  }
+}
+
+/** Inspects call and `new` expressions for dynamic `import()`, `.constructor()`, reflection, and string timers. */
 function inspectCallOrNewExpression(node, relativePath, violations) {
   const callee = unwrapExpression(node.expression);
 
@@ -329,6 +388,8 @@ function inspectCallOrNewExpression(node, relativePath, violations) {
     violations.push(`${relativePath}: forbidden .constructor() dynamic execution detected`);
     return;
   }
+
+  inspectReflectionCall(node, callee, relativePath, violations);
 
   if (ts.isCallExpression(node) && node.arguments.length > 0) {
     const isTimerCall =
@@ -395,7 +456,7 @@ function inspectAssignmentTargetPattern(expression, relativePath, violations, de
     for (const property of target.properties) {
       if (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
         const propertyKey = extractBindingPropertyKey(property.name, null);
-        if (propertyKey !== null && FORBIDDEN_DESTRUCTURED_PROPERTY_KEYS.has(propertyKey)) {
+        if (propertyKey !== null && FORBIDDEN_REFLECTION_OR_DESTRUCTURED_KEYS.has(propertyKey)) {
           violations.push(
             `${relativePath}: forbidden ${propertyKey} assignment destructuring detected`
           );
@@ -532,7 +593,7 @@ function inspectTripleSlashDirectives(sourceFile, relativePath, violations) {
   }
 }
 
-/** Inspects one TypeScript AST node for INV-5 browser-hygiene violations. */
+/** Inspects one TypeScript AST node for browser-hygiene and import-boundary violations. */
 function inspectAstNode(node, relativePath, violations) {
   if (
     ts.isImportDeclaration(node) ||
@@ -558,15 +619,21 @@ function inspectAstNode(node, relativePath, violations) {
     }
   } else if (ts.isBindingElement(node)) {
     const bindingKey = extractBindingPropertyKey(node.propertyName, node.name);
-    if (bindingKey !== null && FORBIDDEN_DESTRUCTURED_PROPERTY_KEYS.has(bindingKey)) {
+    if (bindingKey !== null && FORBIDDEN_REFLECTION_OR_DESTRUCTURED_KEYS.has(bindingKey)) {
       violations.push(`${relativePath}: forbidden ${bindingKey} destructuring detected`);
     }
-  } else if (ts.isIdentifier(node)) {
-    if (
-      FORBIDDEN_BROWSER_IDENTIFIERS.has(node.text) &&
-      !isNonReferenceIdentifierPosition(node)
+  } else if (ts.isIdentifier(node) && !isNonReferenceIdentifierPosition(node)) {
+    if (FORBIDDEN_BROWSER_IDENTIFIERS.has(node.text)) {
+      violations.push(
+        `${relativePath}: forbidden Node or dynamic-eval identifier "${node.text}" detected`
+      );
+    } else if (
+      GLOBAL_ROOT_IDENTIFIERS.has(node.text) &&
+      !isDirectStaticPropertyAccessOnGlobalRoot(node)
     ) {
-      violations.push(`${relativePath}: forbidden Node or dynamic-eval identifier "${node.text}" detected`);
+      violations.push(
+        `${relativePath}: forbidden standalone, aliased, or computed global root reference "${node.text}" detected`
+      );
     }
   }
 
@@ -574,11 +641,11 @@ function inspectAstNode(node, relativePath, violations) {
 }
 
 /**
- * Parses `sourceCode` using TypeScript's real AST compiler and returns all INV-5
- * browser-hygiene, Node-API, dynamic-execution, and import-allowlist violations found.
+ * Parses `sourceCode` using TypeScript's real AST compiler and returns all browser-hygiene,
+ * Node-API, dynamic-execution, reflection, and import-allowlist violations found.
  *
- * Allows standard browser Web APIs (`fetch`, `AbortController`, `URL`, `Headers`,
- * `TextEncoder`, `setTimeout`, `WebAssembly`), approved workspace imports, and
+ * Allows standard browser Web APIs (`fetch`, `globalThis.fetch`, `AbortController`, `URL`,
+ * `Headers`, `TextEncoder`, `setTimeout`, `WebAssembly`), approved workspace imports, and
  * literal dynamic `import("@open-hex/wasm-bridge")`.
  *
  * @param {string} sourceCode - Raw TypeScript or JavaScript source text.
@@ -602,17 +669,8 @@ export function scanSourceForForbiddenUsage(
   return violations;
 }
 
-/** Validates Cut 7's `package.json` split-build exports, `bin`, zero-3P dependencies, and optional peer. */
-function validatePackageManifest(manifest) {
-  const violations = [];
-  if (!isPlainObject(manifest)) {
-    violations.push("package.json root must be a plain JSON object");
-    return violations;
-  }
-  if (manifest.type !== "module") {
-    violations.push('package.json must set "type": "module"');
-  }
-
+/** Validates split browser/node `exports` and the `open-hex-cli` `bin` mapping in `package.json`. */
+function validateExportsAndBin(manifest, violations) {
   const exportsField = manifest.exports;
   if (!isPlainObject(exportsField)) {
     violations.push("package.json exports must be a plain object");
@@ -649,29 +707,36 @@ function validatePackageManifest(manifest) {
   if (!isPlainObject(binField) || binField["open-hex-cli"] !== "./dist/node/cli.js") {
     violations.push('package.json bin must declare "open-hex-cli": "./dist/node/cli.js"');
   }
+}
 
+/** Validates that `package.json` declares strictly the two approved workspace runtime dependencies. */
+function validateRuntimeDependencies(manifest, violations) {
   const dependencies = manifest.dependencies;
   if (!isPlainObject(dependencies)) {
     violations.push("package.json dependencies must be a plain object");
-  } else {
-    const expectedDependencies = {
-      "@open-hex/protocol-types": "workspace:*",
-      "@open-hex/agent-prompts-and-memory": "workspace:*"
-    };
-    const dependencyKeys = Object.keys(dependencies).sort(compareCodePoints);
-    const expectedKeys = Object.keys(expectedDependencies).sort(compareCodePoints);
-    const exactMatch =
-      dependencyKeys.length === expectedKeys.length &&
-      dependencyKeys.every(
-        (key, index) => key === expectedKeys[index] && dependencies[key] === expectedDependencies[key]
-      );
-    if (!exactMatch) {
-      violations.push(
-        `package.json dependencies must declare strictly ${JSON.stringify(expectedDependencies)}, found ${JSON.stringify(dependencies)}`
-      );
-    }
+    return;
   }
+  const expectedDependencies = {
+    "@open-hex/protocol-types": "workspace:*",
+    "@open-hex/agent-prompts-and-memory": "workspace:*"
+  };
+  const dependencyKeys = Object.keys(dependencies).sort(compareCodePoints);
+  const expectedKeys = Object.keys(expectedDependencies).sort(compareCodePoints);
+  const exactMatch =
+    dependencyKeys.length === expectedKeys.length &&
+    dependencyKeys.every(
+      (key, index) =>
+        key === expectedKeys[index] && dependencies[key] === expectedDependencies[key]
+    );
+  if (!exactMatch) {
+    violations.push(
+      `package.json dependencies must declare strictly ${JSON.stringify(expectedDependencies)}, found ${JSON.stringify(dependencies)}`
+    );
+  }
+}
 
+/** Validates optional `@open-hex/wasm-bridge` peer dependency declaration and metadata. */
+function validateOptionalPeer(manifest, violations) {
   const peerDependencies = manifest.peerDependencies;
   const peerMetadata = manifest.peerDependenciesMeta;
   if (
@@ -690,7 +755,10 @@ function validatePackageManifest(manifest) {
       'package.json peerDependenciesMeta["@open-hex/wasm-bridge"] must mark { "optional": true }'
     );
   }
+}
 
+/** Rejects non-empty `optionalDependencies` and bundled dependency fields in `package.json`. */
+function validateForbiddenDependencyFields(manifest, violations) {
   if (Object.hasOwn(manifest, "optionalDependencies") && manifest.optionalDependencies !== undefined) {
     if (
       !isPlainObject(manifest.optionalDependencies) ||
@@ -709,7 +777,22 @@ function validatePackageManifest(manifest) {
       }
     }
   }
+}
 
+/** Validates Cut 7's `package.json` split-build exports, `bin`, zero-3P dependencies, and optional peer. */
+function validatePackageManifest(manifest) {
+  const violations = [];
+  if (!isPlainObject(manifest)) {
+    violations.push("package.json root must be a plain JSON object");
+    return violations;
+  }
+  if (manifest.type !== "module") {
+    violations.push('package.json must set "type": "module"');
+  }
+  validateExportsAndBin(manifest, violations);
+  validateRuntimeDependencies(manifest, violations);
+  validateOptionalPeer(manifest, violations);
+  validateForbiddenDependencyFields(manifest, violations);
   return violations;
 }
 
@@ -722,32 +805,34 @@ function validateTsconfigFiles(packageRoot, violations) {
     ["tsconfig.browser.json", browserConfigPath],
     ["tsconfig.node.json", nodeConfigPath]
   ]) {
-    let stat;
+    let configStat;
     try {
-      stat = fs.lstatSync(configPath);
+      configStat = fs.lstatSync(configPath);
     } catch {
       violations.push(`${label} is missing`);
       continue;
     }
-    if (stat.isSymbolicLink() || !stat.isFile()) {
+    if (configStat.isSymbolicLink() || !configStat.isFile()) {
       violations.push(`${label} must be a regular non-symlink file`);
       continue;
     }
-    let parsed;
+    let parsedConfig;
     try {
-      parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
+      parsedConfig = JSON.parse(fs.readFileSync(configPath, "utf8"));
     } catch {
       violations.push(`${label} could not be parsed as valid JSON`);
       continue;
     }
-    const compilerOptions = isPlainObject(parsed?.compilerOptions) ? parsed.compilerOptions : null;
+    const compilerOptions = isPlainObject(parsedConfig?.compilerOptions)
+      ? parsedConfig.compilerOptions
+      : null;
     if (compilerOptions === null) {
       violations.push(`${label} must declare compilerOptions`);
       continue;
     }
     if (label === "tsconfig.browser.json") {
       if (!Array.isArray(compilerOptions.types) || compilerOptions.types.length !== 0) {
-        violations.push('tsconfig.browser.json compilerOptions.types must be []');
+        violations.push("tsconfig.browser.json compilerOptions.types must be []");
       }
       const libList = Array.isArray(compilerOptions.lib) ? compilerOptions.lib : [];
       if (!libList.includes("ES2024") || !libList.includes("DOM")) {
@@ -762,7 +847,7 @@ function validateTsconfigFiles(packageRoot, violations) {
   }
 }
 
-/** Recursively collects scanned code files under `directoryPath` rejecting symlinks and junctions. */
+/** Recursively collects scanned code files under `directoryPath`, rejecting symlinks and recording I/O faults. */
 function collectBrowserCodeFiles(directoryPath, packageRoot, violations) {
   let directoryStat;
   try {
@@ -781,12 +866,25 @@ function collectBrowserCodeFiles(directoryPath, packageRoot, violations) {
     return { exists: true, files: [] };
   }
 
+  let entryNames;
+  try {
+    entryNames = fs.readdirSync(directoryPath).sort(compareCodePoints);
+  } catch {
+    violations.push(`${relativeDirectory}: failed to read directory entries`);
+    return { exists: true, files: [] };
+  }
+
   const collected = [];
-  const entryNames = fs.readdirSync(directoryPath).sort(compareCodePoints);
   for (const entryName of entryNames) {
     const fullPath = path.join(directoryPath, entryName);
     const relativePath = path.relative(packageRoot, fullPath);
-    const entryStat = fs.lstatSync(fullPath);
+    let entryStat;
+    try {
+      entryStat = fs.lstatSync(fullPath);
+    } catch {
+      violations.push(`${relativePath}: failed to inspect file metadata`);
+      continue;
+    }
 
     if (entryStat.isSymbolicLink()) {
       violations.push(`${relativePath}: symbolic links are forbidden`);
@@ -807,7 +905,8 @@ function collectBrowserCodeFiles(directoryPath, packageRoot, violations) {
 
 /**
  * Validates `package.json`, `tsconfig.browser.json`, `tsconfig.node.json`, `src/browser/**`,
- * and `dist/browser/**` under `packageRoot`, failing closed on missing artifacts or symlinks.
+ * and `dist/browser/**` under `packageRoot`, failing closed on missing artifacts, symlinks,
+ * unreadable files, or browser-hygiene violations.
  *
  * @param {string} [packageRoot] - Package root directory path (defaults to `@open-hex/llm-orchestrator`).
  * @returns {{ ok: boolean, violations: string[] }} Structured lint report.
@@ -862,7 +961,13 @@ export function lintPackage(packageRoot = DEFAULT_PACKAGE_ROOT) {
 
   for (const filePath of [...sourceScan.files, ...distScan.files]) {
     const relativePath = path.relative(packageRoot, filePath).replaceAll("\\", "/");
-    const rawSource = fs.readFileSync(filePath, "utf8");
+    let rawSource;
+    try {
+      rawSource = fs.readFileSync(filePath, "utf8");
+    } catch {
+      violations.push(`${relativePath}: failed to read file contents`);
+      continue;
+    }
     violations.push(...scanSourceForForbiddenUsage(rawSource, relativePath));
   }
 
@@ -893,7 +998,7 @@ function main() {
     return;
   }
   console.log(
-    "Lint passed: verified package.json, tsconfigs, src/browser/, and dist/browser/ with zero INV-5 violations."
+    "Lint passed: verified package.json, tsconfigs, src/browser/, and dist/browser/ with zero browser-hygiene or import-boundary violations."
   );
 }
 

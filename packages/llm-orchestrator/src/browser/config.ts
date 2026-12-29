@@ -19,12 +19,18 @@ import {
   DEFAULT_POWER_TURN_TIMEOUT_MS,
   DEFAULT_ROUND_TOKEN_BUDGET,
   DEFAULT_ROUND_TIMEOUT_MS,
-  MAX_CALL_TIMEOUT_MS
+  MAX_CALL_TIMEOUT_MS,
+  MAX_INT32_TIMEOUT_MS
 } from "./constants.js";
-import { validateOutboundUrl } from "./security.js";
+import {
+  containsAsciiControlCharacter,
+  extractRawUrlAuthority,
+  validateOutboundUrl
+} from "./security.js";
 import {
   errorResult,
   findUnknownObjectKey,
+  formatUntrustedPrimitiveSafely,
   isPlainObject,
   isSafeIntegerInRange,
   isValidHttpHeaderName,
@@ -125,7 +131,15 @@ const VALID_ROLE_ARCHETYPE_SET: ReadonlySet<string> = new Set<RoleArchetype>(ALL
 /** Strict identifier syntax required for `ProviderProfileConfig.apiKeyEnv`. */
 export const API_KEY_ENV_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Reports whether `modelName` is safe to interpolate into a Gemini `:generateContent` path. */
+/**
+ * Reports whether `modelName` is safe to interpolate into a Gemini `:generateContent` path.
+ *
+ * Rejects empty/whitespace strings, path separators, traversal sequences, query/fragment
+ * delimiters, and ASCII control characters.
+ *
+ * @param modelName - Candidate Gemini model identifier.
+ * @returns `true` when `modelName` is safe for URL path interpolation.
+ */
 export function isValidGeminiModelName(modelName: string): boolean {
   if (modelName.trim().length === 0) {
     return false;
@@ -135,20 +149,24 @@ export function isValidGeminiModelName(modelName: string): boolean {
     modelName.includes("\\") ||
     modelName.includes("?") ||
     modelName.includes("#") ||
-    modelName.includes("..")
+    modelName.includes("..") ||
+    containsAsciiControlCharacter(modelName)
   ) {
     return false;
-  }
-  for (let i = 0; i < modelName.length; i += 1) {
-    const codeUnit = modelName.charCodeAt(i);
-    if (codeUnit < 0x20 || codeUnit === 0x7f) {
-      return false;
-    }
   }
   return true;
 }
 
-/** Validates a browser `proxyUrl` against the strict `127.0.0.1` allowlist (`design.md` §2.2.3). */
+/**
+ * Validates a browser `proxyUrl` against the strict canonical `127.0.0.1` allowlist
+ * (`design.md` §2.2.3).
+ *
+ * Accepts strictly `"/api/llm/proxy"` or canonical `"http://127.0.0.1:<port>/api/llm/proxy"`
+ * where `<port>` is an unpadded decimal integer in `1024..=65535`.
+ *
+ * @param rawProxyUrl - Candidate browser proxy URL value.
+ * @returns Validated canonical proxy URL string, or `INVALID_CONFIGURATION` on any mismatch.
+ */
 export function validateProxyUrl(rawProxyUrl: unknown): OrchestratorResult<string> {
   if (typeof rawProxyUrl !== "string" || rawProxyUrl.length === 0) {
     return errorResult("INVALID_CONFIGURATION", "proxyUrl must be a non-empty string.", false);
@@ -156,44 +174,19 @@ export function validateProxyUrl(rawProxyUrl: unknown): OrchestratorResult<strin
   if (rawProxyUrl === "/api/llm/proxy") {
     return okResult(rawProxyUrl);
   }
-  if (rawProxyUrl.includes("?") || rawProxyUrl.includes("#")) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "proxyUrl must not contain query parameters or fragments.",
-      false
-    );
-  }
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(rawProxyUrl);
-  } catch {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "proxyUrl must equal '/api/llm/proxy' or 'http://127.0.0.1:<port>/api/llm/proxy'.",
-      false
-    );
-  }
-  const schemeSeparator = rawProxyUrl.indexOf("://");
-  const slashAfterAuthority =
-    schemeSeparator >= 0 ? rawProxyUrl.indexOf("/", schemeSeparator + 3) : -1;
-  const rawAuthority =
-    schemeSeparator >= 0
-      ? slashAfterAuthority >= 0
-        ? rawProxyUrl.slice(schemeSeparator + 3, slashAfterAuthority)
-        : rawProxyUrl.slice(schemeSeparator + 3)
-      : "";
-
   if (
-    parsedUrl.protocol !== "http:" ||
-    parsedUrl.hostname !== "127.0.0.1" ||
-    parsedUrl.pathname !== "/api/llm/proxy" ||
-    parsedUrl.username.length > 0 ||
-    parsedUrl.password.length > 0 ||
-    rawAuthority.includes("@") ||
-    parsedUrl.search.length > 0 ||
-    parsedUrl.hash.length > 0 ||
-    !/^\d+$/.test(parsedUrl.port)
+    containsAsciiControlCharacter(rawProxyUrl) ||
+    rawProxyUrl.includes("?") ||
+    rawProxyUrl.includes("#")
   ) {
+    return errorResult(
+      "INVALID_CONFIGURATION",
+      "proxyUrl must not contain control characters, query parameters, or fragments.",
+      false
+    );
+  }
+  const rawAuthority = extractRawUrlAuthority(rawProxyUrl);
+  if (rawAuthority === null || rawAuthority.includes("@")) {
     return errorResult(
       "INVALID_CONFIGURATION",
       "proxyUrl must equal '/api/llm/proxy' or canonical 'http://127.0.0.1:<port>/api/llm/proxy'.",
@@ -201,6 +194,23 @@ export function validateProxyUrl(rawProxyUrl: unknown): OrchestratorResult<strin
     );
   }
 
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawProxyUrl);
+  } catch {
+    return errorResult(
+      "INVALID_CONFIGURATION",
+      "proxyUrl must equal '/api/llm/proxy' or canonical 'http://127.0.0.1:<port>/api/llm/proxy'.",
+      false
+    );
+  }
+  if (!/^\d+$/.test(parsedUrl.port)) {
+    return errorResult(
+      "INVALID_CONFIGURATION",
+      "proxyUrl must specify an explicit numeric port in 1024..=65535.",
+      false
+    );
+  }
   const portNumber = Number(parsedUrl.port);
   if (!isSafeIntegerInRange(portNumber, 1024, 65535)) {
     return errorResult(
@@ -209,7 +219,47 @@ export function validateProxyUrl(rawProxyUrl: unknown): OrchestratorResult<strin
       false
     );
   }
+  const canonicalProxyUrl = `http://127.0.0.1:${portNumber}/api/llm/proxy`;
+  if (rawProxyUrl !== canonicalProxyUrl) {
+    return errorResult(
+      "INVALID_CONFIGURATION",
+      "proxyUrl must equal '/api/llm/proxy' or canonical 'http://127.0.0.1:<port>/api/llm/proxy'.",
+      false
+    );
+  }
   return okResult(rawProxyUrl);
+}
+
+/** Validates `ProviderProfileConfig.baseUrl` for both mock and network provider kinds. */
+function validateProviderBaseUrl(
+  rawBaseUrl: unknown,
+  kind: ProviderKind
+): OrchestratorResult<{ readonly canonicalBaseUrl: string; readonly isLoopback: boolean }> {
+  if (kind === "mock") {
+    if (typeof rawBaseUrl !== "string" || rawBaseUrl.trim().length === 0) {
+      return errorResult(
+        "INVALID_CONFIGURATION",
+        "Mock provider profile requires a non-empty baseUrl string.",
+        false
+      );
+    }
+    return okResult({ canonicalBaseUrl: rawBaseUrl.trim(), isLoopback: false });
+  }
+  if (typeof rawBaseUrl !== "string") {
+    return errorResult(
+      "TRANSPORT_SECURITY_VIOLATION",
+      "Provider baseUrl must be a valid outbound URL string.",
+      false
+    );
+  }
+  const urlCheck = validateOutboundUrl(rawBaseUrl);
+  if (!urlCheck.ok) {
+    return urlCheck;
+  }
+  return okResult({
+    canonicalBaseUrl: urlCheck.value.canonicalUrl,
+    isLoopback: urlCheck.value.isLoopback
+  });
 }
 
 /** Validates `ProviderProfileConfig.extraHeaders` and returns whether an auth header is supplied. */
@@ -423,7 +473,8 @@ function validateProviderDialectFields(
  * Validates one `ProviderProfileConfig` fail-closed against `design.md` §2.2.3 rules.
  *
  * @param rawProfile - Unvalidated provider profile payload.
- * @returns Validated profile along with canonical URL and loopback flag, or structured error.
+ * @returns Validated profile with canonical URL and loopback flag, or `INVALID_CONFIGURATION` /
+ * `TRANSPORT_SECURITY_VIOLATION` on invalid input.
  */
 export function validateProviderProfile(rawProfile: unknown): OrchestratorResult<{
   readonly profile: ProviderProfileConfig;
@@ -471,34 +522,15 @@ export function validateProviderProfile(rawProfile: unknown): OrchestratorResult
     );
   }
 
-  let canonicalBaseUrl = "";
-  let isLoopback = false;
-  if (kind === "mock") {
-    if (typeof rawProfile.baseUrl !== "string" || rawProfile.baseUrl.trim().length === 0) {
-      return errorResult(
-        "INVALID_CONFIGURATION",
-        "Mock provider profile requires a non-empty baseUrl string.",
-        false
-      );
-    }
-    canonicalBaseUrl = rawProfile.baseUrl.trim();
-  } else {
-    if (typeof rawProfile.baseUrl !== "string") {
-      return errorResult(
-        "TRANSPORT_SECURITY_VIOLATION",
-        "Provider baseUrl must be a valid outbound URL string.",
-        false
-      );
-    }
-    const urlCheck = validateOutboundUrl(rawProfile.baseUrl);
-    if (!urlCheck.ok) {
-      return urlCheck;
-    }
-    canonicalBaseUrl = urlCheck.value.canonicalUrl;
-    isLoopback = urlCheck.value.isLoopback;
+  const baseUrlCheck = validateProviderBaseUrl(rawProfile.baseUrl, kind);
+  if (!baseUrlCheck.ok) {
+    return baseUrlCheck;
   }
-
-  const dialectCheck = validateProviderDialectFields(rawProfile, kind, isLoopback);
+  const dialectCheck = validateProviderDialectFields(
+    rawProfile,
+    kind,
+    baseUrlCheck.value.isLoopback
+  );
   if (!dialectCheck.ok) {
     return dialectCheck;
   }
@@ -530,9 +562,62 @@ export function validateProviderProfile(rawProfile: unknown): OrchestratorResult
 
   return okResult({
     profile: rawProfile as unknown as ProviderProfileConfig,
-    canonicalBaseUrl,
-    isLoopback
+    canonicalBaseUrl: baseUrlCheck.value.canonicalBaseUrl,
+    isLoopback: baseUrlCheck.value.isLoopback
   });
+}
+
+/** Validates `RuntimeOrchestratorConfig.providers` and key parity with `profile.providerId`. */
+function validateProvidersMap(
+  rawProviders: unknown
+): OrchestratorResult<Record<string, unknown>> {
+  if (!isPlainObject(rawProviders)) {
+    return errorResult("INVALID_CONFIGURATION", "providers must be a plain object.", false);
+  }
+  for (const [providerKey, rawProfile] of Object.entries(rawProviders)) {
+    const profileCheck = validateProviderProfile(rawProfile);
+    if (!profileCheck.ok) {
+      return profileCheck;
+    }
+    if (
+      providerKey.trim().length === 0 ||
+      providerKey !== profileCheck.value.profile.providerId
+    ) {
+      return errorResult(
+        "INVALID_CONFIGURATION",
+        `providers map key "${providerKey}" must be non-empty and match profile.providerId "${profileCheck.value.profile.providerId}".`,
+        false
+      );
+    }
+  }
+  return okResult(rawProviders);
+}
+
+/** Validates `RuntimeOrchestratorConfig.powerProviderMap` references against `providers`. */
+function validatePowerProviderMap(
+  rawPowerProviderMap: unknown,
+  providers: Record<string, unknown>
+): OrchestratorResult<Record<string, unknown>> {
+  if (!isPlainObject(rawPowerProviderMap)) {
+    return errorResult("INVALID_CONFIGURATION", "powerProviderMap must be a plain object.", false);
+  }
+  for (const [powerId, providerKey] of Object.entries(rawPowerProviderMap)) {
+    if (powerId.trim().length === 0 || typeof providerKey !== "string") {
+      return errorResult(
+        "INVALID_CONFIGURATION",
+        "powerProviderMap entries must map non-empty power IDs to provider ID strings.",
+        false
+      );
+    }
+    if (!Object.hasOwn(providers, providerKey)) {
+      return errorResult(
+        "INVALID_CONFIGURATION",
+        `powerProviderMap references undeclared provider "${providerKey}".`,
+        false
+      );
+    }
+  }
+  return okResult(rawPowerProviderMap);
 }
 
 /** Validates `OrchestratorLimitsConfig` bounds and cross-field inequalities (`design.md` §2.2.3). */
@@ -558,13 +643,13 @@ function validateLimitsConfig(
     ["maxLlmMajorPowers", 1, Number.MAX_SAFE_INTEGER],
     ["maxTheatersPerPower", 1, MAX_THEATERS_PER_POWER],
     ["maxStaffStages", 1, MAX_STAFF_STAGES],
-    ["powerTurnTimeoutMs", 1, Number.MAX_SAFE_INTEGER],
-    ["roundTimeoutMs", 1, Number.MAX_SAFE_INTEGER],
+    ["powerTurnTimeoutMs", 1, MAX_INT32_TIMEOUT_MS],
+    ["roundTimeoutMs", 1, MAX_INT32_TIMEOUT_MS],
     ["powerTokenBudget", 1, Number.MAX_SAFE_INTEGER],
     ["roundTokenBudget", 1, Number.MAX_SAFE_INTEGER],
     ["maxSemanticRetries", 0, Number.MAX_SAFE_INTEGER],
     ["maxTransportRetries", 0, Number.MAX_SAFE_INTEGER],
-    ["retryAfterCapMs", 0, Number.MAX_SAFE_INTEGER],
+    ["retryAfterCapMs", 0, MAX_INT32_TIMEOUT_MS],
     ["outageConsecutiveFailures", 1, Number.MAX_SAFE_INTEGER]
   ];
   for (const [fieldName, minimum, maximum] of integerBounds) {
@@ -677,7 +762,7 @@ export function validateRuntimeConfig(
   if (rawConfig.config_version !== CONFIG_VERSION) {
     return errorResult(
       "INCOMPATIBLE_CONFIG_VERSION",
-      `Unsupported config_version "${String(rawConfig.config_version)}"; expected "${CONFIG_VERSION}".`,
+      `Unsupported config_version "${formatUntrustedPrimitiveSafely(rawConfig.config_version)}"; expected "${CONFIG_VERSION}".`,
       false
     );
   }
@@ -690,34 +775,13 @@ export function validateRuntimeConfig(
     );
   }
 
-  if (!isPlainObject(rawConfig.providers)) {
-    return errorResult("INVALID_CONFIGURATION", "providers must be a plain object.", false);
+  const providersCheck = validateProvidersMap(rawConfig.providers);
+  if (!providersCheck.ok) {
+    return providersCheck;
   }
-  for (const [, rawProfile] of Object.entries(rawConfig.providers)) {
-    const profileCheck = validateProviderProfile(rawProfile);
-    if (!profileCheck.ok) {
-      return profileCheck;
-    }
-  }
-
-  if (!isPlainObject(rawConfig.powerProviderMap)) {
-    return errorResult("INVALID_CONFIGURATION", "powerProviderMap must be a plain object.", false);
-  }
-  for (const [powerId, providerKey] of Object.entries(rawConfig.powerProviderMap)) {
-    if (powerId.trim().length === 0 || typeof providerKey !== "string") {
-      return errorResult(
-        "INVALID_CONFIGURATION",
-        "powerProviderMap entries must map non-empty power IDs to provider ID strings.",
-        false
-      );
-    }
-    if (!Object.hasOwn(rawConfig.providers, providerKey)) {
-      return errorResult(
-        "INVALID_CONFIGURATION",
-        `powerProviderMap references undeclared provider "${providerKey}".`,
-        false
-      );
-    }
+  const powerMapCheck = validatePowerProviderMap(rawConfig.powerProviderMap, providersCheck.value);
+  if (!powerMapCheck.ok) {
+    return powerMapCheck;
   }
 
   if (
@@ -731,7 +795,6 @@ export function validateRuntimeConfig(
       false
     );
   }
-
   if (rawConfig.stage2ActionPartition !== undefined) {
     const partitionCheck = validateStage2ActionPartition(
       rawConfig.stage2ActionPartition as Parameters<typeof validateStage2ActionPartition>[0]
@@ -749,20 +812,18 @@ export function validateRuntimeConfig(
   if (!nestedCheck.ok) {
     return nestedCheck;
   }
-
   const limitsCheck = validateLimitsConfig(rawConfig.limits);
   if (!limitsCheck.ok) {
     return limitsCheck;
   }
   const maxPowers = limitsCheck.value?.maxLlmMajorPowers ?? DEFAULT_MAX_LLM_MAJOR_POWERS;
-  if (Object.keys(rawConfig.powerProviderMap).length > maxPowers) {
+  if (Object.keys(powerMapCheck.value).length > maxPowers) {
     return errorResult(
       "INVALID_CONFIGURATION",
       `powerProviderMap declares more major powers than maxLlmMajorPowers (${maxPowers}).`,
       false
     );
   }
-
   if (rawConfig.proxyUrl !== undefined) {
     const proxyCheck = validateProxyUrl(rawConfig.proxyUrl);
     if (!proxyCheck.ok) {

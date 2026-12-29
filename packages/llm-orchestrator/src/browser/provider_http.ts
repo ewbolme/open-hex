@@ -60,6 +60,12 @@ const GEMINI_REFUSAL_FINISH_REASONS: ReadonlySet<string> = new Set([
 /** UTF-8 decoder used to convert bounded response byte arrays into text. */
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false });
 
+/** Maximum character length of scrubbed upstream error snippets retained in diagnostics. */
+const MAX_ERROR_SNIPPET_CHARS = 256;
+
+/** Exact marker emitted by `scrubSecrets`, kept intact across snippet truncation boundaries. */
+const REDACTED_MARKER = "[REDACTED]";
+
 /** Prepared dialect-specific HTTP wire request prior to direct or proxied dispatch. */
 interface PreparedDialectRequest {
   readonly targetUrl: string;
@@ -74,7 +80,49 @@ interface NormalizedUpstreamHttpResponse {
   readonly bodyText: string;
 }
 
-/** Parses numeric seconds or HTTP-date `Retry-After` header into non-negative milliseconds. */
+/** Resolved immutable runtime settings for a single-attempt HTTP provider adapter. */
+interface ResolvedHttpAdapterContext {
+  readonly profile: ProviderProfileConfig;
+  readonly canonicalBaseUrl: string;
+  readonly effectiveTimeoutMs: number;
+  readonly maxResponseBytes: number;
+  readonly fetchImplementation: typeof fetch;
+  readonly proxyUrl: string | undefined;
+  readonly scrubContext: SecretScrubContext;
+}
+
+/** Clamps an untrusted numeric token usage field to a finite non-negative integer. */
+function toNonNegativeTokenCount(candidate: unknown): number {
+  return typeof candidate === "number" && Number.isFinite(candidate)
+    ? Math.max(0, Math.floor(candidate))
+    : 0;
+}
+
+/** Slices scrubbed error text to at most `maxChars` without splitting a trailing `[REDACTED]`. */
+function truncateScrubbedSnippet(scrubbedText: string, maxChars: number): string {
+  if (scrubbedText.length <= maxChars) {
+    return scrubbedText;
+  }
+  const searchStart = Math.max(0, maxChars - (REDACTED_MARKER.length - 1));
+  const splitMarkerIndex = scrubbedText.indexOf(REDACTED_MARKER, searchStart);
+  if (
+    splitMarkerIndex >= 0 &&
+    splitMarkerIndex < maxChars &&
+    splitMarkerIndex + REDACTED_MARKER.length > maxChars
+  ) {
+    return splitMarkerIndex > 0
+      ? scrubbedText.slice(0, splitMarkerIndex)
+      : REDACTED_MARKER;
+  }
+  return scrubbedText.slice(0, maxChars);
+}
+
+/**
+ * Parses a numeric seconds or HTTP-date `Retry-After` header into non-negative milliseconds.
+ *
+ * @param headerValue - Raw `Retry-After` HTTP header string, if present.
+ * @returns Non-negative delay in milliseconds, or `undefined` when missing or unparseable.
+ */
 export function parseRetryAfterMs(headerValue: string | undefined): number | undefined {
   if (!headerValue) {
     return undefined;
@@ -94,7 +142,13 @@ export function parseRetryAfterMs(headerValue: string | undefined): number | und
   return undefined;
 }
 
-/** Reports whether a lowercase header name must be stripped before upstream dispatch. */
+/**
+ * Reports whether a lowercase HTTP header name must be stripped before upstream dispatch
+ * (ambient browser headers, HTTP/1.1 hop-by-hop headers, `sec-fetch-*`, and correlation headers).
+ *
+ * @param loweredName - Lowercase HTTP header name.
+ * @returns `true` when the header must be stripped from outbound provider requests.
+ */
 export function isStrippedOutboundHeader(loweredName: string): boolean {
   return (
     AMBIENT_STRIPPED_HEADER_SET.has(loweredName) ||
@@ -104,7 +158,7 @@ export function isStrippedOutboundHeader(loweredName: string): boolean {
   );
 }
 
-/** Merges profile custom headers, stripping ambient/hop-by-hop/correlation headers and locking `Content-Type`. */
+/** Merges profile headers, stripping disallowed headers and avoiding duplicate auth headers. */
 function buildCleanUpstreamHeaders(
   profile: ProviderProfileConfig,
   defaultAuthHeader: readonly [string, string] | null,
@@ -134,13 +188,9 @@ function buildCleanUpstreamHeaders(
     }
   }
 
-  if (defaultAuthHeader !== null && (profile.apiKey !== undefined || !hasCustomAuthHeader)) {
+  if (defaultAuthHeader !== null && !hasCustomAuthHeader) {
     const [authName, authValue] = defaultAuthHeader;
-    const loweredAuth = authName.toLowerCase();
-    const existingAuthKey = Object.keys(cleaned).find((key) => key.toLowerCase() === loweredAuth);
-    if (!existingAuthKey) {
-      cleaned[authName] = authValue;
-    }
+    cleaned[authName] = authValue;
   }
 
   cleaned["Content-Type"] = "application/json";
@@ -260,12 +310,30 @@ function buildDialectRequest(
   );
 }
 
-/** Streams a `Response` body incrementally enforcing `maxBytes` prior to text decoding. */
-async function readResponseBodyWithByteCap(
+/**
+ * Streams a Fetch `Response` body incrementally, enforcing `maxBytes` before UTF-8 decoding
+ * and checking `content-length` before buffering when `response.body === null`.
+ *
+ * @param response - Upstream HTTP `Response` to read.
+ * @param maxBytes - Maximum permitted response body size in bytes.
+ * @returns Decoded UTF-8 response body text, or `PROXY_PAYLOAD_TOO_LARGE` when exceeded.
+ */
+export async function readResponseBodyWithByteCap(
   response: Response,
   maxBytes: number
 ): Promise<OrchestratorResult<string>> {
   if (response.body === null) {
+    const contentLengthHeader = response.headers.get("content-length");
+    if (contentLengthHeader !== null && /^\d+$/.test(contentLengthHeader.trim())) {
+      const declaredBytes = Number(contentLengthHeader.trim());
+      if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+        return errorResult(
+          "PROXY_PAYLOAD_TOO_LARGE",
+          `Upstream response exceeded maximum allowed size (${maxBytes} bytes).`,
+          false
+        );
+      }
+    }
     const rawBuffer = new Uint8Array(await response.arrayBuffer());
     if (rawBuffer.byteLength > maxBytes) {
       return errorResult(
@@ -312,23 +380,33 @@ async function readResponseBodyWithByteCap(
   return okResult(UTF8_DECODER.decode(combined));
 }
 
-/** Extracts lowercase response header map from a Fetch `Headers` instance. */
-function collectLowercaseHeaders(headers: Headers): Record<string, string> {
-  const result: Record<string, string> = {};
-  headers.forEach((value, key) => {
-    result[key.toLowerCase()] = value;
-  });
-  return result;
+/** Extracts a lowercase header map from either a Fetch `Headers` instance or plain record. */
+function collectLowercaseHeaders(
+  headers: Headers | Readonly<Record<string, unknown>>
+): Record<string, string> {
+  const loweredHeaders: Record<string, string> = {};
+  if (headers instanceof Headers) {
+    headers.forEach((value, key) => {
+      loweredHeaders[key.toLowerCase()] = value;
+    });
+    return loweredHeaders;
+  }
+  for (const [headerKey, headerValue] of Object.entries(headers)) {
+    if (typeof headerValue === "string") {
+      loweredHeaders[headerKey.toLowerCase()] = headerValue;
+    }
+  }
+  return loweredHeaders;
 }
 
 /** Parses a 2xx `openai_compatible` Chat Completions JSON response into `LlmCallResponse`. */
 function parseOpenAiCompatibleResponse(
-  parsed: Record<string, unknown>,
+  responseBody: Record<string, unknown>,
   fallbackModel: string,
   latencyMs: number,
   providerRequestId?: string
 ): OrchestratorResult<LlmCallResponse> {
-  const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
+  const choices = Array.isArray(responseBody.choices) ? responseBody.choices : [];
   const firstChoice = choices.length > 0 && isPlainObject(choices[0]) ? choices[0] : null;
   if (firstChoice === null) {
     return errorResult(
@@ -359,42 +437,33 @@ function parseOpenAiCompatibleResponse(
   const rawText =
     messageObject && typeof messageObject.content === "string" ? messageObject.content : "";
 
-  const usageObject = isPlainObject(parsed.usage) ? parsed.usage : {};
+  const usageObject = isPlainObject(responseBody.usage) ? responseBody.usage : {};
   const promptDetails = isPlainObject(usageObject.prompt_tokens_details)
     ? usageObject.prompt_tokens_details
     : {};
-  const inputTokens =
-    typeof usageObject.prompt_tokens === "number" && Number.isFinite(usageObject.prompt_tokens)
-      ? Math.max(0, Math.floor(usageObject.prompt_tokens))
-      : 0;
-  const outputTokens =
-    typeof usageObject.completion_tokens === "number" &&
-    Number.isFinite(usageObject.completion_tokens)
-      ? Math.max(0, Math.floor(usageObject.completion_tokens))
-      : 0;
-  const cachedInputTokens =
-    typeof promptDetails.cached_tokens === "number" && Number.isFinite(promptDetails.cached_tokens)
-      ? Math.max(0, Math.floor(promptDetails.cached_tokens))
-      : 0;
 
   return okResult({
     rawText,
     finishReason,
-    usage: { inputTokens, outputTokens, cachedInputTokens },
+    usage: {
+      inputTokens: toNonNegativeTokenCount(usageObject.prompt_tokens),
+      outputTokens: toNonNegativeTokenCount(usageObject.completion_tokens),
+      cachedInputTokens: toNonNegativeTokenCount(promptDetails.cached_tokens)
+    },
     latencyMs,
-    modelUsed: typeof parsed.model === "string" ? parsed.model : fallbackModel,
+    modelUsed: typeof responseBody.model === "string" ? responseBody.model : fallbackModel,
     ...(providerRequestId ? { providerRequestId } : {})
   });
 }
 
 /** Parses a 2xx `anthropic` Messages JSON response into `LlmCallResponse`. */
 function parseAnthropicResponse(
-  parsed: Record<string, unknown>,
+  responseBody: Record<string, unknown>,
   fallbackModel: string,
   latencyMs: number,
   providerRequestId?: string
 ): OrchestratorResult<LlmCallResponse> {
-  const stopReason = parsed.stop_reason;
+  const stopReason = responseBody.stop_reason;
   if (stopReason === "refusal") {
     return errorResult(
       "PROVIDER_REFUSAL",
@@ -410,42 +479,30 @@ function parseAnthropicResponse(
     );
   }
 
-  const usageObject = isPlainObject(parsed.usage) ? parsed.usage : {};
-  const baseInput =
-    typeof usageObject.input_tokens === "number" && Number.isFinite(usageObject.input_tokens)
-      ? Math.max(0, Math.floor(usageObject.input_tokens))
-      : 0;
-  const cacheCreation =
-    typeof usageObject.cache_creation_input_tokens === "number" &&
-    Number.isFinite(usageObject.cache_creation_input_tokens)
-      ? Math.max(0, Math.floor(usageObject.cache_creation_input_tokens))
-      : 0;
-  const cacheRead =
-    typeof usageObject.cache_read_input_tokens === "number" &&
-    Number.isFinite(usageObject.cache_read_input_tokens)
-      ? Math.max(0, Math.floor(usageObject.cache_read_input_tokens))
-      : 0;
-  const outputTokens =
-    typeof usageObject.output_tokens === "number" && Number.isFinite(usageObject.output_tokens)
-      ? Math.max(0, Math.floor(usageObject.output_tokens))
-      : 0;
+  const usageObject = isPlainObject(responseBody.usage) ? responseBody.usage : {};
+  const baseInput = toNonNegativeTokenCount(usageObject.input_tokens);
+  const cacheCreation = toNonNegativeTokenCount(usageObject.cache_creation_input_tokens);
+  const cacheRead = toNonNegativeTokenCount(usageObject.cache_read_input_tokens);
+  const outputTokens = toNonNegativeTokenCount(usageObject.output_tokens);
+  const usage = {
+    inputTokens: baseInput + cacheCreation + cacheRead,
+    outputTokens,
+    cachedInputTokens: cacheRead
+  };
+  const modelUsed = typeof responseBody.model === "string" ? responseBody.model : fallbackModel;
 
   if (stopReason === "schema_enforcement_failed") {
     return okResult({
       rawText: "",
       finishReason: "unknown",
-      usage: {
-        inputTokens: baseInput + cacheCreation + cacheRead,
-        outputTokens,
-        cachedInputTokens: cacheRead
-      },
+      usage,
       latencyMs,
-      modelUsed: typeof parsed.model === "string" ? parsed.model : fallbackModel,
+      modelUsed,
       ...(providerRequestId ? { providerRequestId } : {})
     });
   }
 
-  const contentBlocks = Array.isArray(parsed.content) ? parsed.content : [];
+  const contentBlocks = Array.isArray(responseBody.content) ? responseBody.content : [];
   const textParts: string[] = [];
   for (const block of contentBlocks) {
     if (isPlainObject(block) && block.type === "text" && typeof block.text === "string") {
@@ -463,25 +520,23 @@ function parseAnthropicResponse(
   return okResult({
     rawText: textParts.join(""),
     finishReason,
-    usage: {
-      inputTokens: baseInput + cacheCreation + cacheRead,
-      outputTokens,
-      cachedInputTokens: cacheRead
-    },
+    usage,
     latencyMs,
-    modelUsed: typeof parsed.model === "string" ? parsed.model : fallbackModel,
+    modelUsed,
     ...(providerRequestId ? { providerRequestId } : {})
   });
 }
 
 /** Parses a 2xx native Google `gemini` `generateContent` JSON response into `LlmCallResponse`. */
 function parseGeminiResponse(
-  parsed: Record<string, unknown>,
+  responseBody: Record<string, unknown>,
   fallbackModel: string,
   latencyMs: number,
   providerRequestId?: string
 ): OrchestratorResult<LlmCallResponse> {
-  const promptFeedback = isPlainObject(parsed.promptFeedback) ? parsed.promptFeedback : null;
+  const promptFeedback = isPlainObject(responseBody.promptFeedback)
+    ? responseBody.promptFeedback
+    : null;
   if (
     promptFeedback !== null &&
     typeof promptFeedback.blockReason === "string" &&
@@ -495,7 +550,7 @@ function parseGeminiResponse(
     );
   }
 
-  const candidates = Array.isArray(parsed.candidates) ? parsed.candidates : [];
+  const candidates = Array.isArray(responseBody.candidates) ? responseBody.candidates : [];
   const firstCandidate =
     candidates.length > 0 && isPlainObject(candidates[0]) ? candidates[0] : null;
   if (firstCandidate === null) {
@@ -527,28 +582,9 @@ function parseGeminiResponse(
     }
   }
 
-  const usageMetadata = isPlainObject(parsed.usageMetadata) ? parsed.usageMetadata : {};
-  const inputTokens =
-    typeof usageMetadata.promptTokenCount === "number" &&
-    Number.isFinite(usageMetadata.promptTokenCount)
-      ? Math.max(0, Math.floor(usageMetadata.promptTokenCount))
-      : 0;
-  const candidateTokens =
-    typeof usageMetadata.candidatesTokenCount === "number" &&
-    Number.isFinite(usageMetadata.candidatesTokenCount)
-      ? Math.max(0, Math.floor(usageMetadata.candidatesTokenCount))
-      : 0;
-  const thoughtsTokens =
-    typeof usageMetadata.thoughtsTokenCount === "number" &&
-    Number.isFinite(usageMetadata.thoughtsTokenCount)
-      ? Math.max(0, Math.floor(usageMetadata.thoughtsTokenCount))
-      : 0;
-  const cachedInputTokens =
-    typeof usageMetadata.cachedContentTokenCount === "number" &&
-    Number.isFinite(usageMetadata.cachedContentTokenCount)
-      ? Math.max(0, Math.floor(usageMetadata.cachedContentTokenCount))
-      : 0;
-
+  const usageMetadata = isPlainObject(responseBody.usageMetadata)
+    ? responseBody.usageMetadata
+    : {};
   const finishReason: LlmCallResponse["finishReason"] =
     finishReasonRaw === "STOP"
       ? "stop"
@@ -560,12 +596,15 @@ function parseGeminiResponse(
     rawText: textParts.join(""),
     finishReason,
     usage: {
-      inputTokens,
-      outputTokens: candidateTokens + thoughtsTokens,
-      cachedInputTokens
+      inputTokens: toNonNegativeTokenCount(usageMetadata.promptTokenCount),
+      outputTokens:
+        toNonNegativeTokenCount(usageMetadata.candidatesTokenCount) +
+        toNonNegativeTokenCount(usageMetadata.thoughtsTokenCount),
+      cachedInputTokens: toNonNegativeTokenCount(usageMetadata.cachedContentTokenCount)
     },
     latencyMs,
-    modelUsed: typeof parsed.modelVersion === "string" ? parsed.modelVersion : fallbackModel,
+    modelUsed:
+      typeof responseBody.modelVersion === "string" ? responseBody.modelVersion : fallbackModel,
     ...(providerRequestId ? { providerRequestId } : {})
   });
 }
@@ -591,7 +630,11 @@ function classifyUpstreamHttpResponse(
 
   if (upstream.status < 200 || upstream.status >= 300) {
     const retryAfterMs = parseRetryAfterMs(upstream.headers["retry-after"]);
-    const scrubbedBodySnippet = scrubSecrets(upstream.bodyText.slice(0, 256), scrubContext);
+    // Scrub full bounded upstream body before truncating so boundary-straddling secrets cannot leak.
+    const scrubbedBodySnippet = truncateScrubbedSnippet(
+      scrubSecrets(upstream.bodyText, scrubContext),
+      MAX_ERROR_SNIPPET_CHARS
+    );
     if (TRANSIENT_HTTP_STATUS_SET.has(upstream.status)) {
       return errorResult(
         "PROVIDER_TRANSIENT_ERROR",
@@ -697,17 +740,168 @@ function unwrapProxyHttpResponse(
   }
 
   const envelope = parsedEnvelope.value as unknown as ProxyLlmResponse;
-  const lowercaseHeaders: Record<string, string> = {};
-  for (const [headerKey, headerValue] of Object.entries(envelope.headers)) {
-    if (typeof headerValue === "string") {
-      lowercaseHeaders[headerKey.toLowerCase()] = headerValue;
-    }
-  }
   return okResult({
     status: envelope.status,
-    headers: lowercaseHeaders,
+    headers: collectLowercaseHeaders(envelope.headers),
     bodyText: envelope.bodyText
   });
+}
+
+/** Builds the final URL, headers, and serialized JSON body for direct or proxy fetch dispatch. */
+function buildOutboundFetchPayload(
+  context: ResolvedHttpAdapterContext,
+  prepared: PreparedDialectRequest,
+  correlation: CorrelationContext
+): {
+  readonly dispatchUrl: string;
+  readonly dispatchHeaders: Record<string, string>;
+  readonly dispatchBodyString: string;
+} {
+  if (context.proxyUrl === undefined) {
+    return {
+      dispatchUrl: prepared.targetUrl,
+      dispatchHeaders: prepared.headers,
+      dispatchBodyString: JSON.stringify(prepared.body)
+    };
+  }
+  const proxyPayload: ProxyLlmRequest = {
+    targetUrl: prepared.targetUrl,
+    headers: prepared.headers,
+    body: prepared.body,
+    correlation,
+    timeoutMs: context.effectiveTimeoutMs
+  };
+  return {
+    dispatchUrl: context.proxyUrl,
+    dispatchHeaders: {
+      "Content-Type": "application/json",
+      ...buildCorrelationHeaders(correlation)
+    },
+    dispatchBodyString: JSON.stringify(proxyPayload)
+  };
+}
+
+/** Classifies a thrown fetch or stream exception into `ABORTED` or scrubbed `PROVIDER_TRANSIENT_ERROR`. */
+function classifyDispatchedHttpError(
+  caughtError: unknown,
+  requestSignal: AbortSignal,
+  timeoutSignal: AbortSignal,
+  effectiveTimeoutMs: number,
+  scrubContext: SecretScrubContext
+): OrchestratorResult<LlmCallResponse> {
+  if (requestSignal.aborted) {
+    return errorResult("ABORTED", "LLM request aborted by caller signal.", false);
+  }
+  if (timeoutSignal.aborted || isAbortError(caughtError)) {
+    return errorResult(
+      "PROVIDER_TRANSIENT_ERROR",
+      `LLM provider call timed out after ${effectiveTimeoutMs} ms.`,
+      true
+    );
+  }
+  const rawMessage =
+    caughtError instanceof Error ? caughtError.message : "Network transport failure.";
+  return errorResult(
+    "PROVIDER_TRANSIENT_ERROR",
+    scrubSecrets(`Provider network error: ${rawMessage}`, scrubContext),
+    true
+  );
+}
+
+/** Dispatches one single-attempt structured HTTP or same-origin proxy call. */
+async function dispatchStructuredHttpCall(
+  context: ResolvedHttpAdapterContext,
+  request: LlmCallRequest
+): Promise<OrchestratorResult<LlmCallResponse>> {
+  if (request.signal.aborted) {
+    return errorResult("ABORTED", "LLM request aborted before dispatch.", false);
+  }
+  const prepared = buildDialectRequest(context.profile, context.canonicalBaseUrl, request);
+  if (!prepared.ok) {
+    return prepared;
+  }
+
+  const startedAtMs = Date.now();
+  const timeoutController = new AbortController();
+  const timeoutHandle = setTimeout(() => {
+    timeoutController.abort();
+  }, context.effectiveTimeoutMs);
+  const combinedSignal = AbortSignal.any([request.signal, timeoutController.signal]);
+
+  try {
+    const outbound = buildOutboundFetchPayload(context, prepared.value, request.correlation);
+    const httpResponse = await context.fetchImplementation(outbound.dispatchUrl, {
+      method: "POST",
+      headers: outbound.dispatchHeaders,
+      body: outbound.dispatchBodyString,
+      redirect: "manual",
+      signal: combinedSignal
+    });
+
+    const latencyMs = Math.max(0, Date.now() - startedAtMs);
+    if (
+      httpResponse.type === "opaqueredirect" ||
+      (httpResponse.status >= 300 && httpResponse.status < 400)
+    ) {
+      const locationHeader = httpResponse.headers.get("location") ?? "";
+      await httpResponse.body?.cancel().catch(() => undefined);
+      const redirectContext: SecretScrubContext = {
+        ...context.scrubContext,
+        urls: [
+          ...(context.scrubContext.urls ?? []),
+          ...(locationHeader ? [locationHeader] : [])
+        ]
+      };
+      return errorResult(
+        "TRANSPORT_SECURITY_VIOLATION",
+        scrubSecrets(
+          `Disallowed HTTP ${httpResponse.status} redirect blocked by transport security policy.`,
+          redirectContext
+        ),
+        false
+      );
+    }
+
+    const bodyResult = await readResponseBodyWithByteCap(httpResponse, context.maxResponseBytes);
+    if (!bodyResult.ok) {
+      return bodyResult;
+    }
+    const lowercaseHeaders = collectLowercaseHeaders(httpResponse.headers);
+    const upstreamResult =
+      context.proxyUrl !== undefined
+        ? unwrapProxyHttpResponse(
+            httpResponse.status,
+            lowercaseHeaders,
+            bodyResult.value,
+            context.scrubContext
+          )
+        : okResult({
+            status: httpResponse.status,
+            headers: lowercaseHeaders,
+            bodyText: bodyResult.value
+          });
+    if (!upstreamResult.ok) {
+      return upstreamResult;
+    }
+
+    return classifyUpstreamHttpResponse(
+      context.profile,
+      upstreamResult.value,
+      request.model,
+      latencyMs,
+      context.scrubContext
+    );
+  } catch (caughtError) {
+    return classifyDispatchedHttpError(
+      caughtError,
+      request.signal,
+      timeoutController.signal,
+      context.effectiveTimeoutMs,
+      context.scrubContext
+    );
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
 }
 
 /**
@@ -764,139 +958,22 @@ export function createHttpProviderAdapter(
   }
 
   const validatedProfile = profileCheck.value.profile;
-  const canonicalBaseUrl = profileCheck.value.canonicalBaseUrl;
-  const effectiveTimeoutMs =
-    validatedProfile.callTimeoutMs ?? options?.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
-  const maxResponseBytes = options?.maxResponseBytes ?? DEFAULT_PROXY_MAX_RESPONSE_BYTES;
-  const fetchImplementation = options?.fetchFn ?? fetch;
-  const proxyUrl = options?.proxyUrl;
-  const scrubContext = buildScrubContextFromProfile(validatedProfile, options?.scrubContext);
+  const context: ResolvedHttpAdapterContext = {
+    profile: validatedProfile,
+    canonicalBaseUrl: profileCheck.value.canonicalBaseUrl,
+    effectiveTimeoutMs:
+      validatedProfile.callTimeoutMs ?? options?.defaultCallTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    maxResponseBytes: options?.maxResponseBytes ?? DEFAULT_PROXY_MAX_RESPONSE_BYTES,
+    fetchImplementation: options?.fetchFn ?? fetch,
+    proxyUrl: options?.proxyUrl,
+    scrubContext: buildScrubContextFromProfile(validatedProfile, options?.scrubContext)
+  };
 
   return okResult({
     providerId: validatedProfile.providerId,
     kind: validatedProfile.kind,
-    async invokeStructured(request: LlmCallRequest): Promise<OrchestratorResult<LlmCallResponse>> {
-      if (request.signal.aborted) {
-        return errorResult("ABORTED", "LLM request aborted before dispatch.", false);
-      }
-      const prepared = buildDialectRequest(validatedProfile, canonicalBaseUrl, request);
-      if (!prepared.ok) {
-        return prepared;
-      }
-
-      const startedAtMs = Date.now();
-      const timeoutController = new AbortController();
-      const timeoutHandle = setTimeout(() => {
-        timeoutController.abort();
-      }, effectiveTimeoutMs);
-      const combinedSignal = AbortSignal.any([request.signal, timeoutController.signal]);
-
-      try {
-        let dispatchUrl = prepared.value.targetUrl;
-        let dispatchHeaders: Record<string, string> = prepared.value.headers;
-        let dispatchBodyString = JSON.stringify(prepared.value.body);
-
-        if (proxyUrl !== undefined) {
-          const proxyPayload: ProxyLlmRequest = {
-            targetUrl: prepared.value.targetUrl,
-            headers: prepared.value.headers,
-            body: prepared.value.body,
-            correlation: request.correlation,
-            timeoutMs: effectiveTimeoutMs
-          };
-          dispatchUrl = proxyUrl;
-          dispatchHeaders = {
-            "Content-Type": "application/json",
-            ...buildCorrelationHeaders(request.correlation)
-          };
-          dispatchBodyString = JSON.stringify(proxyPayload);
-        }
-
-        const httpResponse = await fetchImplementation(dispatchUrl, {
-          method: "POST",
-          headers: dispatchHeaders,
-          body: dispatchBodyString,
-          redirect: "manual",
-          signal: combinedSignal
-        });
-
-        const latencyMs = Math.max(0, Date.now() - startedAtMs);
-        if (
-          httpResponse.type === "opaqueredirect" ||
-          (httpResponse.status >= 300 && httpResponse.status < 400)
-        ) {
-          const locationHeader = httpResponse.headers.get("location") ?? "";
-          const redirectContext: SecretScrubContext = {
-            ...scrubContext,
-            urls: [...(scrubContext.urls ?? []), ...(locationHeader ? [locationHeader] : [])]
-          };
-          return errorResult(
-            "TRANSPORT_SECURITY_VIOLATION",
-            scrubSecrets(
-              `Disallowed HTTP ${httpResponse.status} redirect blocked by transport security policy.`,
-              redirectContext
-            ),
-            false
-          );
-        }
-
-        const bodyResult = await readResponseBodyWithByteCap(httpResponse, maxResponseBytes);
-        if (!bodyResult.ok) {
-          return bodyResult;
-        }
-        const lowercaseHeaders = collectLowercaseHeaders(httpResponse.headers);
-
-        if (proxyUrl !== undefined) {
-          const unwrapped = unwrapProxyHttpResponse(
-            httpResponse.status,
-            lowercaseHeaders,
-            bodyResult.value,
-            scrubContext
-          );
-          if (!unwrapped.ok) {
-            return unwrapped;
-          }
-          return classifyUpstreamHttpResponse(
-            validatedProfile,
-            unwrapped.value,
-            request.model,
-            latencyMs,
-            scrubContext
-          );
-        }
-
-        return classifyUpstreamHttpResponse(
-          validatedProfile,
-          {
-            status: httpResponse.status,
-            headers: lowercaseHeaders,
-            bodyText: bodyResult.value
-          },
-          request.model,
-          latencyMs,
-          scrubContext
-        );
-      } catch (caughtError) {
-        if (request.signal.aborted) {
-          return errorResult("ABORTED", "LLM request aborted by caller signal.", false);
-        }
-        if (timeoutController.signal.aborted || isAbortError(caughtError)) {
-          return errorResult(
-            "PROVIDER_TRANSIENT_ERROR",
-            `LLM provider call timed out after ${effectiveTimeoutMs} ms.`,
-            true
-          );
-        }
-        const rawMessage =
-          caughtError instanceof Error ? caughtError.message : "Network transport failure.";
-        return errorResult(
-          "PROVIDER_TRANSIENT_ERROR",
-          scrubSecrets(`Provider network error: ${rawMessage}`, scrubContext),
-          true
-        );
-      } finally {
-        clearTimeout(timeoutHandle);
-      }
+    invokeStructured(request: LlmCallRequest): Promise<OrchestratorResult<LlmCallResponse>> {
+      return dispatchStructuredHttpCall(context, request);
     }
   });
 }

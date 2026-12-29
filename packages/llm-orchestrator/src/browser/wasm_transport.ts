@@ -36,6 +36,17 @@ interface QueuedWasmOperation {
   readonly resolve: (result: OrchestratorResult<EngineTransportResponse>) => void;
 }
 
+/** Mutable lifecycle state owned by a single `WasmEngineTransport` instance. */
+interface WasmTransportState {
+  currentInstance: WasmBridgeInstance | null;
+  poisonedReason: OrchestratorError | null;
+  shutDown: boolean;
+  shutdownRequested: boolean;
+  processingQueue: boolean;
+  inFlightRecovery: Promise<void> | null;
+  readonly pendingQueue: QueuedWasmOperation[];
+}
+
 /** Attempts dynamic import of optional peer `@open-hex/wasm-bridge` when no module is injected. */
 async function resolveWasmBridgeModule(
   injectedModule?: WasmBridgeModule
@@ -72,6 +83,73 @@ function freeUntrappedInstance(instance: WasmBridgeInstance | null): void {
   } catch {
     // Ignore secondary cleanup errors on teardown.
   }
+}
+
+/** Converts a `directory_path` scenario source into `open_hex_archive_base64` via `packScenarioDir`. */
+async function packDirectorySourceIfNeeded(
+  source: ScenarioLoadSource,
+  packScenarioDir: WasmTransportOptions["packScenarioDir"]
+): Promise<OrchestratorResult<ScenarioLoadSource>> {
+  if (source.kind !== "directory_path") {
+    return okResult(source);
+  }
+  if (packScenarioDir === undefined) {
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      "WASM transport requires packScenarioDir to load directory_path scenarios.",
+      false
+    );
+  }
+  const packed = await packScenarioDir(source.path);
+  if (!packed.ok) {
+    return packed;
+  }
+  return okResult({
+    kind: "open_hex_archive_base64",
+    openhex_base64: encodeUint8ArrayToBase64(packed.value)
+  });
+}
+
+/** Instantiates a WASM bridge instance and verifies exact Cut 5 `PROTOCOL_ABI_VERSION` parity. */
+async function initializeVerifiedWasmInstance(
+  wasmModule: WasmBridgeModule,
+  forceFreshInstance: boolean
+): Promise<OrchestratorResult<WasmBridgeInstance>> {
+  let instance: WasmBridgeInstance;
+  try {
+    instance = forceFreshInstance
+      ? await wasmModule.initWasm({ forceFreshInstance: true })
+      : await wasmModule.initWasm();
+  } catch {
+    return errorResult(
+      "ENGINE_TRANSPORT_ERROR",
+      "Failed to initialize WebAssembly engine instance.",
+      false
+    );
+  }
+
+  let reportedAbi: string;
+  try {
+    reportedAbi = instance.abiVersion();
+  } catch (caughtError) {
+    if (!(caughtError instanceof WebAssembly.RuntimeError)) {
+      freeUntrappedInstance(instance);
+    }
+    return errorResult(
+      "ENGINE_TRANSPORT_ERROR",
+      "WebAssembly instance failed ABI version check.",
+      false
+    );
+  }
+  if (reportedAbi !== PROTOCOL_ABI_VERSION) {
+    freeUntrappedInstance(instance);
+    return errorResult(
+      "ABI_VERSION_MISMATCH",
+      `WASM engine ABI "${reportedAbi}" does not match expected "${PROTOCOL_ABI_VERSION}".`,
+      false
+    );
+  }
+  return okResult(instance);
 }
 
 /** Dispatches one Cut 5 request directly onto `instance` without touching outer queue state. */
@@ -116,7 +194,8 @@ function invokeWasmInstanceDirect(
  * Builds the recovery-scoped direct `EngineTransport` handle passed into `restoreSession`.
  *
  * Bypasses the outer queue/mutex, forbids `shutdown()`/`poison()`, maps any trap straight to
- * `WASM_RUNTIME_RECOVERY_FAILED` without recursion, and invalidates itself once recovery settles.
+ * `WASM_RUNTIME_RECOVERY_FAILED` without recursion, and re-checks handle liveness after any
+ * async `packScenarioDir` await before invoking `freshInstance`.
  */
 function createRecoveryDirectTransport(
   freshInstance: WasmBridgeInstance,
@@ -129,9 +208,7 @@ function createRecoveryDirectTransport(
   let active = true;
   let freshTrapped = false;
 
-  const dispatchDirect = async (
-    request: EngineTransportRequest
-  ): Promise<OrchestratorResult<EngineTransportResponse>> => {
+  const checkDirectHandleLiveness = (): OrchestratorResult<void> => {
     if (!active) {
       return errorResult(
         "ENGINE_TRANSPORT_ERROR",
@@ -146,28 +223,32 @@ function createRecoveryDirectTransport(
         false
       );
     }
-    if (request.op === "init_match" && request.source.kind === "directory_path") {
-      if (packScenarioDir === undefined) {
-        return errorResult(
-          "SCENARIO_ARCHIVE_ERROR",
-          "WASM transport requires packScenarioDir to load directory_path scenarios.",
-          false
-        );
-      }
-      const packed = await packScenarioDir(request.source.path);
-      if (!packed.ok) {
-        return packed;
-      }
-      request = {
-        ...request,
-        source: {
-          kind: "open_hex_archive_base64",
-          openhex_base64: encodeUint8ArrayToBase64(packed.value)
-        }
-      };
+    return okResult(undefined);
+  };
+
+  const dispatchDirect = async (
+    request: EngineTransportRequest
+  ): Promise<OrchestratorResult<EngineTransportResponse>> => {
+    const initialLiveness = checkDirectHandleLiveness();
+    if (!initialLiveness.ok) {
+      return initialLiveness;
     }
 
-    const invocation = invokeWasmInstanceDirect(freshInstance, request);
+    let effectiveRequest = request;
+    if (request.op === "init_match" && request.source.kind === "directory_path") {
+      const packedSource = await packDirectorySourceIfNeeded(request.source, packScenarioDir);
+      if (!packedSource.ok) {
+        return packedSource;
+      }
+      // Re-check liveness after async packing so a late settlement never invokes a freed instance.
+      const postPackLiveness = checkDirectHandleLiveness();
+      if (!postPackLiveness.ok) {
+        return postPackLiveness;
+      }
+      effectiveRequest = { ...request, source: packedSource.value };
+    }
+
+    const invocation = invokeWasmInstanceDirect(freshInstance, effectiveRequest);
     if (invocation.kind === "trapped") {
       freshTrapped = true;
       return errorResult(
@@ -207,6 +288,204 @@ function createRecoveryDirectTransport(
   };
 }
 
+/** Resolves and drains every caller waiting on `state.pendingQueue` with `error`. */
+function failAllQueued(state: WasmTransportState, error: OrchestratorError): void {
+  const drained = state.pendingQueue.splice(0, state.pendingQueue.length);
+  for (const queued of drained) {
+    queued.resolve({ ok: false, error });
+  }
+}
+
+/** Settles `affectedCallers` and any newly queued callers with `error`. */
+function settleRecoveryCallers(
+  state: WasmTransportState,
+  affectedCallers: readonly QueuedWasmOperation[],
+  error: OrchestratorError
+): void {
+  for (const caller of affectedCallers) {
+    caller.resolve({ ok: false, error });
+  }
+  failAllQueued(state, error);
+}
+
+/** Executes quarantined single-flight trap recovery after `WebAssembly.RuntimeError`. */
+async function recoverFromTrap(
+  state: WasmTransportState,
+  wasmModule: WasmBridgeModule,
+  options: WasmTransportOptions,
+  affectedCallers: readonly QueuedWasmOperation[]
+): Promise<void> {
+  const failRecovery = (message: string): void => {
+    const failureError = createOrchestratorError("WASM_RUNTIME_RECOVERY_FAILED", message, false);
+    if (state.poisonedReason === null) {
+      state.poisonedReason = failureError;
+    }
+    settleRecoveryCallers(state, affectedCallers, state.poisonedReason);
+  };
+
+  if (options.restoreSession === undefined) {
+    failRecovery("WebAssembly runtime trapped and no restoreSession callback was configured.");
+    return;
+  }
+
+  const freshInstanceResult = await initializeVerifiedWasmInstance(wasmModule, true);
+  if (!freshInstanceResult.ok) {
+    failRecovery(freshInstanceResult.error.message);
+    return;
+  }
+  const freshInstance = freshInstanceResult.value;
+
+  if (state.poisonedReason !== null) {
+    freeUntrappedInstance(freshInstance);
+    state.currentInstance = null;
+    settleRecoveryCallers(state, affectedCallers, state.poisonedReason);
+    return;
+  }
+
+  const directRecovery = createRecoveryDirectTransport(freshInstance, options.packScenarioDir);
+  let restoreSucceeded = false;
+  try {
+    const restoreOutcome = await options.restoreSession(directRecovery.transport, options.storage);
+    restoreSucceeded = restoreOutcome.ok && !directRecovery.didTrap();
+  } catch {
+    restoreSucceeded = false;
+  } finally {
+    directRecovery.invalidate();
+  }
+
+  if (state.shutdownRequested) {
+    if (!directRecovery.didTrap()) {
+      freeUntrappedInstance(freshInstance);
+    }
+    state.currentInstance = null;
+    settleRecoveryCallers(
+      state,
+      affectedCallers,
+      createOrchestratorError(
+        "ENGINE_TRANSPORT_ERROR",
+        "WASM transport shut down while trap recovery was in progress.",
+        false
+      )
+    );
+    return;
+  }
+
+  if (state.poisonedReason !== null) {
+    if (!directRecovery.didTrap()) {
+      freeUntrappedInstance(freshInstance);
+    }
+    state.currentInstance = null;
+    settleRecoveryCallers(state, affectedCallers, state.poisonedReason);
+    return;
+  }
+
+  if (!restoreSucceeded) {
+    if (!directRecovery.didTrap()) {
+      freeUntrappedInstance(freshInstance);
+    }
+    failRecovery("WebAssembly trap recovery failed while restoring pre-turn session state.");
+    return;
+  }
+
+  state.currentInstance = freshInstance;
+  settleRecoveryCallers(
+    state,
+    affectedCallers,
+    createOrchestratorError(
+      "WASM_RUNTIME_RECOVERED",
+      "WebAssembly runtime trapped and was recovered cleanly to pre-turn state.",
+      false
+    )
+  );
+}
+
+/** Creates the serialized queue pump and request dispatcher bound to `state`. */
+function createQueuedDispatcher(
+  state: WasmTransportState,
+  wasmModule: WasmBridgeModule,
+  options: WasmTransportOptions
+): (request: EngineTransportRequest) => Promise<OrchestratorResult<EngineTransportResponse>> {
+  const pumpQueue = async (): Promise<void> => {
+    if (state.processingQueue) {
+      return;
+    }
+    state.processingQueue = true;
+    try {
+      while (state.pendingQueue.length > 0) {
+        const currentOperation = state.pendingQueue.shift()!;
+        if (state.shutDown || state.shutdownRequested) {
+          currentOperation.resolve(
+            errorResult(
+              "ENGINE_TRANSPORT_ERROR",
+              "WASM engine transport has been shut down.",
+              false
+            )
+          );
+          continue;
+        }
+        if (state.poisonedReason !== null) {
+          currentOperation.resolve({ ok: false, error: state.poisonedReason });
+          continue;
+        }
+        if (state.currentInstance === null) {
+          currentOperation.resolve(
+            errorResult(
+              "WASM_RUNTIME_RECOVERY_FAILED",
+              "No live WebAssembly instance is available.",
+              false
+            )
+          );
+          continue;
+        }
+
+        const invocation = invokeWasmInstanceDirect(
+          state.currentInstance,
+          currentOperation.request
+        );
+        if (invocation.kind === "response") {
+          currentOperation.resolve(invocation.result);
+          continue;
+        }
+
+        // Quarantine trapped instance immediately (never call .free() on a trapped instance).
+        state.currentInstance = null;
+        const affectedCallers = [
+          currentOperation,
+          ...state.pendingQueue.splice(0, state.pendingQueue.length)
+        ];
+        const recoveryTask = recoverFromTrap(state, wasmModule, options, affectedCallers);
+        state.inFlightRecovery = recoveryTask;
+        try {
+          await recoveryTask;
+        } finally {
+          state.inFlightRecovery = null;
+        }
+      }
+    } finally {
+      state.processingQueue = false;
+    }
+  };
+
+  return async (
+    request: EngineTransportRequest
+  ): Promise<OrchestratorResult<EngineTransportResponse>> => {
+    if (state.shutDown || state.shutdownRequested) {
+      return errorResult(
+        "ENGINE_TRANSPORT_ERROR",
+        "WASM engine transport has been shut down.",
+        false
+      );
+    }
+    if (state.poisonedReason !== null) {
+      return { ok: false, error: state.poisonedReason };
+    }
+    return await new Promise<OrchestratorResult<EngineTransportResponse>>((resolve) => {
+      state.pendingQueue.push({ request, resolve });
+      void pumpQueue();
+    });
+  };
+}
+
 /**
  * Initializes the shared browser-safe WebAssembly `EngineTransport` wrapping optional
  * `@open-hex/wasm-bridge` with ABI verification, serialized execution, `directory_path`
@@ -225,296 +504,76 @@ export async function createWasmEngineTransport(
   }
   const wasmModule = moduleResult.value;
 
-  let initialInstance: WasmBridgeInstance;
-  try {
-    initialInstance = await wasmModule.initWasm();
-  } catch {
-    return errorResult(
-      "ENGINE_TRANSPORT_ERROR",
-      "Failed to initialize WebAssembly engine instance.",
-      false
-    );
+  const initialInstanceResult = await initializeVerifiedWasmInstance(wasmModule, false);
+  if (!initialInstanceResult.ok) {
+    return initialInstanceResult;
   }
 
-  let initialAbi: string;
-  try {
-    initialAbi = initialInstance.abiVersion();
-  } catch (caughtError) {
-    if (!(caughtError instanceof WebAssembly.RuntimeError)) {
-      freeUntrappedInstance(initialInstance);
-    }
-    return errorResult(
-      "ENGINE_TRANSPORT_ERROR",
-      "WebAssembly instance failed startup ABI version check.",
-      false
-    );
-  }
-  if (initialAbi !== PROTOCOL_ABI_VERSION) {
-    freeUntrappedInstance(initialInstance);
-    return errorResult(
-      "ABI_VERSION_MISMATCH",
-      `WASM engine ABI "${initialAbi}" does not match expected "${PROTOCOL_ABI_VERSION}".`,
-      false
-    );
-  }
-
-  let currentInstance: WasmBridgeInstance | null = initialInstance;
-  let poisonedReason: OrchestratorError | null = null;
-  let shutDown = false;
-  let shutdownRequested = false;
-  let processingQueue = false;
-  let inFlightRecovery: Promise<void> | null = null;
-  const pendingQueue: QueuedWasmOperation[] = [];
-
-  /** Resolves all currently queued callers with `error`. */
-  const failAllQueued = (error: OrchestratorError): void => {
-    const drained = pendingQueue.splice(0, pendingQueue.length);
-    for (const queued of drained) {
-      queued.resolve({ ok: false, error });
-    }
+  const state: WasmTransportState = {
+    currentInstance: initialInstanceResult.value,
+    poisonedReason: null,
+    shutDown: false,
+    shutdownRequested: false,
+    processingQueue: false,
+    inFlightRecovery: null,
+    pendingQueue: []
   };
 
-  /** Executes quarantined single-flight trap recovery after `WebAssembly.RuntimeError`. */
-  const recoverFromTrap = async (affectedCallers: QueuedWasmOperation[]): Promise<void> => {
-    const failRecovery = (message: string): void => {
-      const failureError = createOrchestratorError(
-        "WASM_RUNTIME_RECOVERY_FAILED",
-        message,
-        false
-      );
-      if (poisonedReason === null) {
-        poisonedReason = failureError;
-      }
-      for (const caller of affectedCallers) {
-        caller.resolve({ ok: false, error: poisonedReason });
-      }
-      failAllQueued(poisonedReason);
-    };
-
-    if (options.restoreSession === undefined) {
-      failRecovery("WebAssembly runtime trapped and no restoreSession callback was configured.");
-      return;
-    }
-
-    let freshInstance: WasmBridgeInstance;
-    try {
-      freshInstance = await wasmModule.initWasm({ forceFreshInstance: true });
-    } catch {
-      failRecovery("Failed to instantiate fresh WebAssembly instance during trap recovery.");
-      return;
-    }
-
-    let freshAbi = "";
-    try {
-      freshAbi = freshInstance.abiVersion();
-    } catch (caughtError) {
-      if (!(caughtError instanceof WebAssembly.RuntimeError)) {
-        freeUntrappedInstance(freshInstance);
-      }
-      failRecovery("Fresh WebAssembly instance failed abiVersion() during trap recovery.");
-      return;
-    }
-    if (freshAbi !== PROTOCOL_ABI_VERSION) {
-      freeUntrappedInstance(freshInstance);
-      failRecovery(
-        `Fresh WebAssembly instance ABI "${freshAbi}" mismatched expected "${PROTOCOL_ABI_VERSION}".`
-      );
-      return;
-    }
-
-    const directRecovery = createRecoveryDirectTransport(
-      freshInstance,
-      options.packScenarioDir
-    );
-    let restoreSucceeded = false;
-    try {
-      const restoreOutcome = await options.restoreSession(
-        directRecovery.transport,
-        options.storage
-      );
-      restoreSucceeded = restoreOutcome.ok && !directRecovery.didTrap();
-    } catch {
-      restoreSucceeded = false;
-    } finally {
-      directRecovery.invalidate();
-    }
-
-    if (shutdownRequested) {
-      if (!directRecovery.didTrap()) {
-        freeUntrappedInstance(freshInstance);
-      }
-      currentInstance = null;
-      const shutdownError = createOrchestratorError(
-        "ENGINE_TRANSPORT_ERROR",
-        "WASM transport shut down while trap recovery was in progress.",
-        false
-      );
-      for (const caller of affectedCallers) {
-        caller.resolve({ ok: false, error: shutdownError });
-      }
-      failAllQueued(shutdownError);
-      return;
-    }
-
-    if (!restoreSucceeded) {
-      if (!directRecovery.didTrap()) {
-        freeUntrappedInstance(freshInstance);
-      }
-      failRecovery("WebAssembly trap recovery failed while restoring pre-turn session state.");
-      return;
-    }
-
-    currentInstance = freshInstance;
-    const recoveredError = createOrchestratorError(
-      "WASM_RUNTIME_RECOVERED",
-      "WebAssembly runtime trapped and was recovered cleanly to pre-turn state.",
-      false
-    );
-    const queuedDuringRecovery = pendingQueue.splice(0, pendingQueue.length);
-    for (const caller of [...affectedCallers, ...queuedDuringRecovery]) {
-      caller.resolve({ ok: false, error: recoveredError });
-    }
-  };
-
-  /** Drains serialized WASM operations one by one with exclusive trap recovery coordination. */
-  const pumpQueue = async (): Promise<void> => {
-    if (processingQueue) {
-      return;
-    }
-    processingQueue = true;
-    try {
-      while (pendingQueue.length > 0) {
-        const currentOperation = pendingQueue.shift()!;
-        if (shutDown || shutdownRequested) {
-          currentOperation.resolve(
-            errorResult("ENGINE_TRANSPORT_ERROR", "WASM engine transport has been shut down.", false)
-          );
-          continue;
-        }
-        if (poisonedReason !== null) {
-          currentOperation.resolve({ ok: false, error: poisonedReason });
-          continue;
-        }
-        if (currentInstance === null) {
-          currentOperation.resolve(
-            errorResult(
-              "WASM_RUNTIME_RECOVERY_FAILED",
-              "No live WebAssembly instance is available.",
-              false
-            )
-          );
-          continue;
-        }
-
-        const invocation = invokeWasmInstanceDirect(currentInstance, currentOperation.request);
-        if (invocation.kind === "response") {
-          currentOperation.resolve(invocation.result);
-          continue;
-        }
-
-        // Quarantine trapped instance immediately (never call .free() on a trapped instance).
-        currentInstance = null;
-        const affectedCallers = [currentOperation, ...pendingQueue.splice(0, pendingQueue.length)];
-        const recoveryTask = recoverFromTrap(affectedCallers);
-        inFlightRecovery = recoveryTask;
-        try {
-          await recoveryTask;
-        } finally {
-          inFlightRecovery = null;
-        }
-      }
-    } finally {
-      processingQueue = false;
-    }
-  };
-
-  /** Enqueues one Cut 5 request onto the serialized WASM transport queue. */
-  const dispatchQueued = async (
-    request: EngineTransportRequest
-  ): Promise<OrchestratorResult<EngineTransportResponse>> => {
-    if (shutDown || shutdownRequested) {
-      return errorResult(
-        "ENGINE_TRANSPORT_ERROR",
-        "WASM engine transport has been shut down.",
-        false
-      );
-    }
-    if (poisonedReason !== null) {
-      return { ok: false, error: poisonedReason };
-    }
-    return await new Promise<OrchestratorResult<EngineTransportResponse>>((resolve) => {
-      pendingQueue.push({ request, resolve });
-      void pumpQueue();
-    });
-  };
-
+  const dispatchQueued = createQueuedDispatcher(state, wasmModule, options);
   const baseRpcMethods = buildEngineTransportRpcMethods(dispatchQueued);
 
   const transport: EngineTransport = {
     runtimeKind: "wasm",
     get isPoisoned(): boolean {
-      return poisonedReason !== null;
+      return state.poisonedReason !== null;
     },
     poison(reason: OrchestratorError): void {
-      if (poisonedReason === null) {
-        poisonedReason = reason;
+      if (state.poisonedReason === null) {
+        state.poisonedReason = reason;
       }
-      failAllQueued(poisonedReason);
+      failAllQueued(state, state.poisonedReason);
     },
     ...baseRpcMethods,
 
     async initMatch(source: ScenarioLoadSource, matchSeed: MatchSeedHex) {
-      if (shutDown || shutdownRequested) {
+      if (state.shutDown || state.shutdownRequested) {
         return errorResult(
           "ENGINE_TRANSPORT_ERROR",
           "WASM engine transport has been shut down.",
           false
         );
       }
-      if (poisonedReason !== null) {
-        return { ok: false, error: poisonedReason };
+      if (state.poisonedReason !== null) {
+        return { ok: false, error: state.poisonedReason };
       }
-      if (source.kind === "directory_path") {
-        if (options.packScenarioDir === undefined) {
-          return errorResult(
-            "SCENARIO_ARCHIVE_ERROR",
-            "WASM transport requires packScenarioDir to load directory_path scenarios.",
-            false
-          );
-        }
-        const packed = await options.packScenarioDir(source.path);
-        if (!packed.ok) {
-          return packed;
-        }
-        const convertedSource: ScenarioLoadSource = {
-          kind: "open_hex_archive_base64",
-          openhex_base64: encodeUint8ArrayToBase64(packed.value)
-        };
-        return await baseRpcMethods.initMatch(convertedSource, matchSeed);
+      const normalizedSource = await packDirectorySourceIfNeeded(source, options.packScenarioDir);
+      if (!normalizedSource.ok) {
+        return normalizedSource;
       }
-      return await baseRpcMethods.initMatch(source, matchSeed);
+      return await baseRpcMethods.initMatch(normalizedSource.value, matchSeed);
     },
 
     async shutdown(): Promise<OrchestratorResult<void>> {
-      if (shutDown) {
+      if (state.shutDown) {
         return okResult(undefined);
       }
-      shutdownRequested = true;
+      state.shutdownRequested = true;
       failAllQueued(
+        state,
         createOrchestratorError(
           "ENGINE_TRANSPORT_ERROR",
           "WASM engine transport is shutting down.",
           false
         )
       );
-      if (inFlightRecovery !== null) {
-        await inFlightRecovery;
+      if (state.inFlightRecovery !== null) {
+        await state.inFlightRecovery;
       }
-      if (currentInstance !== null) {
-        freeUntrappedInstance(currentInstance);
-        currentInstance = null;
+      if (state.currentInstance !== null) {
+        freeUntrappedInstance(state.currentInstance);
+        state.currentInstance = null;
       }
-      shutDown = true;
+      state.shutDown = true;
       return okResult(undefined);
     }
   };

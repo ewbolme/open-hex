@@ -7,7 +7,7 @@
 import {
   ALLOWLISTED_NON_SECRET_HEADER_SET,
   AUTH_HEADER_NAME_SET,
-  SECRET_QUERY_PARAM_SET
+  SECRET_QUERY_PARAMETER_SET
 } from "./constants.js";
 import {
   compareCodePoints,
@@ -26,16 +26,120 @@ import type {
 /** Replacement marker substituted for every redacted credential or secret substring. */
 const REDACTED_MARKER = "[REDACTED]";
 
-/** Authentication scheme prefixes stripped when extracting raw secret tokens from auth headers. */
-const AUTH_SCHEME_PREFIXES = ["bearer ", "basic ", "token "] as const;
+/** Authentication scheme names stripped when extracting raw secret tokens from auth headers. */
+const AUTH_SCHEME_NAMES = ["bearer", "basic", "token"] as const;
 
 /** Known provider endpoint suffixes stripped when collecting parent base-URL prefixes. */
 const PROVIDER_ENDPOINT_SUFFIXES = ["/chat/completions", "/messages"] as const;
+
+/** Dummy origin used strictly to parse relative URL paths without exposing the dummy host. */
+const RELATIVE_URL_FALLBACK_ORIGIN = "https://openhex-relative-fallback.invalid";
+
+/** Upper bound on inline URL candidates extracted from a single text string (`CODE-075`). */
+const MAX_INLINE_URL_CANDIDATES = 256;
 
 /** Mutable text span tracking whether a slice has already been redacted. */
 interface ScrubSegment {
   readonly text: string;
   readonly redacted: boolean;
+}
+
+/** Literal secret needle paired with whether matching should ignore ASCII letter case. */
+interface ScrubNeedle {
+  readonly value: string;
+  readonly caseInsensitive: boolean;
+}
+
+/** Reports whether `text` contains any ASCII control character (`0x00..=0x1f` or `0x7f`). */
+export function containsAsciiControlCharacter(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const charCode = text.charCodeAt(i);
+    if (charCode <= 0x1f || charCode === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Converts ASCII uppercase letters (`A`–`Z`) to lowercase while preserving exact UTF-16 length. */
+function toAsciiLowerCase(text: string): string {
+  let converted = "";
+  let changed = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const charCode = text.charCodeAt(i);
+    if (charCode >= 0x41 && charCode <= 0x5a) {
+      if (!changed) {
+        converted = text.slice(0, i);
+        changed = true;
+      }
+      converted += String.fromCharCode(charCode + 0x20);
+    } else if (changed) {
+      converted += text[i]!;
+    }
+  }
+  return changed ? converted : text;
+}
+
+/** Reports whether `charCode` is permitted inside an RFC 3986 URL scheme name. */
+function isUrlSchemeCharCode(charCode: number): boolean {
+  return (
+    (charCode >= 0x41 && charCode <= 0x5a) ||
+    (charCode >= 0x61 && charCode <= 0x7a) ||
+    (charCode >= 0x30 && charCode <= 0x39) ||
+    charCode === 0x2b ||
+    charCode === 0x2d ||
+    charCode === 0x2e
+  );
+}
+
+/**
+ * Extracts the raw authority component immediately following an anchored `<scheme>://`
+ * prefix, terminating at the earliest `/`, `\`, `?`, or `#` delimiter.
+ *
+ * @param rawUrl - Candidate absolute URL string.
+ * @returns Raw authority substring, or `null` when `rawUrl` lacks an anchored `<scheme>://`.
+ */
+export function extractRawUrlAuthority(rawUrl: string): string | null {
+  const schemeSeparator = rawUrl.indexOf("://");
+  if (schemeSeparator <= 0) {
+    return null;
+  }
+  const firstCharCode = rawUrl.charCodeAt(0);
+  const startsWithAsciiLetter =
+    (firstCharCode >= 0x41 && firstCharCode <= 0x5a) ||
+    (firstCharCode >= 0x61 && firstCharCode <= 0x7a);
+  if (!startsWithAsciiLetter) {
+    return null;
+  }
+  for (let i = 1; i < schemeSeparator; i += 1) {
+    if (!isUrlSchemeCharCode(rawUrl.charCodeAt(i))) {
+      return null;
+    }
+  }
+  const authorityStart = schemeSeparator + 3;
+  let authorityEnd = rawUrl.length;
+  for (let i = authorityStart; i < rawUrl.length; i += 1) {
+    const character = rawUrl[i]!;
+    if (character === "/" || character === "\\" || character === "?" || character === "#") {
+      authorityEnd = i;
+      break;
+    }
+  }
+  return rawUrl.slice(authorityStart, authorityEnd);
+}
+
+/**
+ * Reports whether a lowercase non-auth HTTP header name is treated as a potentially
+ * secret custom header (`>= 4` trimmed characters redacted during secret scrubbing).
+ *
+ * @param loweredHeaderName - Lowercase HTTP header name.
+ * @returns `true` when the header is neither allowlisted nor an Open-Hex correlation header.
+ */
+export function isSensitiveCustomHeader(loweredHeaderName: string): boolean {
+  return (
+    !ALLOWLISTED_NON_SECRET_HEADER_SET.has(loweredHeaderName) &&
+    !loweredHeaderName.startsWith("x-openhex-correlation-")
+  );
 }
 
 /** Adds `rawToken` plus URL-encoded, URL-decoded, and JSON-escaped variants to `needles`. */
@@ -64,14 +168,17 @@ function addTokenVariants(needles: Set<string>, rawToken: string): void {
   }
 }
 
-/** Strips a leading `Bearer`, `Basic`, or `Token` prefix if present and returns the inner token. */
+/** Strips a leading `Bearer`, `Basic`, or `Token` prefix followed by space or HTAB. */
 function extractAuthSchemeToken(rawValue: string): string | null {
   const trimmed = rawValue.trim();
-  const lowered = trimmed.toLowerCase();
-  for (const prefix of AUTH_SCHEME_PREFIXES) {
-    if (lowered.startsWith(prefix)) {
-      const remainder = trimmed.slice(prefix.length).trim();
-      return remainder.length > 0 ? remainder : null;
+  const lowered = toAsciiLowerCase(trimmed);
+  for (const schemeName of AUTH_SCHEME_NAMES) {
+    if (lowered.startsWith(schemeName) && trimmed.length > schemeName.length) {
+      const delimiterCode = trimmed.charCodeAt(schemeName.length);
+      if (delimiterCode === 0x20 || delimiterCode === 0x09) {
+        const remainder = trimmed.slice(schemeName.length + 1).trim();
+        return remainder.length > 0 ? remainder : null;
+      }
     }
   }
   return null;
@@ -95,7 +202,9 @@ function extractParentPathPrefixes(pathname: string): string[] {
   }
   for (const suffix of PROVIDER_ENDPOINT_SUFFIXES) {
     if (normalized.endsWith(suffix)) {
-      const parentPath = stripTrailingSlashes(normalized.slice(0, normalized.length - suffix.length));
+      const parentPath = stripTrailingSlashes(
+        normalized.slice(0, normalized.length - suffix.length)
+      );
       if (parentPath.length > 0) {
         prefixes.push(parentPath);
       }
@@ -111,83 +220,194 @@ function extractParentPathPrefixes(pathname: string): string[] {
   return prefixes;
 }
 
-/** Collects secret tokens derived from a single configured or rejected URL string. */
-function collectUrlSecrets(needles: Set<string>, rawUrl: string): void {
+/** Splits a raw query string on `&`, case-insensitive `&amp;`, and case-insensitive `\u0026`. */
+function splitQueryParameters(queryString: string): string[] {
+  const pairs: string[] = [];
+  let segmentStart = 0;
+  let cursor = 0;
+
+  while (cursor < queryString.length) {
+    const charCode = queryString.charCodeAt(cursor);
+    if (charCode === 0x26) {
+      pairs.push(queryString.slice(segmentStart, cursor));
+      const maybeHtmlAmp = toAsciiLowerCase(queryString.slice(cursor, cursor + 5));
+      cursor += maybeHtmlAmp === "&amp;" ? 5 : 1;
+      segmentStart = cursor;
+      continue;
+    }
+    if (charCode === 0x5c) {
+      const maybeUnicodeAmp = toAsciiLowerCase(queryString.slice(cursor, cursor + 6));
+      if (maybeUnicodeAmp === "\\u0026") {
+        pairs.push(queryString.slice(segmentStart, cursor));
+        cursor += 6;
+        segmentStart = cursor;
+        continue;
+      }
+    }
+    cursor += 1;
+  }
+
+  if (segmentStart < queryString.length) {
+    pairs.push(queryString.slice(segmentStart));
+  }
+  return pairs;
+}
+
+/** Extracts secret query parameter values directly from a raw URL string preserving literal `+`. */
+function extractRawQuerySecrets(rawUrl: string, exactNeedles: Set<string>): void {
+  const queryIndex = rawUrl.indexOf("?");
+  if (queryIndex < 0) {
+    return;
+  }
+  const hashIndex = rawUrl.indexOf("#", queryIndex + 1);
+  const queryString =
+    hashIndex >= 0 ? rawUrl.slice(queryIndex + 1, hashIndex) : rawUrl.slice(queryIndex + 1);
+  for (const rawPair of splitQueryParameters(queryString)) {
+    const equalsIndex = rawPair.indexOf("=");
+    if (equalsIndex <= 0) {
+      continue;
+    }
+    const parameterName = rawPair.slice(0, equalsIndex).toLowerCase();
+    const parameterValue = rawPair.slice(equalsIndex + 1);
+    if (SECRET_QUERY_PARAMETER_SET.has(parameterName) && parameterValue.length > 0) {
+      addTokenVariants(exactNeedles, parameterValue);
+    }
+  }
+}
+
+/** Extracts raw `userinfo` credentials from a URL authority when `new URL(...)` fails. */
+function extractRawAuthorityUserinfo(rawUrl: string, exactNeedles: Set<string>): void {
+  const authority = extractRawUrlAuthority(rawUrl);
+  if (authority === null) {
+    return;
+  }
+  const atSignIndex = authority.lastIndexOf("@");
+  if (atSignIndex < 0) {
+    return;
+  }
+  const userInfo = authority.slice(0, atSignIndex);
+  if (userInfo.length === 0) {
+    return;
+  }
+  addTokenVariants(exactNeedles, userInfo);
+  const colonIndex = userInfo.indexOf(":");
+  if (colonIndex >= 0) {
+    const userPart = userInfo.slice(0, colonIndex);
+    const passwordPart = userInfo.slice(colonIndex + 1);
+    if (userPart.length > 0) {
+      addTokenVariants(exactNeedles, userPart);
+    }
+    if (passwordPart.length > 0) {
+      addTokenVariants(exactNeedles, passwordPart);
+    }
+  }
+}
+
+/** Extracts parsed `userinfo` and secret query parameters from a valid WHATWG `URL`. */
+function collectParsedUrlCredentials(parsedUrl: URL, exactNeedles: Set<string>): void {
+  if (parsedUrl.username.length > 0) {
+    addTokenVariants(exactNeedles, parsedUrl.username);
+  }
+  if (parsedUrl.password.length > 0) {
+    addTokenVariants(exactNeedles, parsedUrl.password);
+  }
+  if (parsedUrl.username.length > 0 || parsedUrl.password.length > 0) {
+    addTokenVariants(exactNeedles, `${parsedUrl.username}:${parsedUrl.password}`);
+  }
+  for (const [parameterName, parameterValue] of parsedUrl.searchParams.entries()) {
+    if (SECRET_QUERY_PARAMETER_SET.has(parameterName.toLowerCase()) && parameterValue.length > 0) {
+      addTokenVariants(exactNeedles, parameterValue);
+    }
+  }
+}
+
+/** Collects secret tokens derived from a single configured, relative, or rejected URL string. */
+function collectUrlSecrets(
+  exactNeedles: Set<string>,
+  caseInsensitiveNeedles: Set<string>,
+  rawUrl: string
+): void {
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0) {
     return;
   }
-  addTokenVariants(needles, trimmed);
+  addTokenVariants(exactNeedles, trimmed);
   const withoutTrailingSlash = stripTrailingSlashes(trimmed);
   if (withoutTrailingSlash.length > 0) {
-    addTokenVariants(needles, withoutTrailingSlash);
+    addTokenVariants(exactNeedles, withoutTrailingSlash);
   }
+  extractRawQuerySecrets(trimmed, exactNeedles);
 
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(trimmed);
   } catch {
+    try {
+      const relativeUrl = new URL(trimmed, RELATIVE_URL_FALLBACK_ORIGIN);
+      collectParsedUrlCredentials(relativeUrl, exactNeedles);
+    } catch {
+      extractRawAuthorityUserinfo(trimmed, exactNeedles);
+    }
     return;
   }
 
-  if (parsedUrl.username.length > 0) {
-    addTokenVariants(needles, parsedUrl.username);
-  }
-  if (parsedUrl.password.length > 0) {
-    addTokenVariants(needles, parsedUrl.password);
-  }
-  if (parsedUrl.username.length > 0 || parsedUrl.password.length > 0) {
-    addTokenVariants(needles, `${parsedUrl.username}:${parsedUrl.password}`);
-  }
-
-  for (const [paramKey, paramValue] of parsedUrl.searchParams.entries()) {
-    if (SECRET_QUERY_PARAM_SET.has(paramKey.toLowerCase()) && paramValue.length > 0) {
-      addTokenVariants(needles, paramValue);
-    }
-  }
+  collectParsedUrlCredentials(parsedUrl, exactNeedles);
 
   const origin = parsedUrl.origin;
   const isLoopback = isCanonicalLoopbackHostname(parsedUrl.hostname);
   if (origin !== "null" && origin.length > 0) {
-    addTokenVariants(needles, origin);
+    addTokenVariants(exactNeedles, origin);
+    if (!isLoopback) {
+      caseInsensitiveNeedles.add(origin);
+    }
     for (const parentPath of extractParentPathPrefixes(parsedUrl.pathname)) {
-      addTokenVariants(needles, `${origin}${parentPath}`);
+      const originWithParent = `${origin}${parentPath}`;
+      addTokenVariants(exactNeedles, originWithParent);
+      if (!isLoopback) {
+        caseInsensitiveNeedles.add(originWithParent);
+      }
     }
   }
   if (parsedUrl.host.length > 0 && (!isLoopback || parsedUrl.port.length > 0)) {
-    addTokenVariants(needles, parsedUrl.host);
+    addTokenVariants(exactNeedles, parsedUrl.host);
+    if (!isLoopback) {
+      caseInsensitiveNeedles.add(parsedUrl.host);
+    }
   }
   if (parsedUrl.hostname.length > 0 && !isLoopback) {
-    addTokenVariants(needles, parsedUrl.hostname);
+    addTokenVariants(exactNeedles, parsedUrl.hostname);
+    caseInsensitiveNeedles.add(parsedUrl.hostname);
   }
 }
 
-/** Collects inline URL `userinfo` and secret query parameter values embedded directly inside `text`. */
-function collectInlineUrlSecretsFromText(needles: Set<string>, text: string): void {
+/** Scans one text variant for inline `<scheme>://` URLs while preserving IPv6 `[...]` authorities. */
+function scanTextForInlineUrlSecrets(exactNeedles: Set<string>, text: string): void {
   let cursor = 0;
-  while (cursor < text.length) {
+  let candidateCount = 0;
+  while (cursor < text.length && candidateCount < MAX_INLINE_URL_CANDIDATES) {
     const schemeSeparator = text.indexOf("://", cursor);
     if (schemeSeparator < 0) {
       break;
     }
     let urlStart = schemeSeparator;
-    while (urlStart > 0) {
-      const code = text.charCodeAt(urlStart - 1);
-      const isSchemeChar =
-        (code >= 0x41 && code <= 0x5a) ||
-        (code >= 0x61 && code <= 0x7a) ||
-        (code >= 0x30 && code <= 0x39) ||
-        code === 0x2b ||
-        code === 0x2d ||
-        code === 0x2e;
-      if (!isSchemeChar) {
-        break;
-      }
+    while (urlStart > 0 && isUrlSchemeCharCode(text.charCodeAt(urlStart - 1))) {
       urlStart -= 1;
     }
     let urlEnd = schemeSeparator + 3;
+    let inAuthority = true;
+    let ipv6BracketDepth = 0;
     while (urlEnd < text.length) {
       const character = text[urlEnd]!;
+      if (inAuthority && character === "[") {
+        ipv6BracketDepth += 1;
+        urlEnd += 1;
+        continue;
+      }
+      if (inAuthority && character === "]" && ipv6BracketDepth > 0) {
+        ipv6BracketDepth -= 1;
+        urlEnd += 1;
+        continue;
+      }
       if (
         character <= " " ||
         character === '"' ||
@@ -202,70 +422,70 @@ function collectInlineUrlSecretsFromText(needles: Set<string>, text: string): vo
       ) {
         break;
       }
+      if (character === "/" || character === "?" || character === "#") {
+        inAuthority = false;
+      }
       urlEnd += 1;
     }
+
     const candidateUrl = text.slice(urlStart, urlEnd);
     cursor = urlEnd;
+    candidateCount += 1;
 
-    const authorityStart = schemeSeparator + 3 - urlStart;
-    const slashIndex = candidateUrl.indexOf("/", authorityStart);
-    const queryIndex = candidateUrl.indexOf("?", authorityStart);
-    const hashIndex = candidateUrl.indexOf("#", authorityStart);
-    let authorityEnd = candidateUrl.length;
-    for (const boundary of [slashIndex, queryIndex, hashIndex]) {
-      if (boundary >= 0 && boundary < authorityEnd) {
-        authorityEnd = boundary;
-      }
+    extractRawQuerySecrets(candidateUrl, exactNeedles);
+    try {
+      const parsedCandidate = new URL(candidateUrl);
+      collectParsedUrlCredentials(parsedCandidate, exactNeedles);
+    } catch {
+      extractRawAuthorityUserinfo(candidateUrl, exactNeedles);
     }
-    const authority = candidateUrl.slice(authorityStart, authorityEnd);
-    const atSignIndex = authority.lastIndexOf("@");
-    if (atSignIndex >= 0) {
-      const userInfo = authority.slice(0, atSignIndex);
-      if (userInfo.length > 0) {
-        addTokenVariants(needles, userInfo);
-        const colonIndex = userInfo.indexOf(":");
-        if (colonIndex >= 0) {
-          const userPart = userInfo.slice(0, colonIndex);
-          const passwordPart = userInfo.slice(colonIndex + 1);
-          if (userPart.length > 0) {
-            addTokenVariants(needles, userPart);
-          }
-          if (passwordPart.length > 0) {
-            addTokenVariants(needles, passwordPart);
-          }
-        }
-      }
-    }
+  }
+}
 
-    if (queryIndex >= 0) {
-      const queryEnd = hashIndex >= 0 && hashIndex > queryIndex ? hashIndex : candidateUrl.length;
-      const queryString = candidateUrl.slice(queryIndex + 1, queryEnd);
-      for (const rawPair of queryString.split("&")) {
-        const equalsIndex = rawPair.indexOf("=");
-        if (equalsIndex <= 0) {
-          continue;
-        }
-        const key = rawPair.slice(0, equalsIndex).toLowerCase();
-        const value = rawPair.slice(equalsIndex + 1);
-        if (SECRET_QUERY_PARAM_SET.has(key) && value.length > 0) {
-          addTokenVariants(needles, value);
-        }
+/** Collects inline URL `userinfo` and secret query parameters from raw and JSON-unescaped text. */
+function collectInlineUrlSecretsFromText(exactNeedles: Set<string>, text: string): void {
+  scanTextForInlineUrlSecrets(exactNeedles, text);
+  if (text.includes("\\/")) {
+    scanTextForInlineUrlSecrets(exactNeedles, text.replaceAll("\\/", "/"));
+  }
+}
+
+/** Extracts credential values from `headers` into `apiKeys` so header merges never drop secrets. */
+function extractHeaderCredentialsIntoApiKeys(
+  headers: Readonly<Record<string, string>> | undefined,
+  apiKeys: string[]
+): void {
+  if (!headers) {
+    return;
+  }
+  for (const [headerName, headerValue] of Object.entries(headers)) {
+    if (typeof headerValue !== "string" || headerValue.length === 0) {
+      continue;
+    }
+    const loweredName = headerName.toLowerCase();
+    if (AUTH_HEADER_NAME_SET.has(loweredName)) {
+      apiKeys.push(headerValue);
+    } else if (isSensitiveCustomHeader(loweredName)) {
+      const trimmedValue = headerValue.trim();
+      if (trimmedValue.length >= 4) {
+        apiKeys.push(trimmedValue);
       }
     }
   }
 }
 
 /** Collects all literal secret needles from `secretContext` and inline URLs in `text`. */
-function collectAllSecretNeedles(text: string, secretContext: SecretScrubContext): string[] {
-  const needles = new Set<string>();
+function collectAllSecretNeedles(text: string, secretContext: SecretScrubContext): ScrubNeedle[] {
+  const exactNeedles = new Set<string>();
+  const caseInsensitiveNeedles = new Set<string>();
 
   if (secretContext.apiKeys) {
     for (const rawKey of secretContext.apiKeys) {
       if (typeof rawKey === "string" && rawKey.length > 0) {
-        addTokenVariants(needles, rawKey);
+        addTokenVariants(exactNeedles, rawKey);
         const schemeToken = extractAuthSchemeToken(rawKey);
         if (schemeToken !== null) {
-          addTokenVariants(needles, schemeToken);
+          addTokenVariants(exactNeedles, schemeToken);
         }
       }
     }
@@ -279,21 +499,18 @@ function collectAllSecretNeedles(text: string, secretContext: SecretScrubContext
       const loweredName = headerName.toLowerCase();
       if (AUTH_HEADER_NAME_SET.has(loweredName)) {
         const trimmed = headerValue.trim();
-        addTokenVariants(needles, headerValue);
+        addTokenVariants(exactNeedles, headerValue);
         if (trimmed.length > 0) {
-          addTokenVariants(needles, trimmed);
+          addTokenVariants(exactNeedles, trimmed);
         }
         const schemeToken = extractAuthSchemeToken(headerValue);
         if (schemeToken !== null) {
-          addTokenVariants(needles, schemeToken);
+          addTokenVariants(exactNeedles, schemeToken);
         }
-      } else if (
-        !ALLOWLISTED_NON_SECRET_HEADER_SET.has(loweredName) &&
-        !loweredName.startsWith("x-openhex-correlation-")
-      ) {
+      } else if (isSensitiveCustomHeader(loweredName)) {
         const trimmed = headerValue.trim();
         if (trimmed.length >= 4) {
-          addTokenVariants(needles, trimmed);
+          addTokenVariants(exactNeedles, trimmed);
         }
       }
     }
@@ -302,34 +519,52 @@ function collectAllSecretNeedles(text: string, secretContext: SecretScrubContext
   if (secretContext.urls) {
     for (const rawUrl of secretContext.urls) {
       if (typeof rawUrl === "string" && rawUrl.length > 0) {
-        collectUrlSecrets(needles, rawUrl);
+        collectUrlSecrets(exactNeedles, caseInsensitiveNeedles, rawUrl);
       }
     }
   }
 
-  collectInlineUrlSecretsFromText(needles, text);
+  collectInlineUrlSecretsFromText(exactNeedles, text);
 
-  return [...needles].sort((left, right) => {
-    if (right.length !== left.length) {
-      return right.length - left.length;
+  const loweredInsensitiveSet = new Set<string>();
+  const combinedNeedles: ScrubNeedle[] = [];
+  for (const insensitiveValue of caseInsensitiveNeedles) {
+    const lowered = toAsciiLowerCase(insensitiveValue);
+    if (lowered.length > 0 && !loweredInsensitiveSet.has(lowered)) {
+      loweredInsensitiveSet.add(lowered);
+      combinedNeedles.push({ value: lowered, caseInsensitive: true });
     }
-    return compareCodePoints(left, right);
+  }
+  for (const exactValue of exactNeedles) {
+    if (!loweredInsensitiveSet.has(toAsciiLowerCase(exactValue))) {
+      combinedNeedles.push({ value: exactValue, caseInsensitive: false });
+    }
+  }
+
+  return combinedNeedles.sort((left, right) => {
+    if (right.value.length !== left.value.length) {
+      return right.value.length - left.value.length;
+    }
+    return compareCodePoints(left.value, right.value);
   });
 }
 
 /** Applies literal non-regex replacement for `needle` strictly across unredacted text segments. */
 function replaceNeedleAcrossSegments(
   segments: ScrubSegment[],
-  needle: string
+  needle: ScrubNeedle
 ): ScrubSegment[] {
   const nextSegments: ScrubSegment[] = [];
   for (const segment of segments) {
-    if (segment.redacted || segment.text.length < needle.length) {
+    if (segment.redacted || segment.text.length < needle.value.length) {
       nextSegments.push(segment);
       continue;
     }
+    const searchableText = needle.caseInsensitive
+      ? toAsciiLowerCase(segment.text)
+      : segment.text;
     let searchFrom = 0;
-    let foundIndex = segment.text.indexOf(needle, searchFrom);
+    let foundIndex = searchableText.indexOf(needle.value, searchFrom);
     if (foundIndex < 0) {
       nextSegments.push(segment);
       continue;
@@ -342,8 +577,8 @@ function replaceNeedleAcrossSegments(
         });
       }
       nextSegments.push({ text: REDACTED_MARKER, redacted: true });
-      searchFrom = foundIndex + needle.length;
-      foundIndex = segment.text.indexOf(needle, searchFrom);
+      searchFrom = foundIndex + needle.value.length;
+      foundIndex = searchableText.indexOf(needle.value, searchFrom);
     }
     if (searchFrom < segment.text.length) {
       nextSegments.push({ text: segment.text.slice(searchFrom), redacted: false });
@@ -380,9 +615,45 @@ export function scrubSecrets(text: string, secretContext: SecretScrubContext): s
   return segments.map((segment) => segment.text).join("");
 }
 
+/** Cycle-safe internal implementation of `scrubJsonValueStrings`. */
+function scrubJsonValueStringsInternal<Value>(
+  value: Value,
+  secretContext: SecretScrubContext,
+  seenObjects: WeakMap<object, unknown>
+): Value {
+  if (typeof value === "string") {
+    return scrubSecrets(value, secretContext) as Value;
+  }
+  if (Array.isArray(value)) {
+    const existing = seenObjects.get(value);
+    if (existing !== undefined) {
+      return existing as Value;
+    }
+    const scrubbedArray: unknown[] = [];
+    seenObjects.set(value, scrubbedArray);
+    for (const item of value) {
+      scrubbedArray.push(scrubJsonValueStringsInternal(item, secretContext, seenObjects));
+    }
+    return scrubbedArray as Value;
+  }
+  if (isPlainObject(value)) {
+    const existing = seenObjects.get(value);
+    if (existing !== undefined) {
+      return existing as Value;
+    }
+    const scrubbedObject: Record<string, unknown> = {};
+    seenObjects.set(value, scrubbedObject);
+    for (const [key, entryValue] of Object.entries(value)) {
+      scrubbedObject[key] = scrubJsonValueStringsInternal(entryValue, secretContext, seenObjects);
+    }
+    return scrubbedObject as Value;
+  }
+  return value;
+}
+
 /**
  * Recursively scrubs every string leaf inside a parsed JSON value while preserving
- * object keys, numeric/boolean primitives, and JSON structural validity.
+ * object keys, numeric/boolean primitives, and cycle safety via a `WeakMap` guard.
  *
  * @param value - Parsed JSON value (string, array, plain object, or primitive).
  * @param secretContext - Active secret scrubbing context.
@@ -392,28 +663,16 @@ export function scrubJsonValueStrings<Value>(
   value: Value,
   secretContext: SecretScrubContext
 ): Value {
-  if (typeof value === "string") {
-    return scrubSecrets(value, secretContext) as Value;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => scrubJsonValueStrings(item, secretContext)) as Value;
-  }
-  if (isPlainObject(value)) {
-    const scrubbedObject: Record<string, unknown> = {};
-    for (const [key, entryValue] of Object.entries(value)) {
-      scrubbedObject[key] = scrubJsonValueStrings(entryValue, secretContext);
-    }
-    return scrubbedObject as Value;
-  }
-  return value;
+  return scrubJsonValueStringsInternal(value, secretContext, new WeakMap<object, unknown>());
 }
 
 /**
  * Validates and canonicalizes an outbound provider endpoint URL (`design.md` §2.3.2).
  *
- * Permits strictly `https:` on non-loopback hosts and `http:` strictly on canonical
- * `127.0.0.1`, `[::1]`, or `localhost`, normalizes trailing slashes, and rejects any
- * other scheme, URL `userinfo`, query string, or fragment without reflecting secrets.
+ * Rejects ASCII control characters up front, requires an explicit `http://` or `https://`
+ * scheme prefix, permits `http:` strictly on canonical `127.0.0.1`, `[::1]`, or `localhost`,
+ * normalizes trailing slashes, and rejects userinfo, queries, and fragments without reflecting
+ * any input characters in returned error messages.
  *
  * @param rawUrl - Candidate provider `baseUrl` or proxy `targetUrl`.
  * @returns Canonical URL and loopback classification, or `TRANSPORT_SECURITY_VIOLATION`.
@@ -428,14 +687,36 @@ export function validateOutboundUrl(
       false
     );
   }
+  if (containsAsciiControlCharacter(rawUrl)) {
+    return errorResult(
+      "TRANSPORT_SECURITY_VIOLATION",
+      "Outbound URL must not contain ASCII control characters.",
+      false
+    );
+  }
   const trimmed = rawUrl.trim();
   if (trimmed.includes("?") || trimmed.includes("#")) {
     return errorResult(
       "TRANSPORT_SECURITY_VIOLATION",
-      scrubSecrets(
-        "Outbound URL must not contain query parameters or fragments.",
-        { urls: [trimmed] }
-      ),
+      "Outbound URL must not contain query parameters or fragments.",
+      false
+    );
+  }
+
+  const loweredUrl = toAsciiLowerCase(trimmed);
+  if (!loweredUrl.startsWith("http://") && !loweredUrl.startsWith("https://")) {
+    return errorResult(
+      "TRANSPORT_SECURITY_VIOLATION",
+      "Outbound URL scheme is forbidden; only https and loopback http are permitted.",
+      false
+    );
+  }
+
+  const rawAuthority = extractRawUrlAuthority(trimmed);
+  if (rawAuthority === null || rawAuthority.length === 0) {
+    return errorResult(
+      "TRANSPORT_SECURITY_VIOLATION",
+      "Outbound URL must include a valid host authority.",
       false
     );
   }
@@ -451,19 +732,6 @@ export function validateOutboundUrl(
     );
   }
 
-  const schemeSeparator = trimmed.indexOf("://");
-  if (schemeSeparator < 0) {
-    return errorResult(
-      "TRANSPORT_SECURITY_VIOLATION",
-      "Outbound URL must include an explicit http or https scheme.",
-      false
-    );
-  }
-  const slashAfterAuthority = trimmed.indexOf("/", schemeSeparator + 3);
-  const rawAuthority =
-    slashAfterAuthority >= 0
-      ? trimmed.slice(schemeSeparator + 3, slashAfterAuthority)
-      : trimmed.slice(schemeSeparator + 3);
   if (
     parsedUrl.username.length > 0 ||
     parsedUrl.password.length > 0 ||
@@ -484,25 +752,19 @@ export function validateOutboundUrl(
   }
 
   const isLoopback = isCanonicalLoopbackHostname(parsedUrl.hostname);
-  if (parsedUrl.protocol === "https:") {
-    // HTTPS is permitted for both remote and loopback endpoints.
-  } else if (parsedUrl.protocol === "http:") {
-    const rawHostLower = rawAuthority.toLowerCase();
+  if (parsedUrl.protocol === "http:") {
+    const rawHostLower = toAsciiLowerCase(rawAuthority);
     const rawHostWithoutPort = rawHostLower.startsWith("[")
       ? rawHostLower.slice(0, rawHostLower.indexOf("]") + 1)
       : rawHostLower.split(":")[0] ?? "";
-    const isLiterallyCanonicalLoopback =
-      rawHostWithoutPort === "127.0.0.1" ||
-      rawHostWithoutPort === "[::1]" ||
-      rawHostWithoutPort === "localhost";
-    if (!isLoopback || !isLiterallyCanonicalLoopback) {
+    if (!isLoopback || !isCanonicalLoopbackHostname(rawHostWithoutPort)) {
       return errorResult(
         "TRANSPORT_SECURITY_VIOLATION",
         "Plaintext HTTP is permitted only on canonical loopback hosts (127.0.0.1, [::1], localhost).",
         false
       );
     }
-  } else {
+  } else if (parsedUrl.protocol !== "https:") {
     return errorResult(
       "TRANSPORT_SECURITY_VIOLATION",
       "Outbound URL scheme is forbidden; only https and loopback http are permitted.",
@@ -515,7 +777,14 @@ export function validateOutboundUrl(
   return okResult({ canonicalUrl, isLoopback });
 }
 
-/** Builds a combined `SecretScrubContext` from a provider profile and optional extra context. */
+/**
+ * Builds a combined `SecretScrubContext` from one provider profile and an optional
+ * shared context without dropping colliding `profile.extraHeaders` credentials.
+ *
+ * @param profile - Active provider profile whose credentials and endpoint must be redacted.
+ * @param extraContext - Optional caller-supplied scrub context merged alongside `profile`.
+ * @returns Combined `SecretScrubContext` preserving credentials from both sources.
+ */
 export function buildScrubContextFromProfile(
   profile: ProviderProfileConfig,
   extraContext?: SecretScrubContext
@@ -527,6 +796,8 @@ export function buildScrubContextFromProfile(
   if (extraContext?.apiKeys) {
     apiKeys.push(...extraContext.apiKeys);
   }
+  extractHeaderCredentialsIntoApiKeys(profile.extraHeaders, apiKeys);
+  extractHeaderCredentialsIntoApiKeys(extraContext?.headers, apiKeys);
 
   const headers: Record<string, string> = {
     ...(profile.extraHeaders ?? {}),
@@ -544,7 +815,12 @@ export function buildScrubContextFromProfile(
   return { apiKeys, headers, urls };
 }
 
-/** Builds a combined `SecretScrubContext` across every provider declared in `config`. */
+/**
+ * Builds a combined `SecretScrubContext` across every provider declared in `config`.
+ *
+ * @param config - Validated runtime orchestrator configuration.
+ * @returns Aggregated `SecretScrubContext` covering every provider's keys, headers, and URLs.
+ */
 export function buildScrubContextFromConfig(
   config: RuntimeOrchestratorConfig
 ): SecretScrubContext {
@@ -559,20 +835,11 @@ export function buildScrubContextFromConfig(
     if (profile.baseUrl) {
       urls.push(profile.baseUrl);
     }
+    extractHeaderCredentialsIntoApiKeys(profile.extraHeaders, apiKeys);
     if (profile.extraHeaders) {
       for (const [headerName, headerValue] of Object.entries(profile.extraHeaders)) {
         const loweredName = headerName.toLowerCase();
-        if (AUTH_HEADER_NAME_SET.has(loweredName)) {
-          apiKeys.push(headerValue);
-          headers[headerName] = headerValue;
-        } else if (
-          !ALLOWLISTED_NON_SECRET_HEADER_SET.has(loweredName) &&
-          !loweredName.startsWith("x-openhex-correlation-")
-        ) {
-          const trimmedValue = headerValue.trim();
-          if (trimmedValue.length >= 4) {
-            apiKeys.push(trimmedValue);
-          }
+        if (AUTH_HEADER_NAME_SET.has(loweredName) || isSensitiveCustomHeader(loweredName)) {
           headers[headerName] = headerValue;
         }
       }

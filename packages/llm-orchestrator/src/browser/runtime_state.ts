@@ -15,31 +15,98 @@ export type CircuitBreakerEntry =
   | { readonly kind: "short_circuit" }
   | { readonly kind: "aborted" };
 
-/** Waiter queued on an abort-aware concurrency semaphore. */
-interface SemaphoreWaiter {
-  readonly resolve: (permit: OrchestratorResult<() => void>) => void;
+/** Generic FIFO queue waiter supporting one-shot `AbortSignal` cancellation and cleanup. */
+interface AbortableQueueWaiter<Value> {
+  readonly resolve: (value: Value) => void;
   readonly cleanupAbort: () => void;
   settled: boolean;
 }
 
-/** Abort-aware FIFO concurrency semaphore bounding concurrent calls per provider. */
+/** Enqueues one abort-aware waiter onto `queue`, resolving via `createAbortedValue` if canceled. */
+function enqueueAbortableWaiter<Value>(
+  queue: AbortableQueueWaiter<Value>[],
+  signal: AbortSignal,
+  createAbortedValue: () => Value
+): Promise<Value> {
+  return new Promise((resolve) => {
+    const waiter: AbortableQueueWaiter<Value> = {
+      resolve,
+      cleanupAbort: () => {
+        signal.removeEventListener("abort", handleAbort);
+      },
+      settled: false
+    };
+    const handleAbort = (): void => {
+      if (waiter.settled) {
+        return;
+      }
+      waiter.settled = true;
+      const waiterIndex = queue.indexOf(waiter);
+      if (waiterIndex >= 0) {
+        queue.splice(waiterIndex, 1);
+      }
+      waiter.cleanupAbort();
+      resolve(createAbortedValue());
+    };
+    signal.addEventListener("abort", handleAbort, { once: true });
+    queue.push(waiter);
+  });
+}
+
+/** Shifts and settles the next non-aborted FIFO waiter from `queue`, or returns `null`. */
+function shiftNextLiveWaiter<Value>(
+  queue: AbortableQueueWaiter<Value>[]
+): AbortableQueueWaiter<Value> | null {
+  while (queue.length > 0) {
+    const nextWaiter = queue.shift()!;
+    if (nextWaiter.settled) {
+      continue;
+    }
+    nextWaiter.settled = true;
+    nextWaiter.cleanupAbort();
+    return nextWaiter;
+  }
+  return null;
+}
+
+/**
+ * Abort-aware FIFO concurrency semaphore bounding concurrent outbound calls per provider.
+ *
+ * Callers acquire permits with an `AbortSignal`; canceled waiters are removed immediately
+ * without consuming capacity, and released permits wake waiters in strict FIFO order.
+ */
 export class AbortableSemaphore {
   private capacity: number;
   private activeCount = 0;
-  private readonly waiters: SemaphoreWaiter[] = [];
+  private readonly waiters: AbortableQueueWaiter<OrchestratorResult<() => void>>[] = [];
 
-  /** Initializes a semaphore with `initialCapacity` permits (`>= 1`). */
+  /**
+   * Initializes a semaphore with `initialCapacity` permits (clamped to `>= 1`).
+   *
+   * @param initialCapacity - Maximum concurrent permits allowed for this provider.
+   */
   constructor(initialCapacity: number) {
     this.capacity = Math.max(1, initialCapacity);
   }
 
-  /** Updates effective capacity if a later turn configures a tighter or looser cap. */
+  /**
+   * Updates effective capacity when a subsequent turn configures a tighter or looser cap,
+   * waking queued waiters if capacity increased.
+   *
+   * @param nextCapacity - New maximum concurrent permit count (clamped to `>= 1`).
+   */
   setCapacity(nextCapacity: number): void {
     this.capacity = Math.max(1, nextCapacity);
     this.drainWaiters();
   }
 
-  /** Acquires one permit abort-aware, returning an idempotent `release` callback. */
+  /**
+   * Acquires one concurrency permit abort-aware, returning an idempotent `release` callback
+   * or `ABORTED` when `signal` fires before a permit is granted.
+   *
+   * @param signal - Caller abort signal cancelling permit acquisition while queued.
+   * @returns `OrchestratorResult` containing an idempotent release callback or `ABORTED`.
+   */
   acquire(signal: AbortSignal): Promise<OrchestratorResult<() => void>> {
     if (signal.aborted) {
       return Promise.resolve(
@@ -50,30 +117,9 @@ export class AbortableSemaphore {
       this.activeCount += 1;
       return Promise.resolve(okResult(this.createReleaseCallback()));
     }
-
-    return new Promise((resolve) => {
-      const waiter: SemaphoreWaiter = {
-        resolve,
-        cleanupAbort: () => {
-          signal.removeEventListener("abort", handleAbort);
-        },
-        settled: false
-      };
-      const handleAbort = (): void => {
-        if (waiter.settled) {
-          return;
-        }
-        waiter.settled = true;
-        const waiterIndex = this.waiters.indexOf(waiter);
-        if (waiterIndex >= 0) {
-          this.waiters.splice(waiterIndex, 1);
-        }
-        waiter.cleanupAbort();
-        resolve(errorResult("ABORTED", "Semaphore acquisition aborted while waiting.", false));
-      };
-      signal.addEventListener("abort", handleAbort, { once: true });
-      this.waiters.push(waiter);
-    });
+    return enqueueAbortableWaiter(this.waiters, signal, () =>
+      errorResult("ABORTED", "Semaphore acquisition aborted while waiting.", false)
+    );
   }
 
   /** Creates an idempotent release function waking the next non-aborted waiter. */
@@ -91,40 +137,43 @@ export class AbortableSemaphore {
 
   /** Grants freed capacity to queued waiters in strict FIFO order. */
   private drainWaiters(): void {
-    while (this.activeCount < this.capacity && this.waiters.length > 0) {
-      const nextWaiter = this.waiters.shift()!;
-      if (nextWaiter.settled) {
-        continue;
+    while (this.activeCount < this.capacity) {
+      const nextWaiter = shiftNextLiveWaiter(this.waiters);
+      if (nextWaiter === null) {
+        return;
       }
-      nextWaiter.settled = true;
-      nextWaiter.cleanupAbort();
       this.activeCount += 1;
       nextWaiter.resolve(okResult(this.createReleaseCallback()));
     }
   }
 }
 
-/** Coalesced waiter parked behind an in-flight `HALF_OPEN` circuit breaker probe. */
-interface BreakerWaiter {
-  readonly resolve: (decision: CircuitBreakerEntry) => void;
-  readonly cleanupAbort: () => void;
-  settled: boolean;
-}
-
-/** Per-provider 3-state circuit breaker (`CLOSED`, `OPEN`, `HALF_OPEN`) with single-flight probes. */
+/**
+ * Per-provider 3-state circuit breaker (`CLOSED`, `OPEN`, `HALF_OPEN`) implementing
+ * single-flight `HALF_OPEN` probes and FIFO waiter coalescing (`design.md` §2.3.2).
+ *
+ * Transitions:
+ * - `CLOSED` -> `OPEN` after `outageThreshold` consecutive transport-exhausted failures.
+ * - `OPEN` -> `HALF_OPEN` when a subsequent turn (`turnKey !== trippedTurnKey`) enters.
+ * - `HALF_OPEN` -> `CLOSED` on any HTTP-reachable outcome (`2xx`, refusal, or `4xx` terminal).
+ * - `HALF_OPEN` -> `OPEN` on a transport-exhausted failure during the single-flight probe.
+ * - Aborted or budget-rejected probes stay `HALF_OPEN` and promote the next FIFO waiter.
+ */
 export class ProviderCircuitBreaker {
   private status: "CLOSED" | "OPEN" | "HALF_OPEN" = "CLOSED";
   private consecutiveFailures = 0;
   private trippedTurnKey: string | null = null;
   private probeInFlight = false;
-  private readonly coalescedWaiters: BreakerWaiter[] = [];
+  private readonly coalescedWaiters: AbortableQueueWaiter<CircuitBreakerEntry>[] = [];
 
-  /** Reports whether the breaker is currently tripped `OPEN` for `turnKey`. */
-  isOpenForTurn(turnKey: string): boolean {
-    return this.status === "OPEN" && this.trippedTurnKey === turnKey;
-  }
-
-  /** Enters the breaker before an LLM call, coalescing concurrent callers during `HALF_OPEN`. */
+  /**
+   * Enters the circuit breaker before an outbound LLM call, returning `"proceed"`, `"probe"`,
+   * `"short_circuit"`, or `"aborted"` while coalescing concurrent callers during `HALF_OPEN`.
+   *
+   * @param turnKey - Turn-scoped identifier (`matchId:turn:majorPowerId`) gating `OPEN` cooldown.
+   * @param signal - Caller abort signal cancelling a coalesced `HALF_OPEN` wait.
+   * @returns Promise resolving to the caller's `CircuitBreakerEntry` decision.
+   */
   enter(turnKey: string, signal: AbortSignal): Promise<CircuitBreakerEntry> {
     if (signal.aborted) {
       return Promise.resolve({ kind: "aborted" });
@@ -141,38 +190,19 @@ export class ProviderCircuitBreaker {
       return Promise.resolve({ kind: "probe" });
     }
 
-    // status === "HALF_OPEN"
     if (!this.probeInFlight) {
       this.probeInFlight = true;
       return Promise.resolve({ kind: "probe" });
     }
-
-    return new Promise((resolve) => {
-      const waiter: BreakerWaiter = {
-        resolve,
-        cleanupAbort: () => {
-          signal.removeEventListener("abort", handleAbort);
-        },
-        settled: false
-      };
-      const handleAbort = (): void => {
-        if (waiter.settled) {
-          return;
-        }
-        waiter.settled = true;
-        const waiterIndex = this.coalescedWaiters.indexOf(waiter);
-        if (waiterIndex >= 0) {
-          this.coalescedWaiters.splice(waiterIndex, 1);
-        }
-        waiter.cleanupAbort();
-        resolve({ kind: "aborted" });
-      };
-      signal.addEventListener("abort", handleAbort, { once: true });
-      this.coalescedWaiters.push(waiter);
-    });
+    return enqueueAbortableWaiter(this.coalescedWaiters, signal, () => ({ kind: "aborted" }));
   }
 
-  /** Records an HTTP-reachable outcome (`2xx`, refusal, or `4xx` terminal error), closing any probe. */
+  /**
+   * Records an HTTP-reachable outcome (`2xx`, refusal, or `4xx` terminal error), resetting
+   * consecutive transient failure counts and closing any active `HALF_OPEN` probe.
+   *
+   * @param wasProbe - Whether the completing call owned the single-flight `HALF_OPEN` probe.
+   */
   recordHttpReachable(wasProbe: boolean): void {
     this.consecutiveFailures = 0;
     this.trippedTurnKey = null;
@@ -183,7 +213,15 @@ export class ProviderCircuitBreaker {
     }
   }
 
-  /** Records a transport-exhausted transient failure, reopening or tripping `OPEN` at threshold. */
+  /**
+   * Records a transport-exhausted transient failure, immediately reopening `OPEN` on a failed
+   * `HALF_OPEN` probe or tripping `OPEN` once `consecutiveFailures >= outageThreshold`.
+   *
+   * @param wasProbe - Whether the failing call owned the single-flight `HALF_OPEN` probe.
+   * @param turnKey - Current turn key stamped onto the `OPEN` state.
+   * @param outageThreshold - Consecutive failure ceiling required to trip `OPEN`.
+   * @returns Object reporting whether this call tripped or reopened `OPEN`.
+   */
   recordTransientExhausted(
     wasProbe: boolean,
     turnKey: string,
@@ -207,34 +245,29 @@ export class ProviderCircuitBreaker {
     return { trippedOpen: false };
   }
 
-  /** Releases an aborted or budget-rejected `HALF_OPEN` probe, promoting the next FIFO waiter. */
+  /**
+   * Releases an aborted or budget-rejected `HALF_OPEN` probe without re-tripping `OPEN`,
+   * promoting the next non-aborted FIFO waiter to become the new single-flight probe.
+   */
   abandonProbe(): void {
     if (this.status !== "HALF_OPEN") {
       return;
     }
     this.probeInFlight = false;
-    while (this.coalescedWaiters.length > 0) {
-      const nextWaiter = this.coalescedWaiters.shift()!;
-      if (nextWaiter.settled) {
-        continue;
-      }
-      nextWaiter.settled = true;
-      nextWaiter.cleanupAbort();
+    const nextWaiter = shiftNextLiveWaiter(this.coalescedWaiters);
+    if (nextWaiter !== null) {
       this.probeInFlight = true;
       nextWaiter.resolve({ kind: "probe" });
-      return;
     }
   }
 
   /** Resolves all pending coalesced waiters with `decision`. */
   private settleAllWaiters(decision: CircuitBreakerEntry): void {
-    while (this.coalescedWaiters.length > 0) {
-      const nextWaiter = this.coalescedWaiters.shift()!;
-      if (nextWaiter.settled) {
-        continue;
+    while (true) {
+      const nextWaiter = shiftNextLiveWaiter(this.coalescedWaiters);
+      if (nextWaiter === null) {
+        return;
       }
-      nextWaiter.settled = true;
-      nextWaiter.cleanupAbort();
       nextWaiter.resolve(decision);
     }
   }
@@ -266,7 +299,13 @@ export function createProviderRuntimeState(): ProviderRuntimeState {
   return publicHandle;
 }
 
-/** Resolves the internal runtime state for `handle`, or creates a fresh isolated instance. */
+/**
+ * Resolves the internal runtime state backing `handle`, or creates a fresh isolated instance
+ * when `handle` is omitted or unrecognized.
+ *
+ * @param handle - Optional public `ProviderRuntimeState` handle supplied by a caller.
+ * @returns Backing `InternalProviderRuntimeState` container.
+ */
 export function resolveInternalProviderRuntimeState(
   handle?: ProviderRuntimeState
 ): InternalProviderRuntimeState {
@@ -280,7 +319,15 @@ export function resolveInternalProviderRuntimeState(
   return RUNTIME_STATE_REGISTRY.get(fallbackHandle)!;
 }
 
-/** Returns or initializes the concurrency semaphore for `providerId` with `effectiveConcurrency`. */
+/**
+ * Returns or initializes the per-provider `AbortableSemaphore`, updating its capacity
+ * to `effectiveConcurrency`.
+ *
+ * @param state - Match-scoped internal provider runtime state.
+ * @param providerId - Configured provider profile identifier.
+ * @param effectiveConcurrency - Effective concurrency limit (`>= 1`).
+ * @returns Provider's `AbortableSemaphore`.
+ */
 export function getProviderSemaphore(
   state: InternalProviderRuntimeState,
   providerId: string,
@@ -296,7 +343,13 @@ export function getProviderSemaphore(
   return created;
 }
 
-/** Returns or initializes the 3-state circuit breaker for `providerId`. */
+/**
+ * Returns or initializes the per-provider 3-state `ProviderCircuitBreaker`.
+ *
+ * @param state - Match-scoped internal provider runtime state.
+ * @param providerId - Configured provider profile identifier.
+ * @returns Provider's `ProviderCircuitBreaker`.
+ */
 export function getProviderCircuitBreaker(
   state: InternalProviderRuntimeState,
   providerId: string
@@ -335,18 +388,27 @@ export class TurnTokenBudgetTracker {
   private inFlightReserved = 0;
   private readonly reconcileWaiters: Set<() => void> = new Set();
 
-  /** Creates a turn token tracker enforcing both `powerLimit` and `roundLimit` independently. */
+  /**
+   * Initializes a turn token tracker enforcing `powerLimit` and `roundLimit` independently.
+   *
+   * @param powerLimit - Maximum combined input+output tokens for the active major power turn.
+   * @param roundLimit - Remaining combined input+output tokens available for the campaign round.
+   */
   constructor(powerLimit: number, roundLimit: number) {
     this.powerLimit = Math.max(0, powerLimit);
     this.roundLimit = Math.max(0, roundLimit);
   }
 
-  /** Total actual tokens consumed and reconciled during this turn so far. */
-  get totalSpentTokens(): number {
-    return this.actualSpent;
-  }
-
-  /** Attempts to reserve `reservationTokens` atomically without blocking. */
+  /**
+   * Attempts to reserve `reservationTokens` atomically against both remaining ceilings.
+   *
+   * Returns `"reserved"` with a lease when both ceilings fit immediately, `"wait_for_reconcile"`
+   * when in-flight reservations could release enough room upon reconciliation, or `"exceeded"`
+   * when neither ceiling can accommodate `reservationTokens`.
+   *
+   * @param reservationTokens - Worst-case input+output tokens reserved prior to dispatch.
+   * @returns Discriminated `TokenReservationAttempt` decision.
+   */
   tryReserve(reservationTokens: number): TokenReservationAttempt {
     const required = Math.max(0, reservationTokens);
     const powerRemaining = Math.max(0, this.powerLimit - this.actualSpent - this.inFlightReserved);
@@ -368,7 +430,12 @@ export class TurnTokenBudgetTracker {
     return { kind: "exceeded" };
   }
 
-  /** Waits abort-aware until any in-flight token reservation reconciles or releases. */
+  /**
+   * Waits abort-aware until any in-flight token reservation reconciles or releases.
+   *
+   * @param signal - Caller abort signal returning `ABORTED` if triggered while parked.
+   * @returns `OrchestratorResult<void>` resolving once reconciliation occurs or `ABORTED`.
+   */
   waitForReconcile(signal: AbortSignal): Promise<OrchestratorResult<void>> {
     if (signal.aborted) {
       return Promise.resolve(errorResult("ABORTED", "Token wait aborted by signal.", false));
