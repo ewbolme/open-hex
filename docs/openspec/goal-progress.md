@@ -1,16 +1,16 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 7 (`llm_orchestrator`) Design Draft Promoted (`docs/openspec/specs/llm_orchestrator/design.md`, `DEC-055`); Starting `/sdd-egm-review llm_orchestrator` Iteration 1
-- **Timestamp:** 2026-12-29T06:17:30-06:00 (`2026-12-29T12:17:30Z`)
+- **Status:** ACTIVE — Cut 7 (`llm_orchestrator`) Goldfish Review Iteration 1 Remediated (`REV-001`–`REV-042`, `DEC-056`, `DEC-057` Human Native Gemini Support); Starting Goldfish Review Iteration 2
+- **Timestamp:** 2026-12-29T07:01:30-06:00 (`2026-12-29T13:01:30Z`)
 - **Branch:** `goal-mode` (Cut 7 starting revision `c87bc85`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 7 (`llm_orchestrator`) Starting Revision:** `c87bc85`
 - **Last Completed Cut:** Cut 6 `agent_prompts_and_memory` (`VERIFIED` @ `c87bc85`; `138/138` unit tests + `12/12` Windows NTFS junction tests, `lint` PASS, `pnpm -r build` PASS, `xtask check` PASS, Code Critic Iter 4 `APPROVED` `0/3/0`)
 - **Current Cut:** Cut 7 `llm_orchestrator` (depends on `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` — all `VERIFIED`)
-- **Current Phase:** `/sdd-egm-review llm_orchestrator` (Goldfish Design Review Iteration 1)
+- **Current Phase:** `/sdd-egm-review llm_orchestrator` (Goldfish Design Review Iteration 2, `InitialFindingIdSeed: 43`)
 - **Test Lock State:** UNLOCKED (Cut 6 `.test_lock.json` removed cleanly in Step 6)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-055`; next ID **`DEC-056`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-057`; next ID **`DEC-058`**)
 
 ---
 
@@ -34,7 +34,7 @@
 | 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/ground_and_supply` (`4d970a5`; `93/93` native + `4/4` `wasm32`, Code Critic Iter 2 `APPROVED` `0/0/0`) |
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | **Completed & Verified (`VERIFIED`)** | `crates/tactical_executor`, `crates/xtask`, `packages/protocol-types` (`95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask` [+ `5/5` NTFS junction], Code Critic Iter 2 `APPROVED` `0/0/1` + `CODE-019` narrow re-check `PASS`) |
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | **Completed & Verified (`VERIFIED`)** | `packages/agent-prompts-and-memory` (`138/138` unit tests + `12/12` Windows NTFS junction tests, AST `lint` PASS, `xtask check` PASS, Code Critic Iter 4 `APPROVED` `0/3/0`) |
-| 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | **In Progress — `/sdd-egm-review` (Iter 1)** *(first playable CLI land-only vertical slice)* | `docs/openspec/specs/llm_orchestrator/design.md` (`DEC-055`); TypeScript package + `127.0.0.1` launcher/proxy + headless/interactive `open-hex-cli` |
+| 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | **In Progress — `/sdd-egm-review` (Iter 2)** *(first playable CLI land-only vertical slice)* | `docs/openspec/specs/llm_orchestrator/design.md` (Iter 1 `REV-001`–`REV-042` remediated, `DEC-056` + `DEC-057` human native Gemini); TypeScript package + `127.0.0.1` launcher/proxy + `open-hex-cli` |
 | 8 | `economy_and_production` | `sim_core`, `fog_of_war` | Pending *(also unblocked in Rust DAG)* | `crates/economy_and_supply` / `docs/openspec/specs/economy_and_production/` |
 | 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | Pending *(also unblocked in Rust DAG)* | `docs/openspec/specs/campaign_and_events/` |
 | 10 | `naval_and_air_ops` | `sim_core`, `fog_of_war`, `ground_and_supply` | Pending *(also unblocked in Rust DAG)* | `docs/openspec/specs/naval_and_air_ops/` |
@@ -69,7 +69,7 @@
 1. **Workspace `serde_json` Pin (`DEC-016`, `DEC-033`, `DEC-037`, `CODE-003`):** Root `Cargo.toml:13` pins `serde_json = "1.0.154"` (offline `Cargo.lock` preserved across Cuts 1–5; no workspace crate enables `raw_value`, parses untrusted `Value`/`RawValue`, or deserializes `bool`-keyed maps). Upgrade to `serde_json >= 1.0.157` in a dedicated cross-cut dependency maintenance commit when ready.
 2. **Cut 14 Prerequisite (`wasm-pack`):** Verify/install `wasm-pack` on `PATH` before `/sdd-egm-build wasm_bridge`.
 3. **Windows Environment & Standing Tooling Notes:**
-   - Native sandboxed `cargo` commands must wrap VS BuildTools `vcvars64.bat`: `cmd /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >NUL && set CI=true && ...'`.
+   - Native sandboxed `cargo` commands must wrap VS BuildTools `vcvars64.bat` AND cap build parallelism to 8 threads per user instruction (`CARGO_BUILD_JOBS=8` / `-j 8`): `cmd /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >NUL && set CI=true && set CARGO_BUILD_JOBS=8 && ...'`.
    - `git add`, `git commit`, `git push`, `C:\Users\ericw\.gemini\bin\agy usage --json`, `pnpm install`/`add`/`remove`/`update`, and Windows NTFS junction tests (`cargo test -p xtask windows_`, `cargo test -p scenario_schema --features cli junction`) must run as separate single clean literal commands with `BypassSandbox: true`.
    - Root `AGENTS.md` enforces repository readable code and tests rules (always pass `RepoRulesFiles: ["AGENTS.md"]` + verbatim `DefaultRules` to SDD-EGM workers/auditors).
    - User granted permission to push verified commits to `origin/goal-mode` (keep pure-test Red baseline commits local until Green passes so `--amend` never rewrites pushed history).
