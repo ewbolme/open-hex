@@ -1,24 +1,24 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 6 (`agent_prompts_and_memory`) Iter 1 Goldfish Remediations Applied (`DEC-045`); Starting `/sdd-egm-review agent_prompts_and_memory` Iteration 2 (`InitialFindingIdSeed: 35`)
-- **Timestamp:** 2026-12-29T00:12:00-06:00 (`2026-12-29T06:12:00Z`)
+- **Status:** ACTIVE — Cut 6 (`agent_prompts_and_memory`) Iter 2 Goldfish Remediations Applied (`DEC-046`); Starting `/sdd-egm-review agent_prompts_and_memory` Iteration 3 (`InitialFindingIdSeed: 63`)
+- **Timestamp:** 2026-12-29T00:36:00-06:00 (`2026-12-29T06:36:00Z`)
 - **Branch:** `goal-mode` (Cut 6 starting revision `0dc0896`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 6 (`agent_prompts_and_memory`) Starting Revision:** `0dc0896`
 - **Last Completed Cut:** Cut 5 `tactical_executor` (`VERIFIED` @ `0dc0896`; `95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask`, Code Critic Iter 2 `APPROVED` + `CODE-019` `PASS`)
 - **Current Cut:** Cut 6 `agent_prompts_and_memory` (depends on `sim_core`, `fog_of_war`, `tactical_executor` — all `VERIFIED`)
-- **Current Phase:** `/sdd-egm-review agent_prompts_and_memory` Iteration 2 (Iter 1 `REV-001`–`REV-034` remediated, `DEC-045`)
+- **Current Phase:** `/sdd-egm-review agent_prompts_and_memory` Iteration 3 (Iter 1–2 `REV-001`–`REV-062` remediated, `DEC-045`–`DEC-046`)
 - **Test Lock State:** UNLOCKED & CLEAN
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-045`; next ID **`DEC-046`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-046`; next ID **`DEC-047`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T00:04:47-06:00` (`2026-12-29T06:04:47Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: **`96.4%` remaining** (`0.96434`), resets `2026-12-31T22:00:39Z`
-  - `gemini-5h`: **`88.1%` remaining** (`0.88078`), resets `2026-12-29T10:38:26Z`
+- **Checked At:** `2026-12-29T00:30:35-06:00` (`2026-12-29T06:30:35Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: **`93.6%` remaining** (`0.93615`), resets `2026-12-31T22:00:39Z`
+  - `gemini-5h`: **`77.0%` remaining** (`0.77031`), resets `2026-12-29T10:38:26Z`
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 
