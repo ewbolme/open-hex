@@ -3,22 +3,98 @@
 //! `INV-3`, `INV-4`, `INV-5`, `INV-6`).
 
 use sim_core::{
-    BPS_SCALE, EconomyAction, GroundUnitLocation, HexCoord, HexId, MAX_JS_SAFE_INT, MajorPowerId,
-    MaterialMap, PowerEconomyState, ProductionQueueItem, RefitEntityRef, VeterancyXp, WorldState,
+    AirWingId, BPS_SCALE, CommandNodeId, EconomyAction, GroundUnitLocation, HexCoord, HexId,
+    MAX_JS_SAFE_INT, MajorPowerId, MaterialMap, NationId, PowerEconomyState, ProductionQueueItem,
+    RefitEntityRef, ShipId, TechTrackId, UnitId, UnitTypeId, VeterancyXp, WorldState,
     checked_sub_materials,
 };
 
 use crate::diplomacy::{
-    UnitDomain, ensure_active_major_power, ensure_match_active, hex_owner_nation,
-    is_actively_controlled_by_power, resolve_unit_template,
+    clone_power_stockpile, ensure_active_major_power, ensure_match_active, hex_owner_nation,
+    is_actively_controlled_by_power,
 };
 use crate::error::{EconomyError, EconomyErrorCode, map_sim_error};
 use crate::queue_sanitization::{is_operational_command_node, sanitize_power_production_queue};
 use crate::quotes::{compute_infra_repair_points, compute_reinforce_cost, strip_zero_materials};
-use crate::types::{EconomyActionOutcome, InfraRepairQuoteInput, ReinforceBaseCosts};
+use crate::templates::{UnitDomain, UnitTemplateRef, resolve_unit_template};
+use crate::types::{
+    EconomyActionOutcome, InfraRepairQuoteInput, ReinforceBaseCosts, ReinforceCostQuote,
+};
 use crate::{
     MAX_INFRA_DAMAGE, MAX_PRODUCTION_QUEUE_LEN, MIN_SUPPLY_LEVEL_FOR_REFIT, REFIT_IC_COST,
 };
+
+/// Borrowed entity reference unifying ground units, port ships, and air wings for maintenance.
+enum MaintenanceTargetRef<'a> {
+    GroundUnit(&'a UnitId),
+    PortShip(&'a ShipId),
+    AirWing(&'a AirWingId),
+}
+
+impl<'a> From<&'a RefitEntityRef> for MaintenanceTargetRef<'a> {
+    /// Converts a [`RefitEntityRef`] into a borrowed [`MaintenanceTargetRef`].
+    fn from(target: &'a RefitEntityRef) -> Self {
+        match target {
+            RefitEntityRef::GroundUnit { id } => Self::GroundUnit(id),
+            RefitEntityRef::PortShip { id } => Self::PortShip(id),
+            RefitEntityRef::AirWing { id } => Self::AirWing(id),
+        }
+    }
+}
+
+/// Domain-specific entity handle carrying preserved fields needed for atomic maintenance commits.
+enum MaintenanceCommitTarget {
+    GroundUnit {
+        unit_id: UnitId,
+        strength_bps: u16,
+        veterancy: VeterancyXp,
+    },
+    PortShip {
+        ship_id: ShipId,
+        hp_bps: u16,
+        veterancy: VeterancyXp,
+    },
+    AirWing {
+        air_wing_id: AirWingId,
+        strength_bps: u16,
+        veterancy: VeterancyXp,
+    },
+}
+
+/// Authoritative snapshot of a ground unit, port ship, or air wing resolved for reinforce or refit.
+struct ResolvedMaintenanceTarget<'a> {
+    owner_nation: &'a NationId,
+    hex_id: HexId,
+    has_acted: bool,
+    current_bps: u16,
+    current_veterancy: VeterancyXp,
+    current_refit_tier: u8,
+    tech_track: Option<&'a TechTrackId>,
+    base_costs: ReinforceBaseCosts<'a>,
+    commit_target: MaintenanceCommitTarget,
+}
+
+/// Pre-validated stockpile deduction, quote, restored strength/HP, and diluted XP ready to commit.
+struct StagedReinforceUpdate {
+    staged_stockpile: PowerEconomyState,
+    quote: ReinforceCostQuote,
+    updated_bps: u16,
+    diluted_veterancy: VeterancyXp,
+}
+
+/// Pre-validated refit stockpile deduction, spent materials, unlocked tier, and target handle.
+struct StagedRefitUpdate {
+    staged_stockpile: PowerEconomyState,
+    materials_spent: MaterialMap,
+    unlocked_tier: u8,
+    commit_target: MaintenanceCommitTarget,
+}
+
+/// Verified land hex and unit template resolved for `QueueProduction`.
+struct ValidatedQueueTarget<'a> {
+    target_hex_id: HexId,
+    template: UnitTemplateRef<'a>,
+}
 
 /// Validates and atomically executes a single [`EconomyAction`] against `world`.
 ///
@@ -70,15 +146,21 @@ pub fn execute_economy_action(
             command_node_id,
             owner_nation,
         ),
-        EconomyAction::ReinforceGroundUnit { unit_id } => {
-            execute_reinforce_ground_unit(world, &active_power, unit_id)
-        }
-        EconomyAction::RepairPortShip { ship_id } => {
-            execute_repair_port_ship(world, &active_power, ship_id)
-        }
-        EconomyAction::ReinforceAirWing { air_wing_id } => {
-            execute_reinforce_air_wing(world, &active_power, air_wing_id)
-        }
+        EconomyAction::ReinforceGroundUnit { unit_id } => execute_reinforce_target(
+            world,
+            &active_power,
+            MaintenanceTargetRef::GroundUnit(unit_id),
+        ),
+        EconomyAction::RepairPortShip { ship_id } => execute_reinforce_target(
+            world,
+            &active_power,
+            MaintenanceTargetRef::PortShip(ship_id),
+        ),
+        EconomyAction::ReinforceAirWing { air_wing_id } => execute_reinforce_target(
+            world,
+            &active_power,
+            MaintenanceTargetRef::AirWing(air_wing_id),
+        ),
         EconomyAction::RefitEntity { target } => execute_refit_entity(world, &active_power, target),
     }
 }
@@ -100,24 +182,6 @@ fn resolve_land_hex_in_world(world: &WorldState, coord: HexCoord) -> Result<HexI
         ));
     }
     Ok(hex_id)
-}
-
-/// Clones `power`'s current [`PowerEconomyState`] for atomic staging.
-fn clone_power_stockpile(
-    world: &WorldState,
-    power: &MajorPowerId,
-) -> Result<PowerEconomyState, EconomyError> {
-    world
-        .economy()
-        .stockpiles
-        .get(power)
-        .cloned()
-        .ok_or_else(|| {
-            EconomyError::new(
-                EconomyErrorCode::PreconditionFailed,
-                "active major power stockpile missing from world state",
-            )
-        })
 }
 
 /// Verifies `hex_id` is owned by `active_power` or its active aligned minor.
@@ -185,6 +249,18 @@ fn ensure_supplied_friendly_hex(
     Ok(())
 }
 
+/// Builds an [`EconomyActionOutcome`] recording strictly Military IC expenditure.
+fn ic_only_outcome(ic_spent: i64) -> EconomyActionOutcome {
+    EconomyActionOutcome {
+        ic_spent,
+        manpower_spent: 0,
+        materials_spent: MaterialMap::new(),
+        infra_repaired: 0,
+        restored_bps: 0,
+        new_refit_tier: None,
+    }
+}
+
 /// Computes `count * cost_per_unit` in checked `i128` and deducts it from `staged_stockpile`.
 fn deduct_scaled_factory_ic(
     staged_stockpile: &mut PowerEconomyState,
@@ -221,7 +297,8 @@ fn deduct_scaled_factory_ic(
     Ok(ic_spent)
 }
 
-/// Executes `EconomyAction::ConvertCivilianFactory`.
+/// Enforces mobilization, civilian factory availability, u16 capacity, and IC funds before
+/// converting `count` civilian factories into military factories on a controlled land hex.
 fn execute_convert_civilian_factory(
     world: &mut WorldState,
     active_power: &MajorPowerId,
@@ -271,17 +348,11 @@ fn execute_convert_civilian_factory(
         .set_hex_factories(hex_id, new_civilian_factories, new_military_factories)
         .map_err(map_sim_error)?;
 
-    Ok(EconomyActionOutcome {
-        ic_spent,
-        manpower_spent: 0,
-        materials_spent: MaterialMap::new(),
-        infra_repaired: 0,
-        restored_bps: 0,
-        new_refit_tier: None,
-    })
+    Ok(ic_only_outcome(ic_spent))
 }
 
-/// Executes `EconomyAction::BuildMilitaryFactory`.
+/// Verifies controlled land hex ownership, positive count, u16 capacity, and IC funds before
+/// adding new military factories while preserving civilian factories.
 fn execute_build_military_factory(
     world: &mut WorldState,
     active_power: &MajorPowerId,
@@ -326,17 +397,11 @@ fn execute_build_military_factory(
         )
         .map_err(map_sim_error)?;
 
-    Ok(EconomyActionOutcome {
-        ic_spent,
-        manpower_spent: 0,
-        materials_spent: MaterialMap::new(),
-        infra_repaired: 0,
-        restored_bps: 0,
-        new_refit_tier: None,
-    })
+    Ok(ic_only_outcome(ic_spent))
 }
 
-/// Executes `EconomyAction::DevelopMine`.
+/// Verifies controlled undeveloped deposit ownership and IC funds before deducting mine cost and
+/// enabling extraction on the hex.
 fn execute_develop_mine(
     world: &mut WorldState,
     active_power: &MajorPowerId,
@@ -383,17 +448,11 @@ fn execute_develop_mine(
         .set_hex_mine_developed(hex_id, true)
         .map_err(map_sim_error)?;
 
-    Ok(EconomyActionOutcome {
-        ic_spent: mine_cost,
-        manpower_spent: 0,
-        materials_spent: MaterialMap::new(),
-        infra_repaired: 0,
-        restored_bps: 0,
-        new_refit_tier: None,
-    })
+    Ok(ic_only_outcome(mine_cost))
 }
 
-/// Executes `EconomyAction::RepairInfra`.
+/// Deducts positive IC spend and reduces clamped infrastructure damage by bounded repair points
+/// on a friendly-accessible damaged land hex.
 fn execute_repair_infra(
     world: &mut WorldState,
     active_power: &MajorPowerId,
@@ -419,7 +478,6 @@ fn execute_repair_infra(
             "target hex has no infrastructure damage to repair",
         ));
     }
-
     let repair_points = compute_infra_repair_points(InfraRepairQuoteInput {
         ic_spend,
         cost_per_step: world.static_scenario().economy_rules().infra_repair_ic_cost,
@@ -442,8 +500,6 @@ fn execute_repair_infra(
 
     let effective_before = current_damage.min(MAX_INFRA_DAMAGE);
     let new_damage = effective_before.saturating_sub(repair_points);
-    let infra_repaired = effective_before - new_damage;
-
     world
         .set_power_economy(active_power, staged_stockpile)
         .map_err(map_sim_error)?;
@@ -451,23 +507,19 @@ fn execute_repair_infra(
         .set_hex_infra_damage(hex_id, new_damage)
         .map_err(map_sim_error)?;
 
-    Ok(EconomyActionOutcome {
-        ic_spent: ic_spend,
-        manpower_spent: 0,
-        materials_spent: MaterialMap::new(),
-        infra_repaired,
-        restored_bps: 0,
-        new_refit_tier: None,
-    })
+    let mut outcome = ic_only_outcome(ic_spend);
+    outcome.infra_repaired = effective_before - new_damage;
+    Ok(outcome)
 }
 
-/// Executes `EconomyAction::InvestResearch`.
-fn execute_invest_research(
-    world: &mut WorldState,
+/// Validates track existence, non-maxed tier, and `0..=MAX_JS_SAFE_INT` progress bounds,
+/// returning the updated cumulative research progress for `tech_track_id`.
+fn compute_invested_research_progress(
+    world: &WorldState,
     active_power: &MajorPowerId,
-    tech_track_id: &sim_core::TechTrackId,
+    tech_track_id: &TechTrackId,
     ic_spend: i64,
-) -> Result<EconomyActionOutcome, EconomyError> {
+) -> Result<i64, EconomyError> {
     if ic_spend <= 0 {
         return Err(EconomyError::new(
             EconomyErrorCode::PreconditionFailed,
@@ -507,12 +559,25 @@ fn execute_invest_research(
             "research progress investment overflowed i64",
         )
     })?;
-    if updated_progress > MAX_JS_SAFE_INT {
+    if !(0..=MAX_JS_SAFE_INT).contains(&updated_progress) {
         return Err(EconomyError::new(
             EconomyErrorCode::IntegerOverflow,
-            "research progress investment exceeds MAX_JS_SAFE_INT",
+            "research progress investment lies outside 0..=MAX_JS_SAFE_INT",
         ));
     }
+    Ok(updated_progress)
+}
+
+/// Verifies positive IC spend, non-maxed tier, and `0..=MAX_JS_SAFE_INT` progress bounds before
+/// deducting IC and crediting hardware tech research progress.
+fn execute_invest_research(
+    world: &mut WorldState,
+    active_power: &MajorPowerId,
+    tech_track_id: &TechTrackId,
+    ic_spend: i64,
+) -> Result<EconomyActionOutcome, EconomyError> {
+    let updated_progress =
+        compute_invested_research_progress(world, active_power, tech_track_id, ic_spend)?;
 
     let mut staged_stockpile = clone_power_stockpile(world, active_power)?;
     if staged_stockpile.available_ic < ic_spend {
@@ -530,26 +595,15 @@ fn execute_invest_research(
         .set_tech_progress_ic(active_power, tech_track_id, updated_progress)
         .map_err(map_sim_error)?;
 
-    Ok(EconomyActionOutcome {
-        ic_spent: ic_spend,
-        manpower_spent: 0,
-        materials_spent: MaterialMap::new(),
-        infra_repaired: 0,
-        restored_bps: 0,
-        new_refit_tier: None,
-    })
+    Ok(ic_only_outcome(ic_spend))
 }
 
-/// Executes `EconomyAction::QueueProduction` committing `set_production_queue` strictly before
-/// `set_power_economy`.
-fn execute_queue_production(
-    world: &mut WorldState,
-    active_power: &MajorPowerId,
-    unit_type_id: &sim_core::UnitTypeId,
+/// Validates target land hex, unit template existence, and domain port/airfield facility.
+fn validate_queue_production_target<'a>(
+    world: &'a WorldState,
+    unit_type_id: &UnitTypeId,
     target_hex: HexCoord,
-    command_node_id: &sim_core::CommandNodeId,
-    owner_nation: &sim_core::NationId,
-) -> Result<EconomyActionOutcome, EconomyError> {
+) -> Result<ValidatedQueueTarget<'a>, EconomyError> {
     let target_hex_id = resolve_land_hex_in_world(world, target_hex)?;
     let scenario = world.static_scenario();
     let template = resolve_unit_template(scenario, unit_type_id).ok_or_else(|| {
@@ -578,7 +632,22 @@ fn execute_queue_production(
             }
         }
     }
+    Ok(ValidatedQueueTarget {
+        target_hex_id,
+        template,
+    })
+}
 
+/// Checks controlled `owner_nation`, friendly `target_hex_id`, operational `command_node_id`,
+/// safe template IC bounds, and `MAX_PRODUCTION_QUEUE_LEN` capacity.
+fn validate_queue_production_rules(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    target_hex_id: HexId,
+    command_node_id: &CommandNodeId,
+    owner_nation: &NationId,
+    template_ic_cost: i64,
+) -> Result<(), EconomyError> {
     if !is_actively_controlled_by_power(world, owner_nation, active_power) {
         return Err(EconomyError::new(
             EconomyErrorCode::PreconditionFailed,
@@ -596,20 +665,18 @@ fn execute_queue_production(
             "production command_node_id is not an operational node owned by active power",
         ));
     }
-
-    if template.ic_cost < 0 {
+    if template_ic_cost < 0 {
         return Err(EconomyError::new(
             EconomyErrorCode::PreconditionFailed,
             "unit template IC cost cannot be negative",
         ));
     }
-    if template.ic_cost > MAX_JS_SAFE_INT {
+    if template_ic_cost > MAX_JS_SAFE_INT {
         return Err(EconomyError::new(
             EconomyErrorCode::IntegerOverflow,
             "unit template IC cost exceeds MAX_JS_SAFE_INT",
         ));
     }
-
     let raw_queue_len = world
         .economy()
         .production_queue
@@ -621,7 +688,15 @@ fn execute_queue_production(
             "production queue has reached MAX_PRODUCTION_QUEUE_LEN",
         ));
     }
+    Ok(())
+}
 
+/// Clones `active_power`'s stockpile and deducts upfront manpower and raw material costs.
+fn stage_queue_production_stockpile(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    template: UnitTemplateRef<'_>,
+) -> Result<PowerEconomyState, EconomyError> {
     let mut staged_stockpile = clone_power_stockpile(world, active_power)?;
     if template.manpower_cost < 0 || staged_stockpile.manpower < template.manpower_cost {
         return Err(EconomyError::new(
@@ -638,22 +713,52 @@ fn execute_queue_production(
             )
         },
     )?;
+    Ok(staged_stockpile)
+}
 
-    let mut sanitized_queue = sanitize_power_production_queue(world, active_power)?;
-    sanitized_queue.items.push(ProductionQueueItem {
-        unit_type_id: unit_type_id.clone(),
-        target_hex: target_hex_id,
-        command_node_id: command_node_id.clone(),
-        owner_nation: owner_nation.clone(),
-        remaining_ic: template.ic_cost,
-        total_ic: template.ic_cost,
-    });
-    let materials_spent = strip_zero_materials(template.material_costs);
-    let manpower_spent = template.manpower_cost;
+/// Validates template, facility, ownership, command node, queue cap, and upfront funds before
+/// committing the sanitized queue strictly ahead of the stockpile deduction.
+fn execute_queue_production(
+    world: &mut WorldState,
+    active_power: &MajorPowerId,
+    unit_type_id: &UnitTypeId,
+    target_hex: HexCoord,
+    command_node_id: &CommandNodeId,
+    owner_nation: &NationId,
+) -> Result<EconomyActionOutcome, EconomyError> {
+    let (staged_stockpile, queue_items, manpower_spent, materials_spent) = {
+        let validated = validate_queue_production_target(world, unit_type_id, target_hex)?;
+        validate_queue_production_rules(
+            world,
+            active_power,
+            validated.target_hex_id,
+            command_node_id,
+            owner_nation,
+            validated.template.ic_cost,
+        )?;
+        let staged_stockpile =
+            stage_queue_production_stockpile(world, active_power, validated.template)?;
+        let mut sanitized_queue = sanitize_power_production_queue(world, active_power)?;
+        sanitized_queue.items.push(ProductionQueueItem {
+            unit_type_id: unit_type_id.clone(),
+            target_hex: validated.target_hex_id,
+            command_node_id: command_node_id.clone(),
+            owner_nation: owner_nation.clone(),
+            remaining_ic: validated.template.ic_cost,
+            total_ic: validated.template.ic_cost,
+        });
+        let materials_spent = strip_zero_materials(validated.template.material_costs);
+        (
+            staged_stockpile,
+            sanitized_queue.items,
+            validated.template.manpower_cost,
+            materials_spent,
+        )
+    };
 
     // Commit set_production_queue strictly before deducting resources via set_power_economy.
     world
-        .set_production_queue(active_power, sanitized_queue.items)
+        .set_production_queue(active_power, queue_items)
         .map_err(map_sim_error)?;
     world
         .set_power_economy(active_power, staged_stockpile)
@@ -669,22 +774,189 @@ fn execute_queue_production(
     })
 }
 
-/// Stages proportional reinforcement or port-repair cost deductions and diluted `VeterancyXp`.
+/// Resolves a land-stationed ground unit and its ground template for reinforce or refit execution.
+fn resolve_ground_maintenance_target<'a>(
+    world: &'a WorldState,
+    unit_id: &UnitId,
+) -> Result<ResolvedMaintenanceTarget<'a>, EconomyError> {
+    let unit = world.entities().ground_units.get(unit_id).ok_or_else(|| {
+        EconomyError::new(
+            EconomyErrorCode::PreconditionFailed,
+            "ground unit does not exist",
+        )
+    })?;
+    let GroundUnitLocation::LandHex { hex } = unit.location else {
+        return Err(EconomyError::new(
+            EconomyErrorCode::PreconditionFailed,
+            "embarked ground unit cannot undergo maintenance",
+        ));
+    };
+    let unit_definition = world
+        .static_scenario()
+        .unit_types()
+        .ground
+        .get(&unit.unit_type_id)
+        .ok_or_else(|| {
+            EconomyError::new(
+                EconomyErrorCode::PreconditionFailed,
+                "ground unit template missing from scenario",
+            )
+        })?;
+    Ok(ResolvedMaintenanceTarget {
+        owner_nation: &unit.owner_nation,
+        hex_id: hex,
+        has_acted: unit.has_acted,
+        current_bps: unit.strength_bps,
+        current_veterancy: unit.veterancy,
+        current_refit_tier: unit.refit_tier,
+        tech_track: unit_definition.tech_track.as_ref(),
+        base_costs: ReinforceBaseCosts {
+            ic_cost: unit_definition.ic_cost,
+            manpower_cost: unit_definition.manpower_cost,
+            material_costs: &unit_definition.refit_material_costs,
+        },
+        commit_target: MaintenanceCommitTarget::GroundUnit {
+            unit_id: unit_id.clone(),
+            strength_bps: unit.strength_bps,
+            veterancy: unit.veterancy,
+        },
+    })
+}
+
+/// Resolves a port-stationed ship and its naval template for repair or refit (no `has_acted` flag).
+fn resolve_port_ship_maintenance_target<'a>(
+    world: &'a WorldState,
+    ship_id: &ShipId,
+) -> Result<ResolvedMaintenanceTarget<'a>, EconomyError> {
+    let ship = world.entities().port_ships.get(ship_id).ok_or_else(|| {
+        EconomyError::new(
+            EconomyErrorCode::PreconditionFailed,
+            "port ship does not exist",
+        )
+    })?;
+    let ship_definition = world
+        .static_scenario()
+        .unit_types()
+        .naval
+        .get(&ship.unit_type_id)
+        .ok_or_else(|| {
+            EconomyError::new(
+                EconomyErrorCode::PreconditionFailed,
+                "naval ship template missing from scenario",
+            )
+        })?;
+    Ok(ResolvedMaintenanceTarget {
+        owner_nation: &ship.owner_nation,
+        hex_id: ship.port_hex,
+        has_acted: false,
+        current_bps: ship.hp_bps,
+        current_veterancy: ship.veterancy,
+        current_refit_tier: ship.refit_tier,
+        tech_track: ship_definition.tech_track.as_ref(),
+        base_costs: ReinforceBaseCosts {
+            ic_cost: ship_definition.ic_cost,
+            manpower_cost: ship_definition.manpower_cost,
+            material_costs: &ship_definition.refit_material_costs,
+        },
+        commit_target: MaintenanceCommitTarget::PortShip {
+            ship_id: ship_id.clone(),
+            hp_bps: ship.hp_bps,
+            veterancy: ship.veterancy,
+        },
+    })
+}
+
+/// Resolves an airfield-stationed air wing and its air template for reinforce or refit execution.
+fn resolve_air_wing_maintenance_target<'a>(
+    world: &'a WorldState,
+    air_wing_id: &AirWingId,
+) -> Result<ResolvedMaintenanceTarget<'a>, EconomyError> {
+    let air_wing = world.entities().air_wings.get(air_wing_id).ok_or_else(|| {
+        EconomyError::new(
+            EconomyErrorCode::PreconditionFailed,
+            "air wing does not exist",
+        )
+    })?;
+    let air_definition = world
+        .static_scenario()
+        .unit_types()
+        .air
+        .get(&air_wing.unit_type_id)
+        .ok_or_else(|| {
+            EconomyError::new(
+                EconomyErrorCode::PreconditionFailed,
+                "air wing template missing from scenario",
+            )
+        })?;
+    Ok(ResolvedMaintenanceTarget {
+        owner_nation: &air_wing.owner_nation,
+        hex_id: air_wing.airfield_hex,
+        has_acted: air_wing.has_acted,
+        current_bps: air_wing.strength_bps,
+        current_veterancy: air_wing.veterancy,
+        current_refit_tier: air_wing.refit_tier,
+        tech_track: air_definition.tech_track.as_ref(),
+        base_costs: ReinforceBaseCosts {
+            ic_cost: air_definition.ic_cost,
+            manpower_cost: air_definition.manpower_cost,
+            material_costs: &air_definition.refit_material_costs,
+        },
+        commit_target: MaintenanceCommitTarget::AirWing {
+            air_wing_id: air_wing_id.clone(),
+            strength_bps: air_wing.strength_bps,
+            veterancy: air_wing.veterancy,
+        },
+    })
+}
+
+/// Dispatches entity lookup into a domain-agnostic [`ResolvedMaintenanceTarget`].
+fn resolve_maintenance_target<'a>(
+    world: &'a WorldState,
+    target: MaintenanceTargetRef<'_>,
+) -> Result<ResolvedMaintenanceTarget<'a>, EconomyError> {
+    match target {
+        MaintenanceTargetRef::GroundUnit(unit_id) => {
+            resolve_ground_maintenance_target(world, unit_id)
+        }
+        MaintenanceTargetRef::PortShip(ship_id) => {
+            resolve_port_ship_maintenance_target(world, ship_id)
+        }
+        MaintenanceTargetRef::AirWing(air_wing_id) => {
+            resolve_air_wing_maintenance_target(world, air_wing_id)
+        }
+    }
+}
+
+/// Enforces active-power control, friendly supplied hex access, and unacted status for maintenance.
+fn ensure_maintenance_target_eligible(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    resolved: &ResolvedMaintenanceTarget<'_>,
+) -> Result<(), EconomyError> {
+    if !is_actively_controlled_by_power(world, resolved.owner_nation, active_power) {
+        return Err(EconomyError::new(
+            EconomyErrorCode::PreconditionFailed,
+            "entity is not controlled by the active major power",
+        ));
+    }
+    ensure_supplied_friendly_hex(world, active_power, resolved.hex_id)?;
+    if resolved.has_acted {
+        return Err(EconomyError::new(
+            EconomyErrorCode::PreconditionFailed,
+            "entity has already acted this turn",
+        ));
+    }
+    Ok(())
+}
+
+/// Stages proportional reinforcement/repair deductions and replacement-diluted `VeterancyXp`.
 fn stage_reinforce_deduction_and_xp(
     world: &WorldState,
     active_power: &MajorPowerId,
     current_bps: u16,
     current_veterancy: VeterancyXp,
     base_costs: ReinforceBaseCosts<'_>,
-) -> Result<
-    (
-        PowerEconomyState,
-        crate::types::ReinforceCostQuote,
-        u16,
-        VeterancyXp,
-    ),
-    EconomyError,
-> {
+) -> Result<StagedReinforceUpdate, EconomyError> {
     if current_bps == 0 || current_bps >= BPS_SCALE {
         return Err(EconomyError::new(
             EconomyErrorCode::PreconditionFailed,
@@ -726,460 +998,105 @@ fn stage_reinforce_deduction_and_xp(
         .dilute_with_replacements(current_bps, quote.added_bps, VeterancyXp::ZERO)
         .map_err(map_sim_error)?;
 
-    Ok((staged_stockpile, quote, updated_bps, diluted_veterancy))
-}
-
-/// Executes `EconomyAction::ReinforceGroundUnit`.
-fn execute_reinforce_ground_unit(
-    world: &mut WorldState,
-    active_power: &MajorPowerId,
-    unit_id: &sim_core::UnitId,
-) -> Result<EconomyActionOutcome, EconomyError> {
-    let unit = world
-        .entities()
-        .ground_units
-        .get(unit_id)
-        .cloned()
-        .ok_or_else(|| {
-            EconomyError::new(
-                EconomyErrorCode::PreconditionFailed,
-                "ground unit does not exist",
-            )
-        })?;
-    if !is_actively_controlled_by_power(world, &unit.owner_nation, active_power) {
-        return Err(EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "ground unit is not controlled by the active major power",
-        ));
-    }
-    let GroundUnitLocation::LandHex { hex } = unit.location else {
-        return Err(EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "embarked ground unit cannot be reinforced",
-        ));
-    };
-    ensure_supplied_friendly_hex(world, active_power, hex)?;
-    if unit.has_acted {
-        return Err(EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "ground unit has already acted this turn",
-        ));
-    }
-
-    let unit_definition = world
-        .static_scenario()
-        .unit_types()
-        .ground
-        .get(&unit.unit_type_id)
-        .ok_or_else(|| {
-            EconomyError::new(
-                EconomyErrorCode::PreconditionFailed,
-                "ground unit template missing from scenario",
-            )
-        })?;
-    let (staged_stockpile, quote, updated_strength, diluted_veterancy) =
-        stage_reinforce_deduction_and_xp(
-            world,
-            active_power,
-            unit.strength_bps,
-            unit.veterancy,
-            ReinforceBaseCosts {
-                ic_cost: unit_definition.ic_cost,
-                manpower_cost: unit_definition.manpower_cost,
-                material_costs: &unit_definition.refit_material_costs,
-            },
-        )?;
-
-    world
-        .set_power_economy(active_power, staged_stockpile)
-        .map_err(map_sim_error)?;
-    world
-        .set_ground_unit_strength_and_xp(
-            unit_id,
-            updated_strength,
-            diluted_veterancy,
-            None,
-            Some(true),
-        )
-        .map_err(map_sim_error)?;
-
-    Ok(EconomyActionOutcome {
-        ic_spent: quote.ic_cost,
-        manpower_spent: quote.manpower_cost,
-        materials_spent: quote.material_costs,
-        infra_repaired: 0,
-        restored_bps: quote.added_bps,
-        new_refit_tier: None,
+    Ok(StagedReinforceUpdate {
+        staged_stockpile,
+        quote,
+        updated_bps,
+        diluted_veterancy,
     })
 }
 
-/// Executes `EconomyAction::RepairPortShip`.
-fn execute_repair_port_ship(
+/// Commits restored strength/HP and diluted XP, marking ground units and air wings acted while
+/// leaving port ships eligible for bounded multi-step repair.
+fn commit_reinforce_target(
     world: &mut WorldState,
-    active_power: &MajorPowerId,
-    ship_id: &sim_core::ShipId,
-) -> Result<EconomyActionOutcome, EconomyError> {
-    let ship = world
-        .entities()
-        .port_ships
-        .get(ship_id)
-        .cloned()
-        .ok_or_else(|| {
-            EconomyError::new(
-                EconomyErrorCode::PreconditionFailed,
-                "port ship does not exist",
-            )
-        })?;
-    if !is_actively_controlled_by_power(world, &ship.owner_nation, active_power) {
-        return Err(EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "port ship is not controlled by the active major power",
-        ));
-    }
-    ensure_supplied_friendly_hex(world, active_power, ship.port_hex)?;
-
-    let ship_definition = world
-        .static_scenario()
-        .unit_types()
-        .naval
-        .get(&ship.unit_type_id)
-        .ok_or_else(|| {
-            EconomyError::new(
-                EconomyErrorCode::PreconditionFailed,
-                "naval ship template missing from scenario",
-            )
-        })?;
-    let (staged_stockpile, quote, updated_hp, diluted_veterancy) =
-        stage_reinforce_deduction_and_xp(
-            world,
-            active_power,
-            ship.hp_bps,
-            ship.veterancy,
-            ReinforceBaseCosts {
-                ic_cost: ship_definition.ic_cost,
-                manpower_cost: ship_definition.manpower_cost,
-                material_costs: &ship_definition.refit_material_costs,
-            },
-        )?;
-
-    world
-        .set_power_economy(active_power, staged_stockpile)
-        .map_err(map_sim_error)?;
-    world
-        .set_port_ship_hp_and_xp(ship_id, updated_hp, diluted_veterancy, None)
-        .map_err(map_sim_error)?;
-
-    Ok(EconomyActionOutcome {
-        ic_spent: quote.ic_cost,
-        manpower_spent: quote.manpower_cost,
-        materials_spent: quote.material_costs,
-        infra_repaired: 0,
-        restored_bps: quote.added_bps,
-        new_refit_tier: None,
-    })
-}
-
-/// Executes `EconomyAction::ReinforceAirWing`.
-fn execute_reinforce_air_wing(
-    world: &mut WorldState,
-    active_power: &MajorPowerId,
-    air_wing_id: &sim_core::AirWingId,
-) -> Result<EconomyActionOutcome, EconomyError> {
-    let air_wing = world
-        .entities()
-        .air_wings
-        .get(air_wing_id)
-        .cloned()
-        .ok_or_else(|| {
-            EconomyError::new(
-                EconomyErrorCode::PreconditionFailed,
-                "air wing does not exist",
-            )
-        })?;
-    if !is_actively_controlled_by_power(world, &air_wing.owner_nation, active_power) {
-        return Err(EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "air wing is not controlled by the active major power",
-        ));
-    }
-    ensure_supplied_friendly_hex(world, active_power, air_wing.airfield_hex)?;
-    if air_wing.has_acted {
-        return Err(EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "air wing has already acted this turn",
-        ));
-    }
-
-    let air_definition = world
-        .static_scenario()
-        .unit_types()
-        .air
-        .get(&air_wing.unit_type_id)
-        .ok_or_else(|| {
-            EconomyError::new(
-                EconomyErrorCode::PreconditionFailed,
-                "air wing template missing from scenario",
-            )
-        })?;
-    let (staged_stockpile, quote, updated_strength, diluted_veterancy) =
-        stage_reinforce_deduction_and_xp(
-            world,
-            active_power,
-            air_wing.strength_bps,
-            air_wing.veterancy,
-            ReinforceBaseCosts {
-                ic_cost: air_definition.ic_cost,
-                manpower_cost: air_definition.manpower_cost,
-                material_costs: &air_definition.refit_material_costs,
-            },
-        )?;
-
-    world
-        .set_power_economy(active_power, staged_stockpile)
-        .map_err(map_sim_error)?;
-    world
-        .set_air_wing_strength_and_xp(
-            air_wing_id,
-            updated_strength,
-            diluted_veterancy,
-            None,
-            Some(true),
-        )
-        .map_err(map_sim_error)?;
-
-    Ok(EconomyActionOutcome {
-        ic_spent: quote.ic_cost,
-        manpower_spent: quote.manpower_cost,
-        materials_spent: quote.material_costs,
-        infra_repaired: 0,
-        restored_bps: quote.added_bps,
-        new_refit_tier: None,
-    })
-}
-
-/// Pre-validated refit target payload ready for atomic commit.
-enum PreparedRefitCommit {
-    GroundUnit {
-        unit_id: sim_core::UnitId,
-        strength_bps: u16,
-        veterancy: VeterancyXp,
-    },
-    PortShip {
-        ship_id: sim_core::ShipId,
-        hp_bps: u16,
-        veterancy: VeterancyXp,
-    },
-    AirWing {
-        air_wing_id: sim_core::AirWingId,
-        strength_bps: u16,
-        veterancy: VeterancyXp,
-    },
-}
-
-/// Resolved authoritative refit target snapshot ready for precondition validation and commit.
-struct ResolvedRefitTarget {
-    owner_nation: sim_core::NationId,
-    hex_id: HexId,
-    has_acted: bool,
-    current_refit_tier: u8,
-    tech_track: Option<sim_core::TechTrackId>,
-    refit_material_costs: MaterialMap,
-    commit_target: PreparedRefitCommit,
-}
-
-/// Resolves a [`RefitEntityRef`] from `world` into a domain-agnostic [`ResolvedRefitTarget`].
-fn resolve_refit_target(
-    world: &WorldState,
-    target: &RefitEntityRef,
-) -> Result<ResolvedRefitTarget, EconomyError> {
-    match target {
-        RefitEntityRef::GroundUnit { id } => {
-            let unit = world
-                .entities()
-                .ground_units
-                .get(id)
-                .cloned()
-                .ok_or_else(|| {
-                    EconomyError::new(
-                        EconomyErrorCode::PreconditionFailed,
-                        "ground unit does not exist",
-                    )
-                })?;
-            let GroundUnitLocation::LandHex { hex } = unit.location else {
-                return Err(EconomyError::new(
-                    EconomyErrorCode::PreconditionFailed,
-                    "embarked ground unit cannot be refitted",
-                ));
-            };
-            let unit_definition = world
-                .static_scenario()
-                .unit_types()
-                .ground
-                .get(&unit.unit_type_id)
-                .ok_or_else(|| {
-                    EconomyError::new(
-                        EconomyErrorCode::PreconditionFailed,
-                        "ground unit template missing from scenario",
-                    )
-                })?;
-            Ok(ResolvedRefitTarget {
-                owner_nation: unit.owner_nation,
-                hex_id: hex,
-                has_acted: unit.has_acted,
-                current_refit_tier: unit.refit_tier,
-                tech_track: unit_definition.tech_track.clone(),
-                refit_material_costs: unit_definition.refit_material_costs.clone(),
-                commit_target: PreparedRefitCommit::GroundUnit {
-                    unit_id: id.clone(),
-                    strength_bps: unit.strength_bps,
-                    veterancy: unit.veterancy,
-                },
-            })
-        }
-        RefitEntityRef::PortShip { id } => {
-            let ship = world
-                .entities()
-                .port_ships
-                .get(id)
-                .cloned()
-                .ok_or_else(|| {
-                    EconomyError::new(
-                        EconomyErrorCode::PreconditionFailed,
-                        "port ship does not exist",
-                    )
-                })?;
-            let ship_definition = world
-                .static_scenario()
-                .unit_types()
-                .naval
-                .get(&ship.unit_type_id)
-                .ok_or_else(|| {
-                    EconomyError::new(
-                        EconomyErrorCode::PreconditionFailed,
-                        "naval ship template missing from scenario",
-                    )
-                })?;
-            Ok(ResolvedRefitTarget {
-                owner_nation: ship.owner_nation,
-                hex_id: ship.port_hex,
-                has_acted: false,
-                current_refit_tier: ship.refit_tier,
-                tech_track: ship_definition.tech_track.clone(),
-                refit_material_costs: ship_definition.refit_material_costs.clone(),
-                commit_target: PreparedRefitCommit::PortShip {
-                    ship_id: id.clone(),
-                    hp_bps: ship.hp_bps,
-                    veterancy: ship.veterancy,
-                },
-            })
-        }
-        RefitEntityRef::AirWing { id } => {
-            let air_wing = world.entities().air_wings.get(id).cloned().ok_or_else(|| {
-                EconomyError::new(
-                    EconomyErrorCode::PreconditionFailed,
-                    "air wing does not exist",
-                )
-            })?;
-            let air_definition = world
-                .static_scenario()
-                .unit_types()
-                .air
-                .get(&air_wing.unit_type_id)
-                .ok_or_else(|| {
-                    EconomyError::new(
-                        EconomyErrorCode::PreconditionFailed,
-                        "air wing template missing from scenario",
-                    )
-                })?;
-            Ok(ResolvedRefitTarget {
-                owner_nation: air_wing.owner_nation,
-                hex_id: air_wing.airfield_hex,
-                has_acted: air_wing.has_acted,
-                current_refit_tier: air_wing.refit_tier,
-                tech_track: air_definition.tech_track.clone(),
-                refit_material_costs: air_definition.refit_material_costs.clone(),
-                commit_target: PreparedRefitCommit::AirWing {
-                    air_wing_id: id.clone(),
-                    strength_bps: air_wing.strength_bps,
-                    veterancy: air_wing.veterancy,
-                },
-            })
-        }
-    }
-}
-
-/// Applies the prepared refit tier update via the domain-specific `sim_core` mutator.
-fn commit_refit_target(
-    world: &mut WorldState,
-    commit_target: PreparedRefitCommit,
-    unlocked_tier: u8,
+    commit_target: &MaintenanceCommitTarget,
+    updated_bps: u16,
+    diluted_veterancy: VeterancyXp,
 ) -> Result<(), EconomyError> {
     match commit_target {
-        PreparedRefitCommit::GroundUnit {
-            unit_id,
-            strength_bps,
-            veterancy,
-        } => world
+        MaintenanceCommitTarget::GroundUnit { unit_id, .. } => world
             .set_ground_unit_strength_and_xp(
-                &unit_id,
-                strength_bps,
-                veterancy,
-                Some(unlocked_tier),
+                unit_id,
+                updated_bps,
+                diluted_veterancy,
+                None,
                 Some(true),
             )
             .map_err(map_sim_error),
-        PreparedRefitCommit::PortShip {
-            ship_id,
-            hp_bps,
-            veterancy,
-        } => world
-            .set_port_ship_hp_and_xp(&ship_id, hp_bps, veterancy, Some(unlocked_tier))
+        MaintenanceCommitTarget::PortShip { ship_id, .. } => world
+            .set_port_ship_hp_and_xp(ship_id, updated_bps, diluted_veterancy, None)
             .map_err(map_sim_error),
-        PreparedRefitCommit::AirWing {
-            air_wing_id,
-            strength_bps,
-            veterancy,
-        } => world
+        MaintenanceCommitTarget::AirWing { air_wing_id, .. } => world
             .set_air_wing_strength_and_xp(
-                &air_wing_id,
-                strength_bps,
-                veterancy,
-                Some(unlocked_tier),
+                air_wing_id,
+                updated_bps,
+                diluted_veterancy,
+                None,
                 Some(true),
             )
             .map_err(map_sim_error),
     }
 }
 
-/// Executes `EconomyAction::RefitEntity`.
-fn execute_refit_entity(
+/// Enforces control, supply, single-step vs. multi-repair rules, and proportional costs before
+/// committing strength/HP restoration and diluted `VeterancyXp`.
+fn execute_reinforce_target(
     world: &mut WorldState,
     active_power: &MajorPowerId,
-    target: &RefitEntityRef,
+    target: MaintenanceTargetRef<'_>,
 ) -> Result<EconomyActionOutcome, EconomyError> {
-    let resolved = resolve_refit_target(world, target)?;
+    let (staged, commit_target) = {
+        let resolved = resolve_maintenance_target(world, target)?;
+        ensure_maintenance_target_eligible(world, active_power, &resolved)?;
+        let staged = stage_reinforce_deduction_and_xp(
+            world,
+            active_power,
+            resolved.current_bps,
+            resolved.current_veterancy,
+            resolved.base_costs,
+        )?;
+        (staged, resolved.commit_target)
+    };
+
+    world
+        .set_power_economy(active_power, staged.staged_stockpile)
+        .map_err(map_sim_error)?;
+    commit_reinforce_target(
+        world,
+        &commit_target,
+        staged.updated_bps,
+        staged.diluted_veterancy,
+    )?;
+
+    Ok(EconomyActionOutcome {
+        ic_spent: staged.quote.ic_cost,
+        manpower_spent: staged.quote.manpower_cost,
+        materials_spent: staged.quote.material_costs,
+        infra_repaired: 0,
+        restored_bps: staged.quote.added_bps,
+        new_refit_tier: None,
+    })
+}
+
+/// Validates tech-track upgrade eligibility, supply, and refit costs, staging stockpile deductions
+/// and preserved target fields prior to commit.
+fn stage_refit_update(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    target: &RefitEntityRef,
+) -> Result<StagedRefitUpdate, EconomyError> {
+    let resolved = resolve_maintenance_target(world, target.into())?;
     let track_id = resolved.tech_track.ok_or_else(|| {
         EconomyError::new(
             EconomyErrorCode::PreconditionFailed,
             "entity unit template does not declare a hardware tech track",
         )
     })?;
-    if !is_actively_controlled_by_power(world, &resolved.owner_nation, active_power) {
-        return Err(EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "entity is not controlled by the active major power",
-        ));
-    }
-    ensure_supplied_friendly_hex(world, active_power, resolved.hex_id)?;
-    if resolved.has_acted {
-        return Err(EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "entity has already acted this turn",
-        ));
-    }
+    ensure_maintenance_target_eligible(world, active_power, &resolved)?;
 
     let unlocked_tier = world
-        .unlocked_tech_tier(active_power, &track_id)
+        .unlocked_tech_tier(active_power, track_id)
         .map_err(map_sim_error)?;
     if unlocked_tier <= resolved.current_refit_tier {
         return Err(EconomyError::new(
@@ -1197,7 +1114,7 @@ fn execute_refit_entity(
     }
     checked_sub_materials(
         &mut staged_stockpile.materials,
-        &resolved.refit_material_costs,
+        resolved.base_costs.material_costs,
     )
     .map_err(|_| {
         EconomyError::new(
@@ -1206,19 +1123,80 @@ fn execute_refit_entity(
         )
     })?;
     staged_stockpile.available_ic -= REFIT_IC_COST;
-    let materials_spent = strip_zero_materials(&resolved.refit_material_costs);
+    let materials_spent = strip_zero_materials(resolved.base_costs.material_costs);
+
+    Ok(StagedRefitUpdate {
+        staged_stockpile,
+        materials_spent,
+        unlocked_tier,
+        commit_target: resolved.commit_target,
+    })
+}
+
+/// Applies the prepared refit tier update while preserving strength/HP, XP, and movement,
+/// marking ground units and air wings acted.
+fn commit_refit_target(
+    world: &mut WorldState,
+    commit_target: &MaintenanceCommitTarget,
+    unlocked_tier: u8,
+) -> Result<(), EconomyError> {
+    match commit_target {
+        MaintenanceCommitTarget::GroundUnit {
+            unit_id,
+            strength_bps,
+            veterancy,
+        } => world
+            .set_ground_unit_strength_and_xp(
+                unit_id,
+                *strength_bps,
+                *veterancy,
+                Some(unlocked_tier),
+                Some(true),
+            )
+            .map_err(map_sim_error),
+        MaintenanceCommitTarget::PortShip {
+            ship_id,
+            hp_bps,
+            veterancy,
+        } => world
+            .set_port_ship_hp_and_xp(ship_id, *hp_bps, *veterancy, Some(unlocked_tier))
+            .map_err(map_sim_error),
+        MaintenanceCommitTarget::AirWing {
+            air_wing_id,
+            strength_bps,
+            veterancy,
+        } => world
+            .set_air_wing_strength_and_xp(
+                air_wing_id,
+                *strength_bps,
+                *veterancy,
+                Some(unlocked_tier),
+                Some(true),
+            )
+            .map_err(map_sim_error),
+    }
+}
+
+/// Deducts refit IC and materials and upgrades a supplied friendly entity to the unlocked
+/// hardware tier while preserving strength/HP, `VeterancyXp`, and ground movement points.
+fn execute_refit_entity(
+    world: &mut WorldState,
+    active_power: &MajorPowerId,
+    target: &RefitEntityRef,
+) -> Result<EconomyActionOutcome, EconomyError> {
+    let staged = stage_refit_update(world, active_power, target)?;
 
     world
-        .set_power_economy(active_power, staged_stockpile)
+        .set_power_economy(active_power, staged.staged_stockpile)
         .map_err(map_sim_error)?;
-    commit_refit_target(world, resolved.commit_target, unlocked_tier)?;
+    commit_refit_target(world, &staged.commit_target, staged.unlocked_tier)?;
 
     Ok(EconomyActionOutcome {
         ic_spent: REFIT_IC_COST,
         manpower_spent: 0,
-        materials_spent,
+        materials_spent: staged.materials_spent,
         infra_repaired: 0,
         restored_bps: 0,
-        new_refit_tier: Some(unlocked_tier),
+        new_refit_tier: Some(staged.unlocked_tier),
     })
 }

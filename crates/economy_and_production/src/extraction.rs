@@ -9,7 +9,7 @@ use sim_core::{
 };
 
 use crate::MANPOWER_PER_VP_FULL_MOBILIZATION;
-use crate::diplomacy::is_actively_controlled_by_power;
+use crate::diplomacy::{clone_power_stockpile, is_actively_controlled_by_power};
 use crate::error::{EconomyError, EconomyErrorCode, map_sim_error};
 use crate::quotes::{
     clamp_i128_to_safe_i64, hex_efficiency_bps, saturating_add_material_amount,
@@ -398,17 +398,7 @@ pub(crate) fn stage_industrial_tick(
     world: &WorldState,
     power: &MajorPowerId,
 ) -> Result<StagedIndustrialTick, EconomyError> {
-    let mut staged_stockpile = world
-        .economy()
-        .stockpiles
-        .get(power)
-        .cloned()
-        .ok_or_else(|| {
-            EconomyError::new(
-                EconomyErrorCode::PreconditionFailed,
-                "major power stockpile missing from world state",
-            )
-        })?;
+    let mut staged_stockpile = clone_power_stockpile(world, power)?;
 
     let (extracted_materials, extracted_fuel) =
         extract_developed_deposits(world, power, &mut staged_stockpile)?;

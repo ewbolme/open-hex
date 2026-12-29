@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sim_core::{
-    BPS_SCALE, ConvoyRouteDef, ConvoyRouteId, MajorPowerId, MaterialId, MaterialMap, NationId,
-    PowerEconomyState, SeaZoneId, WeatherState, WorldState, checked_sub_materials, material_amount,
-    scale_bps_i64,
+    BPS_SCALE, ConvoyRouteDef, ConvoyRouteId, HexId, MajorPowerId, MajorPowerState, MaterialId,
+    MaterialMap, NationId, PowerEconomyState, SeaZoneId, WeatherState, WorldState,
+    checked_sub_materials, material_amount, scale_bps_i64,
 };
 
 use crate::diplomacy::{ensure_match_active, hex_owner_nation};
@@ -77,6 +77,26 @@ impl StagedInboundDeliveries {
     }
 }
 
+/// Verified origin and destination port [`HexId`]s for an eligible active convoy route.
+struct EligibleRoutePorts {
+    origin_hex_id: HexId,
+    destination_hex_id: HexId,
+}
+
+/// Computed outbound shipment, interdiction survival, and loss quantities for one convoy payload.
+struct ConvoyTransferOutcome {
+    shipped: i64,
+    delivered: i64,
+    lost: i64,
+}
+
+/// Aggregated material shipment, delivery, and interdiction-loss maps for one active convoy route.
+struct SettledRouteMaterials {
+    shipped: MaterialMap,
+    delivered: MaterialMap,
+    lost: MaterialMap,
+}
+
 /// Maps a [`WeatherState`] to its ruleset convoy throughput factor in basis points.
 const fn weather_state_convoy_bps(weather_state: WeatherState) -> u16 {
     match weather_state {
@@ -142,12 +162,29 @@ fn inactive_route_outcome(route_id: &ConvoyRouteId, route: &ConvoyRouteDef) -> C
     }
 }
 
-/// Evaluates whether a convoy route satisfies capitulation, diplomatic access, and port-access
-/// gates, returning `Some((origin_hex, dest_hex))` when active.
+/// Resolves a route endpoint's [`MajorPowerState`], failing closed when absent from `world`.
+fn route_endpoint_power_state<'a>(
+    world: &'a WorldState,
+    power_id: &MajorPowerId,
+) -> Result<&'a MajorPowerState, EconomyError> {
+    world
+        .diplomacy_weather()
+        .major_powers
+        .get(power_id)
+        .ok_or_else(|| {
+            EconomyError::new(
+                EconomyErrorCode::PreconditionFailed,
+                "convoy route endpoint major power does not exist",
+            )
+        })
+}
+
+/// Evaluates whether a convoy route satisfies distinct-power, capitulation, diplomatic access,
+/// and port-access gates, returning `Some(EligibleRoutePorts)` when active.
 fn check_convoy_route_eligibility(
     world: &WorldState,
     route: &ConvoyRouteDef,
-) -> Result<Option<(sim_core::HexId, sim_core::HexId)>, EconomyError> {
+) -> Result<Option<EligibleRoutePorts>, EconomyError> {
     if route.sender == route.receiver {
         return Err(EconomyError::new(
             EconomyErrorCode::PreconditionFailed,
@@ -155,23 +192,11 @@ fn check_convoy_route_eligibility(
         ));
     }
 
-    let major_powers = &world.diplomacy_weather().major_powers;
-    let sender_state = major_powers.get(&route.sender).ok_or_else(|| {
-        EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "convoy route sender major power does not exist",
-        )
-    })?;
-    let receiver_state = major_powers.get(&route.receiver).ok_or_else(|| {
-        EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "convoy route receiver major power does not exist",
-        )
-    })?;
-
+    let sender_state = route_endpoint_power_state(world, &route.sender)?;
+    let receiver_state = route_endpoint_power_state(world, &route.receiver)?;
     let scenario = world.static_scenario();
     let origin_hex_id = scenario.hex_id(route.origin_port).map_err(map_sim_error)?;
-    let dest_hex_id = scenario.hex_id(route.dest_port).map_err(map_sim_error)?;
+    let destination_hex_id = scenario.hex_id(route.dest_port).map_err(map_sim_error)?;
 
     if sender_state.capitulated || receiver_state.capitulated {
         return Ok(None);
@@ -187,74 +212,70 @@ fn check_convoy_route_eligibility(
         return Ok(None);
     }
 
-    let Some(origin_owner) = hex_owner_nation(world, origin_hex_id)? else {
-        return Ok(None);
-    };
-    let Some(dest_owner) = hex_owner_nation(world, dest_hex_id)? else {
+    let (Some(origin_owner), Some(destination_owner)) = (
+        hex_owner_nation(world, origin_hex_id)?,
+        hex_owner_nation(world, destination_hex_id)?,
+    ) else {
         return Ok(None);
     };
 
     let origin_accessible = world
         .can_share_friendly_access(&route.sender, origin_owner)
         .map_err(map_sim_error)?;
-    let dest_accessible = world
-        .can_share_friendly_access(&route.receiver, dest_owner)
+    let destination_accessible = world
+        .can_share_friendly_access(&route.receiver, destination_owner)
         .map_err(map_sim_error)?;
 
-    if origin_accessible && dest_accessible {
-        Ok(Some((origin_hex_id, dest_hex_id)))
+    if origin_accessible && destination_accessible {
+        Ok(Some(EligibleRoutePorts {
+            origin_hex_id,
+            destination_hex_id,
+        }))
     } else {
         Ok(None)
     }
+}
+
+/// Resolves the convoy throughput weather multiplier in basis points for a land port hex.
+fn port_hex_weather_bps(world: &WorldState, hex_id: HexId) -> Result<u16, EconomyError> {
+    let scenario = world.static_scenario();
+    let static_hex = scenario.static_hex(hex_id).map_err(map_sim_error)?;
+    let weather_zone_id = scenario
+        .weather_zone_for_slot(static_hex.weather_zone)
+        .map_err(map_sim_error)?;
+    let weather_state = *world
+        .diplomacy_weather()
+        .weather_zones
+        .get(weather_zone_id)
+        .ok_or_else(|| {
+            EconomyError::new(
+                EconomyErrorCode::PreconditionFailed,
+                "port hex weather zone missing from world state",
+            )
+        })?;
+    Ok(weather_state_convoy_bps(weather_state))
 }
 
 /// Computes effective port-and-weather convoy throughput capacity in basis points (`0..=10_000`).
 fn compute_route_capacity_bps(
     world: &WorldState,
     route: &ConvoyRouteDef,
-    origin_hex_id: sim_core::HexId,
-    dest_hex_id: sim_core::HexId,
+    ports: &EligibleRoutePorts,
     sea_zone_weather_bps: &BTreeMap<SeaZoneId, u16>,
 ) -> Result<u16, EconomyError> {
-    let scenario = world.static_scenario();
-    let weather_zones = &world.diplomacy_weather().weather_zones;
+    let origin_damage = world
+        .hex_dynamic(ports.origin_hex_id)
+        .map_err(map_sim_error)?
+        .infra_damage;
+    let destination_damage = world
+        .hex_dynamic(ports.destination_hex_id)
+        .map_err(map_sim_error)?
+        .infra_damage;
+    let port_factor_bps =
+        hex_efficiency_bps(origin_damage).min(hex_efficiency_bps(destination_damage));
 
-    let origin_dynamic = world.hex_dynamic(origin_hex_id).map_err(map_sim_error)?;
-    let dest_dynamic = world.hex_dynamic(dest_hex_id).map_err(map_sim_error)?;
-    let port_factor_bps = hex_efficiency_bps(origin_dynamic.infra_damage)
-        .min(hex_efficiency_bps(dest_dynamic.infra_damage));
-
-    let origin_weather_zone = scenario
-        .weather_zone_for_slot(
-            scenario
-                .static_hex(origin_hex_id)
-                .map_err(map_sim_error)?
-                .weather_zone,
-        )
-        .map_err(map_sim_error)?;
-    let dest_weather_zone = scenario
-        .weather_zone_for_slot(
-            scenario
-                .static_hex(dest_hex_id)
-                .map_err(map_sim_error)?
-                .weather_zone,
-        )
-        .map_err(map_sim_error)?;
-    let origin_weather_state = *weather_zones.get(origin_weather_zone).ok_or_else(|| {
-        EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "origin port weather zone missing from world state",
-        )
-    })?;
-    let dest_weather_state = *weather_zones.get(dest_weather_zone).ok_or_else(|| {
-        EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "destination port weather zone missing from world state",
-        )
-    })?;
-
-    let mut worst_weather_bps = weather_state_convoy_bps(origin_weather_state)
-        .min(weather_state_convoy_bps(dest_weather_state));
+    let mut worst_weather_bps = port_hex_weather_bps(world, ports.origin_hex_id)?
+        .min(port_hex_weather_bps(world, ports.destination_hex_id)?);
     for sea_zone_id in &route.sea_zone_path {
         let sea_weather_bps = sea_zone_weather_bps
             .get(sea_zone_id)
@@ -271,6 +292,112 @@ fn compute_route_capacity_bps(
             "convoy capacity exceeded u16 bounds",
         )
     })
+}
+
+/// Scales `planned_amount` by route capacity, caps against `available`, and splits surviving
+/// delivery from interdiction loss preserving `delivered + lost == shipped`.
+fn compute_convoy_transfer(
+    planned_amount: i64,
+    available: i64,
+    capacity_bps: i32,
+    survival_bps: i32,
+) -> Result<ConvoyTransferOutcome, EconomyError> {
+    if planned_amount <= 0 {
+        return Ok(ConvoyTransferOutcome {
+            shipped: 0,
+            delivered: 0,
+            lost: 0,
+        });
+    }
+    let planned_ship = scale_bps_i64(planned_amount, capacity_bps).map_err(map_sim_error)?;
+    let shipped = planned_ship.min(available).max(0);
+    if shipped == 0 {
+        return Ok(ConvoyTransferOutcome {
+            shipped: 0,
+            delivered: 0,
+            lost: 0,
+        });
+    }
+    let delivered = scale_bps_i64(shipped, survival_bps).map_err(map_sim_error)?;
+    let lost = shipped - delivered;
+    Ok(ConvoyTransferOutcome {
+        shipped,
+        delivered,
+        lost,
+    })
+}
+
+/// Deducts shipped route materials from `sender_stockpile` and stages surviving deliveries in
+/// `staged_inbound`.
+fn settle_route_materials(
+    route: &ConvoyRouteDef,
+    capacity_bps: i32,
+    survival_bps: i32,
+    sender_stockpile: &mut PowerEconomyState,
+    staged_inbound: &mut StagedInboundDeliveries,
+    modified_powers: &mut BTreeSet<MajorPowerId>,
+) -> Result<SettledRouteMaterials, EconomyError> {
+    let mut shipped = MaterialMap::new();
+    let mut delivered = MaterialMap::new();
+    let mut lost = MaterialMap::new();
+
+    for (material_id, &route_amount) in &route.materials {
+        let sender_available = material_amount(&sender_stockpile.materials, material_id);
+        let transfer =
+            compute_convoy_transfer(route_amount, sender_available, capacity_bps, survival_bps)?;
+        if transfer.shipped == 0 {
+            continue;
+        }
+        shipped.insert(material_id.clone(), transfer.shipped);
+        if transfer.delivered > 0 {
+            delivered.insert(material_id.clone(), transfer.delivered);
+            staged_inbound.credit_material(&route.receiver, material_id, transfer.delivered)?;
+        }
+        if transfer.lost > 0 {
+            lost.insert(material_id.clone(), transfer.lost);
+        }
+    }
+
+    if !shipped.is_empty() {
+        checked_sub_materials(&mut sender_stockpile.materials, &shipped).map_err(map_sim_error)?;
+        modified_powers.insert(route.sender.clone());
+    }
+    if !delivered.is_empty() {
+        modified_powers.insert(route.receiver.clone());
+    }
+
+    Ok(SettledRouteMaterials {
+        shipped,
+        delivered,
+        lost,
+    })
+}
+
+/// Deducts shipped route fuel from `sender_stockpile` and stages surviving fuel delivery in
+/// `staged_inbound`.
+fn settle_route_fuel(
+    route: &ConvoyRouteDef,
+    capacity_bps: i32,
+    survival_bps: i32,
+    sender_stockpile: &mut PowerEconomyState,
+    staged_inbound: &mut StagedInboundDeliveries,
+    modified_powers: &mut BTreeSet<MajorPowerId>,
+) -> Result<ConvoyTransferOutcome, EconomyError> {
+    let transfer = compute_convoy_transfer(
+        route.fuel,
+        sender_stockpile.fuel,
+        capacity_bps,
+        survival_bps,
+    )?;
+    if transfer.shipped > 0 {
+        sender_stockpile.fuel -= transfer.shipped;
+        modified_powers.insert(route.sender.clone());
+        if transfer.delivered > 0 {
+            staged_inbound.credit_fuel(&route.receiver, transfer.delivered)?;
+            modified_powers.insert(route.receiver.clone());
+        }
+    }
+    Ok(transfer)
 }
 
 /// Evaluates one active convoy route, deducting shipped amounts from `staged_outbound` and
@@ -301,62 +428,22 @@ fn evaluate_active_route(
         )
     })?;
 
-    let mut shipped_materials = MaterialMap::new();
-    let mut delivered_materials = MaterialMap::new();
-    let mut lost_materials = MaterialMap::new();
-
-    for (material_id, &route_amount) in &route.materials {
-        if route_amount <= 0 {
-            continue;
-        }
-        let planned_ship = scale_bps_i64(route_amount, capacity_i32).map_err(map_sim_error)?;
-        let sender_available = material_amount(&sender_stockpile.materials, material_id);
-        let actual_shipped = planned_ship.min(sender_available).max(0);
-        if actual_shipped == 0 {
-            continue;
-        }
-        let delivered = scale_bps_i64(actual_shipped, survival_bps).map_err(map_sim_error)?;
-        let lost = actual_shipped - delivered;
-
-        shipped_materials.insert(material_id.clone(), actual_shipped);
-        if delivered > 0 {
-            delivered_materials.insert(material_id.clone(), delivered);
-            staged_inbound.credit_material(&route.receiver, material_id, delivered)?;
-        }
-        if lost > 0 {
-            lost_materials.insert(material_id.clone(), lost);
-        }
-    }
-
-    if !shipped_materials.is_empty() {
-        checked_sub_materials(&mut sender_stockpile.materials, &shipped_materials)
-            .map_err(map_sim_error)?;
-        modified_powers.insert(route.sender.clone());
-    }
-    if !delivered_materials.is_empty() {
-        modified_powers.insert(route.receiver.clone());
-    }
-
-    let (shipped_fuel, delivered_fuel, lost_fuel) = if route.fuel > 0 {
-        let planned_fuel = scale_bps_i64(route.fuel, capacity_i32).map_err(map_sim_error)?;
-        let actual_shipped_fuel = planned_fuel.min(sender_stockpile.fuel).max(0);
-        if actual_shipped_fuel > 0 {
-            let delivered =
-                scale_bps_i64(actual_shipped_fuel, survival_bps).map_err(map_sim_error)?;
-            let lost = actual_shipped_fuel - delivered;
-            sender_stockpile.fuel -= actual_shipped_fuel;
-            modified_powers.insert(route.sender.clone());
-            if delivered > 0 {
-                staged_inbound.credit_fuel(&route.receiver, delivered)?;
-                modified_powers.insert(route.receiver.clone());
-            }
-            (actual_shipped_fuel, delivered, lost)
-        } else {
-            (0, 0, 0)
-        }
-    } else {
-        (0, 0, 0)
-    };
+    let settled_materials = settle_route_materials(
+        route,
+        capacity_i32,
+        survival_bps,
+        sender_stockpile,
+        staged_inbound,
+        modified_powers,
+    )?;
+    let settled_fuel = settle_route_fuel(
+        route,
+        capacity_i32,
+        survival_bps,
+        sender_stockpile,
+        staged_inbound,
+        modified_powers,
+    )?;
 
     Ok(ConvoyRouteOutcome {
         route_id: route_id.clone(),
@@ -365,12 +452,12 @@ fn evaluate_active_route(
         active: true,
         capacity_bps,
         interdiction_bps,
-        shipped_materials,
-        delivered_materials,
-        lost_materials,
-        shipped_fuel,
-        delivered_fuel,
-        lost_fuel,
+        shipped_materials: settled_materials.shipped,
+        delivered_materials: settled_materials.delivered,
+        lost_materials: settled_materials.lost,
+        shipped_fuel: settled_fuel.shipped,
+        delivered_fuel: settled_fuel.delivered,
+        lost_fuel: settled_fuel.lost,
     })
 }
 
@@ -448,19 +535,12 @@ pub fn resolve_convoy_routes(world: &mut WorldState) -> Result<ConvoyPhaseReport
     let mut route_outcomes = Vec::with_capacity(world.static_scenario().convoy_routes().len());
 
     for (route_id, route) in world.static_scenario().convoy_routes() {
-        let Some((origin_hex_id, dest_hex_id)) = check_convoy_route_eligibility(world, route)?
-        else {
+        let Some(ports) = check_convoy_route_eligibility(world, route)? else {
             route_outcomes.push(inactive_route_outcome(route_id, route));
             continue;
         };
 
-        let capacity_bps = compute_route_capacity_bps(
-            world,
-            route,
-            origin_hex_id,
-            dest_hex_id,
-            &sea_zone_weather_bps,
-        )?;
+        let capacity_bps = compute_route_capacity_bps(world, route, &ports, &sea_zone_weather_bps)?;
         let outcome = evaluate_active_route(
             world,
             route_id,

@@ -20,40 +20,24 @@ struct PlannedTechTrackUpdate {
     next_progress_ic: i64,
 }
 
-/// Evaluates passive progress and keyed-PRNG breakthrough threshold variance for one track,
-/// returning `None` when the track is maxed or holds zero cumulative investment.
-fn evaluate_tech_track_tick(
-    world: &WorldState,
-    power: &MajorPowerId,
-    track_id: &TechTrackId,
-    track_definition: &sim_core::TechTrackDef,
-    affinity_bps: u16,
+/// Evaluation outcome for one eligible tech track holding positive cumulative investment.
+struct TrackTickOutcome {
+    update: PlannedTechTrackUpdate,
+    breakthrough: Option<TechBreakthrough>,
+}
+
+/// Precomputed per-power research track updates and breakthrough telemetry ready for commit.
+struct PlannedResearchTick {
+    updates: Vec<PlannedTechTrackUpdate>,
+    breakthroughs: Vec<TechBreakthrough>,
+}
+
+/// Adds passive affinity research progress to `existing_progress`, clamping to safe-JS bounds.
+fn compute_updated_track_progress(
     existing_progress: i64,
-    variance_span: u64,
-) -> Result<Option<(PlannedTechTrackUpdate, Option<TechBreakthrough>)>, EconomyError> {
-    let current_tier = world
-        .unlocked_tech_tier(power, track_id)
-        .map_err(map_sim_error)?;
-    if current_tier >= track_definition.max_tier {
-        return Ok(None);
-    }
-
-    let next_tier_cost = *track_definition
-        .tier_costs_ic
-        .get(usize::from(current_tier))
-        .ok_or_else(|| {
-            EconomyError::new(
-                EconomyErrorCode::PreconditionFailed,
-                "tech track missing tier_costs_ic entry for next tier",
-            )
-        })?;
-    if next_tier_cost <= 0 {
-        return Err(EconomyError::new(
-            EconomyErrorCode::PreconditionFailed,
-            "tech track next tier cost must be positive",
-        ));
-    }
-
+    next_tier_cost: i64,
+    affinity_bps: u16,
+) -> Result<i64, EconomyError> {
     let bps_squared = i128::from(BPS_SCALE) * i128::from(BPS_SCALE);
     let passive_ic = if affinity_bps == 0 {
         0_i128
@@ -78,16 +62,17 @@ fn evaluate_tech_track_tick(
                 "tech progress accumulation overflowed i128",
             )
         })?;
-    let updated_progress = clamp_i128_to_safe_i64(updated_progress_sum);
+    Ok(clamp_i128_to_safe_i64(updated_progress_sum))
+}
 
-    // Zero-progress invariant: draw zero PRNG values and leave zero-investment tracks untouched.
-    if affinity_bps == 0 && updated_progress == 0 {
-        return Ok(None);
-    }
-    if updated_progress == 0 {
-        return Ok(None);
-    }
-
+/// Draws one unbiased symmetric threshold variance in `-TECH_VARIANCE_MAX_BPS..=+TECH_VARIANCE_MAX_BPS`
+/// using the deterministic per-(power, track) `SimRngKey`.
+fn draw_tech_variance_bps(
+    world: &WorldState,
+    power: &MajorPowerId,
+    track_id: &TechTrackId,
+    variance_span: u64,
+) -> Result<i64, EconomyError> {
     let turn_meta = world.turn_meta();
     let rng_key = SimRngKey {
         match_seed: turn_meta.match_seed,
@@ -104,13 +89,25 @@ fn evaluate_tech_track_tick(
     let raw_sample = rng_key
         .draw_bounded_u64(variance_span, &mut draw_index)
         .map_err(map_sim_error)?;
-    let variance_bps = i64::try_from(raw_sample).map_err(|_| {
+    let centered_sample = i64::try_from(raw_sample).map_err(|_| {
         EconomyError::new(
             EconomyErrorCode::IntegerOverflow,
             "tech variance PRNG sample exceeded i64 bounds",
         )
-    })? - i64::from(TECH_VARIANCE_MAX_BPS);
+    })?;
+    Ok(centered_sample - i64::from(TECH_VARIANCE_MAX_BPS))
+}
 
+/// Evaluates a keyed-PRNG breakthrough threshold roll against `updated_progress` and plans
+/// monotonic tier advancement with non-negative carry-over progress.
+fn roll_track_breakthrough(
+    track_id: &TechTrackId,
+    current_tier: u8,
+    max_tier: u8,
+    next_tier_cost: i64,
+    updated_progress: i64,
+    variance_bps: i64,
+) -> Result<TrackTickOutcome, EconomyError> {
     let threshold_numerator = i128::from(next_tier_cost)
         .checked_mul(i128::from(BPS_SCALE) + i128::from(variance_bps))
         .ok_or_else(|| {
@@ -123,33 +120,90 @@ fn evaluate_tech_track_tick(
 
     if i128::from(updated_progress) >= effective_threshold {
         let new_tier = current_tier + 1;
-        let remaining_progress_ic = if new_tier < track_definition.max_tier {
+        let remaining_progress_ic = if new_tier < max_tier {
             clamp_i128_to_safe_i64(
                 (i128::from(updated_progress) - i128::from(next_tier_cost)).max(0),
             )
         } else {
             0
         };
-        let breakthrough = TechBreakthrough {
-            track_id: track_id.clone(),
-            previous_tier: current_tier,
-            new_tier,
-            remaining_progress_ic,
-        };
-        let update = PlannedTechTrackUpdate {
-            track_id: track_id.clone(),
-            unlocked_new_tier: Some(new_tier),
-            next_progress_ic: remaining_progress_ic,
-        };
-        Ok(Some((update, Some(breakthrough))))
+        Ok(TrackTickOutcome {
+            update: PlannedTechTrackUpdate {
+                track_id: track_id.clone(),
+                unlocked_new_tier: Some(new_tier),
+                next_progress_ic: remaining_progress_ic,
+            },
+            breakthrough: Some(TechBreakthrough {
+                track_id: track_id.clone(),
+                previous_tier: current_tier,
+                new_tier,
+                remaining_progress_ic,
+            }),
+        })
     } else {
-        let update = PlannedTechTrackUpdate {
-            track_id: track_id.clone(),
-            unlocked_new_tier: None,
-            next_progress_ic: updated_progress,
-        };
-        Ok(Some((update, None)))
+        Ok(TrackTickOutcome {
+            update: PlannedTechTrackUpdate {
+                track_id: track_id.clone(),
+                unlocked_new_tier: None,
+                next_progress_ic: updated_progress,
+            },
+            breakthrough: None,
+        })
     }
+}
+
+/// Evaluates passive progress and keyed-PRNG breakthrough variance for one track, skipping maxed
+/// tracks and tracks holding zero cumulative investment without consuming PRNG draws.
+fn evaluate_tech_track_tick(
+    world: &WorldState,
+    power: &MajorPowerId,
+    track_id: &TechTrackId,
+    track_definition: &sim_core::TechTrackDef,
+    affinity_bps: u16,
+    existing_progress: i64,
+    variance_span: u64,
+) -> Result<Option<TrackTickOutcome>, EconomyError> {
+    let current_tier = world
+        .unlocked_tech_tier(power, track_id)
+        .map_err(map_sim_error)?;
+    if current_tier >= track_definition.max_tier {
+        return Ok(None);
+    }
+
+    let next_tier_cost = *track_definition
+        .tier_costs_ic
+        .get(usize::from(current_tier))
+        .ok_or_else(|| {
+            EconomyError::new(
+                EconomyErrorCode::PreconditionFailed,
+                "tech track missing tier_costs_ic entry for next tier",
+            )
+        })?;
+    if next_tier_cost <= 0 {
+        return Err(EconomyError::new(
+            EconomyErrorCode::PreconditionFailed,
+            "tech track next tier cost must be positive",
+        ));
+    }
+
+    let updated_progress =
+        compute_updated_track_progress(existing_progress, next_tier_cost, affinity_bps)?;
+    // Zero-investment invariant: updated_progress == 0 implies zero affinity and zero carried
+    // investment, so draw zero PRNG values and leave the track untouched.
+    if updated_progress == 0 {
+        return Ok(None);
+    }
+
+    let variance_bps = draw_tech_variance_bps(world, power, track_id, variance_span)?;
+    let outcome = roll_track_breakthrough(
+        track_id,
+        current_tier,
+        track_definition.max_tier,
+        next_tier_cost,
+        updated_progress,
+        variance_bps,
+    )?;
+    Ok(Some(outcome))
 }
 
 /// Evaluates all Hardware Tech R&D tracks for `power` in ascending `TechTrackId` order without
@@ -157,7 +211,7 @@ fn evaluate_tech_track_tick(
 fn plan_research_tick(
     world: &WorldState,
     power: &MajorPowerId,
-) -> Result<(Vec<PlannedTechTrackUpdate>, Vec<TechBreakthrough>), EconomyError> {
+) -> Result<PlannedResearchTick, EconomyError> {
     let tech_spec = world.static_scenario().tech();
     let power_affinities = tech_spec.national_affinities.get(power);
     let power_progress = world.economy().tech_progress_ic.get(power);
@@ -168,7 +222,7 @@ fn plan_research_tick(
         )
     })?;
 
-    let mut planned_updates = Vec::new();
+    let mut updates = Vec::new();
     let mut breakthroughs = Vec::new();
 
     for (track_id, track_definition) in &tech_spec.tracks {
@@ -179,7 +233,7 @@ fn plan_research_tick(
             .and_then(|tracks| tracks.get(track_id).copied())
             .unwrap_or(0);
 
-        if let Some((update, maybe_breakthrough)) = evaluate_tech_track_tick(
+        if let Some(outcome) = evaluate_tech_track_tick(
             world,
             power,
             track_id,
@@ -188,14 +242,17 @@ fn plan_research_tick(
             existing_progress,
             variance_span,
         )? {
-            planned_updates.push(update);
-            if let Some(breakthrough) = maybe_breakthrough {
+            updates.push(outcome.update);
+            if let Some(breakthrough) = outcome.breakthrough {
                 breakthroughs.push(breakthrough);
             }
         }
     }
 
-    Ok((planned_updates, breakthroughs))
+    Ok(PlannedResearchTick {
+        updates,
+        breakthroughs,
+    })
 }
 
 /// Runs start-of-power-turn deposit extraction, VP × mobilization manpower replenishment, pure
@@ -227,7 +284,7 @@ pub fn start_power_economy_turn(
     } else {
         None
     };
-    let (planned_tech_updates, breakthroughs) = plan_research_tick(world, power)?;
+    let planned_research = plan_research_tick(world, power)?;
 
     // Commit phase: write sanitized production queue strictly first when pruning occurred.
     let pruned_capitulated_count = if let Some(sanitized_queue) = planned_queue {
@@ -244,7 +301,7 @@ pub fn start_power_economy_turn(
         .set_power_economy(power, industrial_tick.staged_stockpile)
         .map_err(map_sim_error)?;
 
-    for tech_update in planned_tech_updates {
+    for tech_update in planned_research.updates {
         if let Some(new_tier) = tech_update.unlocked_new_tier {
             world
                 .advance_unlocked_tech_tier(power, &tech_update.track_id, new_tier)
@@ -264,7 +321,7 @@ pub fn start_power_economy_turn(
         produced_ic: industrial_tick.produced_ic,
         consumed_materials: industrial_tick.consumed_materials,
         ic_headroom_bps: industrial_tick.ic_headroom_bps,
-        breakthroughs,
+        breakthroughs: planned_research.breakthroughs,
         pruned_capitulated_count,
     })
 }

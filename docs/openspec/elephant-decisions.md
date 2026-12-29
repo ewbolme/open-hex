@@ -1092,6 +1092,21 @@
 - **Affected Contracts / Cuts:** `economy_and_production` (Step 5 Code Critic starting now).
 - **How to Revisit:** Any finding surfaced by Code Critic Iteration 1 will be triaged under Code Review Policy and repaired via additive Red + fresh Green before Confirmation 3.
 
+### DEC-077 — Cut 8 (`economy_and_production`) Step 5 Code Critic Iteration 1 (`APPROVED`) Triage (`CODE-001`–`CODE-016`)
+- **Authority:** Elephant decision (delegated upfront by user — Step 5 Executive Triage under Code Review Policy)
+- **Cut:** `economy_and_production` (`crates/economy_and_production/src/**`; `.test_lock.json` remains sealed across all 13 test files)
+- **Impact:** Low-Medium (closes all 10 `AGENTS.md` `contract_readability` Majors [`CODE-001`–`CODE-010`], 1 defensive `runtime_resilience` Nit [`CODE-011`], and 5 `contract_readability` Nits [`CODE-012`–`CODE-016`] in one single-pass fresh Green refactor while keeping all 87 native + 2 `wasm32` tests and `.test_lock.json` intact)
+- **Related Findings:** `economy_and_production` `code_critic_report.md` Iteration 1 (`APPROVED`: `0` 🔴 Blockers, `10` 🟡 Majors `CODE-001`–`CODE-010`, `6` 🟢 Nits `CODE-011`–`CODE-016`; `authenticity`, `security`, `runtime_resilience`, `general`, `agentic_security`, and `prompt_governance` all `PASS` `0` Blockers / `0` Majors; `0` compactions; all `14/14` production files cleanly full-audited)
+- **Decision:**
+  1. **Accept All 16 Findings (`CODE-001`–`CODE-016`) Under Code Review Policy:** Every finding is either an `AGENTS.md` deduplication/layout/doc-comment improvement (`CODE-001`–`CODE-010`, `CODE-012`–`CODE-016`) or a 1-line defensive lower-bound guard (`CODE-011`); none demands additional tests.
+  2. **Keep `.test_lock.json` Sealed & Run One Single-Pass Fresh Green Refactor:** Because `CODE-001`–`CODE-010` and `CODE-012`–`CODE-016` are behavior-preserving refactors/doc updates and `CODE-011` guards an unconstructible corrupted-negative `tech_progress_ic` state against `sim_core`, no test files change. Dispatch one fresh `sdd_egm_green_implementer` (`Model: "Gemini Neon (XHigh)"`) to apply all 16 fixes cleanly (extracting `clone_power_stockpile`, consolidating three-domain reinforce/repair execution & validation/factory helpers, splitting oversized functions across `research.rs`/`actions.rs`/`validation.rs`/`production_queue.rs`/`convoys.rs`, moving unit-template resolution to `templates.rs`, returning a named `StagedReinforceUpdate` struct, and fixing all 18 private doc comments and 6 Nits).
+  3. **Independent Delta Code Critic Iteration 2 Re-Audit:** After verifying `.test_lock.json` (`LOCK_DIGEST`), `cargo fmt --check`, native & `wasm32` `clippy -- -D warnings`, native `87/87` + `wasm32` `2/2`, and `xtask check`, run delta `sdd_egm_synthesizer_code_critic` Iteration 2 over the modified/new production files before Confirmation 3 and Step 6 Finalization (`VERIFIED`).
+- **Rationale:** Accepting all 16 items brings `crates/economy_and_production` into 100% `AGENTS.md` compliance across every single module in one quick, low-risk pass without reopening locked tests.
+- **Main Alternative & Trade-off:** Finalize immediately after Iteration 1 (`APPROVED`) and defer all 10 readability Majors. Declined under Code Review Policy (*"accept all code-review requests except demands for excessive additional tests"*) and root `AGENTS.md`.
+- **Affected Contracts / Cuts:** `economy_and_production` (Step 5 Repair Round 1 + delta Code Critic Iteration 2).
+- **How to Revisit:** Independently re-audited by fresh delta `sdd_egm_synthesizer_code_critic` Iteration 2.
+
+
 
 
 

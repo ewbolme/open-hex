@@ -25,6 +25,7 @@ mod production_queue;
 mod queue_sanitization;
 mod quotes;
 mod research;
+mod templates;
 mod types;
 mod validation;
 
