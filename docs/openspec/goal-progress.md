@@ -1,25 +1,25 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 7 (`llm_orchestrator`) `/sdd-egm-build` Step 2 Red Phase Complete & True Red Verified (`54` tests across `19` suites: `1` normative constant parity pass, `53` True Red `NOT_IMPLEMENTED` failures; `lint` stub exit `1`); Committing Red Baseline & Starting Step 3 Test Rigor Audit Iteration 1
-- **Timestamp:** 2026-12-29T08:08:00-06:00 (`2026-12-29T14:08:00Z`)
+- **Status:** ACTIVE — Cut 7 (`llm_orchestrator`) `/sdd-egm-build` Step 3.5 Test Audit Iteration 1 Remediation (`ESCALATE_SPEC_CONFLICT` `TEST-001` resolved via cut-local amendment `DEC-061`; delegating `TEST-001`–`TEST-036` to `red_worker_id`)
+- **Timestamp:** 2026-12-29T08:25:00-06:00 (`2026-12-29T14:25:00Z`)
 - **Branch:** `goal-mode` (Cut 7 starting revision `c87bc85`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 7 (`llm_orchestrator`) Starting Revision:** `c87bc85`
 - **Last Completed Cut:** Cut 6 `agent_prompts_and_memory` (`VERIFIED` @ `c87bc85`; `138/138` unit tests + `12/12` Windows NTFS junction tests, `lint` PASS, `pnpm -r build` PASS, `xtask check` PASS, Code Critic Iter 4 `APPROVED` `0/3/0`)
 - **Current Cut:** Cut 7 `llm_orchestrator` (depends on `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` — all `VERIFIED`)
-- **Current Phase:** `/sdd-egm-build llm_orchestrator` Step 2.3 -> Step 3 (Red Baseline Commit + Test Rigor Audit Iteration 1)
+- **Current Phase:** `/sdd-egm-build llm_orchestrator` Step 3.5 (Mid-Build Cut-Local Amendment `DEC-061` + Test Audit Iter 1 Remediation)
 - **Active Subagent for Reuse:** `red_worker_id = e76f1941-c364-4e43-a84c-55d0cd7937ec` (`sdd_egm_red_implementer` for `llm_orchestrator`)
 - **Test Lock State:** UNLOCKED (do not snapshot `.test_lock.json` until Step 3 Test Audit `APPROVED` and Confirmation 1 approved)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-060`; next ID **`DEC-061`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-061`; next ID **`DEC-062`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T08:07:50-06:00` (`2026-12-29T14:07:50Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: **`59.7%` remaining** (`0.59689`), resets `2026-12-31T22:00:39Z`
-  - `gemini-5h`: **`26.7%` remaining** (`0.26701`), resets `2026-12-29T15:38:26Z` *(watch before each swarm/retry; pause cleanly if `<= 10.0%`)*
+- **Checked At:** `2026-12-29T08:23:39-06:00` (`2026-12-29T14:23:39Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: **`59.2%` remaining** (`0.59162`), resets `2026-12-31T22:00:39Z`
+  - `gemini-5h`: **`22.6%` remaining** (`0.22596`), resets `2026-12-29T15:38:26Z` *(watch before each swarm/retry; pause cleanly if `<= 10.0%`)*
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 

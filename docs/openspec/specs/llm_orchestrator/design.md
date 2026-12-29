@@ -582,7 +582,8 @@ export interface MatchRunOutcome {
 
 export interface StdioTransportOptions {
   readonly engineBin?: string;
-  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly engineArgs?: readonly string[]; // optional argv passed verbatim to child_process.spawn(..., { shell: false }), default []
+  readonly env?: Readonly<Record<string, string | undefined>>; // binary-resolution env only (§2.3.4); not forwarded to child_process.spawn
   readonly workspaceRoot?: string;
   readonly startupTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
@@ -744,7 +745,7 @@ For each active `MajorPower` turn managed by `runMajorPowerTurn` (with `Fallback
 
 #### 2.3.4 Node `StdioEngineTransport`, Browser-Safe `WasmEngineTransport` & Atomic `NodeFsStorageAdapter`
 
-* **Binary Resolution (`RSK-090`, `RSK-144`):** `resolveStdioHostBinary` resolves `env = options?.env ?? process.env` and checks: (1) explicit `engineBin` / `--engine-bin`, (2) `OPEN_HEX_ENGINE_BIN`, (3) `<workspaceRoot>/target/release/open-hex-stdio-host[.exe]`, (4) `<workspaceRoot>/target/debug/open-hex-stdio-host[.exe]`, resolving omitted `workspaceRoot` per §2.2.3 (`import.meta.url` workspace root). `StdioEngineTransport` and CLI prefer `"directory_path"` for unpacked scenario directories to avoid `MAX_OPENHEX_BASE64_DECODED_BYTES` base64 framing overhead inside `MAX_STDIO_LINE_BYTES`.
+* **Binary Resolution (`RSK-090`, `RSK-144`):** `resolveStdioHostBinary` resolves `env = options?.env ?? process.env` and checks: (1) explicit `engineBin` / `--engine-bin`, (2) `OPEN_HEX_ENGINE_BIN`, (3) `<workspaceRoot>/target/release/open-hex-stdio-host[.exe]`, (4) `<workspaceRoot>/target/debug/open-hex-stdio-host[.exe]`, resolving omitted `workspaceRoot` per §2.2.3 (`import.meta.url` workspace root). `options.env` governs `resolveStdioHostBinary` lookup exclusively and is not forwarded to `child_process.spawn` (the spawned process inherits ambient `process.env`, preserving OS variables such as Windows `SystemRoot`/`PATH` when callers pass an isolated `io.env` and preventing caller-injected API credentials from entering the engine subprocess); optional `options.engineArgs` (default `[]`, rejecting non-array values, non-string elements, or NUL bytes with `INVALID_CONFIGURATION`) is passed verbatim as `argv` with `{ shell: false }`. `StdioEngineTransport` and CLI prefer `"directory_path"` for unpacked scenario directories to avoid `MAX_OPENHEX_BASE64_DECODED_BYTES` base64 framing overhead inside `MAX_STDIO_LINE_BYTES`.
 * **Framing, Fail-Closed Poisoning & Orphan Cleanup (`RSK-131`):**
   * Pre-validates every outbound JSON-line frame (`<= MAX_STDIO_LINE_BYTES` UTF-8 bytes) and `open_hex_archive_base64` decoded size (`<= MAX_OPENHEX_BASE64_DECODED_BYTES`) before writing to `child.stdin` (failing closed with `SCENARIO_ARCHIVE_ERROR` / `ENGINE_TRANSPORT_ERROR` without poisoning the child).
   * Serialized one-request-in-flight queue framing stdout incrementally on raw `Buffer` bytes (rejecting `> MAX_STDIO_LINE_BYTES` before UTF-8 decode), racing every `child.stdin` `'drain'` wait against `requestTimeoutMs`, `stdin` `'error'`/`'close'`, and `child` `'exit'`, handling `EPIPE`, and continuously draining `child.stderr` into a bounded `4 KiB` scrubbed tail buffer.
