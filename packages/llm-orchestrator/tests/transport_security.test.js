@@ -7,6 +7,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { scrubSecrets, validateOutboundUrl } from "../dist/browser/index.js";
+import { createHttpProviderAdapter } from "../dist/browser/index.js";
+import { createCorrelationContext, createProviderProfile } from "./config_fixtures.js";
 import { assertNoSecretLeaked } from "./test_env_helpers.js";
 
 /** G-3 & INV-2: outbound URL validation and longest-first secret redaction. */
@@ -122,6 +124,150 @@ describe("validateOutboundUrl and scrubSecrets (G-3, INV-2)", () => {
       "pass999",
       "querySecret77",
       "tok88"
+    ]);
+  });
+});
+
+/** Code Critic regressions: colliding scrub headers, redactor parser gaps, URL differentials, and static error text. */
+describe("Transport security Code Critic regressions (CODE-015, CODE-016, CODE-017, CODE-074)", () => {
+  /** CODE-015: Verifies colliding extraHeaders in profile and extra scrubContext redact both credential values. */
+  test("redacts profile.extraHeaders secrets even when extra scrubContext collides on the same header name", async () => {
+    const profile = createProviderProfile("openai_compatible", {
+      apiKey: undefined,
+      extraHeaders: {
+        "X-Api-Key": "profile-own-live-secret-alpha",
+        "X-Tenant-Token": "profile-tenant-secret-beta"
+      }
+    });
+    const adapterResult = createHttpProviderAdapter(profile, {
+      scrubContext: {
+        headers: {
+          "X-Api-Key": "shared-context-secret-gamma",
+          "X-Tenant-Token": "shared-tenant-secret-delta"
+        }
+      },
+      fetchFn: async () =>
+        new Response(
+          "err profile-own-live-secret-alpha and profile-tenant-secret-beta and shared-context-secret-gamma",
+          { status: 500 }
+        )
+    });
+    assert.equal(adapterResult.ok, true);
+
+    const failureResult = await adapterResult.value.invokeStructured({
+      correlation: createCorrelationContext(),
+      archetype: "theater_branch_commander",
+      model: "gpt-4o",
+      staticPrefix: "STATIC",
+      dynamicContext: "DYNAMIC",
+      schemaName: "theater_staff_report",
+      providerOutputSchema: { type: "object", properties: {}, additionalProperties: false },
+      maxOutputTokens: 256,
+      signal: new AbortController().signal
+    });
+    assert.equal(failureResult.ok, false);
+    assertNoSecretLeaked("colliding extraHeaders error", failureResult.error.message, [
+      "profile-own-live-secret-alpha",
+      "profile-tenant-secret-beta",
+      "shared-context-secret-gamma"
+    ]);
+
+    const neighborResult = scrubSecrets("safe status ok", {
+      headers: { "X-Api-Key": "profile-own-live-secret-alpha" }
+    });
+    assert.equal(neighborResult, "safe status ok");
+  });
+
+  /** CODE-016: Verifies scrubSecrets handles IPv6 query secrets, escaped/relative URLs, HTAB auth, and uppercase hosts. */
+  test("scrubs IPv6 query secrets, escaped and relative URLs, HTAB auth headers, and uppercase hostnames", () => {
+    const redactionCases = [
+      {
+        label: "IPv6 query secret",
+        rawText: "upstream http://[::1]:11434/v1?api_key=SECRET_IPV6 failed",
+        context: {},
+        forbidden: ["SECRET_IPV6"]
+      },
+      {
+        label: "JSON-escaped slashes and unicode ampersand",
+        rawText: '{"url":"https:\\/\\/api.example\\/cb?mode=1\\u0026api_key=SECRET_JSON_ESC"}',
+        context: {},
+        forbidden: ["SECRET_JSON_ESC"]
+      },
+      {
+        label: "HTML-escaped ampersand query secret",
+        rawText: "redirect https://api.example/cb?mode=1&amp;token=SECRET_HTML_AMP",
+        context: {},
+        forbidden: ["SECRET_HTML_AMP"]
+      },
+      {
+        label: "relative URL query secret",
+        rawText: "redirect /oauth/cb?token=REL_SECRET_9",
+        context: { urls: ["/oauth/cb?token=REL_SECRET_9"] },
+        forbidden: ["REL_SECRET_9"]
+      },
+      {
+        label: "HTAB-delimited Authorization Bearer token",
+        rawText: "header leaked TAB_SECRET_7",
+        context: { headers: { Authorization: "Bearer\tTAB_SECRET_7" } },
+        forbidden: ["TAB_SECRET_7"]
+      },
+      {
+        label: "uppercase non-loopback hostname",
+        rawText: "connection refused at API.INTERNAL.CORP during dispatch",
+        context: { urls: ["https://api.internal.corp/v1"] },
+        forbidden: ["API.INTERNAL.CORP"]
+      }
+    ];
+    for (const redactionCase of redactionCases) {
+      const scrubbedText = scrubSecrets(redactionCase.rawText, redactionCase.context);
+      assertNoSecretLeaked(redactionCase.label, scrubbedText, redactionCase.forbidden);
+    }
+
+    const neighborText = scrubSecrets("local loopback 127.0.0.1 healthy", {
+      urls: ["http://127.0.0.1:11434/v1"]
+    });
+    assert.equal(neighborText.includes("127.0.0.1"), true);
+  });
+
+  /** CODE-017: Verifies validateOutboundUrl rejects parser differentials and embedded control characters. */
+  test("rejects WHATWG URL parser differentials and embedded control characters while accepting canonical URLs", () => {
+    const differentialUrls = [
+      "http:0x7f000001/://127.0.0.1",
+      "http:127.1/://localhost",
+      "https:@api.example.com/://x",
+      "https://api.ex\tample.com/v1",
+      "https://api.ex\rample.com/v1",
+      "https://api.ex\nample.com/v1"
+    ];
+    for (const differentialUrl of differentialUrls) {
+      const validationResult = validateOutboundUrl(differentialUrl);
+      assert.equal(validationResult.ok, false, JSON.stringify(differentialUrl));
+      assert.equal(
+        validationResult.error.code,
+        "TRANSPORT_SECURITY_VIOLATION",
+        JSON.stringify(differentialUrl)
+      );
+    }
+
+    const validLoopback = validateOutboundUrl("http://127.0.0.1:11434/v1");
+    assert.equal(validLoopback.ok, true);
+    const validHttps = validateOutboundUrl("https://api.example.com/v1");
+    assert.equal(validHttps.ok, true);
+  });
+
+  /** CODE-074: Verifies validateOutboundUrl keeps its static error message intact on short query tokens. */
+  test("preserves uncorrupted static error prose when rejected URL contains a short query token", () => {
+    const shortTokenResult = validateOutboundUrl("https://api.example.com/v1?key=not");
+    assert.equal(shortTokenResult.ok, false);
+    assert.equal(shortTokenResult.error.code, "TRANSPORT_SECURITY_VIOLATION");
+    assert.equal(shortTokenResult.error.message.includes("[REDACTED]"), false);
+    assert.equal(shortTokenResult.error.message.includes("must not contain"), true);
+
+    const canaryQueryResult = validateOutboundUrl("https://api.example.com/v1?key=CANARY_QUERY_TOKEN_74");
+    assert.equal(canaryQueryResult.ok, false);
+    assert.equal(canaryQueryResult.error.code, "TRANSPORT_SECURITY_VIOLATION");
+    assertNoSecretLeaked("query rejection message", canaryQueryResult.error.message, [
+      "CANARY_QUERY_TOKEN_74"
     ]);
   });
 });

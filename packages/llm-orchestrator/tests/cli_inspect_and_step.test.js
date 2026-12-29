@@ -5,8 +5,11 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { PROTOCOL_ABI_VERSION } from "../../protocol-types/dist/index.js";
+import { allocateLoopbackPort } from "./test_env_helpers.js";
 import {
   ILLEGAL_UK_GROUND_MOVE_ACTION,
   LEGAL_UK_GROUND_MOVE_ACTION,
@@ -211,6 +214,378 @@ describe("open-hex-cli step mutations, zero-write guards, and --run-llm-turn (G-
       ]);
       assert.equal(rejectedRun.exitCode, 1);
       assert.equal(fs.readFileSync(sessionPath, "utf8"), tamperedRaw);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+});
+
+/** Code Critic regressions: step abort exit codes, completed-match checkpointing, bad action JSON, and fallback prose. */
+describe("open-hex-cli step Code Critic regressions (CODE-041, CODE-042, CODE-043, CODE-063)", () => {
+  /** Builds a Cut-6-valid Stage 1–3 JSON payload for UK in the minimal land scenario. */
+  function buildMinimalUkSeatPayload(bucketHeader) {
+    const turn = bucketHeader.turn;
+    const roleId = bucketHeader.role_id;
+    const archetype = bucketHeader.archetype;
+    if (archetype === "intelligence_office") {
+      return {
+        side_id: "allies",
+        major_power_id: "uk",
+        role_id: roleId,
+        turn,
+        strategic_intel_summary: "Holding baseline surveillance.",
+        estimated_enemy_spare_resources: "Unknown.",
+        inferred_enemy_priorities: ["Hold east"],
+        estimated_whereabouts: [],
+        sector_assessments: [],
+        sector_briefs: [
+          {
+            theater_command_id: "uk_theater_west",
+            threat_summary: "Quiet sector.",
+            priority_targets: [],
+            suspected_enemy_intent: "Defend."
+          }
+        ]
+      };
+    }
+    if (archetype === "civilian_leadership") {
+      return {
+        side_id: "allies",
+        major_power_id: "uk",
+        role_id: roleId,
+        turn,
+        strategic_actions: [
+          { domain: "economy", action: { kind: "invest_research", tech_track_id: "armor", ic_spend: 10 } }
+        ],
+        policy_summary: "Fund armor research.",
+        industrial_outlook: "Steady.",
+        strategic_notes: []
+      };
+    }
+    if (archetype === "high_command") {
+      return {
+        side_id: "allies",
+        major_power_id: "uk",
+        role_id: roleId,
+        turn,
+        strategic_actions: [],
+        standing_directives: {
+          national_intent: "Hold western flank.",
+          theater_directives: [
+            {
+              theater_command_id: "uk_theater_west",
+              posture_guidance: "defensive",
+              priority: 5,
+              objectives_summary: "Hold positions.",
+              constraints: []
+            }
+          ]
+        },
+        strategic_notes: []
+      };
+    }
+    return {
+      side_id: "allies",
+      major_power_id: "uk",
+      theater_command_id: "uk_theater_west",
+      role_id: roleId,
+      turn,
+      sector_status: "holding",
+      frontline_assessment: "Forward line steady.",
+      logistics_and_supply_summary: "Supply intact.",
+      enemy_activity_summary: "No hostile attack.",
+      recommended_priorities: ["Hold line"],
+      resource_requests: []
+    };
+  }
+
+  /** CODE-041: Verifies pre-aborted io.signal rejects step with Exit Code 1 and zero session writes. */
+  test("returns Exit Code 1 without mutating disk when step receives a pre-aborted signal", async () => {
+    const temporary = createTemporaryDirectory("cli-step-code041-pre");
+    try {
+      const engineBin = resolveBuiltStdioHostBinary();
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const preAbortedSessionPath = path.join(temporary.directoryPath, "pre_aborted.session.json");
+      const preAbortController = new AbortController();
+      preAbortController.abort();
+
+      const preAbortedRun = await invokeCapturedCli(
+        [
+          "step", "--scenario", scenarioDirectory, "--session", preAbortedSessionPath,
+          "--end-turn", "--engine-bin", engineBin
+        ],
+        { signal: preAbortController.signal }
+      );
+      assert.equal(preAbortedRun.exitCode, 1);
+      assert.equal(fs.existsSync(preAbortedSessionPath), false);
+
+      const neighborSessionPath = path.join(temporary.directoryPath, "neighbor.session.json");
+      const neighborRun = await invokeCapturedCli([
+        "step", "--scenario", scenarioDirectory, "--session", neighborSessionPath,
+        "--end-turn", "--engine-bin", engineBin
+      ]);
+      assert.equal(neighborRun.exitCode, 0);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-041: Verifies Case 3 post-mutation aborted step --run-llm-turn persists atomically and exits 1. */
+  test("persists session atomically and returns Exit Code 1 on Case 3 mid-turn aborted step --run-llm-turn", async () => {
+    const temporary = createTemporaryDirectory("cli-step-code041-case3");
+    const engineBin = resolveBuiltStdioHostBinary();
+    const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+    const case3AbortController = new AbortController();
+    const mockPort = await allocateLoopbackPort();
+    const case3Server = http.createServer((request, response) => {
+      const chunks = [];
+      request.on("data", (chunk) => chunks.push(chunk));
+      request.on("end", () => {
+        const parsedBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const bucketHeader = JSON.parse(parsedBody.messages[1].content.split("\n")[1]).header;
+        if (bucketHeader.archetype === "high_command") {
+          case3AbortController.abort();
+          response.writeHead(500, { "content-type": "application/json", connection: "close" });
+          response.end(JSON.stringify({ error: "aborted during high_command" }));
+          return;
+        }
+        const payload = buildMinimalUkSeatPayload(bucketHeader);
+        response.writeHead(200, { "content-type": "application/json", connection: "close" });
+        response.end(
+          JSON.stringify({
+            model: parsedBody.model,
+            choices: [{ finish_reason: "stop", message: { content: JSON.stringify(payload) } }],
+            usage: { prompt_tokens: 100, completion_tokens: 40 }
+          })
+        );
+      });
+    });
+    await new Promise((resolve) => case3Server.listen(mockPort, "127.0.0.1", resolve));
+
+    try {
+      const configPath = path.join(temporary.directoryPath, "case3.config.json");
+      const case3SessionPath = path.join(temporary.directoryPath, "case3.session.json");
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+          config_version: "1.0",
+          providers: {
+            local_mock: {
+              providerId: "local_mock",
+              kind: "openai_compatible",
+              baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+              defaultModel: "mock-model"
+            }
+          },
+          powerProviderMap: { uk: "local_mock", germany: "local_mock" },
+          limits: { maxTransportRetries: 0, maxSemanticRetries: 0 }
+        })
+      );
+
+      const case3Run = await invokeCapturedCli(
+        [
+          "step", "--scenario", scenarioDirectory, "--session", case3SessionPath,
+          "--run-llm-turn", "--mode", "llm", "--config", configPath, "--engine-bin", engineBin
+        ],
+        { signal: case3AbortController.signal }
+      );
+      assert.equal(case3Run.exitCode, 1);
+      assert.equal(fs.existsSync(case3SessionPath), true);
+      const savedCase3Session = JSON.parse(fs.readFileSync(case3SessionPath, "utf8"));
+      assert.ok(savedCase3Session.replayStream.length >= 2);
+    } finally {
+      case3Server.closeAllConnections();
+      await new Promise((resolve) => case3Server.close(resolve));
+      temporary.cleanup();
+    }
+  });
+
+  /** Writes a CommonJS preload fake stdio host that declares victory after the first end_turn. */
+  function writeVictorStdioHostScript(directoryPath) {
+    const victorHostPath = path.join(directoryPath, "victor_stdio_host.cjs");
+    const initialHash = "a".repeat(64);
+    const victoryHash = "b".repeat(64);
+    const bundleHash = "c".repeat(64);
+    const minimalTopology = {
+      staff_cycle: [
+        { stage_id: "stage_report", phase: "report", roles: ["theater_branch_commander"] },
+        { stage_id: "stage_ops", phase: "operational", roles: ["theater_branch_commander"] }
+      ],
+      major_powers: {
+        uk: {
+          side_id: "allies",
+          national_high_command: "uk_nhc",
+          command_tree: {
+            uk_nhc: { kind: "national_high_command", parent: null, children: ["uk_theater_west"] },
+            uk_theater_west: { kind: "theater_branch_command", parent: "uk_nhc", children: [] }
+          },
+          roles: {
+            theater_west: { archetype: "theater_branch_commander", command_node_id: "uk_theater_west" }
+          }
+        }
+      }
+    };
+    const hostSource = [
+      `const { EventEmitter } = require("node:events");`,
+      `const realStdin = process.stdin;`,
+      `Object.defineProperty(process, "stdin", { value: Object.assign(new EventEmitter(), { setEncoding() {}, resume() {}, pause() {}, isTTY: false }), configurable: true });`,
+      `const expectedAbi = ${JSON.stringify(PROTOCOL_ABI_VERSION)};`,
+      `const topology = ${JSON.stringify(minimalTopology)};`,
+      `let victor = null;`,
+      `let stateHash = ${JSON.stringify(initialHash)};`,
+      `const makeSummary = () => ({`,
+      `  turn: 1, active_side: "allies", active_side_id: "allies", active_power: "uk",`,
+      `  victor, stage: "turn_start", scenario_bundle_hash: ${JSON.stringify(bundleHash)},`,
+      `  state_hash: stateHash, role_topology: topology`,
+      `});`,
+      `let buffer = "";`,
+      `realStdin.setEncoding("utf8");`,
+      `realStdin.on("data", (chunk) => {`,
+      `  buffer += chunk;`,
+      `  while (buffer.includes("\\n")) {`,
+      `    const newlineIndex = buffer.indexOf("\\n");`,
+      `    const line = buffer.slice(0, newlineIndex);`,
+      `    buffer = buffer.slice(newlineIndex + 1);`,
+      `    if (!line.trim()) continue;`,
+      `    const parsedRequest = JSON.parse(line);`,
+      `    if (parsedRequest.op === "shutdown") {`,
+      `      process.stdout.write(JSON.stringify({ kind: "shutdown_ack" }) + "\\n", () => process.exit(0));`,
+      `      return;`,
+      `    }`,
+      `    if (parsedRequest.op === "abi_version") {`,
+      `      process.stdout.write(JSON.stringify({ kind: "abi_version", abi_version: expectedAbi }) + "\\n");`,
+      `    } else if (parsedRequest.op === "init_match") {`,
+      `      victor = null; stateHash = ${JSON.stringify(initialHash)};`,
+      `      process.stdout.write(JSON.stringify({ kind: "state_summary", summary: makeSummary() }) + "\\n");`,
+      `    } else if (parsedRequest.op === "end_turn") {`,
+      `      victor = "allies"; stateHash = ${JSON.stringify(victoryHash)};`,
+      `      process.stdout.write(JSON.stringify({`,
+      `        kind: "turn_ended", result: {`,
+      `          completed_turn: 1, completed_power: "uk", completed_side_id: "allies",`,
+      `          transient_reveals_cleared: true,`,
+      `          turn_event_log: { viewing_side: "allies", turn: 1, truncated_count: 0, entries: [] },`,
+      `          combat_reports: { viewing_side: "allies", turn: 1, truncated_count: 0, reports: [] },`,
+      `          next_turn: 1, next_active_side: "allies", next_active_power: "uk", state_hash: stateHash`,
+      `        }`,
+      `      }) + "\\n");`,
+      `    } else {`,
+      `      process.stdout.write(JSON.stringify({ kind: "state_summary", summary: makeSummary() }) + "\\n");`,
+      `    }`,
+      `  }`,
+      `});`,
+      `realStdin.on("end", () => process.exit(0));`
+    ].join("\n");
+    fs.writeFileSync(victorHostPath, hostSource, "utf8");
+    return victorHostPath;
+  }
+
+  /** CODE-042: Verifies step --run-llm-turn on a completed match (victor !== null) avoids duplicate checkpoint indexes. */
+  test("succeeds without pushing a duplicate checkpoint index when running step --run-llm-turn on a completed match", async () => {
+    const temporary = createTemporaryDirectory("cli-step-code042");
+    const previousNodeOptions = process.env.NODE_OPTIONS;
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const victorHostPath = writeVictorStdioHostScript(temporary.directoryPath);
+      const completedSessionPath = path.join(temporary.directoryPath, "completed.session.json");
+      const requireFlag = `--require=${victorHostPath.replace(/\\/g, "/")}`;
+      process.env.NODE_OPTIONS = previousNodeOptions ? `${previousNodeOptions} ${requireFlag}` : requireFlag;
+
+      const seedVictoryTurn = await invokeCapturedCli([
+        "step", "--scenario", scenarioDirectory, "--session", completedSessionPath,
+        "--end-turn", "--engine-bin", process.execPath
+      ]);
+      assert.equal(seedVictoryTurn.exitCode, 0, `seedVictoryTurn stderr: ${seedVictoryTurn.stderrText}`);
+
+      const postVictoryStep = await invokeCapturedCli([
+        "step", "--session", completedSessionPath, "--run-llm-turn", "--mode", "fallback",
+        "--engine-bin", process.execPath
+      ]);
+      assert.equal(postVictoryStep.exitCode, 0, `postVictoryStep stderr: ${postVictoryStep.stderrText}`);
+      const savedCompleted = JSON.parse(fs.readFileSync(completedSessionPath, "utf8"));
+      assert.equal(savedCompleted.checkpoints.length, 1);
+
+      if (previousNodeOptions === undefined) {
+        delete process.env.NODE_OPTIONS;
+      } else {
+        process.env.NODE_OPTIONS = previousNodeOptions;
+      }
+
+      const activeSessionPath = path.join(temporary.directoryPath, "active.session.json");
+      const realEngineBin = resolveBuiltStdioHostBinary();
+      assert.equal(
+        (
+          await invokeCapturedCli([
+            "step", "--scenario", scenarioDirectory, "--session", activeSessionPath,
+            "--end-turn", "--engine-bin", realEngineBin
+          ])
+        ).exitCode,
+        0
+      );
+      const activeAdvance = await invokeCapturedCli([
+        "step", "--session", activeSessionPath, "--run-llm-turn", "--mode", "fallback",
+        "--engine-bin", realEngineBin
+      ]);
+      assert.equal(activeAdvance.exitCode, 0);
+      assert.equal(JSON.parse(fs.readFileSync(activeSessionPath, "utf8")).checkpoints.length, 2);
+    } finally {
+      if (previousNodeOptions === undefined) {
+        delete process.env.NODE_OPTIONS;
+      } else {
+        process.env.NODE_OPTIONS = previousNodeOptions;
+      }
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-043: Verifies malformed --action-json schema exits 2 instead of Exit 1 engine error. */
+  test("exits 2 on malformed --action-json schema while accepting valid TurnAction JSON", async () => {
+    const temporary = createTemporaryDirectory("cli-step-code043");
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const engineBin = resolveBuiltStdioHostBinary();
+      const badSessionPath = path.join(temporary.directoryPath, "bad_action.session.json");
+
+      const malformedActionRun = await invokeCapturedCli([
+        "step", "--scenario", scenarioDirectory, "--session", badSessionPath,
+        "--action-json", '{"bad":true}', "--engine-bin", engineBin
+      ]);
+      assert.equal(malformedActionRun.exitCode, 2);
+      assert.equal(fs.existsSync(badSessionPath), false);
+
+      const goodSessionPath = path.join(temporary.directoryPath, "good_action.session.json");
+      const legalActionRun = await invokeCapturedCli([
+        "step", "--scenario", scenarioDirectory, "--session", goodSessionPath,
+        "--action-json", JSON.stringify(LEGAL_UK_GROUND_MOVE_ACTION), "--engine-bin", engineBin
+      ]);
+      assert.equal(legalActionRun.exitCode, 0);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-063: Verifies default fallback mode step --run-llm-turn reports fallback mode without claiming LLM completion. */
+  test("reports fallback mode accurately on default step --run-llm-turn instead of printing Completed LLM turn", async () => {
+    const temporary = createTemporaryDirectory("cli-step-code063");
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const engineBin = resolveBuiltStdioHostBinary();
+      const fallbackSessionPath = path.join(temporary.directoryPath, "fallback_step.session.json");
+
+      const fallbackStepRun = await invokeCapturedCli([
+        "step", "--scenario", scenarioDirectory, "--session", fallbackSessionPath,
+        "--run-llm-turn", "--engine-bin", engineBin
+      ]);
+      assert.equal(fallbackStepRun.exitCode, 0);
+      assert.equal(fallbackStepRun.stdoutText.includes("Completed LLM turn"), false, fallbackStepRun.stdoutText);
+      assert.equal(fallbackStepRun.stdoutText.toLowerCase().includes("fallback"), true, fallbackStepRun.stdoutText);
+
+      const mockSessionPath = path.join(temporary.directoryPath, "mock_step.session.json");
+      const mockStepRun = await invokeCapturedCli([
+        "step", "--scenario", scenarioDirectory, "--session", mockSessionPath,
+        "--run-llm-turn", "--mode", "mock", "--engine-bin", engineBin
+      ]);
+      assert.equal(mockStepRun.exitCode, 0);
+      assert.equal(mockStepRun.stdoutText.includes("state_hash="), true);
     } finally {
       temporary.cleanup();
     }

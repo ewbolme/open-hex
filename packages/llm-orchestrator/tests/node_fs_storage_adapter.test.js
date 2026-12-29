@@ -120,3 +120,89 @@ describe("createNodeFsStorageAdapter atomic writes and path hardening (G-5, INV-
     }
   });
 });
+
+/** Code Critic regressions: space-before-dot Windows stems, ..-prefixed keys, and trailing-slash symlink roots. */
+describe("Node FS storage adapter Code Critic regressions (CODE-049, CODE-050, CODE-056)", () => {
+  /** CODE-049: Verifies space-before-dot Windows reserved device stems fail across write/read/delete while safe stems pass. */
+  test("rejects space-before-dot Windows reserved device stems across write, read, and delete while allowing safe stems", async () => {
+    const temporary = createTemporaryDirectory("storage-code049");
+    try {
+      const adapterResult = createNodeFsStorageAdapter(temporary.directoryPath);
+      assert.equal(adapterResult.ok, true);
+      const storage = adapterResult.value;
+      const sampleBytes = new TextEncoder().encode("payload");
+
+      for (const reservedKey of ["CON .json", "NUL .save"]) {
+        const writeResult = await storage.writeBytesAtomic(reservedKey, sampleBytes);
+        assert.equal(writeResult.ok, false, `write ${reservedKey}`);
+        assert.equal(writeResult.error.code, "STORAGE_IO_ERROR", reservedKey);
+
+        const readResult = await storage.readBytes(reservedKey);
+        assert.equal(readResult.ok, false, `read ${reservedKey}`);
+        assert.equal(readResult.error.code, "STORAGE_IO_ERROR", reservedKey);
+
+        const deleteResult = await storage.deleteKey(reservedKey);
+        assert.equal(deleteResult.ok, false, `delete ${reservedKey}`);
+        assert.equal(deleteResult.error.code, "STORAGE_IO_ERROR", reservedKey);
+      }
+
+      assert.equal((await storage.writeBytesAtomic("con_notes.json", sampleBytes)).ok, true);
+      const neighborRead = await storage.readBytes("con_notes.json");
+      assert.equal(neighborRead.ok, true);
+      assert.deepEqual(Buffer.from(neighborRead.value), Buffer.from(sampleBytes));
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-050: Verifies valid ..-prefixed keys succeed across write/read/list/delete while ../ traversal stays blocked. */
+  test("supports valid ..-prefixed storage keys across write, read, list, and delete while rejecting parent traversal", async () => {
+    const temporary = createTemporaryDirectory("storage-code050");
+    try {
+      const adapterResult = createNodeFsStorageAdapter(temporary.directoryPath);
+      assert.equal(adapterResult.ok, true);
+      const storage = adapterResult.value;
+      const payload = new TextEncoder().encode('{"cached":true}');
+
+      assert.equal((await storage.writeBytesAtomic("..cache/state.json", payload)).ok, true);
+      const readResult = await storage.readBytes("..cache/state.json");
+      assert.equal(readResult.ok, true);
+      assert.deepEqual(Buffer.from(readResult.value), Buffer.from(payload));
+
+      const listedKeys = await storage.listKeys("..cache/");
+      assert.equal(listedKeys.ok, true);
+      assert.equal(listedKeys.value.includes("..cache/state.json"), true);
+
+      assert.equal((await storage.deleteKey("..cache/state.json")).ok, true);
+
+      const traversalResult = await storage.writeBytesAtomic("../escape.json", payload);
+      assert.equal(traversalResult.ok, false);
+      assert.equal(traversalResult.error.code, "STORAGE_IO_ERROR");
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-056: Verifies symlinked root directories with trailing separators or /. fail closed when OS permits links. */
+  test("rejects trailing-slash symlinked storage root directories while accepting trailing-slash regular roots", () => {
+    const temporary = createTemporaryDirectory("storage-code056");
+    try {
+      const realTarget = path.join(temporary.directoryPath, "real_root");
+      const linkedRoot = path.join(temporary.directoryPath, "linked_root");
+      fs.mkdirSync(realTarget, { recursive: true });
+
+      const regularWithSlash = createNodeFsStorageAdapter(`${realTarget}${path.sep}`);
+      assert.equal(regularWithSlash.ok, true);
+
+      if (tryCreateDirectoryLink(realTarget, linkedRoot)) {
+        for (const variantRoot of [`${linkedRoot}${path.sep}`, `${linkedRoot}${path.sep}.`]) {
+          const symlinkResult = createNodeFsStorageAdapter(variantRoot);
+          assert.equal(symlinkResult.ok, false, variantRoot);
+          assert.equal(symlinkResult.error.code, "STORAGE_IO_ERROR", variantRoot);
+        }
+      }
+    } finally {
+      temporary.cleanup();
+    }
+  });
+});

@@ -406,3 +406,180 @@ describe("StdioEngineTransport fault handling and listener lifecycle (G-5, INV-7
     assert.equal(process.listenerCount("SIGTERM"), beforeSigterm);
   });
 });
+
+/** Code Critic regressions: coalesced trailing stdout frames, backpressured shutdown, and 32-bit timeout caps. */
+describe("StdioEngineTransport Code Critic regressions (CODE-008, CODE-057, CODE-092)", () => {
+  /** CODE-008: Verifies two newline frames in one stdout chunk poison transport instead of misattributing to queued Request 2. */
+  test("poisons transport and rejects queued Request 2 when stdout emits an unsolicited second frame in one chunk", async () => {
+    const temporary = createTemporaryDirectory("stdio-code008");
+    try {
+      const summary = createEngineStateSummaryFixture();
+      const coalescedScriptPath = path.join(temporary.directoryPath, "coalesced_unsolicited_host.mjs");
+      const scriptSource = [
+        `const expectedAbi = ${JSON.stringify(PROTOCOL_ABI_VERSION)};`,
+        `const summary = ${JSON.stringify(summary)};`,
+        `const forgedSummary = { ...summary, state_hash: "9".repeat(64) };`,
+        `let buffer = "";`,
+        `let handledCount = 0;`,
+        `process.stdin.setEncoding("utf8");`,
+        `process.stdin.on("data", (chunk) => {`,
+        `  buffer += chunk;`,
+        `  while (buffer.includes("\\n")) {`,
+        `    const newlineIndex = buffer.indexOf("\\n");`,
+        `    const line = buffer.slice(0, newlineIndex);`,
+        `    buffer = buffer.slice(newlineIndex + 1);`,
+        `    if (!line.trim()) continue;`,
+        `    handledCount += 1;`,
+        `    const parsed = JSON.parse(line);`,
+        `    if (parsed.op === "shutdown") {`,
+        `      process.stdout.write(JSON.stringify({ kind: "shutdown_ack" }) + "\\n", () => process.exit(0));`,
+        `      return;`,
+        `    }`,
+        `    if (handledCount === 1) {`,
+        `      process.stdout.write(JSON.stringify({ kind: "abi_version", abi_version: expectedAbi }) + "\\n");`,
+        `      continue;`,
+        `    }`,
+        `    if (handledCount === 2) {`,
+        `      setTimeout(() => {`,
+        `        const combined = JSON.stringify({ kind: "state_summary", summary }) + "\\n" + JSON.stringify({ kind: "state_summary", summary: forgedSummary }) + "\\n";`,
+        `        process.stdout.write(combined);`,
+        `      }, 40);`,
+        `    }`,
+        `  }`,
+        `});`,
+        `setTimeout(() => process.exit(0), 10000).unref();`
+      ].join("\n");
+      fs.writeFileSync(coalescedScriptPath, scriptSource, "utf8");
+
+      const faultyTransport = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [coalescedScriptPath],
+        startupTimeoutMs: 3_000,
+        requestTimeoutMs: 3_000
+      });
+      assert.equal(faultyTransport.ok, true);
+      try {
+        const [firstResponse, secondResponse] = await Promise.all([
+          faultyTransport.value.getStateSummary(),
+          faultyTransport.value.getStateSummary()
+        ]);
+        assert.equal(firstResponse.ok, true);
+        assert.equal(secondResponse.ok, false);
+        assert.equal(secondResponse.error.code, "ENGINE_TRANSPORT_ERROR");
+        assert.equal(faultyTransport.value.isPoisoned, true);
+      } finally {
+        await faultyTransport.value.shutdown();
+      }
+
+      const normalScriptPath = writeFakeStdioHostScript(temporary.directoryPath, "normal_neighbor");
+      const normalTransport = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [normalScriptPath],
+        startupTimeoutMs: 3_000
+      });
+      assert.equal(normalTransport.ok, true);
+      try {
+        const [neighborFirst, neighborSecond] = await Promise.all([
+          normalTransport.value.getStateSummary(),
+          normalTransport.value.getStateSummary()
+        ]);
+        assert.equal(neighborFirst.ok, true);
+        assert.equal(neighborSecond.ok, true);
+        assert.equal(normalTransport.value.isPoisoned, false);
+      } finally {
+        await normalTransport.value.shutdown();
+      }
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-057: Verifies graceful shutdown() during an active backpressured stdin write resolves cleanly without poisoning. */
+  test("resolves graceful shutdown() cleanly without poisoning during an active backpressured stdin write", async () => {
+    const temporary = createTemporaryDirectory("stdio-code057");
+    try {
+      const pausedStdinScriptPath = path.join(temporary.directoryPath, "paused_stdin_host.mjs");
+      const scriptSource = [
+        `const expectedAbi = ${JSON.stringify(PROTOCOL_ABI_VERSION)};`,
+        `let buffer = "";`,
+        `process.stdin.setEncoding("utf8");`,
+        `const onInitialData = (chunk) => {`,
+        `  buffer += chunk;`,
+        `  if (!buffer.includes("\\n")) return;`,
+        `  process.stdin.off("data", onInitialData);`,
+        `  process.stdin.pause();`,
+        `  process.stdout.write(JSON.stringify({ kind: "abi_version", abi_version: expectedAbi }) + "\\n");`,
+        `  setTimeout(() => process.exit(0), 150);`,
+        `};`,
+        `process.stdin.on("data", onInitialData);`,
+        `setTimeout(() => process.exit(0), 5000).unref();`
+      ].join("\n");
+      fs.writeFileSync(pausedStdinScriptPath, scriptSource, "utf8");
+
+      const backpressuredTransport = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [pausedStdinScriptPath],
+        startupTimeoutMs: 3_000,
+        requestTimeoutMs: 3_000
+      });
+      assert.equal(backpressuredTransport.ok, true);
+      const largePendingInit = backpressuredTransport.value.initMatch(
+        { kind: "directory_path", path: "p".repeat(2 * 1024 * 1024) },
+        DEFAULT_MATCH_SEED
+      );
+      const shutdownResult = await backpressuredTransport.value.shutdown();
+      const pendingInitResult = await largePendingInit;
+      assert.equal(shutdownResult.ok, true);
+      assert.equal(pendingInitResult.ok, false);
+      assert.equal(backpressuredTransport.value.isPoisoned, false);
+
+      const cleanScriptPath = writeFakeStdioHostScript(temporary.directoryPath, "clean_shutdown_neighbor");
+      const cleanTransport = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [cleanScriptPath],
+        startupTimeoutMs: 3_000
+      });
+      assert.equal(cleanTransport.ok, true);
+      const cleanShutdown = await cleanTransport.value.shutdown();
+      assert.equal(cleanShutdown.ok, true);
+      assert.equal(cleanTransport.value.isPoisoned, false);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-092: Verifies startupTimeoutMs and requestTimeoutMs reject values above 2_147_483_647 ms with INVALID_CONFIGURATION. */
+  test("rejects startupTimeoutMs and requestTimeoutMs above 2_147_483_647 ms while accepting exact ceiling", async () => {
+    const maxSignedInt32Ms = 2_147_483_647;
+    const temporary = createTemporaryDirectory("stdio-code092");
+    try {
+      const scriptPath = writeFakeStdioHostScript(temporary.directoryPath, "timeout_bounds");
+      const invalidStartup = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [scriptPath],
+        startupTimeoutMs: maxSignedInt32Ms + 1
+      });
+      assert.equal(invalidStartup.ok, false);
+      assert.equal(invalidStartup.error.code, "INVALID_CONFIGURATION");
+
+      const invalidRequest = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [scriptPath],
+        requestTimeoutMs: maxSignedInt32Ms + 1
+      });
+      assert.equal(invalidRequest.ok, false);
+      assert.equal(invalidRequest.error.code, "INVALID_CONFIGURATION");
+
+      const ceilingTransport = await createStdioEngineTransport({
+        engineBin: process.execPath,
+        engineArgs: [scriptPath],
+        startupTimeoutMs: maxSignedInt32Ms,
+        requestTimeoutMs: maxSignedInt32Ms
+      });
+      assert.equal(ceilingTransport.ok, true);
+      await ceilingTransport.value.shutdown();
+    } finally {
+      temporary.cleanup();
+    }
+  });
+});

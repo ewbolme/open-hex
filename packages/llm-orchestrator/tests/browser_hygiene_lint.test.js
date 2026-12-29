@@ -217,3 +217,26 @@ describe("lintPackage manifest and dual-directory validation (G-1, INV-5)", () =
     }
   });
 });
+
+/** Code Critic regression: global-root aliasing, spread, comma, and Reflect.get bypass guards. */
+describe("Browser hygiene linter Code Critic regressions (CODE-026)", () => {
+  /** CODE-026: Verifies globalThis aliasing, comma, spread, and Reflect.get bypasses fail while direct globalThis.fetch passes. */
+  test("rejects globalThis aliasing, comma-expression, object-spread, and Reflect.get bypasses while permitting direct globalThis.fetch", () => {
+    const bypassCases = [
+      { label: "globalThis alias", code: "const host = globalThis; export const p = host.process;" },
+      { label: "comma-wrapped computed Function", code: 'export const f = (0, globalThis)["Function"];' },
+      { label: "object-spread globalThis", code: "export const c = ({ ...globalThis }).process;" },
+      { label: "Reflect.get globalThis process", code: 'export const r = Reflect.get(globalThis, "process");' }
+    ];
+    for (const bypassCase of bypassCases) {
+      const violations = scanSourceForForbiddenUsage(bypassCase.code, "src/browser/bypass.ts");
+      assert.ok(violations.length > 0, `Expected violation for ${bypassCase.label}`);
+    }
+
+    const directFetchViolations = scanSourceForForbiddenUsage(
+      "export const fetchReference = globalThis.fetch;\n",
+      "src/browser/valid_global_fetch.ts"
+    );
+    assert.deepEqual(directFetchViolations, []);
+  });
+});

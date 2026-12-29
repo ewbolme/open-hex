@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import http from "node:http";
+import net from "node:net";
 import { describe, test } from "node:test";
 import { startLocalLauncherServer } from "../dist/node/index.js";
 import { createCorrelationContext } from "./config_fixtures.js";
@@ -429,6 +430,286 @@ describe("POST /api/llm/proxy abort and close lifecycle (G-4, INV-6)", () => {
       if (!closed) {
         await launcher.value.close();
       }
+    }
+  });
+});
+
+/** Code Critic regressions: GET 405 ordering, mid-body aborts, redirect cancel, stream caps, and Content-Length stripping. */
+describe("Launcher proxy Code Critic regressions (CODE-052, CODE-053, CODE-054, CODE-055, CODE-087)", () => {
+  /** CODE-052: Verifies GET /api/llm/proxy with omitted Origin returns 405 while mismatched Origin returns 403. */
+  test("returns 405 for GET /api/llm/proxy without Origin and 403 when Origin is mismatched", async () => {
+    const port = await allocateLoopbackPort();
+    const launcher = await startLocalLauncherServer({ port });
+    assert.equal(launcher.ok, true);
+    try {
+      const noOriginGet = await sendRawHttpRequest(port, {
+        method: "GET",
+        path: "/api/llm/proxy",
+        headers: { Host: `127.0.0.1:${port}` }
+      });
+      assert.equal(noOriginGet.status, 405);
+      assert.equal(noOriginGet.headers["x-openhex-proxy-error"], "1");
+
+      const badOriginGet = await sendRawHttpRequest(port, {
+        method: "GET",
+        path: "/api/llm/proxy",
+        headers: { Host: `127.0.0.1:${port}`, Origin: "http://evil.example" }
+      });
+      assert.equal(badOriginGet.status, 403);
+      assert.equal(JSON.parse(badOriginGet.bodyText).error.code, "PROXY_ORIGIN_FORBIDDEN");
+    } finally {
+      await launcher.value.close();
+    }
+  });
+
+  /** CODE-053: Verifies mid-body socket close and shutdown abort stop proxy processing without calling fetchFn. */
+  test("aborts mid-body proxy uploads cleanly on socket close or shutdown without invoking fetchFn", async () => {
+    const correlation = createCorrelationContext();
+    const fullBody = JSON.stringify({
+      targetUrl: "https://api.openai.com/v1/chat/completions",
+      headers: { Authorization: "Bearer secret" },
+      body: { model: "gpt-4o" },
+      correlation
+    });
+
+    const port = await allocateLoopbackPort();
+    let fetchCallCount = 0;
+    const launcher = await startLocalLauncherServer({
+      port,
+      fetchFn: async () => {
+        fetchCallCount += 1;
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        });
+      }
+    });
+    assert.equal(launcher.ok, true);
+    let closed = false;
+    try {
+      const headers = buildValidProxyHeaders(port, correlation, {
+        "Content-Length": String(Buffer.byteLength(fullBody, "utf8"))
+      });
+      // Destroy a client socket halfway through sending the request body.
+      const abortedUpload = http.request({ host: "127.0.0.1", port, method: "POST", path: "/api/llm/proxy", headers });
+      abortedUpload.on("error", () => {});
+      abortedUpload.write(fullBody.slice(0, 24));
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      abortedUpload.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      assert.equal(fetchCallCount, 0);
+
+      // Valid complete neighbor succeeds with HTTP 200.
+      const neighborResponse = await sendRawHttpRequest(port, {
+        method: "POST",
+        path: "/api/llm/proxy",
+        headers: buildValidProxyHeaders(port, correlation),
+        body: fullBody
+      });
+      assert.equal(neighborResponse.status, 200);
+      assert.equal(fetchCallCount, 1);
+
+      // Hold a second partial upload open while launcher.close() aborts shutdownSignal before remaining bytes arrive.
+      const rawSocket = net.createConnection({ host: "127.0.0.1", port });
+      rawSocket.on("error", () => {});
+      await new Promise((resolve) => rawSocket.once("connect", resolve));
+      const headerLines = [
+        "POST /api/llm/proxy HTTP/1.1",
+        `Host: 127.0.0.1:${port}`,
+        `Origin: http://127.0.0.1:${port}`,
+        "Sec-Fetch-Site: same-origin",
+        "Content-Type: application/json",
+        ...Object.entries(buildCorrelationHeaders(correlation)).map(([key, headerValue]) => `${key}: ${headerValue}`),
+        `Content-Length: ${Buffer.byteLength(fullBody, "utf8")}`,
+        "",
+        ""
+      ].join("\r\n");
+      rawSocket.write(headerLines + fullBody.slice(0, 24));
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      closed = true;
+      const closePromise = launcher.value.close();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      if (!rawSocket.destroyed) {
+        rawSocket.write(fullBody.slice(24));
+      }
+      await closePromise;
+      rawSocket.destroy();
+      assert.equal(fetchCallCount, 1);
+    } finally {
+      if (!closed) {
+        await launcher.value.close();
+      }
+    }
+  });
+
+  /** CODE-054: Verifies blocked 3xx upstream redirects cancel upstreamResponse.body while valid 200 reads cleanly. */
+  test("cancels upstreamResponse.body stream when blocking disallowed 3xx redirects", async () => {
+    const port = await allocateLoopbackPort();
+    let cancelCount = 0;
+    let callNumber = 0;
+    const launcher = await startLocalLauncherServer({
+      port,
+      fetchFn: async () => {
+        callNumber += 1;
+        if (callNumber === 1) {
+          const redirectStream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([0x72, 0x65, 0x64, 0x69, 0x72]));
+            },
+            cancel() {
+              cancelCount += 1;
+            }
+          });
+          return new Response(redirectStream, {
+            status: 302,
+            headers: { location: "https://evil.example/redirect" }
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        });
+      }
+    });
+    assert.equal(launcher.ok, true);
+    try {
+      const correlation = createCorrelationContext();
+      const requestBody = JSON.stringify({
+        targetUrl: "https://api.openai.com/v1/chat/completions",
+        headers: { Authorization: "Bearer secret" },
+        body: { model: "gpt-4o" },
+        correlation
+      });
+      const redirectResponse = await sendRawHttpRequest(port, {
+        method: "POST",
+        path: "/api/llm/proxy",
+        headers: buildValidProxyHeaders(port, correlation),
+        body: requestBody
+      });
+      assert.equal(redirectResponse.status, 502);
+      assert.equal(JSON.parse(redirectResponse.bodyText).error.code, "TRANSPORT_SECURITY_VIOLATION");
+      assert.ok(cancelCount >= 1, `Expected upstream redirect body cancel, got ${cancelCount}`);
+
+      const neighborResponse = await sendRawHttpRequest(port, {
+        method: "POST",
+        path: "/api/llm/proxy",
+        headers: buildValidProxyHeaders(port, correlation),
+        body: requestBody
+      });
+      assert.equal(neighborResponse.status, 200);
+    } finally {
+      await launcher.value.close();
+    }
+  });
+
+  /** CODE-055: Verifies streaming upstream chunk overflow cancels reader (502) and fetchFn errors return scrubbed 502. */
+  test("cancels streaming upstream overflow exceeding proxyMaxResponseBytes and scrubs non-timeout fetchFn errors", async () => {
+    const port = await allocateLoopbackPort();
+    const secretCanary = "sk-proxy-stream-error-canary-55";
+    let streamCancelCount = 0;
+    let callNumber = 0;
+    const launcher = await startLocalLauncherServer({
+      port,
+      proxyMaxResponseBytes: 64,
+      fetchFn: async () => {
+        callNumber += 1;
+        if (callNumber === 1) {
+          let emittedChunks = 0;
+          const oversizedStream = new ReadableStream({
+            pull(controller) {
+              emittedChunks += 1;
+              if (emittedChunks <= 4) {
+                controller.enqueue(new Uint8Array(32).fill(0x61));
+              } else {
+                controller.close();
+              }
+            },
+            cancel() {
+              streamCancelCount += 1;
+            }
+          });
+          return new Response(oversizedStream, {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          });
+        }
+        throw new TypeError(`socket reset while sending ${secretCanary}`);
+      }
+    });
+    assert.equal(launcher.ok, true);
+    try {
+      const correlation = createCorrelationContext();
+      const requestBody = JSON.stringify({
+        targetUrl: "https://api.openai.com/v1/chat/completions",
+        headers: { Authorization: `Bearer ${secretCanary}` },
+        body: { model: "gpt-4o" },
+        correlation
+      });
+
+      const streamOverflow = await sendRawHttpRequest(port, {
+        method: "POST",
+        path: "/api/llm/proxy",
+        headers: buildValidProxyHeaders(port, correlation),
+        body: requestBody
+      });
+      assert.equal(streamOverflow.status, 502);
+      assert.equal(streamOverflow.headers["x-openhex-proxy-error"], "1");
+      assert.equal(JSON.parse(streamOverflow.bodyText).error.code, "PROXY_PAYLOAD_TOO_LARGE");
+      assert.ok(streamCancelCount >= 1);
+
+      const networkError = await sendRawHttpRequest(port, {
+        method: "POST",
+        path: "/api/llm/proxy",
+        headers: buildValidProxyHeaders(port, correlation),
+        body: requestBody
+      });
+      assert.equal(networkError.status, 502);
+      assert.equal(networkError.headers["x-openhex-proxy-error"], "1");
+      assert.equal(JSON.parse(networkError.bodyText).error.code, "PROVIDER_TRANSIENT_ERROR");
+      assertNoSecretLeaked("proxy network error", networkError.bodyText, [secretCanary]);
+    } finally {
+      await launcher.value.close();
+    }
+  });
+
+  /** CODE-087: Verifies caller-supplied Content-Length in ProxyLlmRequest.headers is stripped before forwarding. */
+  test("strips caller-supplied content-length header from ProxyLlmRequest.headers while preserving safe headers", async () => {
+    const port = await allocateLoopbackPort();
+    let forwardedHeaders = null;
+    const launcher = await startLocalLauncherServer({
+      port,
+      fetchFn: async (_url, init) => {
+        forwardedHeaders = new Headers(init.headers);
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        });
+      }
+    });
+    assert.equal(launcher.ok, true);
+    try {
+      const correlation = createCorrelationContext();
+      const response = await sendRawHttpRequest(port, {
+        method: "POST",
+        path: "/api/llm/proxy",
+        headers: buildValidProxyHeaders(port, correlation),
+        body: JSON.stringify({
+          targetUrl: "https://api.openai.com/v1/chat/completions",
+          headers: {
+            "Content-Length": "99999",
+            "X-Custom-Trace": "keep-me"
+          },
+          body: { model: "gpt-4o" },
+          correlation
+        })
+      });
+      assert.equal(response.status, 200);
+      assert.ok(forwardedHeaders);
+      assert.equal(forwardedHeaders.get("content-length"), null);
+      assert.equal(forwardedHeaders.get("x-custom-trace"), "keep-me");
+    } finally {
+      await launcher.value.close();
     }
   });
 });

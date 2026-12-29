@@ -232,3 +232,444 @@ describe("open-hex-cli replay parity and session integrity (G-6, INV-2)", () => 
     }
   });
 });
+
+/** Code Critic regressions: deep credential guard, mock/fallback configs, log errors, rate parity, version objects, and session hardening. */
+describe("open-hex-cli run and replay Code Critic regressions (CODE-002, CODE-007, CODE-039, CODE-040, CODE-044, CODE-045, CODE-047, CODE-048)", () => {
+  /** CODE-002: Verifies CliSessionFile embedding apiKey at JSON nesting depth 35 fails closed with Exit Code 2. */
+  test("rejects CliSessionFile containing apiKey nested at JSON depth 35 with Exit Code 2", async () => {
+    const temporary = createTemporaryDirectory("cli-code002");
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const validSessionPath = path.join(temporary.directoryPath, "valid.session.json");
+      const engineBin = resolveBuiltStdioHostBinary();
+
+      assert.equal(
+        (
+          await invokeCapturedCli([
+            "run", "--scenario", scenarioDirectory, "--mode", "fallback", "--turns", "1",
+            "--session", validSessionPath, "--engine-bin", engineBin
+          ])
+        ).exitCode,
+        0
+      );
+
+      let deepPayload = { apiKey: "sk-deep-nested-bypass-canary" };
+      for (let depth = 0; depth < 35; depth += 1) {
+        deepPayload = { nested: deepPayload };
+      }
+      const validSession = JSON.parse(fs.readFileSync(validSessionPath, "utf8"));
+      const deepSessionPath = path.join(temporary.directoryPath, "deep_secret.session.json");
+      fs.writeFileSync(
+        deepSessionPath,
+        JSON.stringify({ ...validSession, sealedMemories: { uk: deepPayload } }),
+        "utf8"
+      );
+
+      const deepReplayRun = await invokeCapturedCli(["replay", "--session", deepSessionPath, "--engine-bin", engineBin]);
+      assert.equal(deepReplayRun.exitCode, 2);
+
+      const neighborReplayRun = await invokeCapturedCli(["replay", "--session", validSessionPath, "--engine-bin", engineBin]);
+      assert.equal(neighborReplayRun.exitCode, 0);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-007: Verifies run --mode mock --config and --mode fallback --config succeed with openai_compatible configs. */
+  test("runs --mode mock and --mode fallback cleanly against a config declaring an openai_compatible provider profile", async () => {
+    const temporary = createTemporaryDirectory("cli-code007");
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const configPath = path.join(temporary.directoryPath, "openai_runtime.config.json");
+      const engineBin = resolveBuiltStdioHostBinary();
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+          config_version: "1.0",
+          providers: {
+            openai_primary: {
+              providerId: "openai_primary",
+              kind: "openai_compatible",
+              baseUrl: "https://api.openai.com/v1",
+              defaultModel: "gpt-4o",
+              apiKey: "sk-offline-mock-override-key"
+            }
+          },
+          powerProviderMap: { uk: "openai_primary", germany: "openai_primary" }
+        })
+      );
+
+      const mockRun = await invokeCapturedCli([
+        "run", "--scenario", scenarioDirectory, "--mode", "mock", "--config", configPath,
+        "--turns", "1", "--engine-bin", engineBin
+      ]);
+      assert.equal(mockRun.exitCode, 0);
+
+      const fallbackRun = await invokeCapturedCli([
+        "run", "--scenario", scenarioDirectory, "--mode", "fallback", "--config", configPath,
+        "--turns", "1", "--engine-bin", engineBin
+      ]);
+      assert.equal(fallbackRun.exitCode, 0);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-039 & CODE-040: Verifies unwritable directory path passed to --log-jsonl exits 1 cleanly without Argument error. */
+  test("exits 1 without Argument error when --log-jsonl points to an existing directory while valid log file succeeds", async () => {
+    const temporary = createTemporaryDirectory("cli-code039-040");
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const existingLogDirectory = path.join(temporary.directoryPath, "existing_dir");
+      fs.mkdirSync(existingLogDirectory, { recursive: true });
+      const engineBin = resolveBuiltStdioHostBinary();
+
+      const directoryLogRun = await invokeCapturedCli([
+        "run", "--scenario", scenarioDirectory, "--mode", "mock", "--turns", "1",
+        "--log-jsonl", existingLogDirectory, "--engine-bin", engineBin
+      ]);
+      assert.equal(directoryLogRun.exitCode, 1);
+      assert.equal(directoryLogRun.stderrText.includes("Argument error"), false, directoryLogRun.stderrText);
+
+      const regularLogPath = path.join(temporary.directoryPath, "valid_run.jsonl");
+      const regularLogRun = await invokeCapturedCli([
+        "run", "--scenario", scenarioDirectory, "--mode", "mock", "--turns", "1",
+        "--log-jsonl", regularLogPath, "--engine-bin", engineBin
+      ]);
+      assert.equal(regularLogRun.exitCode, 0);
+      assert.equal(fs.existsSync(regularLogPath), true);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** Builds a Cut-6-valid Stage 2 or Stage 3 payload for UK in the minimal land scenario. */
+  function buildUkRateTestPayload(header) {
+    if (header.archetype === "intelligence_office") {
+      return {
+        side_id: "allies",
+        major_power_id: "uk",
+        role_id: header.role_id,
+        turn: header.turn,
+        strategic_intel_summary: "Baseline observation.",
+        estimated_enemy_spare_resources: "Unknown.",
+        inferred_enemy_priorities: ["Defend"],
+        estimated_whereabouts: [],
+        sector_assessments: [],
+        sector_briefs: [
+          {
+            theater_command_id: "uk_theater_west",
+            threat_summary: "Quiet.",
+            priority_targets: [],
+            suspected_enemy_intent: "Hold."
+          }
+        ]
+      };
+    }
+    if (header.archetype === "civilian_leadership") {
+      return {
+        side_id: "allies",
+        major_power_id: "uk",
+        role_id: header.role_id,
+        turn: header.turn,
+        strategic_actions: [],
+        policy_summary: "Steady.",
+        industrial_outlook: "Steady.",
+        strategic_notes: []
+      };
+    }
+    if (header.archetype === "high_command") {
+      return {
+        side_id: "allies",
+        major_power_id: "uk",
+        role_id: header.role_id,
+        turn: header.turn,
+        strategic_actions: [],
+        standing_directives: {
+          national_intent: "Hold west.",
+          theater_directives: [
+            {
+              theater_command_id: "uk_theater_west",
+              posture_guidance: "defensive",
+              priority: 5,
+              objectives_summary: "Hold.",
+              constraints: []
+            }
+          ]
+        },
+        strategic_notes: []
+      };
+    }
+    return {
+      side_id: "allies",
+      major_power_id: "uk",
+      theater_command_id: "uk_theater_west",
+      role_id: header.role_id,
+      turn: header.turn,
+      plan_bundle: {
+        operational: {
+          major_power_id: "uk",
+          theater_command_id: "uk_theater_west",
+          role_id: header.role_id,
+          turn: header.turn,
+          posture: "defensive",
+          objectives: [],
+          notes: "Hold."
+        },
+        air: null,
+        naval: null
+      },
+      commander_summary: "Holding."
+    };
+  }
+
+  /** CODE-044: Verifies empty or whitespace --max-fallback-rate exits 2 while numeric 0.50 succeeds. */
+  test("rejects empty or whitespace --max-fallback-rate with Exit 2 while accepting numeric values", async () => {
+    const temporary = createTemporaryDirectory("cli-code044-empty");
+    try {
+      const engineBin = resolveBuiltStdioHostBinary();
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      for (const blankRate of ["", "   "]) {
+        const blankRun = await invokeCapturedCli([
+          "run", "--scenario", scenarioDirectory, "--mode", "fallback", "--turns", "1",
+          "--max-fallback-rate", blankRate, "--engine-bin", engineBin
+        ]);
+        assert.equal(blankRun.exitCode, 2, JSON.stringify(blankRate));
+      }
+
+      const validNeighbor = await invokeCapturedCli([
+        "run", "--scenario", scenarioDirectory, "--mode", "fallback", "--turns", "1",
+        "--max-fallback-rate", "0.50", "--engine-bin", engineBin
+      ]);
+      assert.equal(validNeighbor.exitCode, 0);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-044: Verifies --max-fallback-rate 0.80 --json overrides config benchmarkMaxFallbackRate in JSON output. */
+  test("reflects CLI --max-fallback-rate 0.80 override in --json benchmarkInvalidated output", async () => {
+    const temporary = createTemporaryDirectory("cli-code044-json");
+    const engineBin = resolveBuiltStdioHostBinary();
+    const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+    const mockPort = await allocateLoopbackPort();
+    const partialRefusalServer = http.createServer((request, response) => {
+      const chunks = [];
+      request.on("data", (chunk) => chunks.push(chunk));
+      request.on("end", () => {
+        const parsedBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const header = JSON.parse(parsedBody.messages[1].content.split("\n")[1]).header;
+        if (header.phase === "report") {
+          response.writeHead(200, { "content-type": "application/json", connection: "close" });
+          response.end(
+            JSON.stringify({
+              model: parsedBody.model,
+              choices: [{ finish_reason: "content_filter", message: { content: "" } }]
+            })
+          );
+          return;
+        }
+        const payload = buildUkRateTestPayload(header);
+        response.writeHead(200, { "content-type": "application/json", connection: "close" });
+        response.end(
+          JSON.stringify({
+            model: parsedBody.model,
+            choices: [{ finish_reason: "stop", message: { content: JSON.stringify(payload) } }],
+            usage: { prompt_tokens: 100, completion_tokens: 40 }
+          })
+        );
+      });
+    });
+    await new Promise((resolve) => partialRefusalServer.listen(mockPort, "127.0.0.1", resolve));
+
+    try {
+      const configPath = path.join(temporary.directoryPath, "rate_override.config.json");
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({
+          config_version: "1.0",
+          providers: {
+            local_mock: {
+              providerId: "local_mock",
+              kind: "openai_compatible",
+              baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+              defaultModel: "mock-model"
+            }
+          },
+          powerProviderMap: { uk: "local_mock" },
+          limits: { maxTransportRetries: 0, maxSemanticRetries: 0, benchmarkMaxFallbackRate: 0.1 }
+        })
+      );
+
+      const overrideRun = await invokeCapturedCli([
+        "run", "--scenario", scenarioDirectory, "--mode", "llm", "--config", configPath,
+        "--turns", "1", "--max-fallback-rate", "0.80", "--json", "--engine-bin", engineBin
+      ]);
+      assert.equal(overrideRun.exitCode, 0);
+      const parsedSummary = JSON.parse(overrideRun.stdoutText);
+      assert.ok(parsedSummary.fallbackSummary.fallbackRate > 0.1);
+      assert.ok(parsedSummary.fallbackSummary.fallbackRate < 0.8);
+      assert.equal(parsedSummary.fallbackSummary.benchmarkInvalidated, false);
+    } finally {
+      partialRefusalServer.closeAllConnections();
+      await new Promise((resolve) => partialRefusalServer.close(resolve));
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-045: Verifies non-primitive config_version and session_version objects fail cleanly with Exit 2 and no TypeError. */
+  test("handles non-primitive config_version and session_version objects with Exit 2 without TypeError", async () => {
+    const temporary = createTemporaryDirectory("cli-code045");
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const engineBin = resolveBuiltStdioHostBinary();
+      const nonPrimitiveRuntimeConfigPath = path.join(temporary.directoryPath, "bad_runtime_version.json");
+      const nonPrimitiveLauncherConfigPath = path.join(temporary.directoryPath, "bad_launcher_version.json");
+      const nonPrimitiveSessionPath = path.join(temporary.directoryPath, "bad_session_version.json");
+
+      fs.writeFileSync(nonPrimitiveRuntimeConfigPath, JSON.stringify({ config_version: { toString: 1 } }), "utf8");
+      fs.writeFileSync(nonPrimitiveLauncherConfigPath, JSON.stringify({ config_version: { toString: 1 } }), "utf8");
+      fs.writeFileSync(nonPrimitiveSessionPath, JSON.stringify({ session_version: { toString: 1 } }), "utf8");
+
+      const versionCases = [
+        {
+          label: "runtime config_version object",
+          argumentsList: ["run", "--scenario", scenarioDirectory, "--mode", "llm", "--config", nonPrimitiveRuntimeConfigPath, "--engine-bin", engineBin]
+        },
+        {
+          label: "launcher config_version object",
+          argumentsList: ["serve", "--config", nonPrimitiveLauncherConfigPath]
+        },
+        {
+          label: "session_version object",
+          argumentsList: ["replay", "--session", nonPrimitiveSessionPath, "--engine-bin", engineBin]
+        }
+      ];
+      for (const versionCase of versionCases) {
+        const cliRun = await invokeCapturedCli(versionCase.argumentsList);
+        assert.equal(cliRun.exitCode, 2, versionCase.label);
+        assert.equal(cliRun.stderrText.includes("Cannot convert object to primitive"), false, versionCase.label);
+        assert.equal(cliRun.stderrText.includes("Argument error"), false, versionCase.label);
+      }
+
+      const validNeighbor = await invokeCapturedCli([
+        "run", "--scenario", scenarioDirectory, "--mode", "fallback", "--turns", "1", "--engine-bin", engineBin
+      ]);
+      assert.equal(validNeighbor.exitCode, 0);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-047 & CODE-048: Verifies tampered/cross-faction sealedMemories/priorTheaterPlans and extra scenarioSource keys exit 2. */
+  test("rejects tampered or cross-faction sealedMemories/priorTheaterPlans and extra scenarioSource keys with Exit 2", async () => {
+    const temporary = createTemporaryDirectory("cli-code047-048");
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const validSessionPath = path.join(temporary.directoryPath, "valid.session.json");
+      const engineBin = resolveBuiltStdioHostBinary();
+
+      assert.equal(
+        (
+          await invokeCapturedCli([
+            "run", "--scenario", scenarioDirectory, "--mode", "fallback", "--turns", "1",
+            "--session", validSessionPath, "--engine-bin", engineBin
+          ])
+        ).exitCode,
+        0
+      );
+      const validSession = JSON.parse(fs.readFileSync(validSessionPath, "utf8"));
+
+      const tamperedCases = [
+        {
+          label: "extra key on scenarioSource (CODE-048)",
+          session: {
+            ...validSession,
+            scenarioSource: { ...validSession.scenarioSource, unexpectedSourceKey: true }
+          }
+        },
+        {
+          label: "unknown key inside sealedMemories power entry (CODE-047)",
+          session: {
+            ...validSession,
+            sealedMemories: {
+              uk: {
+                intelEnvelope: null,
+                strategicEnvelope: null,
+                priorTheaterPlans: {},
+                injectedExtraField: "forged"
+              }
+            }
+          }
+        },
+        {
+          label: "cross-faction major_power_id inside priorTheaterPlans (CODE-047)",
+          session: {
+            ...validSession,
+            sealedMemories: {
+              uk: {
+                intelEnvelope: null,
+                strategicEnvelope: null,
+                priorTheaterPlans: {
+                  uk_theater_west: {
+                    operational: {
+                      major_power_id: "germany",
+                      theater_command_id: "uk_theater_west",
+                      role_id: "theater_west",
+                      turn: 1,
+                      posture: "defensive",
+                      objectives: [],
+                      notes: "Cross-faction poison."
+                    },
+                    air: null,
+                    naval: null
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          label: "mismatched theater_command_id inside priorTheaterPlans (CODE-047)",
+          session: {
+            ...validSession,
+            sealedMemories: {
+              uk: {
+                intelEnvelope: null,
+                strategicEnvelope: null,
+                priorTheaterPlans: {
+                  uk_theater_west: {
+                    operational: {
+                      major_power_id: "uk",
+                      theater_command_id: "wrong_theater_id",
+                      role_id: "theater_west",
+                      turn: 1,
+                      posture: "defensive",
+                      objectives: [],
+                      notes: "Mismatched theater."
+                    },
+                    air: null,
+                    naval: null
+                  }
+                }
+              }
+            }
+          }
+        }
+      ];
+
+      for (let i = 0; i < tamperedCases.length; i += 1) {
+        const tamperedCase = tamperedCases[i];
+        const casePath = path.join(temporary.directoryPath, `tampered_session_${i}.json`);
+        fs.writeFileSync(casePath, JSON.stringify(tamperedCase.session), "utf8");
+        const replayRun = await invokeCapturedCli(["replay", "--session", casePath, "--engine-bin", engineBin]);
+        assert.equal(replayRun.exitCode, 2, tamperedCase.label);
+      }
+
+      const validNeighbor = await invokeCapturedCli(["replay", "--session", validSessionPath, "--engine-bin", engineBin]);
+      assert.equal(validNeighbor.exitCode, 0);
+    } finally {
+      temporary.cleanup();
+    }
+  });
+});

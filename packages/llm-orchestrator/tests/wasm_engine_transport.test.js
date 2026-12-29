@@ -414,3 +414,201 @@ describe("createWasmEngineTransport WebAssembly.RuntimeError recovery (G-5, INV-
     assert.equal(trapOutcome.ok, false);
   });
 });
+
+/** Code Critic regressions: malformed error envelopes, late packScenarioDir after free, and mid-recovery poison. */
+describe("WasmEngineTransport Code Critic regressions (CODE-024, CODE-025, CODE-076)", () => {
+  /** CODE-024: Verifies malformed {"kind":"error"} envelopes return ENGINE_TRANSPORT_ERROR without TypeError. */
+  test("returns ENGINE_TRANSPORT_ERROR without throwing TypeError on malformed error envelopes", async () => {
+    const malformedResponses = [
+      { label: "missing error object", raw: JSON.stringify({ kind: "error" }) },
+      { label: "null error object", raw: JSON.stringify({ kind: "error", error: null }) }
+    ];
+    for (const responseCase of malformedResponses) {
+      const mock = createMockWasmBridgeModule({
+        onRequest(request) {
+          if (request.op === "get_state_summary" || request.op === "validate_action") {
+            return responseCase.raw;
+          }
+          return undefined;
+        }
+      });
+      const transportResult = await createWasmEngineTransport({ wasmModule: mock.wasmModule });
+      assert.equal(transportResult.ok, true, responseCase.label);
+      try {
+        const summaryResult = await transportResult.value.getStateSummary();
+        assert.equal(summaryResult.ok, false, responseCase.label);
+        assert.equal(summaryResult.error.code, "ENGINE_TRANSPORT_ERROR", responseCase.label);
+
+        const validateResult = await transportResult.value.validateAction({
+          domain: "ground",
+          action: { kind: "entrench_unit", unit_id: "uk_inf_1" }
+        });
+        assert.equal(validateResult.ok, false, responseCase.label);
+        assert.equal(validateResult.error.code, "ENGINE_TRANSPORT_ERROR", responseCase.label);
+      } finally {
+        await transportResult.value.shutdown();
+      }
+    }
+
+    const healthyMock = createMockWasmBridgeModule();
+    const healthyTransport = await createWasmEngineTransport({ wasmModule: healthyMock.wasmModule });
+    assert.equal(healthyTransport.ok, true);
+    try {
+      assert.equal((await healthyTransport.value.getStateSummary()).ok, true);
+    } finally {
+      await healthyTransport.value.shutdown();
+    }
+  });
+
+  /** CODE-025: Verifies late-settling packScenarioDir inside restoreSession never invokes a freed WasmBridgeInstance. */
+  test("does not invoke freed WasmBridgeInstance when async packScenarioDir settles after restoreSession ends", async () => {
+    let releaseLatePack;
+    const latePackGate = new Promise((resolvePack) => {
+      releaseLatePack = resolvePack;
+    });
+    let danglingInitPromise = null;
+    let invokedAfterFreeCount = 0;
+
+    const mock = createMockWasmBridgeModule({
+      onRequest(request, instanceIndex, instanceRecord) {
+        if (instanceIndex === 0 && request.op === "get_state_summary") {
+          throw new WebAssembly.RuntimeError("trap");
+        }
+        if (instanceIndex === 1 && instanceRecord.freeCount > 0) {
+          invokedAfterFreeCount += 1;
+        }
+        return undefined;
+      }
+    });
+    const transportResult = await createWasmEngineTransport({
+      wasmModule: mock.wasmModule,
+      async packScenarioDir() {
+        await latePackGate;
+        return { ok: true, value: new Uint8Array([0x50, 0x4b, 0x03, 0x04]) };
+      },
+      async restoreSession(freshTransport) {
+        danglingInitPromise = freshTransport.initMatch(
+          { kind: "directory_path", path: "/late/scenario" },
+          DEFAULT_MATCH_SEED
+        );
+        return {
+          ok: false,
+          error: { code: "STORAGE_IO_ERROR", message: "Restore abandoned early.", retryable: false }
+        };
+      }
+    });
+    assert.equal(transportResult.ok, true);
+
+    const recoveryFailure = await transportResult.value.getStateSummary();
+    assert.equal(recoveryFailure.ok, false);
+    assert.equal(recoveryFailure.error.code, "WASM_RUNTIME_RECOVERY_FAILED");
+    assert.equal(mock.createdInstances[1].freeCount, 1);
+
+    releaseLatePack();
+    const danglingOutcome = await danglingInitPromise;
+    assert.equal(danglingOutcome.ok, false);
+    assert.equal(invokedAfterFreeCount, 0);
+
+    const awaitedMock = createMockWasmBridgeModule({
+      onRequest(request, instanceIndex) {
+        if (instanceIndex === 0 && request.op === "get_state_summary") {
+          throw new WebAssembly.RuntimeError("trap");
+        }
+        return undefined;
+      }
+    });
+    const awaitedTransport = await createWasmEngineTransport({
+      wasmModule: awaitedMock.wasmModule,
+      async packScenarioDir() {
+        return { ok: true, value: new Uint8Array([0x50, 0x4b, 0x03, 0x04]) };
+      },
+      async restoreSession(freshTransport) {
+        return await freshTransport.initMatch(
+          { kind: "directory_path", path: "/valid/scenario" },
+          DEFAULT_MATCH_SEED
+        );
+      }
+    });
+    assert.equal(awaitedTransport.ok, true);
+    try {
+      const recovered = await awaitedTransport.value.getStateSummary();
+      assert.equal(recovered.ok, false);
+      assert.equal(recovered.error.code, "WASM_RUNTIME_RECOVERED");
+    } finally {
+      await awaitedTransport.value.shutdown();
+    }
+  });
+
+  /** CODE-076: Verifies transport.poison(reason) during in-flight trap recovery frees fresh instance and settles callers with reason. */
+  test("frees fresh instance and settles waiting callers with poison reason when poison() occurs mid-recovery", async () => {
+    let markRestoreStarted;
+    const restoreStarted = new Promise((resolveStarted) => {
+      markRestoreStarted = resolveStarted;
+    });
+    let releaseRestore;
+    const restoreGate = new Promise((resolveFinish) => {
+      releaseRestore = resolveFinish;
+    });
+    const mock = createMockWasmBridgeModule({
+      onRequest(request, instanceIndex) {
+        if (instanceIndex === 0 && request.op === "get_state_summary") {
+          throw new WebAssembly.RuntimeError("trap");
+        }
+        return undefined;
+      }
+    });
+    const transportResult = await createWasmEngineTransport({
+      wasmModule: mock.wasmModule,
+      async restoreSession(freshTransport) {
+        markRestoreStarted();
+        await restoreGate;
+        return await freshTransport.getStateSummary();
+      }
+    });
+    assert.equal(transportResult.ok, true);
+    const transport = transportResult.value;
+
+    const poisonReason = {
+      code: "ABORTED",
+      message: "Caller poisoned transport during trap recovery.",
+      retryable: false
+    };
+    const trapPromise = transport.getStateSummary();
+    await restoreStarted;
+    transport.poison(poisonReason);
+    releaseRestore();
+
+    const trapOutcome = await trapPromise;
+    assert.equal(trapOutcome.ok, false);
+    assert.equal(trapOutcome.error.code, "ABORTED");
+    assert.equal(trapOutcome.error.message, poisonReason.message);
+    assert.equal(mock.createdInstances[0].freeCount, 0);
+    assert.equal(mock.createdInstances[1].freeCount, 1);
+    assert.equal(transport.isPoisoned, true);
+    await transport.shutdown();
+
+    const unpoisonedMock = createMockWasmBridgeModule({
+      onRequest(request, instanceIndex) {
+        if (instanceIndex === 0 && request.op === "get_state_summary") {
+          throw new WebAssembly.RuntimeError("trap");
+        }
+        return undefined;
+      }
+    });
+    const unpoisonedTransport = await createWasmEngineTransport({
+      wasmModule: unpoisonedMock.wasmModule,
+      async restoreSession(freshTransport) {
+        return await freshTransport.getStateSummary();
+      }
+    });
+    assert.equal(unpoisonedTransport.ok, true);
+    try {
+      const recovered = await unpoisonedTransport.value.getStateSummary();
+      assert.equal(recovered.ok, false);
+      assert.equal(recovered.error.code, "WASM_RUNTIME_RECOVERED");
+      assert.equal(unpoisonedMock.createdInstances[1].freeCount, 0);
+    } finally {
+      await unpoisonedTransport.value.shutdown();
+    }
+  });
+});

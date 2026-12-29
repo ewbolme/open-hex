@@ -240,3 +240,65 @@ describe("Static asset containment and scenarioArchivePath endpoint (G-4, INV-6)
     }
   });
 });
+
+/** Code Critic regressions: valid ..-prefixed static assets and X-Content-Type-Options: nosniff header. */
+describe("Launcher server Code Critic regressions (CODE-050, CODE-089)", () => {
+  /** CODE-050: Verifies valid in-root ..bundle.js serves with 200 while parent traversal stays blocked. */
+  test("serves valid in-root ..-prefixed static assets while still blocking parent directory traversal", async () => {
+    const temporary = createTemporaryDirectory("launcher-code050");
+    const webDirectory = path.join(temporary.directoryPath, "web");
+    fs.mkdirSync(webDirectory, { recursive: true });
+    fs.writeFileSync(path.join(webDirectory, "..bundle.js"), "export const ok = true;\n", "utf8");
+    fs.writeFileSync(path.join(temporary.directoryPath, "outside.txt"), "OUTSIDE", "utf8");
+
+    const port = await allocateLoopbackPort();
+    const launcher = await startLocalLauncherServer({ port, webDistDir: webDirectory });
+    assert.equal(launcher.ok, true);
+    try {
+      const validHost = { Host: `127.0.0.1:${port}` };
+      const dotPrefixResponse = await sendRawHttpRequest(port, { path: "/..bundle.js", headers: validHost });
+      assert.equal(dotPrefixResponse.status, 200);
+      assert.equal(dotPrefixResponse.bodyText, "export const ok = true;\n");
+
+      const escapeResponse = await sendRawHttpRequest(port, { path: "/%2e%2e/outside.txt", headers: validHost });
+      assert.equal([400, 403].includes(escapeResponse.status), true);
+    } finally {
+      await launcher.value.close();
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-089: Verifies X-Content-Type-Options: nosniff is emitted on static, /api/scenario.openhex, and error responses. */
+  test("emits X-Content-Type-Options: nosniff on static assets, /api/scenario.openhex, and JSON error responses", async () => {
+    const temporary = createTemporaryDirectory("launcher-code089");
+    const webDirectory = path.join(temporary.directoryPath, "web");
+    const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+    fs.mkdirSync(webDirectory, { recursive: true });
+    fs.writeFileSync(path.join(webDirectory, "index.html"), "<html>ok</html>", "utf8");
+
+    const port = await allocateLoopbackPort();
+    const launcher = await startLocalLauncherServer({
+      port,
+      webDistDir: webDirectory,
+      scenarioDir: scenarioDirectory
+    });
+    assert.equal(launcher.ok, true);
+    try {
+      const validHost = { Host: `127.0.0.1:${port}` };
+      const staticResponse = await sendRawHttpRequest(port, { path: "/", headers: validHost });
+      assert.equal(staticResponse.status, 200);
+      assert.equal(staticResponse.headers["x-content-type-options"], "nosniff");
+
+      const scenarioResponse = await sendRawHttpRequest(port, { path: "/api/scenario.openhex", headers: validHost });
+      assert.equal(scenarioResponse.status, 200);
+      assert.equal(scenarioResponse.headers["x-content-type-options"], "nosniff");
+
+      const missingErrorResponse = await sendRawHttpRequest(port, { path: "/missing.js", headers: validHost });
+      assert.equal(missingErrorResponse.status, 404);
+      assert.equal(missingErrorResponse.headers["x-content-type-options"], "nosniff");
+    } finally {
+      await launcher.value.close();
+      temporary.cleanup();
+    }
+  });
+});

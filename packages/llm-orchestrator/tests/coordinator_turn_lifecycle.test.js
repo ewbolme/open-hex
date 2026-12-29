@@ -648,3 +648,212 @@ describe("Stage 2 pre-validation, partial degradation, and FallbackPolicy (G-2, 
     assert.ok(customOutcome.value.updatedMemory.priorTheaterPlans.theater_west !== undefined);
   });
 });
+
+/** Code Critic regressions: Stage 3 header hallucination, Stage 1 slice errors, short-key scrubbing, and dispatch prose. */
+describe("Coordinator lifecycle Code Critic regressions (CODE-003, CODE-012, CODE-013, CODE-027)", () => {
+  /** CODE-003: Verifies Stage 3 foreign side/power hallucination retries semantically and falls back without poisoning. */
+  test("routes Stage 3 foreign side_id and major_power_id hallucinations to semantic retry and single-theater fallback without poisoning", async () => {
+    let westStage3Attempts = 0;
+    const { adapter } = createHappyPathMockProvider({
+      onRequest(request) {
+        if (request.correlation.stage_id === "stage_3_ops" && request.correlation.role_id === "uk_west_cmd") {
+          westStage3Attempts += 1;
+          return {
+            ok: true,
+            value: createLlmResponse(
+              createRoleJsonPayload("theater_operational", {
+                side_id: "axis",
+                major_power_id: "germany"
+              })
+            )
+          };
+        }
+        return undefined;
+      }
+    });
+    const transport = createMockEngineTransport();
+    const outcome = await runMajorPowerTurn({
+      matchId: "match_stage3_hallucinated_scope",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({ limits: { maxSemanticRetries: 1 } }),
+      transport,
+      providers: { mock_primary: adapter }
+    });
+    assert.equal(outcome.ok, true);
+    assert.equal(transport.isPoisoned, false);
+    assert.equal(westStage3Attempts, 2);
+    const executeCalls = transport.calls.filter((entry) => entry.method === "executeTheaterPlan");
+    assert.equal(
+      executeCalls.find((entry) => entry.payload.theater_command_id === "theater_west").payload.plan,
+      null
+    );
+    assert.notEqual(
+      executeCalls.find((entry) => entry.payload.theater_command_id === "theater_east").payload.plan,
+      null
+    );
+  });
+
+  /** CODE-012: Verifies Stage 1 getTheaterFowSlice transport failure fails closed instead of falling back to turnStartFow. */
+  test("fails closed when Stage 1 getTheaterFowSlice returns a transport error while valid slices succeed", async () => {
+    let stageOneSliceFailed = false;
+    const baseTransport = createMockEngineTransport();
+    const wrappedFailingTransport = {
+      ...baseTransport,
+      getTheaterFowSlice(majorPowerId, theaterCommandId, sideId, aoMarginHexes) {
+        if (!stageOneSliceFailed) {
+          stageOneSliceFailed = true;
+          return Promise.resolve({
+            ok: false,
+            error: {
+              code: "ENGINE_PROCESS_CRASHED",
+              message: "Engine host terminated during Stage 1 theater slice.",
+              retryable: false
+            }
+          });
+        }
+        return baseTransport.getTheaterFowSlice(majorPowerId, theaterCommandId, sideId, aoMarginHexes);
+      }
+    };
+    const failureOutcome = await runMajorPowerTurn({
+      matchId: "match_stage1_slice_err",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: wrappedFailingTransport,
+      providers: { mock_primary: createHappyPathMockProvider().adapter }
+    });
+    assert.equal(failureOutcome.ok, false);
+    assert.equal(failureOutcome.error.code, "ENGINE_PROCESS_CRASHED");
+    assert.equal(
+      baseTransport.calls.some((entry) => entry.method === "beginStage2"),
+      false
+    );
+
+    const healthyOutcome = await runMajorPowerTurn({
+      matchId: "match_stage1_slice_ok",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: createHappyPathMockProvider().adapter }
+    });
+    assert.equal(healthyOutcome.ok, true);
+    assert.equal(healthyOutcome.value.fallbackSummary.fallbackRoleSeats, 0);
+  });
+
+  /** CODE-013: Verifies short apiKeys ("uk", "or") scrub narratives without corrupting protocol IDs or TurnActions. */
+  test("preserves validated protocol IDs and TurnAction fields while scrubbing narrative strings for short apiKeys", async () => {
+    for (const shortApiKey of ["or", "uk"]) {
+      const { adapter } = createHappyPathMockProvider({
+        onRequest(request) {
+          if (request.archetype === "high_command") {
+            return {
+              ok: true,
+              value: createLlmResponse(
+                createRoleJsonPayload("high_command", {
+                  strategic_notes: [
+                    { topic: "western_defense", priority: 5, summary: "Guard uk depot or forward railhead." }
+                  ]
+                })
+              )
+            };
+          }
+          return undefined;
+        }
+      });
+      const transport = createMockEngineTransport();
+      const outcome = await runMajorPowerTurn({
+        matchId: `match_short_key_${shortApiKey}`,
+        matchSeed: DEFAULT_MATCH_SEED,
+        config: createRuntimeConfig({
+          providers: {
+            mock_primary: {
+              providerId: "mock_primary",
+              kind: "mock",
+              baseUrl: "https://mock.openhex.invalid/v1",
+              defaultModel: "mock-staff-model",
+              apiKey: shortApiKey
+            }
+          }
+        }),
+        transport,
+        providers: { mock_primary: adapter }
+      });
+      assert.equal(outcome.ok, true, shortApiKey);
+
+      const appliedActions = transport.calls
+        .filter((entry) => entry.method === "applyAction")
+        .map((entry) => entry.payload);
+      assert.equal(
+        appliedActions.some(
+          (action) => action.action.kind === "invest_research" && action.action.tech_track_id === "armor"
+        ),
+        true,
+        shortApiKey
+      );
+      assert.equal(
+        appliedActions.some(
+          (action) => action.action.kind === "reinforce_ground_unit" && action.action.unit_id === "uk_inf_1"
+        ),
+        true,
+        shortApiKey
+      );
+
+      const westPlanCall = transport.calls.find(
+        (entry) => entry.method === "executeTheaterPlan" && entry.payload.theater_command_id === "theater_west"
+      );
+      assert.ok(westPlanCall && westPlanCall.payload.plan !== null, shortApiKey);
+      assert.equal(westPlanCall.payload.plan.operational.major_power_id, "britain", shortApiKey);
+      assert.equal(westPlanCall.payload.plan.operational.role_id, "uk_west_cmd", shortApiKey);
+      assert.deepEqual(westPlanCall.payload.plan.operational.objectives[0].assigned_units, ["uk_inf_1"], shortApiKey);
+
+      const highCommandDispatch = outcome.value.staffDispatches.find(
+        (entry) => entry.kind === "stage2_strategic" && entry.archetype === "high_command"
+      );
+      assert.ok(highCommandDispatch, shortApiKey);
+      const scrubbedNote = highCommandDispatch.strategicNotes.find((note) => note.topic === "western_defense");
+      assert.ok(scrubbedNote && scrubbedNote.summary.includes("[REDACTED]"), shortApiKey);
+    }
+  });
+
+  /** CODE-027: Verifies Stage 1 and Stage 3 redactedSummary use plain language instead of raw IDs or enum tokens. */
+  test("formats Stage 1 and Stage 3 StaffDispatchEntry.redactedSummary in plain language without raw IDs or enum tokens", async () => {
+    const { adapter } = createHappyPathMockProvider({
+      onRequest(request) {
+        if (request.correlation.stage_id === "stage_1_report" && request.correlation.role_id === "uk_west_cmd") {
+          return {
+            ok: true,
+            value: createLlmResponse(
+              createRoleJsonPayload("stage1_report", {
+                sector_status: "pressured",
+                frontline_assessment: "Western approaches are heavily contested."
+              })
+            )
+          };
+        }
+        return undefined;
+      }
+    });
+    const outcome = await runMajorPowerTurn({
+      matchId: "match_plain_dispatches",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: adapter }
+    });
+    assert.equal(outcome.ok, true);
+
+    const stage1Dispatches = outcome.value.staffDispatches.filter((entry) => entry.kind === "stage1_report");
+    const stage3Dispatches = outcome.value.staffDispatches.filter((entry) => entry.kind === "stage3_operational");
+    assert.equal(stage1Dispatches.length, 2);
+    assert.equal(stage3Dispatches.length, 2);
+
+    for (const dispatch of [...stage1Dispatches, ...stage3Dispatches]) {
+      assert.ok(dispatch.redactedSummary.trim().length > 0);
+      assert.equal(dispatch.redactedSummary.includes("theater_west"), false, dispatch.redactedSummary);
+      assert.equal(dispatch.redactedSummary.includes("theater_east"), false, dispatch.redactedSummary);
+    }
+    const westStage1 = stage1Dispatches.find((entry) => entry.theaterCommandId === "theater_west");
+    assert.ok(westStage1);
+    assert.equal(/\([a-z_]+\)/.test(westStage1.redactedSummary), false, westStage1.redactedSummary);
+    assert.equal(westStage1.redactedSummary.includes("Western approaches are heavily contested."), true);
+  });
+});

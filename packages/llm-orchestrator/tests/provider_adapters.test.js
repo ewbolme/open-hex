@@ -571,3 +571,138 @@ describe("HTTP error classification, guardrails, proxy mode, and mock adapter (G
     assert.equal(callResult.value.rawText, '{"echoedRole":"uk_west_cmd"}');
   });
 });
+
+/** Code Critic regressions: error-body redaction, redirect stream cancellation, and single auth header. */
+describe("Provider adapter Code Critic regressions (CODE-001, CODE-022, CODE-071)", () => {
+  /** CODE-001: Verifies non-2xx error bodies redact secrets straddling offset 256 and >256-char tokens. */
+  test("scrubs boundary-straddling apiKeys, inline userinfo URLs, and >256-char Bearer tokens before truncating error bodies", async () => {
+    const straddleApiKey = "sk-canary-straddle-secret-9876543210";
+    const straddleUserinfoUrl = "https://operator:StraddlePass99@internal.host/v1";
+    const longBearerToken = `jwt-${"b".repeat(270)}-tail`;
+    const straddleProfile = createProviderProfile("openai_compatible", { apiKey: straddleApiKey });
+    const longTokenProfile = createProviderProfile("openai_compatible", { apiKey: longBearerToken });
+
+    const errorCases = [
+      {
+        label: "apiKey straddling offset 256",
+        profile: straddleProfile,
+        body: `${"p".repeat(244)}${straddleApiKey} trailing`,
+        forbiddenCanaries: ["sk-canary-st", straddleApiKey]
+      },
+      {
+        label: "inline userinfo URL straddling offset 256",
+        profile: straddleProfile,
+        body: `${"q".repeat(235)}${straddleUserinfoUrl}`,
+        forbiddenCanaries: ["operator:Str", "StraddlePass99", straddleUserinfoUrl]
+      },
+      {
+        label: ">256-char Bearer token",
+        profile: longTokenProfile,
+        body: `unauthorized Bearer ${longBearerToken}`,
+        forbiddenCanaries: [longBearerToken.slice(0, 24), longBearerToken]
+      }
+    ];
+    for (const errorCase of errorCases) {
+      const adapterResult = createHttpProviderAdapter(errorCase.profile, {
+        fetchFn: async () => new Response(errorCase.body, { status: 500 })
+      });
+      assert.equal(adapterResult.ok, true, errorCase.label);
+      const failureResult = await adapterResult.value.invokeStructured(createAdapterCallRequest());
+      assert.equal(failureResult.ok, false, errorCase.label);
+      assert.equal(failureResult.error.code, "PROVIDER_TRANSIENT_ERROR", errorCase.label);
+      assertNoSecretLeaked(errorCase.label, failureResult.error.message, errorCase.forbiddenCanaries);
+    }
+
+    const neighborAdapter = createHttpProviderAdapter(straddleProfile, {
+      fetchFn: async () =>
+        createJsonHttpResponse(200, {
+          model: "gpt-4o",
+          choices: [{ finish_reason: "stop", message: { content: '{"status":"ok"}' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 }
+        })
+    });
+    assert.equal(neighborAdapter.ok, true);
+    const neighborResult = await neighborAdapter.value.invokeStructured(createAdapterCallRequest());
+    assert.equal(neighborResult.ok, true);
+    assert.equal(neighborResult.value.rawText, '{"status":"ok"}');
+  });
+
+  /** CODE-022: Verifies disallowed 3xx redirects cancel the response body stream while valid 200 reads cleanly. */
+  test("cancels response.body stream when blocking disallowed 3xx redirects", async () => {
+    let cancelCount = 0;
+    const redirectBodyStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([0x72, 0x65, 0x64, 0x69, 0x72]));
+      },
+      cancel() {
+        cancelCount += 1;
+      }
+    });
+    const profile = createProviderProfile("openai_compatible");
+    const redirectAdapter = createHttpProviderAdapter(profile, {
+      fetchFn: async () =>
+        new Response(redirectBodyStream, {
+          status: 302,
+          headers: { location: "https://redirect.example/next" }
+        })
+    });
+    assert.equal(redirectAdapter.ok, true);
+
+    const redirectResult = await redirectAdapter.value.invokeStructured(createAdapterCallRequest());
+    assert.equal(redirectResult.ok, false);
+    assert.equal(redirectResult.error.code, "TRANSPORT_SECURITY_VIOLATION");
+    assert.ok(cancelCount >= 1, `Expected redirect response body to be canceled, got ${cancelCount}`);
+
+    const neighborAdapter = createHttpProviderAdapter(profile, {
+      fetchFn: async () =>
+        createJsonHttpResponse(200, {
+          model: "gpt-4o",
+          choices: [{ finish_reason: "stop", message: { content: '{"status":"ok"}' } }]
+        })
+    });
+    const neighborResult = await neighborAdapter.value.invokeStructured(createAdapterCallRequest());
+    assert.equal(neighborResult.ok, true);
+  });
+
+  /** CODE-071: Verifies dual apiKey + custom auth header sends one auth header while apiKey-only sends Bearer. */
+  test("avoids duplicate Authorization header when extraHeaders supplies custom auth while apiKey-only keeps Bearer", async () => {
+    const capturedHeaders = [];
+    const dualAuthAdapter = createHttpProviderAdapter(
+      createProviderProfile("openai_compatible", {
+        apiKey: "sk-default-bearer-key",
+        extraHeaders: { "X-Api-Key": "custom-header-auth-secret" }
+      }),
+      {
+        fetchFn: async (_url, init) => {
+          capturedHeaders.push(new Headers(init.headers));
+          return createJsonHttpResponse(200, {
+            model: "gpt-4o",
+            choices: [{ finish_reason: "stop", message: { content: '{"status":"ok"}' } }]
+          });
+        }
+      }
+    );
+    assert.equal(dualAuthAdapter.ok, true);
+    const dualResult = await dualAuthAdapter.value.invokeStructured(createAdapterCallRequest());
+    assert.equal(dualResult.ok, true);
+    assert.equal(capturedHeaders[0].get("x-api-key"), "custom-header-auth-secret");
+    assert.equal(capturedHeaders[0].get("authorization"), null);
+
+    const bearerOnlyAdapter = createHttpProviderAdapter(
+      createProviderProfile("openai_compatible", { apiKey: "sk-bearer-only-key" }),
+      {
+        fetchFn: async (_url, init) => {
+          capturedHeaders.push(new Headers(init.headers));
+          return createJsonHttpResponse(200, {
+            model: "gpt-4o",
+            choices: [{ finish_reason: "stop", message: { content: '{"status":"ok"}' } }]
+          });
+        }
+      }
+    );
+    assert.equal(bearerOnlyAdapter.ok, true);
+    const bearerResult = await bearerOnlyAdapter.value.invokeStructured(createAdapterCallRequest());
+    assert.equal(bearerResult.ok, true);
+    assert.equal(capturedHeaders[1].get("authorization"), "Bearer sk-bearer-only-key");
+  });
+});

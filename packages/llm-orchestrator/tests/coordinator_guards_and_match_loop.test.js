@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { unsealMemoryEnvelope } from "../../agent-prompts-and-memory/dist/index.js";
 import { runMajorPowerTurn, runMatchLoop } from "../dist/browser/index.js";
+import { createDefaultFallbackPolicy } from "../dist/browser/index.js";
 import { createProviderProfile, createRuntimeConfig } from "./config_fixtures.js";
 import {
   SAMPLE_STATE_HASH,
@@ -524,5 +525,309 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
     assert.equal(abortMatch.ok, false);
     assert.equal(abortMatch.error.code, "ABORTED");
     assert.equal(savedCount, 1);
+  });
+});
+
+/** Code Critic regressions: Turn 2 stale briefs, intel Case 3, telemetry parity, fallbackOnlyPowers, catch guards, and scrubbing. */
+describe("Coordinator guards and match loop Code Critic regressions (CODE-004, CODE-005, CODE-009, CODE-010, CODE-011, CODE-070)", () => {
+  /** CODE-004: Verifies Turn 2 Stage 3 still invokes LLMs cleanly when Turn 2 intelligence_office degrades after Turn 1 brief. */
+  test("does not pass stale Turn 1 intelBank sector briefs as explicit Turn 2 Stage 3 sectorBriefs", async () => {
+    const turnTwoStage3Roles = [];
+    const { adapter } = createHappyPathMockProvider({
+      onRequest(request) {
+        if (request.correlation.turn_seq === 2 && request.archetype === "intelligence_office") {
+          return {
+            ok: false,
+            error: { code: "PROVIDER_REFUSAL", message: "Non-fatal refusal on Turn 2 intel", retryable: false }
+          };
+        }
+        if (request.correlation.turn_seq === 2 && request.correlation.stage_id === "stage_3_ops") {
+          turnTwoStage3Roles.push(request.correlation.role_id);
+        }
+        return undefined;
+      }
+    });
+
+    const matchOutcome = await runMatchLoop({
+      matchId: "match_turn2_stale_brief",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({ powerProviderMap: { britain: "mock_primary" } }),
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: adapter },
+      maxPowerTurns: 3
+    });
+    assert.equal(matchOutcome.ok, true);
+    assert.equal(matchOutcome.value.turnsCompleted, 3);
+    assert.equal(matchOutcome.value.turnOutcomes[0].fallbackSummary.fallbackRoleSeats, 0);
+    const turnTwoBritain = matchOutcome.value.turnOutcomes[2];
+    assert.equal(turnTwoBritain.turn, 2);
+    assert.equal(turnTwoBritain.majorPowerId, "britain");
+    assert.equal(turnTwoBritain.fallbackSummary.byCause.schema_validation_failed, 0);
+    assert.deepEqual(turnTwoStage3Roles.sort(), ["uk_east_cmd", "uk_west_cmd"]);
+  });
+
+  /** CODE-005: Verifies post-mutation external abort during intelligence_office completes Case 3 without poisoning transport. */
+  test("completes Case 3 deterministically via finishStage2 without poisoning when aborted during post-mutation intelligence_office", async () => {
+    const postMutationIntelTopology = {
+      staff_cycle: [
+        { stage_id: "stage_1_report", phase: "report", roles: ["theater_branch_commander"] },
+        { stage_id: "stage_2a_civilian", phase: "strategic", roles: ["civilian_leadership"] },
+        { stage_id: "stage_2b_intel", phase: "strategic", roles: ["intelligence_office"] },
+        { stage_id: "stage_2c_hc", phase: "strategic", roles: ["high_command"] },
+        { stage_id: "stage_3_ops", phase: "operational", roles: ["theater_branch_commander"] }
+      ],
+      major_powers: createEngineStateSummaryFixture().role_topology.major_powers
+    };
+
+    const abortController = new AbortController();
+    const abortingAdapter = createHappyPathMockProvider({
+      onRequest(request) {
+        if (request.archetype === "intelligence_office") {
+          abortController.abort();
+          return { ok: false, error: { code: "ABORTED", message: "Aborted during intel", retryable: false } };
+        }
+        return undefined;
+      }
+    }).adapter;
+    const abortTransport = createMockEngineTransport({ roleTopology: postMutationIntelTopology });
+    const abortOutcome = await runMajorPowerTurn({
+      matchId: "match_case3_intel_abort",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: abortTransport,
+      providers: { mock_primary: abortingAdapter },
+      signal: abortController.signal
+    });
+    assert.equal(abortOutcome.ok, true);
+    assert.equal(abortTransport.isPoisoned, false);
+    assert.equal(abortTransport.calls.filter((entry) => entry.method === "finishStage2").length, 1);
+    assert.ok(abortOutcome.value.fallbackSummary.byCause.aborted >= 1);
+
+    const healthyTransport = createMockEngineTransport({ roleTopology: postMutationIntelTopology });
+    const healthyOutcome = await runMajorPowerTurn({
+      matchId: "match_case3_intel_ok",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: healthyTransport,
+      providers: { mock_primary: createHappyPathMockProvider().adapter }
+    });
+    assert.equal(healthyOutcome.ok, true);
+    assert.equal(healthyOutcome.value.fallbackSummary.fallbackRoleSeats, 0);
+  });
+
+  /** CODE-009: Verifies Case 3 high_command semantic-retry abort preserves cumulative roleTelemetry, dispatches, and tokens. */
+  test("preserves cumulative roleTelemetry, staffDispatches, and spent tokens on Case 3 high_command retry abort", async () => {
+    const retryAbortController = new AbortController();
+    const retryTelemetryEvents = [];
+    let highCommandAttempts = 0;
+    const retryAbortAdapter = createHappyPathMockProvider({
+      onRequest(request) {
+        if (request.archetype === "high_command") {
+          highCommandAttempts += 1;
+          if (highCommandAttempts === 1) {
+            return {
+              ok: true,
+              value: createLlmResponse("{invalid-json", {
+                usage: { inputTokens: 400, outputTokens: 120, cachedInputTokens: 0 }
+              })
+            };
+          }
+          retryAbortController.abort();
+          return { ok: false, error: { code: "ABORTED", message: "Aborted retry", retryable: false } };
+        }
+        return undefined;
+      }
+    }).adapter;
+
+    const retryAbortOutcome = await runMajorPowerTurn({
+      matchId: "match_case3_hc_retry_abort",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({ limits: { maxSemanticRetries: 1 } }),
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: retryAbortAdapter },
+      signal: retryAbortController.signal,
+      onTelemetry(record) {
+        retryTelemetryEvents.push(record);
+      }
+    });
+    assert.equal(retryAbortOutcome.ok, true);
+    const highCommandRecord = retryAbortOutcome.value.roleTelemetry.find(
+      (record) => record.correlation.role_id === "uk_hc"
+    );
+    assert.ok(highCommandRecord, "Expected cumulative RoleDispatchRecord for aborted high_command seat");
+    assert.equal(highCommandRecord.status, "fallback");
+    assert.equal(highCommandRecord.fallbackCause, "aborted");
+    assert.ok(highCommandRecord.usage.inputTokens + highCommandRecord.usage.outputTokens >= 520);
+    assert.deepEqual(retryTelemetryEvents, retryAbortOutcome.value.roleTelemetry);
+    assert.equal(
+      retryAbortOutcome.value.staffDispatches.some(
+        (entry) => entry.kind === "stage2_strategic" && entry.archetype === "high_command"
+      ),
+      true
+    );
+  });
+
+  /** CODE-009: Verifies Case 3 high_command pre-applyAction abort avoids emitting false succeeded onTelemetry records. */
+  test("avoids false succeeded onTelemetry records on Case 3 high_command pre-applyAction abort", async () => {
+    const preApplyAbortController = new AbortController();
+    const preApplyTelemetryEvents = [];
+    const preApplyTransport = createMockEngineTransport({
+      handlers: {
+        validateAction(action) {
+          if (action.action.kind === "reinforce_ground_unit") {
+            preApplyAbortController.abort();
+          }
+          return { ok: true, value: { valid: true } };
+        }
+      }
+    });
+    const preApplyOutcome = await runMajorPowerTurn({
+      matchId: "match_case3_hc_preapply_abort",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: preApplyTransport,
+      providers: { mock_primary: createHappyPathMockProvider().adapter },
+      signal: preApplyAbortController.signal,
+      onTelemetry(record) {
+        preApplyTelemetryEvents.push(record);
+      }
+    });
+    assert.equal(preApplyOutcome.ok, true);
+    const preApplyHighCommandEvents = preApplyTelemetryEvents.filter(
+      (record) => record.correlation.role_id === "uk_hc"
+    );
+    assert.equal(preApplyHighCommandEvents.length, 1);
+    assert.notEqual(preApplyHighCommandEvents[0].status, "succeeded");
+    assert.deepEqual(preApplyTelemetryEvents, preApplyOutcome.value.roleTelemetry);
+    assert.equal(
+      preApplyOutcome.value.staffDispatches.some(
+        (entry) => entry.kind === "stage2_strategic" && entry.archetype === "high_command"
+      ),
+      true
+    );
+  });
+
+  /** CODE-010: Verifies runMatchLoop allows omitting unused provider adapters for powers in fallbackOnlyPowers. */
+  test("accepts fallbackOnlyPowers mapped in powerProviderMap when their unused adapter is omitted from input.providers", async () => {
+    const dualProviderConfig = createRuntimeConfig({
+      providers: {
+        mock_primary: createProviderProfile("mock"),
+        omitted_axis_provider: createProviderProfile("mock", { providerId: "omitted_axis_provider" })
+      },
+      powerProviderMap: { britain: "mock_primary", germany: "omitted_axis_provider" }
+    });
+    const matchOutcome = await runMatchLoop({
+      matchId: "match_fallback_only_omitted_adapter",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: dualProviderConfig,
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: createHappyPathMockProvider().adapter },
+      fallbackOnlyPowers: { germany: true },
+      maxPowerTurns: 2
+    });
+    assert.equal(matchOutcome.ok, true);
+    assert.equal(matchOutcome.value.turnsCompleted, 2);
+    assert.ok(matchOutcome.value.turnOutcomes[1].fallbackSummary.byCause.fallback_only_mode > 0);
+
+    const activeMissingOutcome = await runMatchLoop({
+      matchId: "match_active_missing_adapter",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: dualProviderConfig,
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: createHappyPathMockProvider().adapter },
+      maxPowerTurns: 2
+    });
+    assert.equal(activeMissingOutcome.ok, false);
+    assert.equal(activeMissingOutcome.error.code, "INVALID_CONFIGURATION");
+  });
+
+  /** CODE-011: Verifies uncaught fallbackPolicy exceptions after beginStage2 return { ok: false } and poison transport. */
+  test("catches uncaught fallbackPolicy exceptions after beginStage2 returning ok: false and poisoning transport", async () => {
+    const failingFallbackAdapter = createHappyPathMockProvider({
+      onRequest(request) {
+        if (request.archetype === "high_command") {
+          return { ok: true, value: createLlmResponse("{broken-json") };
+        }
+        return undefined;
+      }
+    }).adapter;
+    const throwingPolicy = {
+      policyId: "throwing_policy",
+      theaterFallbackMode: "hold",
+      resolveStrategicFallback() {
+        throw new Error("Unexpected fallbackPolicy crash");
+      },
+      resolveTheaterFallbackPlan(input) {
+        return createDefaultFallbackPolicy("hold").resolveTheaterFallbackPlan(input);
+      }
+    };
+    const poisonTransport = createMockEngineTransport();
+    const policyCrashOutcome = await runMajorPowerTurn({
+      matchId: "match_fallback_policy_throw",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({ limits: { maxSemanticRetries: 0 } }),
+      transport: poisonTransport,
+      providers: { mock_primary: failingFallbackAdapter },
+      fallbackPolicy: throwingPolicy
+    });
+    assert.equal(policyCrashOutcome.ok, false);
+    assert.equal(poisonTransport.isPoisoned, true);
+  });
+
+  /** CODE-011: Verifies throwing onTelemetry callbacks are isolated without aborting an in-progress turn. */
+  test("isolates throwing onTelemetry observer callbacks without aborting an in-progress turn", async () => {
+    const observerTransport = createMockEngineTransport();
+    const observerOutcome = await runMajorPowerTurn({
+      matchId: "match_telemetry_throw_isolated",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: observerTransport,
+      providers: { mock_primary: createHappyPathMockProvider().adapter },
+      onTelemetry() {
+        throw new Error("Telemetry listener crashed");
+      }
+    });
+    assert.equal(observerOutcome.ok, true);
+    assert.equal(observerTransport.isPoisoned, false);
+    assert.ok(observerOutcome.value.roleTelemetry.length >= 5);
+  });
+
+  /** CODE-070: Verifies thrown onTurnComplete errors containing provider secrets are scrubbed in OrchestratorError.message. */
+  test("scrubs configured provider secrets from thrown onTurnComplete error messages", async () => {
+    const secretApiKey = "sk-turn-complete-secret-canary-70";
+    const secretHost = "secret-turn-hook.corp.internal";
+    const secretConfig = createRuntimeConfig({
+      providers: {
+        mock_primary: createProviderProfile("mock", {
+          apiKey: secretApiKey,
+          baseUrl: `https://${secretHost}/v1`
+        })
+      }
+    });
+    const failedLoop = await runMatchLoop({
+      matchId: "match_on_turn_complete_scrub",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: secretConfig,
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: createHappyPathMockProvider().adapter },
+      maxPowerTurns: 1,
+      async onTurnComplete() {
+        throw new Error(`Failed saving turn for ${secretApiKey} via https://${secretHost}/v1`);
+      }
+    });
+    assert.equal(failedLoop.ok, false);
+    assert.equal(failedLoop.error.code, "STORAGE_IO_ERROR");
+    assertNoSecretLeaked("onTurnComplete error", failedLoop.error.message, [secretApiKey, secretHost]);
+
+    const healthyLoop = await runMatchLoop({
+      matchId: "match_on_turn_complete_ok",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: secretConfig,
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: createHappyPathMockProvider().adapter },
+      maxPowerTurns: 1,
+      async onTurnComplete() {}
+    });
+    assert.equal(healthyLoop.ok, true);
   });
 });

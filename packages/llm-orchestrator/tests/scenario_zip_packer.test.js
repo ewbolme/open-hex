@@ -267,3 +267,30 @@ describe("GET /api/scenario.openhex coalescing and error cache eviction (G-4, IN
     }
   });
 });
+
+/** Code Critic regression: trailing-slash symlinked scenario root directory rejection. */
+describe("Scenario ZIP packer Code Critic regressions (CODE-056)", () => {
+  /** CODE-056: Verifies symlinked scenario roots with trailing separators or /. fail closed with SCENARIO_ARCHIVE_ERROR. */
+  test("rejects trailing-slash symlinked scenario root directories while packing trailing-slash regular roots", async () => {
+    const temporary = createTemporaryDirectory("zip-code056");
+    try {
+      const realScenarioDirectory = writeMinimalLandScenarioDirectory(
+        path.join(temporary.directoryPath, "real_scenario")
+      );
+      const linkedScenarioRoot = path.join(temporary.directoryPath, "linked_scenario");
+
+      const regularPacked = await packScenarioDirToOpenHexBytes(`${realScenarioDirectory}${path.sep}`);
+      assert.equal(regularPacked.ok, true);
+
+      if (tryCreateDirectoryLink(realScenarioDirectory, linkedScenarioRoot)) {
+        for (const variantPath of [`${linkedScenarioRoot}${path.sep}`, `${linkedScenarioRoot}${path.sep}.`]) {
+          const linkedResult = await packScenarioDirToOpenHexBytes(variantPath);
+          assert.equal(linkedResult.ok, false, variantPath);
+          assert.equal(linkedResult.error.code, "SCENARIO_ARCHIVE_ERROR", variantPath);
+        }
+      }
+    } finally {
+      temporary.cleanup();
+    }
+  });
+});

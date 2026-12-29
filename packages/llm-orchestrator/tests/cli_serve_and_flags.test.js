@@ -5,10 +5,13 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
+import { tryCreateDirectoryLink } from "./test_env_helpers.js";
 import {
   LEGAL_UK_GROUND_MOVE_ACTION,
   writeMinimalLandScenarioDirectory
@@ -200,6 +203,145 @@ describe("open-hex-cli unmasked apiKeyEnv and flag-conflict matrix (G-6, INV-2)"
         const cliRun = await invokeCapturedCli(conflictCase.argumentsList, { env: {} });
         assert.equal(cliRun.exitCode, 2, `${conflictCase.label}: got exit ${cliRun.exitCode}`);
       }
+    } finally {
+      temporary.cleanup();
+    }
+  });
+});
+
+/** Code Critic regressions: direct/symlink CLI binary invocation and LocalLauncherConfig / --call-timeout-ms validation. */
+describe("open-hex-cli entrypoint and launcher config Code Critic regressions (CODE-006, CODE-046)", () => {
+  /** CODE-006: Verifies spawning dist/node/cli.js directly and through a linked bin path executes inspect and propagates 0/2. */
+  test("executes inspect and propagates exit codes 0 and 2 when spawning dist/node/cli.js directly or via symlinked path", () => {
+    const temporary = createTemporaryDirectory("cli-code006");
+    try {
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const engineBin = resolveBuiltStdioHostBinary();
+      const distNodeDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist/node");
+      const directCliPath = path.join(distNodeDirectory, "cli.js");
+
+      const directOk = spawnSync(
+        process.execPath,
+        [directCliPath, "inspect", "--scenario", scenarioDirectory, "--side", "allies", "--engine-bin", engineBin],
+        { encoding: "utf8" }
+      );
+      assert.equal(directOk.status, 0);
+      assert.equal(directOk.stdout.includes("state_hash"), true);
+      assert.equal(directOk.stdout.includes("uk_inf_1"), true);
+
+      const directInvalid = spawnSync(
+        process.execPath,
+        [directCliPath, "inspect", "--scenario", scenarioDirectory, "--unknown-flag"],
+        { encoding: "utf8" }
+      );
+      assert.equal(directInvalid.status, 2);
+
+      const linkedNodeDirectory = path.join(temporary.directoryPath, "linked_bin_dir");
+      if (tryCreateDirectoryLink(distNodeDirectory, linkedNodeDirectory)) {
+        const linkedCliPath = path.join(linkedNodeDirectory, "cli.js");
+        const linkedOk = spawnSync(
+          process.execPath,
+          [linkedCliPath, "inspect", "--scenario", scenarioDirectory, "--side", "allies", "--engine-bin", engineBin],
+          { encoding: "utf8" }
+        );
+        assert.equal(linkedOk.status, 0);
+        assert.equal(linkedOk.stdout.includes("state_hash"), true, "Expected directory-linked CLI entrypoint to execute inspect");
+        assert.equal(linkedOk.stdout.includes("uk_inf_1"), true);
+
+        const linkedInvalid = spawnSync(
+          process.execPath,
+          [linkedCliPath, "inspect", "--scenario", scenarioDirectory, "--unknown-flag"],
+          { encoding: "utf8" }
+        );
+        assert.equal(linkedInvalid.status, 2);
+      }
+
+      const fileSymlinkCliPath = path.join(temporary.directoryPath, "open-hex-cli-symlink.mjs");
+      let createdFileSymlink = false;
+      try {
+        fs.symlinkSync(directCliPath, fileSymlinkCliPath, "file");
+        createdFileSymlink = true;
+      } catch (caughtError) {
+        if (!caughtError || (caughtError.code !== "EPERM" && caughtError.code !== "EACCES")) {
+          throw caughtError;
+        }
+      }
+      if (createdFileSymlink) {
+        const symlinkOk = spawnSync(
+          process.execPath,
+          [fileSymlinkCliPath, "inspect", "--scenario", scenarioDirectory, "--side", "allies", "--engine-bin", engineBin],
+          { encoding: "utf8" }
+        );
+        assert.equal(symlinkOk.status, 0);
+        assert.equal(symlinkOk.stdout.includes("state_hash"), true, "Expected file-symlinked CLI entrypoint to execute inspect");
+        assert.equal(symlinkOk.stdout.includes("uk_inf_1"), true);
+
+        const symlinkInvalid = spawnSync(
+          process.execPath,
+          [fileSymlinkCliPath, "inspect", "--scenario", scenarioDirectory, "--unknown-flag"],
+          { encoding: "utf8" }
+        );
+        assert.equal(symlinkInvalid.status, 2);
+      }
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** CODE-046: Verifies invalid LocalLauncherConfig fields, unreadable config path, and invalid --call-timeout-ms exit 2. */
+  test("rejects invalid LocalLauncherConfig fields, unreadable config paths, and out-of-range --call-timeout-ms with Exit 2", async () => {
+    const temporary = createTemporaryDirectory("cli-code046");
+    try {
+      const invalidConfigCases = [
+        { label: "mismatched config_version", payload: createLocalLauncherConfig({ config_version: "2.0" }) },
+        { label: "unknown config key", payload: { ...createLocalLauncherConfig(), unknownLauncherOption: true } },
+        { label: "port below 1024", payload: createLocalLauncherConfig({ port: 80 }) },
+        { label: "port above 65535", payload: createLocalLauncherConfig({ port: 70000 }) },
+        { label: "callTimeoutMs zero", payload: createLocalLauncherConfig({ callTimeoutMs: 0 }) },
+        { label: "callTimeoutMs above 290000", payload: createLocalLauncherConfig({ callTimeoutMs: 300_000 }) },
+        { label: "proxyMaxRequestBytes zero", payload: createLocalLauncherConfig({ proxyMaxRequestBytes: 0 }) },
+        { label: "proxyMaxResponseBytes zero", payload: createLocalLauncherConfig({ proxyMaxResponseBytes: 0 }) }
+      ];
+      for (let i = 0; i < invalidConfigCases.length; i += 1) {
+        const configCase = invalidConfigCases[i];
+        const configPath = path.join(temporary.directoryPath, `invalid_launcher_${i}.json`);
+        fs.writeFileSync(configPath, JSON.stringify(configCase.payload), "utf8");
+        const cliRun = await invokeCapturedCli(["serve", "--config", configPath]);
+        assert.equal(cliRun.exitCode, 2, configCase.label);
+      }
+
+      const missingConfigRun = await invokeCapturedCli([
+        "serve", "--config", path.join(temporary.directoryPath, "does_not_exist.json")
+      ]);
+      assert.equal(missingConfigRun.exitCode, 2);
+
+      for (const badTimeoutFlag of ["0", "300000", "not-an-int"]) {
+        const flagRun = await invokeCapturedCli(["serve", "--call-timeout-ms", badTimeoutFlag]);
+        assert.equal(flagRun.exitCode, 2, `--call-timeout-ms ${badTimeoutFlag}`);
+      }
+
+      const validPort = await allocateLoopbackPort();
+      const validConfigPath = path.join(temporary.directoryPath, "valid_launcher.json");
+      fs.writeFileSync(validConfigPath, JSON.stringify(createLocalLauncherConfig({ port: validPort })), "utf8");
+      const abortController = new AbortController();
+      const safetyTimer = setTimeout(() => abortController.abort(), 5_000);
+      let validNeighbor;
+      try {
+        validNeighbor = await invokeCapturedCli(
+          ["serve", "--config", validConfigPath, "--call-timeout-ms", "15000"],
+          {
+            signal: abortController.signal,
+            onStdoutLine(line) {
+              if (line.includes(`http://127.0.0.1:${validPort}`)) {
+                abortController.abort();
+              }
+            }
+          }
+        );
+      } finally {
+        clearTimeout(safetyTimer);
+      }
+      assert.equal(validNeighbor.exitCode, 0);
     } finally {
       temporary.cleanup();
     }

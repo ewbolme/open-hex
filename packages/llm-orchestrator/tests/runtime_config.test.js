@@ -398,3 +398,145 @@ describe("validateRuntimeConfig fail-closed validation (G-1, INV-2, INV-5)", () 
     assert.equal(tooManyPowers.error.code, "INVALID_CONFIGURATION");
   });
 });
+
+/** Code Critic regressions: canonical proxyUrl, provider key parity, 32-bit timer cap, and nested validation. */
+describe("Runtime config Code Critic regressions (CODE-018, CODE-019, CODE-020, CODE-021)", () => {
+  /** CODE-018: Verifies non-canonical loopback, userinfo, leading-zero port, and dot-segment proxyUrls fail closed. */
+  test("rejects non-canonical proxyUrl variants while accepting canonical loopback proxyUrl", () => {
+    const nonCanonicalProxyUrls = [
+      "http://0x7f000001:41731/api/llm/proxy",
+      "http://127.1:41731/api/llm/proxy",
+      "http:@127.0.0.1:41731/api/llm/proxy",
+      "http://127.0.0.1:041731/api/llm/proxy",
+      "http://127.0.0.1:41731/x/../api/llm/proxy"
+    ];
+    for (const candidateProxyUrl of nonCanonicalProxyUrls) {
+      const validationResult = orchestrator.validateRuntimeConfig(
+        createRuntimeConfig({ proxyUrl: candidateProxyUrl })
+      );
+      assert.equal(validationResult.ok, false, candidateProxyUrl);
+      assert.equal(validationResult.error.code, "INVALID_CONFIGURATION", candidateProxyUrl);
+    }
+
+    const canonicalResult = orchestrator.validateRuntimeConfig(
+      createRuntimeConfig({ proxyUrl: "http://127.0.0.1:41731/api/llm/proxy" })
+    );
+    assert.equal(canonicalResult.ok, true);
+  });
+
+  /** CODE-019: Verifies providers map keys must exactly match profile.providerId. */
+  test("rejects providers map key mismatch with profile.providerId while accepting matching key", () => {
+    const mismatchedResult = orchestrator.validateRuntimeConfig(
+      createRuntimeConfig({
+        providers: {
+          alias_a: createProviderProfile("mock", { providerId: "different_id" })
+        },
+        powerProviderMap: { britain: "alias_a" }
+      })
+    );
+    assert.equal(mismatchedResult.ok, false);
+    assert.equal(mismatchedResult.error.code, "INVALID_CONFIGURATION");
+
+    const matchedResult = orchestrator.validateRuntimeConfig(
+      createRuntimeConfig({
+        providers: {
+          alias_a: createProviderProfile("mock", { providerId: "alias_a" })
+        },
+        powerProviderMap: { britain: "alias_a" }
+      })
+    );
+    assert.equal(matchedResult.ok, true);
+  });
+
+  /** CODE-020: Verifies timeout and retry-after limits reject values exceeding signed 32-bit timer ceiling. */
+  test("rejects timeout and retry limits above 2_147_483_647 ms while accepting exact 32-bit ceiling", () => {
+    const maxSignedInt32Ms = 2_147_483_647;
+    const overflowCases = [
+      {
+        label: "powerTurnTimeoutMs above int32 max",
+        limits: { powerTurnTimeoutMs: maxSignedInt32Ms + 1, roundTimeoutMs: maxSignedInt32Ms + 1 }
+      },
+      {
+        label: "roundTimeoutMs above int32 max",
+        limits: { roundTimeoutMs: maxSignedInt32Ms + 1 }
+      },
+      {
+        label: "retryAfterCapMs above int32 max",
+        limits: { retryAfterCapMs: maxSignedInt32Ms + 1 }
+      }
+    ];
+    for (const overflowCase of overflowCases) {
+      const validationResult = orchestrator.validateRuntimeConfig(
+        createRuntimeConfig({ limits: overflowCase.limits })
+      );
+      assert.equal(validationResult.ok, false, overflowCase.label);
+      assert.equal(validationResult.error.code, "INVALID_CONFIGURATION", overflowCase.label);
+    }
+
+    const ceilingNeighbor = orchestrator.validateRuntimeConfig(
+      createRuntimeConfig({
+        limits: {
+          powerTurnTimeoutMs: maxSignedInt32Ms,
+          roundTimeoutMs: maxSignedInt32Ms,
+          retryAfterCapMs: maxSignedInt32Ms
+        }
+      })
+    );
+    assert.equal(ceilingNeighbor.ok, true);
+  });
+
+  /** CODE-021: Verifies nested promptBudget, memoryCompaction, fallbackMode, and role map allowlists fail closed. */
+  test("rejects invalid promptBudget, memoryCompaction, fallbackMode, and unknown RoleArchetype map keys", () => {
+    const nestedInvalidCases = [
+      { label: "non-object promptBudget", config: createRuntimeConfig({ promptBudget: "invalid" }) },
+      {
+        label: "unknown promptBudget key",
+        config: createRuntimeConfig({ promptBudget: { unknownBudgetKey: 100 } })
+      },
+      { label: "non-object memoryCompaction", config: createRuntimeConfig({ memoryCompaction: 42 }) },
+      {
+        label: "unknown memoryCompaction key",
+        config: createRuntimeConfig({ memoryCompaction: { unknownCompactionKey: true } })
+      },
+      { label: "invalid fallbackMode", config: createRuntimeConfig({ fallbackMode: "aggressive" }) },
+      {
+        label: "unknown roleModels archetype",
+        config: createRuntimeConfig({
+          providers: {
+            mock_primary: createProviderProfile("mock", {
+              roleModels: { unknown_archetype: "mock-model" }
+            })
+          }
+        })
+      },
+      {
+        label: "unknown maxOutputTokensByRole archetype",
+        config: createRuntimeConfig({
+          providers: {
+            mock_primary: createProviderProfile("mock", {
+              maxOutputTokensByRole: { unknown_archetype: 512 }
+            })
+          }
+        })
+      }
+    ];
+    for (const invalidCase of nestedInvalidCases) {
+      const validationResult = orchestrator.validateRuntimeConfig(invalidCase.config);
+      assert.equal(validationResult.ok, false, invalidCase.label);
+      assert.equal(validationResult.error.code, "INVALID_CONFIGURATION", invalidCase.label);
+    }
+
+    const validNeighbor = orchestrator.validateRuntimeConfig(
+      createRuntimeConfig({
+        fallbackMode: "repeat_prior_plan",
+        providers: {
+          mock_primary: createProviderProfile("mock", {
+            roleModels: { high_command: "mock-staff-model" },
+            maxOutputTokensByRole: { high_command: 512 }
+          })
+        }
+      })
+    );
+    assert.equal(validNeighbor.ok, true);
+  });
+});

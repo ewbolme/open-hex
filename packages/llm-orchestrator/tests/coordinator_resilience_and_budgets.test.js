@@ -900,3 +900,110 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
     assert.equal(nonStage3Timeouts.length, 0);
   });
 });
+
+/** Code Critic regression: HALF_OPEN probe throwing DOMException AbortError keeps breaker HALF_OPEN. */
+describe("Resilience Code Critic regressions (CODE-014)", () => {
+  /** CODE-014: Verifies HALF_OPEN probe rejecting with AbortError on externalSignal aborts probe and promotes next waiter. */
+  test("abandons HALF_OPEN probe and promotes next waiter when adapter rejects with AbortError on external abort", async () => {
+    const runtimeState = createProviderRuntimeState();
+    const { sleepFn } = createInstantSleepSpy();
+    const config = createRuntimeConfig({
+      providers: { mock_primary: createProviderProfile("mock", { maxConcurrency: 4 }) },
+      limits: { maxTransportRetries: 2, outageConsecutiveFailures: 1 }
+    });
+
+    await runMajorPowerTurn({
+      matchId: "match_ho_throw_abort",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config,
+      transport: createMockEngineTransport({ topologyVariant: "sparse", initialTurn: 1 }),
+      providers: {
+        mock_primary: createHappyPathMockProvider({
+          onRequest: () => ({
+            ok: false,
+            error: { code: "PROVIDER_TRANSIENT_ERROR", message: "503", retryable: true }
+          })
+        }).adapter
+      },
+      providerRuntimeState: runtimeState,
+      sleepFn
+    });
+
+    const invokedTurnLabels = [];
+    let markProbeEntered;
+    const probeEntered = new Promise((resolve) => {
+      markProbeEntered = resolve;
+    });
+
+    /** Launches one sparse Turn-2 invocation bound to the shared HALF_OPEN breaker state. */
+    function launchProbeTurn(label, controller, throwAbortOnCancel) {
+      let markSliceReady;
+      const sliceReady = new Promise((resolve) => {
+        markSliceReady = resolve;
+      });
+      const baseTransport = createMockEngineTransport({ topologyVariant: "sparse", initialTurn: 2 });
+      const transport = {
+        ...baseTransport,
+        async getTheaterFowSlice(majorPowerId, theaterCommandId, sideId, aoMarginHexes) {
+          const sliceResult = await baseTransport.getTheaterFowSlice(
+            majorPowerId,
+            theaterCommandId,
+            sideId,
+            aoMarginHexes
+          );
+          markSliceReady();
+          return sliceResult;
+        }
+      };
+      const adapter = {
+        providerId: "mock_primary",
+        kind: "mock",
+        async invokeStructured(request) {
+          invokedTurnLabels.push(label);
+          if (throwAbortOnCancel) {
+            markProbeEntered();
+            return await new Promise((_resolve, reject) => {
+              if (request.signal.aborted) {
+                reject(new DOMException("aborted", "AbortError"));
+                return;
+              }
+              request.signal.addEventListener(
+                "abort",
+                () => reject(new DOMException("aborted", "AbortError")),
+                { once: true }
+              );
+            });
+          }
+          return { ok: true, value: createLlmResponse(createRoleJsonPayload(request)) };
+        }
+      };
+      const promise = runMajorPowerTurn({
+        matchId: "match_ho_throw_abort",
+        matchSeed: DEFAULT_MATCH_SEED,
+        config,
+        transport,
+        providers: { mock_primary: adapter },
+        providerRuntimeState: runtimeState,
+        signal: controller.signal,
+        sleepFn
+      });
+      return { promise, sliceReady };
+    }
+
+    const controllerA = new AbortController();
+    const probeTurnA = launchProbeTurn("probe_a", controllerA, true);
+    await probeEntered;
+
+    const promotedTurnB = launchProbeTurn("waiter_b", new AbortController(), false);
+    await promotedTurnB.sliceReady;
+    await new Promise((resolve) => setImmediate(resolve));
+
+    controllerA.abort();
+    const [outcomeA, outcomeB] = await Promise.all([probeTurnA.promise, promotedTurnB.promise]);
+    assert.equal(outcomeA.ok, false);
+    assert.equal(outcomeA.error.code, "ABORTED");
+    assert.equal(outcomeB.ok, true);
+    assert.equal(invokedTurnLabels.includes("waiter_b"), true);
+    assert.equal(outcomeB.value.fallbackSummary.byCause.outage_short_circuit, 0);
+  });
+});
