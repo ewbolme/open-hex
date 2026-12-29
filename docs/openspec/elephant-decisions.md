@@ -727,6 +727,25 @@
 - **Affected Contracts / Cuts:** `agent_prompts_and_memory` (Step 5 Iter 2 repair round + delta Code Critic Iteration 3).
 - **How to Revisit:** Independently re-audited by fresh delta `sdd_egm_synthesizer_code_critic` Iteration 3.
 
+### DEC-053 — Cut 6 (`agent_prompts_and_memory`) Step 5 Code Critic Iteration 3 (`APPROVED`) Triage (`CODE-001`–`CODE-009`)
+- **Authority:** Elephant decision (delegated upfront by user — Step 5 Executive Triage under Code Review Policy)
+- **Cut:** `agent_prompts_and_memory` (`packages/agent-prompts-and-memory`)
+- **Impact:** Low-Medium (closes the last 5 real production hardening gaps across 4 files — `scripts/lint.mjs`, `src/json_schema_validator.ts`, `src/memory_validation.ts`, `src/audit.ts` — while rejecting 4 pure test-expansion / test-only requests on an already-`APPROVED` `133`-test suite)
+- **Related Findings:** `agent_prompts_and_memory` `code_critic_report.md` Iteration 3 (`APPROVED`: `0` 🔴 Blockers, `5` 🟡 Majors `CODE-001`–`CODE-005`, `4` 🟢 Nits `CODE-006`–`CODE-009`; `13/16` Iter 2 findings `RESOLVED` including all `3` Blockers; `contract_readability` `PASS`, `prompt_governance` `FAST_PASS`; `0` compactions; all `25/25` production files cleanly full-audited)
+- **Decision:**
+  1. **ACCEPT 5 Real Production Hardening Fixes (`CODE-001`, `CODE-002`, `CODE-003`, `CODE-006`, `CODE-007`):**
+     - `CODE-001` (`scripts/lint.mjs`): Add unconditional recursive assignment/`for..of`/`for..in` LHS destructuring inspection flagging `"constructor"`/`"getBuiltinModule"` (plus `"getBuiltinModule"` in `ts.isBindingElement`) and static `+`/template string folding in `extractStaticStringKey`.
+     - `CODE-002` (`scripts/lint.mjs`): Reject `%`, `?`, and `#` in `isAllowedModuleSpecifier` to block WHATWG URL `%2e%2e` dot-segment traversal.
+     - `CODE-003` (`src/json_schema_validator.ts`): Reject `typeof current === "number" && !Number.isFinite(current)` at entry to `validateCandidateBoundsAndKeys` (keeping non-reflecting `"$"` path).
+     - `CODE-006` (`src/memory_validation.ts`): Add `!isPlainObject(output)` guard at entry to `validateAnalyticalPayloadStructure`.
+     - `CODE-007` (`src/audit.ts`): Restrict `PRIMITIVE` leaves in `inspectAllowlistValue` to finite JSON primitives (`string | boolean | finite number`), keeping `UNEXPECTED_OBJECT` for objects and returning `INVALID_PRIMITIVE` for `bigint`/`function`/`symbol`/`NaN`/`±Infinity`.
+     - Cover all 5 accepted production fixes with compact, strictly-additive regression tests (failure case + valid neighbor, zero edits to existing 133 passing tests), followed by one fresh `sdd_egm_green_implementer` pass and a single-shard delta `sdd_egm_synthesizer_code_critic` Iteration 4 re-audit over strictly those 4 modified files.
+  2. **REJECT 4 Pure Test-Expansion / Test-Only Requests (`CODE-004`, `CODE-005`, `CODE-008`, `CODE-009`):** Under Code Review Policy (*"accept all code-review requests except demands for excessive additional tests"*), reject `CODE-004` (9 more `memory_validation.ts` negative permutations), `CODE-005` (3 more non-null reachability cases for already-verified `Iter2:CODE-001`/`CODE-004`/`CODE-013` guards), `CODE-008` (modifying a locked test for a Nit, which would force a Step 4.5 Test Rigor re-audit), and `CODE-009` (`Object.isFrozen` test on already-verified `Iter2:CODE-016`), because zero production defects are reported in these 4 items and Cut 6 already has 133 locked passing tests across 32 suites.
+- **Rationale:** Closes every genuine `INV-7` AST-linter bypass, open-schema non-finite number gap, and runtime-resilience/primitive-type defense-in-depth gap in 4 tiny surgical edits while avoiding unnecessary test bloat and preserving quota for Cuts 7–17.
+- **Main Alternative & Trade-off:** Proceed directly to Confirmation 3 without fixing `CODE-001`–`CODE-003`/`CODE-006`/`CODE-007` (since Iteration 3 is already `APPROVED`), OR accept all 9 findings including `CODE-004`/`CODE-005`/`CODE-008`/`CODE-009`. Declined both under Code Review Policy: real production fixes should be accepted and independently re-audited, while excessive pure test-expansion requests should be rejected.
+- **Affected Contracts / Cuts:** `agent_prompts_and_memory` (Step 5 Iter 3 final polish + delta Code Critic Iteration 4 -> Step 6 Finalization).
+- **How to Revisit:** Independently re-audited by fresh single-shard delta `sdd_egm_synthesizer_code_critic` Iteration 4 over strictly the 4 modified files.
+
 
 
 
