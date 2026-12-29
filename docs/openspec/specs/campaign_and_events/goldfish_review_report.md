@@ -1,8 +1,8 @@
 ---
 sdd_spec_id: SPEC-campaign_and_events
 sdd_review_verdict: BLOCKED
-sdd_iteration: 1
-sdd_timestamp: '2026-12-29T23:15:00Z'
+sdd_iteration: 2
+sdd_timestamp: '2026-12-29T23:36:00Z'
 responsive_agents:
   - sdd_egm_gr_zoom_out
   - sdd_egm_gr_comprehension
@@ -296,3 +296,296 @@ dropped_agents: []
 * **OpenSpec Frontmatter, Deliverable Plan & Eval Scope (`sdd_egm_gr_implementation_readiness`)** — `sdd_impl_status: NOT_STARTED`, all 9 unique unchecked §4.1 deliverables, §4.2 coverage mappings, concrete native/`wasm32`/`xtask` commands in §4.3.1, and `Eval Scope: None` are complete and well-aligned.
 * **Upstream Grounding Spot-Checks (`sdd_egm_gr_codebase_details`)** — Workspace `members`/`default-members`, `SimPhaseId(300..400)` reservation, `sim_core` mutator names/signatures, `ConditionExpr` (10 variants) / `EventEffect` (11 variants) / `CampaignAction` (3 variants) coverage, `ground_and_supply::{calendar_date_for_turn, recompute_supply}`, `economy_and_production::prune_capitulated_production_orders`, and `xtask -- check` all match the repository accurately.
 * **Structural Economy (`sdd_egm_gr_conciseness`)** — Zero embedded multi-line implementation/sample code blocks, zero private helper bodies, and clean cross-references to §2.3.1/§2.3.3.
+
+
+---
+
+## Iteration 2 Review Findings
+
+### Executive Summary
+
+* **Verdict**: **BLOCKED** (3 `🔴 Blocker`, 12 `🟡 Major`, 25 `🟢 Nit` across 40 unique atomic findings `REV-039`–`REV-078`).
+* **Table Distribution**: Table 1 (Macro Architecture): 23 (`3 🔴`, `10 🟡`, `10 🟢`) | Table 2 (Implementation Deferrals): 1 (`1 🟢`) | Table 3 (Relitigations): 0 | Table 4 (Minor Formatting & Mechanical Quality): 16 (`2 🟡`, `14 🟢`).
+* **Active Roster**: 7/7 dispatched lenses completed with zero dropouts; `sdd_egm_gr_operability` pruned.
+* 🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module)
+* **Top Blocking Themes**:
+  1. Phase-1 blanket pre-validation rejects runtime-removed `FieldHq` `command_node_id`s, contradicting `SpawnUnit`'s fallback chain, breaking validator/executor parity, and bricking campaign events/decisions after `remove_field_hq` (`REV-039`).
+  2. `evaluate_capitulations` Phase 2 interleaves per-nation hex transfers before batch-wide entity disbandment, allowing doomed batch units/HQs to evacuate onto surviving allies' hexes and destroy surviving allied units (`REV-040`).
+  3. `DeclareWar` invokes `set_nation_belligerent_true` on already-belligerent opposing targets after flipping `active_power`, failing mid-mutation with `InvalidStateTransition` (`REV-041`).
+
+### Table 1: Macro Architecture Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-039 | 🔴 Blocker | Zoom Out, Boundary, Hostile Critic, Implementation Readiness | Phase-1 blanket pre-validation fails closed on unknown `command_node_id`s even though `FieldHq` nodes are mutably removed at runtime, contradicting `SpawnUnit` fallback and bricking events/decisions (§2.3.2, §2.3.3, §4.3.1). | Restrict Phase-1 unknown-ID checks strictly to immutable `StaticScenario` registries and resolve `SpawnUnit.command_node_id` strictly at execution time via §2.3.3 #6's fallback chain. | ACCEPTED | Phase-1 unknown-ID checks in §2.3.3 (cross-referenced from §2.3.2 `RespondDecision` per `REV-063`) restricted strictly to immutable `StaticScenario` registries (`hexes`, `major_powers`, `minor_nations`, `unit_types`, `events`, `options`), never checking runtime-mutable `command_node_id`. `SpawnUnit.command_node_id` resolves strictly at execution time in §2.3.3 #6 via fallback chain (including `default_command_node_id` if operational and owned by `controller`); §4.3.1 fallback test added. |
+| REV-040 | 🔴 Blocker | Hostile Critic, Boundary | `evaluate_capitulations` Phase 2 interleaves per-nation hex transfers before batch-wide disbandment, letting doomed batch units evacuate first and destroy surviving allied units (§2.3.4, §4.3.1). | Split Phase 2 into Phase 2a (dynamic batch-wide entity/attachment/`FieldHq`/decision disbandment) followed by Phase 2b (batch-wide hex transfer and capitulation commit). | ACCEPTED | Split §2.3.4 Phase 2 into Phase 2a (Steps 1–4 dynamically per `C` in `[MinorNationId ASC, MajorPowerId ASC]`) followed by Phase 2b (Steps 5–6 in the same order, transferring hexes so only surviving nations evacuate, committing `capitulate_nation`, and emitting `HexCaptured`/`NationCapitulated`); §4.3.1 multi-nation simultaneous-collapse test added. |
+| REV-041 | 🔴 Blocker | Hostile Critic, Implementation Readiness | `DeclareWar` calls `set_nation_belligerent_true` on already-belligerent opposing targets after flipping `active_power`, aborting mid-mutation with `InvalidStateTransition` (§2.3.2, §2.3.3 #2, §4.3.1). | Guard the target flip explicitly with `!target.belligerent` so already-belligerent targets perform no flip and emit no error. | ACCEPTED | Rewrote `DeclareWar` target-flip rule in §2.3.2 (reused by §2.3.3 #2) to guard on `!target.belligerent` (flipping controlling major if `!belligerent`, else target; performing no flip if already belligerent); §4.3.1 tests added for `!belligerent` major vs. already-belligerent opposing major and aligned minor. |
+| REV-042 | 🟡 Major | Implementation Readiness, Hostile Critic, Comprehension | `evaluate_campaign_events` leaves "candidate event" scope and `decision_prompt.options` validation timing undefined, risking mid-pass `CINV-4` failures on chained events or skewed `next_entity_seq` checks (§2.3.1, §2.3.3). | Define candidate events as all events not in `fired_one_shot_events` or `pending_decisions` (validating top-level condition/effects and excluding unchosen `decision_prompt.options` effects until `RespondDecision` or timeout). | ACCEPTED | Defined candidate events in §2.3.3 `evaluate_campaign_events` as all scenario events neither in `fired_one_shot_events` nor in `pending_decisions` (regardless of pre-pass condition truth), scoping Phase-1 pre-validation and `max_new_spawns` to top-level `condition` and `effects` (excluding unchosen `decision_prompt.options` effects until `RespondDecision` or timeout). |
+| REV-043 | 🟡 Major | Implementation Readiness, Hostile Critic | The O(1) `next_entity_seq` headroom check runs unconditionally even when `max_new_spawns == 0`, rejecting non-spawning actions and empty event/timeout passes near `u64::MAX` (§2.3.1–§2.3.3). | Guard the O(1) `next_entity_seq` headroom inequality strictly on `max_new_spawns > 0` so zero-spawn operations always bypass it. | ACCEPTED | Gated §2.3.1's O(1) `next_entity_seq` headroom inequality strictly on `max_new_spawns > 0` so zero-spawn operations (`max_new_spawns == 0`) always bypass the check; §4.3.1 description updated. |
+| REV-044 | 🟡 Major | Zoom Out, Comprehension | `SpawnMinorNation`'s contiguous-target `TransferHexes` flush rule breaks multi-recipient/interleaved breakaway partitions and leaves different-owner `TransferHexes` transitions ambiguous (§2.3.1 #3, §2.3.3 #4, §4.3.1). | Choose between an end-of-slice FIFO mobilization flush (preserving multi-recipient/interleaved armistice events) or explicitly clarifying contiguous-only flush termination on any other effect including a different-owner `TransferHexes`. | ACCEPTED | Option A adopted: replaced contiguous-target flushing in §2.3.3 #4 with a single FIFO end-of-slice mobilization flush inside `apply_event_effects` (skipping if `world.turn_meta().victor.is_some()`); §2.3.1 #3 updated per `REV-070` and §4.3.1 test updated to cover interleaved `SetDecisionFlag` and multi-recipient `TransferHexes` partitions. |
+| REV-045 | 🟡 Major | Comprehension | `CampaignActionValidator::validate`'s `NotActivePower` guard omits its leading `!`, literally rejecting valid active powers on the viewing side (§2.3.2). | Add the leading `!` negation so `NotActivePower` fires only when the active power is absent, capitulated, or not on `view.viewing_side()`. | ACCEPTED | Added missing leading `!` negation to §2.3.2 `CampaignActionValidator::validate` `NotActivePower` guard. |
+| REV-046 | 🟡 Major | Comprehension | `G-2` and `INV-3` claim exact 1:1 validator/executor parity without reconciling `RespondDecision`'s Phase-1 effect checks, hidden `next_entity_seq` overflow, and theater-cap fallback errors (§1.3, §2.3.1, §2.3.2, §2.4). | Clarify whether `CampaignActionValidator` mirrors static `option.effects` checks (with mapped `ValidationErrorCode`s) and note `ValidationView`-hidden host-only exceptions explicitly. | ACCEPTED | Updated §2.3.2 `RespondDecision` validation column to mirror pure-static `option.effects` checks (strictly `StaticScenario` per §2.3.3, mapping malformed static effects to `RuleViolation` after `NotOwnedByActivePower`); carved out the two `ValidationView`-hidden host-only safety exceptions (`next_entity_seq` overflow and `MAX_THEATERS_PER_POWER` zero-`TheaterBranchCommand` fallback) in G-2 (§1.3), §2.3.2, and INV-3 (§2.4); §4.3.1 parity test added. |
+| REV-047 | 🟡 Major | Comprehension | Phase-1 pre-validation specifies sea-hex/out-of-bounds rejection for `TransferHexes` but leaves `EventEffect::SpawnUnit.unit.hex` behavior unspecified on out-of-bounds or sea hexes (§2.3.1, §2.3.3). | Pin explicitly whether `SpawnUnit` rejects out-of-bounds/sea `unit.hex` in Phase 1 or falls back via Tier 2 nearest-land search (defining out-of-bounds `hex_distance` semantics). | ACCEPTED | Added explicit Phase-1 rejection in §2.3.3 for out-of-bounds or non-land (sea) `EventEffect::SpawnUnit` `unit.hex` coordinates (`PreconditionFailed`), delegating valid land hexes to §2.3.1 Tier 2 fallback. |
+| REV-048 | 🟡 Major | Comprehension | `ConditionExpr::HexControlledBy { hex, side }` does not specify whether a valid sea hex returns `Ok(false)` or fails with `PreconditionFailed` (§2.3.3). | State explicitly that valid sea hexes evaluate to `Ok(false)` (owner is `None`) rather than returning `PreconditionFailed`. | ACCEPTED | Explicitly stated in §2.3.3 `ConditionExpr::HexControlledBy` that valid in-bounds sea hexes evaluate to `Ok(false)` (owner is `None`), while out-of-bounds coordinates return `PreconditionFailed` via Full-AST Pre-Validation. |
+| REV-049 | 🟡 Major | Comprehension, Boundary | `annotate_campaign_events` omits both its 6-variant Cut 9 scope constraint (risking silent stripping of `FacilityReconciled`/contact attribution) and why empty `EventAttribution` suffices (§2.1, §2.2.3). | Document that `annotate_campaign_events` applies strictly to Cut 9's 6 emitted variants (explaining why `fog_of_war` needs zero attribution hints for them) and that `turn_engine` annotates other cuts' events separately. | ACCEPTED | Stated explicitly in §2.2.3 `annotate_campaign_events` (canonical home per `REV-065`) that it applies strictly to Cut 9's 6 emitted `DomainEvent` variants (carrying all fields `fog_of_war::filter_domain_event_for_side` needs without `EventAttribution` hints) and that `turn_engine` annotates `FacilityReconciled` and contact events separately with pre-mutation attribution. |
+| REV-050 | 🟡 Major | Boundary, Hostile Critic | `§2.3.4`'s Frame Condition restricts `destroy_task_force` collateral strictly to cross-power embarked ground units, omitting same-controlling-power ships and embarked units aboard an aligned minor's task force (§2.3.4). | Update the Frame Condition to note that `destroy_task_force` destroys all ships and embarked ground units (same-controlling-power or cross-power) carried aboard `C`'s task forces. | ACCEPTED | Updated §2.3.4 Frame Condition collateral clause to `"all ships and embarked ground units (same-controlling-power or cross-power) carried aboard C's destroyed task forces"`. |
+| REV-051 | 🟡 Major | Zoom Out | `§2.5` pins `Node.js 22 LTS` without noting its scheduled Maintenance LTS End-of-Life on April 30, 2027, risking avoidable CI lock-in while remaining compatible with `RSK-016`/`RSK-070` (§2.5). | Update `§2.5` to `Node.js >= 22 LTS` with a note recording Node 22's April 30, 2027 EOL and recommending Node 24/26 LTS on workspace CI upgrade. | ACCEPTED | Updated §2.5 Node.js pinned version to `>= 22 LTS` and noted Node 22 Maintenance LTS April 30, 2027 EOL with Node 24/26 LTS recommendation on workspace CI upgrade (`RSK-016`/`RSK-070` compatible). |
+| REV-052 | 🟢 Nit | Zoom Out, Comprehension | `resolve_expired_pending_decisions` pre-validates the calendar despite evaluating zero `ConditionExpr`s or dates, creating dead coupling with no stated rationale (§2.3.3). | Either remove calendar pre-validation from `resolve_expired_pending_decisions` or document explicitly that it is an intentional fail-fast guard against corrupt calendar metadata. | ACCEPTED | Option A adopted: removed `"calendar,"` from `resolve_expired_pending_decisions` pre-validation in §2.3.3 so it pre-validates strictly default-option effects (and §2.3.1 headroom check when `max_new_spawns > 0`). |
+| REV-053 | 🟢 Nit | Zoom Out, Codebase Details | `MAX_CONDITION_DEPTH` hardcodes `8_usize` instead of widening/reusing `scenario_schema::MAX_EVENT_CONDITION_DEPTH: u8`, creating literal drift and a type mismatch (§1.1, §1.3, §2.2.1, §2.2.2, §2.5). | Define `MAX_CONDITION_DEPTH: usize = scenario_schema::MAX_EVENT_CONDITION_DEPTH as usize;` and update the `scenario_schema` usage notes to include `MAX_EVENT_CONDITION_DEPTH`. | ACCEPTED | Defined `MAX_CONDITION_DEPTH` as `scenario_schema::MAX_EVENT_CONDITION_DEPTH as usize` (`8`) in §2.2.2 and updated `scenario_schema` runtime usage notes in §2.2.1 and §2.5 (coordinated with `REV-066`). |
+| REV-054 | 🟢 Nit | Hostile Critic, Codebase Details | `§2.3.3` leaves unspecified whether `DateAtLeast` target validation and `campaign_date_for_turn` start-date validation enforce `1..=9999` (`scenario_schema`) or astronomical `i32` years (`ground_and_supply`) (§2.3.3). | State explicitly in `§2.3.3` whether year validation enforces `1..=9999` or astronomical proleptic Gregorian `i32` bounds. | ACCEPTED | Pinned astronomical proleptic Gregorian `i32` year bounds (`month` in `1..=12`, `day` in `1..=days_in_month(year, month)`, `InvalidCalendar`/`IntegerOverflow` mappings matching `ground_and_supply::calendar_date_for_turn` bit-for-bit) in §2.3.3 Calendar Evaluation, Full-AST Pre-Validation, and `DateAtLeast`. |
+| REV-055 | 🟢 Nit | Boundary | `evaluate_condition` lacks an explicit trusted-host-only classification in `§2.2.3` even though `DecisionFlagSet` reads unprojected host-private `decision_flags` (`CINV-2`) (§2.2.3). | Label `evaluate_condition` as a trusted-host-only read-only entrypoint that must never be exposed directly to untrusted faction, AI, LLM, or UI callers. | ACCEPTED | Explicitly labeled `evaluate_condition` in §2.2.3 as a trusted-host-only read-only entrypoint never exposed to untrusted faction, AI, LLM, or UI callers (`DecisionFlagSet` / `CINV-2`). |
+| REV-056 | 🟢 Nit | Implementation Readiness | `evaluate_capitulations` clause (iv) describes `conqueror_power = None` narrowly as double-extinction, omitting an unaligned neutral whose `victor_side` has zero surviving majors (§2.3.4). | Reword clause (iv) to cover any case where no surviving major power matches clauses (i)–(iii), citing double-extinction and unaligned-neutral collapse as examples. | ACCEPTED | Reworded §2.3.4 Conqueror Power Selection clause (iv) to cover any case with no eligible surviving major under (i)–(iii), citing double-extinction and unaligned-neutral collapse as examples. |
+| REV-057 | 🟢 Nit | Comprehension | `evaluate_capitulations` Phase 1 does not state what `victor_side` a cascaded aligned minor receives for `conqueror_power` selection and `NationCapitulated` emission (§2.3.4). | Add "(inheriting `M`'s `victor_side`)" to the Phase-1 controlling-major cascade sentence. | ACCEPTED | Added `(inheriting M's victor_side)` to §2.3.4 Phase-1 controlling-major cascade sentence. |
+| REV-058 | 🟢 Nit | Comprehension | `DeclareWar` does not state the exact emission sequence for `active_power`, `opposing_controller`, and unaligned neutral minor `MinorAligned`/`WarEntered` events (§2.3.2). | Pin the exact emission sequence (`active_power` + its aligned minors -> `opposing_controller` + its existing aligned minors -> neutral `MinorAligned` -> neutral `WarEntered`). | ACCEPTED | Pinned exact `DeclareWar` event emission order in §2.3.2 (`active_power` + newly flipped aligned minors' `WarEntered` -> `opposing_controller` / opposing target + existing newly flipped aligned minors' `WarEntered` -> neutral `MinorAligned` -> neutral `WarEntered`). |
+| REV-059 | 🟢 Nit | Comprehension | `can_share_friendly_access` phrasing leaves slightly ambiguous whether a capitulated `actor` returns `false` when `actor == territory_owner` (§2.3.1). | State explicitly in `§2.3.1` that a capitulated `actor` always returns `false`. | ACCEPTED | Clarified in §2.3.1 Friendly Access Predicate that a capitulated `actor` always returns `false` (even when `actor == territory_owner`). |
+| REV-060 | 🟢 Nit | Comprehension | `TransferHexes` Sub-pass A covers unaligned-neutral ground units while Sub-pass B invokes `can_share_friendly_access`, which requires an `actor: &MajorPowerId` that unaligned neutrals lack (§2.3.3 #5). | Clarify whether unaligned-neutral ground units are unreachable by invariant or evacuated strictly to hexes owned by `Some(unit.owner)`. | ACCEPTED | Clarified in §2.3.3 #5 Sub-pass B that displaced unaligned-neutral ground units evacuate strictly to the nearest unoccupied land hex owned by `Some(unit.owner)` minimized by `(sim_core::hex_distance(orig_coord, candidate_coord), candidate_hex_id)`, or are destroyed via `world.destroy_ground_unit` if none exists. |
+| REV-061 | 🟢 Nit | Comprehension | `§2.3.1 #1` references "active `TheaterBranchCommand`" without defining inactivity and omits that `minor_theater_<slug>`/`minor_role_<slug>` slugs originate inside `sim_core` (§2.3.1 #1). | Define the exact active `TheaterBranchCommand` predicate and note that `sim_core::align_or_spawn_minor_nation` derives `<slug>`. | ACCEPTED | Defined active `TheaterBranchCommand` in §2.3.1 #1 (`world.command_nodes()` entry with `kind == CommandNodeKind::TheaterBranchCommand` and `owner_power == controlling_major_power`) and noted `sim_core::align_or_spawn_minor_nation` derives `<slug>` internally. |
+
+#### REV-039: Remove Mutable `command_node_id` From Phase-1 Pre-Validation
+* **Scope**: `design.md` §2.3.2 (`RespondDecision`), §2.3.3 (`apply_event_effects` Phase-1 Blanket Pre-Validation, #6 `SpawnUnit`, `evaluate_campaign_events`, `resolve_expired_pending_decisions`), and §4.3.1. (Broken condition interacting with `REV-005` and `REV-019`.)
+* **What's Wrong**: `REV-005`/`REV-019` put *"unknown ... command-node IDs"* inside Phase-1 Blanket Pre-Validation (`PreconditionFailed`). Unlike nations, powers, minors, sides, and unit types (immutable `StaticScenario` registries), `FieldHq` nodes are legally deleted at runtime via `WorldState::remove_field_hq` (on combat capture, `TransferHexes` Sub-pass B, or major-power capitulation), and `scenario_schema` permits `EventEffect::SpawnUnit { command_node_id: Some(field_hq_id), .. }`. Because `StaticScenario` keeps Turn-0 `oob.command_nodes` crate-private (`InitialTurnSetup`), Cut 9 can inspect only live `world.entities().command_nodes`. Once any referenced `FieldHq` is destroyed, `evaluate_campaign_events` permanently fails every subsequent turn even on untriggered events or capitulated owners, `resolve_expired_pending_decisions` deadlocks turn end, `RespondDecision` breaks `G-2`/`INV-3` validator/executor parity, and §2.3.3 #6's entire fallback chain becomes unreachable.
+* **How to Fix**: Remove `command-node IDs` from Phase-1 unknown-ID rejection in §2.3.2 and §2.3.3, keeping Phase-1 existence checks strictly on immutable `StaticScenario` registries (`nation`, `major_power`, `minor_nation`, `unit_type_id`, plus hex bounds/land terrain, `SetBelligerent { belligerent: true }`, flag key hygiene, and non-negative `GrantResources`). Resolve `SpawnUnit.command_node_id` strictly at execution time via §2.3.3 #6 (`Some(id)` if present in `world.entities().command_nodes`, operational, and owned by `controller` -> `default_command_node_id` -> lowest `TheaterBranchCommand` -> lowest `FieldHq` -> graceful skip). Add a §4.3.1 test verifying `evaluate_campaign_events`, `RespondDecision`, and `resolve_expired_pending_decisions` succeed via fallback after `remove_field_hq` / capitulation.
+
+#### REV-040: Split `evaluate_capitulations` Phase 2 Into Disbandment Then Transfer
+* **Scope**: `design.md` §2.3.4 (Phase 2 Steps 1–6) and §4.3.1.
+* **What's Wrong**: Phase 2 runs Steps 1–6 interleaved per nation `C` in `[MinorNationId ASC, MajorPowerId ASC]`. When multiple nations capitulate together (e.g., `UK` cascading to aligned minor `POLAND`, or simultaneous `FRANCE` + `UK` collapse while `US` survives with one free hex `H_US`), `C1`'s Step 5 transfers hexes while `C2`'s doomed ground units and `FieldHq`s are still alive on `C1`'s territory. During Sub-pass B evacuation (ascending `UnitId`), a doomed `C2` unit (`aaa_uk`) claims `H_US` first and forces a surviving `US` unit (`zzz_us`) to be destroyed—right before `C2`'s own Step 1 deletes `aaa_uk`, leaving `H_US` empty. Doomed `C2` `FieldHq`s can likewise distort surviving `FieldHq` tie-breaking or trigger unnecessary `reassign_command` calls before Step 4 deletes them.
+* **How to Fix**: Split Phase 2 into two batch-wide sub-phases preserving dynamic per-`C` entity queries (`REV-011`) and the canonical `[MinorNationId ASC, MajorPowerId ASC]` order: **Phase 2a** executes Steps 1–4 dynamically for every nation `C` in the batch (disbanding all batch ground units, task forces, surviving-TF minor ships, port ships, air wings, and major-power attachments/`FieldHq`s/pending decisions); **Phase 2b** then executes Steps 5–6 for every `C` (transferring remaining land hexes so only surviving nations evacuate, committing `capitulate_nation`, and emitting `HexCaptured`/`NationCapitulated`). Add a §4.3.1 multi-nation test verifying the surviving ally's unit evacuates intact.
+
+#### REV-041: Guard `DeclareWar` Target Flip With `!target.belligerent`
+* **Scope**: `design.md` §2.3.2 (`DeclareWar` Mutation column), §2.3.3 #2 (`EventEffect::DeclareWar`), and §4.3.1.
+* **What's Wrong**: A pre-war `!belligerent` `MajorPower` legally passes `DeclareWar` validation against an already-belligerent opposing `MajorPower` or aligned `MinorNation`. However, §2.3.2 states *"if `target` is opposing-side major or aligned minor whose controller is `!belligerent`, flip target's major power to `belligerent = true` (or target minor if controller already belligerent)"* without checking `!target.belligerent`. Because `sim_core`'s `set_nation_belligerent_true` rejects `belligerent == true` with `InvalidStateTransition` (and `CINV-6` keeps active aligned minors synchronized with their controller's belligerency), executing that clause literally flips `active_power` first and then aborts mid-mutation on the already-belligerent target (`CINV-4` partial mutation).
+* **How to Fix**: Rewrite the target-flip rule in §2.3.2 (reused by §2.3.3 #2): if `target` is an opposing-side major power or aligned minor and `!target.belligerent`, flip its controlling major power if that controller is `!belligerent` (propagating atomically inside `sim_core`), else flip `target`; if `target.belligerent` is already `true`, perform no target flip. Add §4.3.1 tests for a `!belligerent` major declaring war on an already-belligerent opposing major and aligned minor.
+
+#### REV-042: Define "Candidate Event" Scope & `decision_prompt.options` Validation Timing
+* **Scope**: `design.md` §2.3.1 (`next_entity_seq` Headroom Check) and §2.3.3 (`evaluate_campaign_events` Pass Semantics).
+* **What's Wrong**: `evaluate_campaign_events` pre-validates *"candidate event conditions/effects, and §2.3.1's O(1) `next_entity_seq` headroom"* without defining whether "candidate events" means (a) every event not in `fired_one_shot_events` and not in `pending_decisions`, or (b) only events whose condition is `true` pre-pass. Under (b), an earlier triggered event can flip a later event's condition `false -> true` mid-pass without Phase-1 validation or headroom counting (`CINV-4` risk); the spec also leaves unstated whether unchosen `decision_prompt.options` effects are validated at registration or only on `RespondDecision`/timeout.
+* **How to Fix**: Explicitly define candidate events in §2.3.3 as every event in `world.static_scenario().events().events` neither in `fired_one_shot_events` nor in `pending_decisions` (regardless of pre-pass condition truth), and state that Phase-1 pre-validation and `max_new_spawns` cover each candidate event's top-level `condition` and `effects`, excluding unchosen `decision_prompt.options` effects (validated strictly when executed via `RespondDecision` or `resolve_expired_pending_decisions`).
+
+#### REV-043: Gate `next_entity_seq` Headroom Check on `max_new_spawns > 0`
+* **Scope**: `design.md` §2.3.1 (`Pre-Commit O(1) next_entity_seq Headroom Check`), §2.3.2 (`RespondDecision`), and §2.3.3.
+* **What's Wrong**: §2.3.1 evaluates `u128::from(next_entity_seq) + u128::from(existing_entities) + u128::from(max_new_spawns) < u128::from(u64::MAX)` unconditionally. When `next_entity_seq` is within `existing_entities` of `u64::MAX`, zero-spawn operations (`max_new_spawns == 0`, e.g., major-to-major `DeclareWar`, non-joining `InfluenceMinor`, `TriggerVictory`/`SetDecisionFlag` decisions, or empty timeout calls) fail spuriously with `IntegerOverflow` and break `G-2`/`INV-3` parity on non-spawning `RespondDecision`s.
+* **How to Fix**: State explicitly in §2.3.1 that the O(1) `next_entity_seq` headroom inequality is enforced strictly when `max_new_spawns > 0` (no-op pass when `max_new_spawns == 0`).
+
+#### REV-044: Fix `SpawnMinorNation` Flush Rule for Multi-Recipient/Interleaved `TransferHexes`
+* **Scope**: `design.md` §2.3.1 #3, §2.3.3 #4, and §4.3.1. (Refines `REV-004` without reversing deferred mobilization.)
+* **What's Wrong**: Flushing queued `minor_mobilization_forces` *"immediately after any contiguous following `TransferHexes` effects targeting `Minor(minor_id)` (and before any non-`TransferHexes` effect...)"* both (1) breaks realistic WWII partition/breakaway events such as `[SpawnMinorNation(vichy, germany), TransferHexes(north -> germany), TransferHexes(south -> vichy)]`, flag-interleaved spawns, and dual-minor partitions (flushing prematurely before the minor receives its territory), and (2) leaves ambiguous what happens when a `TransferHexes` targeting a *different* `new_owner` immediately follows `SpawnMinorNation(A)`. **Trade-off preserved**: *Option A* (`FINDING-ZOOM-02`) replaces contiguous-target flushing with a single FIFO end-of-slice flush inside `apply_event_effects` (skipping if `victor.is_some()`), cleanly supporting multi-recipient and interleaved events with simpler code; *Option B* (`FINDING-COMP-04`) retains contiguous-target flushing and simply clarifies *"before any other effect—including a `TransferHexes` targeting a different `new_owner`—or before `TriggerVictory` or end of slice"*.
+* **How to Fix**: Pick Option A (recommended: append `(minor_id, controller, command_node_id)` to a FIFO queue and flush all queued rosters once at the end of `apply_event_effects` unless `victor.is_some()`, extending §4.3.1's test to cover interleaved `SetDecisionFlag` and multi-recipient `TransferHexes`) or Option B if mid-slice immediate mobilization is required by a specific authored event.
+
+#### REV-045: Fix Inverted `NotActivePower` Guard in `CampaignActionValidator::validate`
+* **Scope**: `design.md` §2.3.2 (`CampaignActionValidator` opening paragraph). (Broken wording interacting with `REV-014`.)
+* **What's Wrong**: Line 175 reads ``view.major_power_view(view.active_power()).is_some_and(|p| !p.capitulated && &p.side_id == view.viewing_side()) -> ValidationErrorCode::NotActivePower``, omitting the leading `!`. Read literally, it rejects valid active powers on the viewing side and allows invalid/capitulated/foreign powers through.
+* **How to Fix**: Add the leading `!` negation: ``!view.major_power_view(view.active_power()).is_some_and(|p| !p.capitulated && &p.side_id == view.viewing_side()) -> ValidationErrorCode::NotActivePower``.
+
+#### REV-046: Reconcile `1:1` Validation Parity Claim Against `RespondDecision` Host-Only Checks
+* **Scope**: `design.md` §1.3 (`G-2`), §2.3.1 (`align_or_spawn_minor`), §2.3.2 (`CampaignActionValidator` table), and §2.4 (`INV-3`).
+* **What's Wrong**: `G-2` and `INV-3` claim exact 1:1 `CampaignActionValidator` / `execute_campaign_action` parity, yet §2.3.2 lists `RespondDecision` validator checks only for `event_id`, `option_id`, and `pending_decision_owner`, while `execute_campaign_action` also runs Phase-1 static effect checks, `next_entity_seq` headroom (hidden from `ValidationView` under `CINV-2`), and theater-cap `TheaterBranchCommand` presence.
+* **How to Fix**: Specify in §2.3.2 whether `CampaignActionValidator` mirrors static `option.effects` checks (and which `ValidationErrorCode` each maps to), and explicitly carve out host-only checks invisible to `ValidationView` (such as `next_entity_seq` headroom) in `G-2`, `INV-3`, and §2.3.2.
+
+#### REV-047: Specify Out-of-Bounds / Sea-Hex Handling for `EventEffect::SpawnUnit`
+* **Scope**: `design.md` §2.3.1 (Hex Resolution) and §2.3.3 (Phase-1 Blanket Pre-Validation).
+* **What's Wrong**: Phase-1 pre-validation explicitly rejects out-of-bounds or non-land (sea) hexes in `TransferHexes`, but does not specify what `EventEffect::SpawnUnit { unit, .. }` does when `unit.hex` is out-of-bounds or a sea hex (fail Phase 1 with `PreconditionFailed`, fall back to Tier 2 nearest eligible land hex with defined distance semantics, or skip gracefully).
+* **How to Fix**: Add an explicit clause in §2.3.3 Phase-1 Pre-Validation stating whether `SpawnUnit` rejects out-of-bounds/sea `unit.hex` with `PreconditionFailed` or delegates to §2.3.1 Tier 2 fallback (defining how `hex_distance` handles out-of-bounds coordinates).
+
+#### REV-048: Specify Sea-Hex Behavior for `ConditionExpr::HexControlledBy`
+* **Scope**: `design.md` §2.3.3 (`ConditionExpr::HexControlledBy`).
+* **What's Wrong**: `HexControlledBy { hex, side }` resolves `hex_id` and checks `owner`, without stating whether a valid sea hex (always unowned) evaluates to `Ok(false)` or rejects with `PreconditionFailed`.
+* **How to Fix**: State explicitly in `HexControlledBy` that valid sea hexes evaluate to `Ok(false)` (since `owner` is `None`) while out-of-bounds coordinates return `PreconditionFailed`.
+
+#### REV-049: Document `annotate_campaign_events` 6-Variant Scope & Empty-Attribution Rationale
+* **Scope**: `design.md` §2.1 and §2.2.3 (`annotate_campaign_events`). (Refines `REV-007` without changing the signature.)
+* **What's Wrong**: `annotate_campaign_events(&[DomainEvent])` populates empty `EventAttribution { former_facility_owner_side: None, moving_entity_side: None, contacted_entity_side: None }` without (1) explicitly restricting callers to Cut 9's 6 emitted variants (if `turn_engine` passes mixed slices containing `naval_and_air_ops::FacilityReconciled` or ground/naval contact events, zeroed attribution silently strips event visibility), or (2) explaining why empty attribution is safe for those 6 variants (especially `HexCaptured` and `MinorAligned`/`MinorSpawned.command_node_id`).
+* **How to Fix**: Add one concise sentence in §2.2.3 (referenced from §2.1) stating that `annotate_campaign_events` applies strictly to Cut 9's 6 variants (`WarEntered`, `MinorAligned`, `MinorSpawned`, `HexCaptured`, `NationCapitulated`, `VictoryTriggered`)—which carry all fields `fog_of_war::filter_domain_event_for_side` needs directly without `EventAttribution` hints—and that `turn_engine` must annotate `FacilityReconciled` and contact events separately with pre-mutation attribution.
+
+#### REV-050: Broaden `evaluate_capitulations` Frame Condition Beyond Cross-Power Embarked Units
+* **Scope**: `design.md` §2.3.4 (Frame Condition). (Factual precision refinement to `REV-015`.)
+* **What's Wrong**: `§2.3.4`'s Frame Condition describes `destroy_task_force` collateral as *"strictly limited to cross-power embarked ground units aboard `C`'s destroyed task forces"*. However, `sim_core::WorldState::assemble_task_force` permits a `TaskForce` owned by an aligned minor `C` to hold ships and embarked ground units owned by `C`'s surviving controlling `MajorPower` or surviving sibling minors (same controlling power), all of which `destroy_task_force` destroys.
+* **How to Fix**: Reword the Frame Condition clause to *"all ships and embarked ground units (same-controlling-power or cross-power) carried aboard `C`'s destroyed task forces"*.
+
+#### REV-051: Note `Node.js 22 LTS` EOL (2027-04-30) & Allow `Node.js >= 22 LTS` in §2.5
+* **Scope**: `design.md` §2.5 (External Versions & Dependencies table).
+* **What's Wrong**: `§2.5` pins `Node.js 22 LTS` without noting that Node 22 ("Jod") is in Maintenance LTS and reaches scheduled End-of-Life on April 30, 2027 (~4 months out), while Node 24 LTS and Node 26 LTS are already released. Because Cut 9 uses Node solely to host `wasm-bindgen-test-runner` (zero Node 22-specific APIs), pinning strictly to an expiring release creates avoidable CI churn. (Preserves full compatibility with `architecture_brief.md` `RSK-016`/`RSK-070`'s current Node 22 LTS baseline.)
+* **How to Fix**: Update `§2.5` to `Node.js >= 22 LTS` with a note stating Node 22 Maintenance LTS reaches EOL on April 30, 2027 and recommending Node 24/26 LTS on workspace CI upgrade.
+
+#### REV-052: Remove or Justify Calendar Pre-Validation in `resolve_expired_pending_decisions`
+* **Scope**: `design.md` §2.3.3 (`resolve_expired_pending_decisions` Pass Semantics).
+* **What's Wrong**: `resolve_expired_pending_decisions` requires pre-validating the calendar even though it evaluates zero `ConditionExpr`s or `DateAtLeast` predicates (inconsistent with `RespondDecision`, which omits calendar validation), introducing an unexplained `InvalidCalendar`/`IntegerOverflow` failure mode. **Trade-off preserved**: *Option A* (`FINDING-ZOOM-04`) deletes `"calendar,"` to eliminate dead coupling; *Option B* (`FINDING-COMP-10`) keeps it and adds a brief rationale explaining intentional fail-fast validation against corrupt calendar metadata.
+* **How to Fix**: Prefer Option A (remove `"calendar,"` from `resolve_expired_pending_decisions` pre-validation so it checks only default-option effects and `next_entity_seq` headroom when `max_new_spawns > 0`), or adopt Option B with an explicit rationale clause.
+
+#### REV-053: Reuse `scenario_schema::MAX_EVENT_CONDITION_DEPTH as usize` for `MAX_CONDITION_DEPTH`
+* **Scope**: `design.md` §1.1, §1.3 (`G-1`), §2.2.1, §2.2.2 (`MAX_CONDITION_DEPTH`), and §2.5.
+* **What's Wrong**: `scenario_schema` is already a runtime dependency exporting `pub const MAX_EVENT_CONDITION_DEPTH: u8 = 8`, yet §2.2.2 hardcodes `8_usize` separately (risking literal drift and a `u8` vs. `usize` compile mismatch without explicit widening).
+* **How to Fix**: Define `pub const MAX_CONDITION_DEPTH: usize = scenario_schema::MAX_EVENT_CONDITION_DEPTH as usize;` in §2.2.2 (or match `u8`) and update the `scenario_schema` usage notes in §1.1, §1.3, §2.2.1, and §2.5 to mention both `is_valid_key_string` and `MAX_EVENT_CONDITION_DEPTH`.
+
+#### REV-054: Pin `DateAtLeast` & `campaign_date_for_turn` Year Bounds (`1..=9999` vs. Astronomical `i32`)
+* **Scope**: `design.md` §2.3.3 (`Calendar Evaluation` and `DateAtLeast`).
+* **What's Wrong**: `scenario_schema::validate_gregorian_date` restricts `start_year` and `DateAtLeast.year` to `1..=9999`, whereas `ground_and_supply::calendar_date_for_turn` accepts unbounded astronomical proleptic Gregorian `i32` years. `§2.3.3` does not specify which bound Cut 9 enforces for direct `evaluate_condition` and `campaign_date_for_turn` callers.
+* **How to Fix**: State explicitly in `§2.3.3` whether `DateAtLeast` target validation and `campaign_date_for_turn` start-date validation enforce `1..=9999` (matching `scenario_schema`) or astronomical `i32` years (matching `ground_and_supply`).
+
+#### REV-055: Mark `evaluate_condition` as Trusted-Host-Only (`decision_flags` `CINV-2` Boundary)
+* **Scope**: `design.md` §2.2.3 (`evaluate_condition`).
+* **What's Wrong**: `evaluate_condition` sits under a neutral helper heading without a caller-authorization statement, even though `ConditionExpr::DecisionFlagSet` reads unprojected host-private `world.diplomacy_weather().decision_flags` (`CINV-2`).
+* **How to Fix**: Explicitly classify `evaluate_condition` in §2.2.3 as a **trusted-host-only** read-only entrypoint (invoked strictly by authoritative engine/host code holding `&WorldState`, never exposed to untrusted faction, AI, LLM, or UI callers).
+
+#### REV-056: Broaden `conqueror_power = None` Clause (iv) Beyond Double-Extinction
+* **Scope**: `design.md` §2.3.4 (`Conqueror Power Selection`, clause (iv)).
+* **What's Wrong**: Clause (iv) states `None` occurs *"when both sides are extinct (zero surviving major powers on either side)"*, overlooking an unaligned neutral `MinorNation` (`SideDef::Neutral`) capitulating in the same batch that all major powers on `victor_side` capitulate while the other playable side survives.
+* **How to Fix**: Reword clause (iv) to *"else (iv) `None` when no eligible surviving major power exists under (i)–(iii) (e.g., double-extinction or an unaligned neutral whose `victor_side` has no surviving major powers)"*.
+
+#### REV-057: State Cascaded Aligned Minor `victor_side` Inheritance in `evaluate_capitulations`
+* **Scope**: `design.md` §2.3.4 (Phase 1 cascade and Phase 2 Step 6).
+* **What's Wrong**: Aligned minors added strictly via controlling-major `M`'s cascade (without independently meeting rules (a) or (b)) do not have an explicitly stated `victor_side` for `conqueror_power` selection or `DomainEvent::NationCapitulated { nation: C, victor_side }`.
+* **How to Fix**: Add `"(inheriting M's victor_side)"` to the Phase-1 cascade sentence in §2.3.4.
+
+#### REV-058: Pin `DeclareWar` Event Emission Order for Unaligned Neutral Targets
+* **Scope**: `design.md` §2.3.1 #2 and §2.3.2 (`DeclareWar` row).
+* **What's Wrong**: `§2.3.2` says *"Emit `WarEntered` and (if neutral) `MinorAligned` events"* without fixing the relative order of `active_power`, `opposing_controller`, and the neutral minor's events.
+* **How to Fix**: State the exact sequence in §2.3.2: `active_power` + its newly flipped aligned minors' `WarEntered` -> `opposing_controller` + its existing newly flipped aligned minors' `WarEntered` -> neutral `MinorAligned` -> neutral `WarEntered`.
+
+#### REV-059: Clarify `can_share_friendly_access` Returns `false` When `actor` Is Capitulated
+* **Scope**: `design.md` §2.3.1 (`can_share_friendly_access`).
+* **What's Wrong**: Saying `true` for `actor`'s own major power and `false` for capitulated nations leaves slightly ambiguous whether a capitulated `actor` returns `false` even when `actor == territory_owner`.
+* **How to Fix**: Add a brief clause clarifying that a capitulated `actor` always returns `false`.
+
+#### REV-060: Clarify Unaligned-Neutral Ground Unit Handling in `TransferHexes` Sub-pass B
+* **Scope**: `design.md` §2.3.3 #5 (`TransferHexes` Sub-pass A & B).
+* **What's Wrong**: Sub-pass A explicitly accounts for displacing unaligned-neutral ground units, while Sub-pass B evacuates all collected ground units using `sim_core::can_share_friendly_access`, which requires an `actor: &MajorPowerId` that unaligned neutrals do not have.
+* **How to Fix**: Clarify in §2.3.3 #5 whether unaligned-neutral ground units are unreachable by invariant (zero active units on unaligned minors) or evacuated strictly to unoccupied land hexes owned by `Some(unit.owner)`.
+
+#### REV-061: Define "Active `TheaterBranchCommand`" & `sim_core` `<slug>` Derivation in §2.3.1
+* **Scope**: `design.md` §2.3.1 #1 (`align_or_spawn_minor`).
+* **What's Wrong**: §2.3.1 #1 cites *"active `TheaterBranchCommand`"* without stating what distinguishes active vs. inactive nodes, and does not note that `<slug>` in `minor_theater_<slug>` / `minor_role_<slug>` is derived inside `sim_core::align_or_spawn_minor_nation`.
+* **How to Fix**: Add one concise clause defining the active `TheaterBranchCommand` check and noting `sim_core::align_or_spawn_minor_nation` derives `<slug>`.
+
+---
+
+### Table 2: Implementation Deferrals ([DEFERRED_TO_IMPLEMENTATION])
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-062 | 🟢 Nit | Codebase Details | `§2.3.4` Step 2 wording reads like a per-ship call to `world.sink_ships_in_task_force`, whereas its `sim_core` signature takes `&BTreeSet<ShipId>` once per task force (§2.3.4). | `[DEFERRED_TO_IMPLEMENTATION]` Collect `C`'s `ShipId`s per surviving task force into a `BTreeSet<ShipId>` and pass it once to `world.sink_ships_in_task_force(task_force_id, &sunk_ship_ids)`. | `[DEFERRED_TO_IMPLEMENTATION]` | `[DEFERRED_TO_IMPLEMENTATION]` Collect `C`'s `ShipId`s inside each surviving task force into a `BTreeSet<ShipId>` and call `world.sink_ships_in_task_force(task_force_id, &sunk_ship_ids)` once per affected task force during `/sdd-egm-build campaign_and_events` (no `design.md` edit required). |
+
+#### REV-062: Use `&BTreeSet<ShipId>` Batch Call for `sink_ships_in_task_force`
+* **Scope**: `design.md` §2.3.4 (Phase 2 Step 2).
+* **What's Wrong**: `crates/sim_core/src/mutators/naval_air.rs` defines `sink_ships_in_task_force(&mut self, task_force_id: &TaskForceId, sunk_ship_ids: &BTreeSet<ShipId>) -> Result<Vec<UnitId>, SimError>`. Saying *"remove them in ascending `ShipId` order via `world.sink_ships_in_task_force`"* obscures the batch signature (behaviorally identical because `sink_ships_in_task_force` clears excess embarked units in descending `UnitId` order).
+* **How to Fix**: `[DEFERRED_TO_IMPLEMENTATION]` Collect `C`'s `ShipId`s inside each surviving task force into a `BTreeSet<ShipId>` and invoke `world.sink_ships_in_task_force(task_force_id, &sunk_ship_ids)` once per affected task force.
+
+---
+
+### Table 3: Relitigation Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+
+*(No relitigation findings on Iteration 2.)*
+
+---
+
+### Table 4: Minor Formatting & Mechanical Quality
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-063 | 🟡 Major | Conciseness | The Phase-1 `EventEffect` pre-validation checklist is duplicated three ways across `§2.3.2` `RespondDecision`, `§2.3.3` blanket pre-validation, and `§2.3.3` `#1`/`#5`/`#10` (§2.3.2, §2.3.3). | Keep the single authoritative checklist in `§2.3.3` Phase-1 Blanket Pre-Validation and replace the duplicates in `§2.3.2` and `§2.3.3` `#1`/`#5`/`#10` with a brief cross-reference. | ACCEPTED | Consolidated Phase-1 `EventEffect` pre-validation checklist once in §2.3.3 (updated per `REV-039`/`REV-047`), replaced §2.3.2 `RespondDecision` parenthetical with cross-reference, and removed duplicate lead-ins in §2.3.3 `#1`, `#5`, and `#10`. |
+| REV-064 | 🟡 Major | Conciseness | `§2.3.1`'s O(1) `next_entity_seq` headroom check is repeated seven additional times across `§2.3.2` and `§2.3.3` (§2.3.1–§2.3.3). | Keep the canonical rule in `§2.3.1` plus at most one cross-reference each in `§2.3.2`'s intro and `§2.3.3`'s Phase-1 bullet, trimming the five per-row/per-pass echoes. | ACCEPTED | Kept canonical headroom rule in §2.3.1 (updated per `REV-043`) with one cross-reference in §2.3.2 intro (noting `InfluenceMinor` on join threshold only) and one in §2.3.3 Phase-1 bullet; trimmed five redundant per-row/per-pass repetitions. |
+| REV-065 | 🟢 Nit | Conciseness | The `annotate_campaign_events` / `FowSession` redaction caller contract is repeated verbatim three times across `§2.1` and `§2.2.3` (§2.1, §2.2.3). | Keep the full caller contract once in `§2.2.3` (`annotate_campaign_events`) and shorten `§2.1` and the `§2.2.3` telemetry note to cross-references. | ACCEPTED | Kept complete `annotate_campaign_events` / `FowSession` caller contract (with `REV-049` scope/rationale) once in §2.2.3; shortened duplicate mentions in §2.1 and §2.2.3 telemetry note to cross-references. |
+| REV-066 | 🟢 Nit | Conciseness | The `scenario_schema` runtime dependency rationale is repeated four times with minor drift (`ScenarioBundle` test fixtures omitted in `§1.1`/`G-1`) (§1.1, §1.3, §2.2.1, §2.5). | State the full rationale once in `§2.2.1` (concise Role cell in `§2.5`) and point `§1.1` and `G-1` back to `§2.2.1`. | ACCEPTED | Stated complete `scenario_schema` runtime rationale once in §2.2.1 (concise Role cell in §2.5, including `is_valid_key_string`, `MAX_EVENT_CONDITION_DEPTH` per `REV-053`, and `ScenarioBundle` test fixtures); pointed §1.1 and G-1 back to §2.2.1. |
+| REV-067 | 🟢 Nit | Conciseness | `evaluate_condition` repeats the same error checks in both its Full-AST Pre-Validation intro and seven of the ten variant bullets below it (§2.3.3). | Move empty `All`/`Any` `conditions` into the intro summary and reduce the variant bullets to pure boolean evaluation rules. | ACCEPTED | Moved empty `All`/`Any` `conditions` (and out-of-bounds `hex`) into §2.3.3 Full-AST Pre-Validation intro and trimmed all 10 variant bullets to pure boolean semantics (retaining `REV-048` sea-hex rule and `REV-054` astronomical `i32` reference). |
+| REV-068 | 🟢 Nit | Conciseness | `§2.3.4` Phase 2 Step 5 re-summarizes `§2.3.3 #5`'s two-sub-pass hex-transfer steps verbatim right after cross-referencing it (§2.3.4). | Replace the repeated Sub-pass A/B summary with a cross-reference to `§2.3.3 #5` retaining only the capitulation-specific batch-exclusion delta. | ACCEPTED | Cross-referenced §2.3.3 #5 in §2.3.4 Phase 2b Step 5 (coordinated with `REV-040`), retaining only the capitulation-specific batch-exclusion delta and `conqueror_power is None` skip rule. |
+| REV-069 | 🟢 Nit | Conciseness | `§2.3.3` repeats *"Always returns empty `triggered_events` and `registered_decisions`."* already stated in `§2.2.3` (§2.2.3, §2.3.3). | Delete the trailing duplicate sentence from `§2.3.3` `resolve_expired_pending_decisions` Pass Semantics. | ACCEPTED | Deleted duplicate trailing sentence from §2.3.3 `resolve_expired_pending_decisions` Pass Semantics. |
+| REV-070 | 🟢 Nit | Conciseness | `§2.3.1` Step 3 echoes `SpawnMinorNation`'s contiguous flush rule right before cross-referencing `§2.3.3 #4` (§2.3.1 #3). | Tighten `§2.3.1` Step 3's final sentence to *"For `SpawnMinorNation`, mobilization is deferred per `§2.3.3 #4`."* | ACCEPTED | Shortened §2.3.1 Step 3 final sentence to `"For SpawnMinorNation, mobilization is deferred per §2.3.3 #4."` (coordinated with `REV-044` Option A). |
+| REV-071 | 🟢 Nit | Implementation Readiness | `§4.1` Deliverable 3 groups public `evaluate_condition` with `pub(crate)` calendar helpers under *"Internal Calendar/Condition Helpers"* (§4.1 vs. §2.2.3). | Rename Deliverable 3 to distinguish the internal calendar helper from public `evaluate_condition`. | ACCEPTED | Reworded §4.1 Deliverable 3 to distinguish `Internal Calendar Helper & Public evaluate_condition` (preserving unchecked `[ ]` status). |
+| REV-072 | 🟢 Nit | Comprehension | `G-4` says effects execute *"in canonical order"*, conflicting with `§2.3.3`'s *"authored slice order"* (§1.3 vs. §2.3.3). | Reword `G-4` to *"in authored slice order (evaluating events in ascending `EventId` order)"*. | ACCEPTED | Reworded §1.3 G-4 to `"in authored slice order (evaluating events in ascending EventId order)"`. |
+| REV-073 | 🟢 Nit | Comprehension | `§2.1`'s architecture flowchart omits `scenario_schema`, which is a runtime dependency in `§2.2.1` and `§2.5` (§2.1). | Add a `scenario_schema` input node to the `§2.1` Mermaid diagram. | ACCEPTED | Added `scenario_schema` input node (wiring `Val`, `Exec`, and `Ev`) to §2.1 Mermaid architecture flowchart. |
+| REV-074 | 🟢 Nit | Comprehension | `§2.2.2`'s constants table does not mark `PHASE_*` and ruleset constants explicitly as `pub const` (§2.2.2). | Note in `§2.2.2` that all tabulated constants are `pub const` exports. | ACCEPTED | Added phrase in §2.2.2 stating all tabulated constants are `pub const` exports. |
+| REV-075 | 🟢 Nit | Comprehension | `world.turn_meta().turn` is compared to `max_rounds` and multiplied by `days_per_round` without stating once that `turn` is a 1-based round counter (§2.3.3, §2.3.5). | Add one brief note clarifying `world.turn_meta().turn` is a 1-based round counter rather than a per-power turn counter. | ACCEPTED | Added 1-based round counter parenthetical in §2.3.3 Calendar Evaluation and referenced it in §2.3.5. |
+| REV-076 | 🟢 Nit | Comprehension | `§2.3.3` `HexControlledBy` refers to `owner_slot` without explaining it instead of `owner` (`Option<NationId>`) (§2.3.3). | Replace `owner_slot` with `owner` (`Option<NationId>`). | ACCEPTED | Replaced `owner_slot` with `owner` (`Option<NationId>`) in §2.3.3 `ConditionExpr::HexControlledBy`. |
+| REV-077 | 🟢 Nit | Comprehension | `§1.3` `G-6` omits `EventEffect::TriggerVictory`, which `INV-6` lists as a victory trigger (§1.3 vs. §2.4). | Add `EventEffect::TriggerVictory` to `G-6` to match `INV-6`. | ACCEPTED | Added `EventEffect::TriggerVictory` to §1.3 G-6 to match INV-6. |
+| REV-078 | 🟢 Nit | Comprehension | `§1.1` leaves `OobSpec::minor_mobilization_forces` unqualified (from `scenario_schema::`) and uses `AST`/`DAG` without expansion on first mention (§1.1, §2.1). | Qualify `scenario_schema::OobSpec::minor_mobilization_forces` and expand `AST` (Abstract Syntax Tree) and `DAG` (Directed Acyclic Graph) on first mention. | ACCEPTED | Qualified `scenario_schema::OobSpec::minor_mobilization_forces` and expanded `Abstract Syntax Tree (AST)` in §1.1 and `Directed Acyclic Graph (DAG)` in §2.1. |
+
+#### REV-063: Consolidate 3-Way Duplication of Phase-1 `EventEffect` Pre-Validation Checklist
+* **Scope**: `design.md` §2.3.2 (`RespondDecision`), §2.3.3 (`Phase-1 Blanket Pre-Validation`), and §2.3.3 `#1`, `#5`, `#10`.
+* **What's Wrong**: The same Phase-1 pre-validation list is enumerated in `§2.3.2` `RespondDecision`, repeated verbatim in `§2.3.3`'s blanket pre-validation bullet, and echoed a third time inside `#1`, `#5`, and `#10`, creating drift risk (note: coordinate with `REV-039` when dropping `command-node IDs`).
+* **How to Fix**: Keep the single authoritative list in `§2.3.3` Phase-1 Blanket Pre-Validation, replace `§2.3.2`'s 6-item parenthetical with a cross-reference, and delete the redundant `"Phase 1 rejects..."` / `"Phase 1 fails closed..."` lead-ins in `#1`, `#5`, and `#10`.
+
+#### REV-064: Deduplicate 8× Repetition of O(1) `next_entity_seq` Headroom Check
+* **Scope**: `design.md` §2.3.1, §2.3.2 (intro + 3 table rows), and §2.3.3 (Phase-1 bullet + `evaluate_campaign_events` + `resolve_expired_pending_decisions`).
+* **What's Wrong**: After `§2.3.1` defines the check canonically and names all three entrypoints, the spec repeats *"`§2.3.1`'s O(1) `next_entity_seq` headroom check"* seven more times.
+* **How to Fix**: Keep the canonical rule in `§2.3.1` (updated per `REV-043`), keep at most one blanket cross-reference in `§2.3.2`'s intro (noting `InfluenceMinor` checks only on join threshold) and one in `§2.3.3`'s Phase-1 bullet, and trim the five per-row/per-pass repetitions.
+
+#### REV-065: Deduplicate 3× Repetition of `annotate_campaign_events` / `FowSession` Redaction Clause
+* **Scope**: `design.md` §2.1 and §2.2.3 (`annotate_campaign_events` bullet + telemetry paragraph).
+* **What's Wrong**: The exact caller contract for wrapping emitted events into `FowSession::{execute_action, mutate_world, complete_turn}` is restated three times.
+* **How to Fix**: Keep the complete contract (including `REV-049`'s scope/rationale sentence) once in `§2.2.3` (`annotate_campaign_events`) and shorten the other two mentions to brief cross-references.
+
+#### REV-066: Consolidate 4× Repetition & Drift of `scenario_schema` Runtime Dependency Rationale
+* **Scope**: `design.md` §1.1, §1.3 (`G-1`), §2.2.1, and §2.5.
+* **What's Wrong**: The promotion rationale appears four times with minor drift (`ScenarioBundle` test fixtures appear in `§2.2.1`/`§2.5` but not `§1.1`/`G-1`).
+* **How to Fix**: Keep the complete rationale once in `§2.2.1` (concise Role cell in `§2.5`, updated per `REV-053`) and point `§1.1` and `G-1` to `§2.2.1`.
+
+#### REV-067: Remove Repeated Condition Error Checks From `evaluate_condition` Variant Bullets
+* **Scope**: `design.md` §2.3.3 (`Condition Evaluation`).
+* **What's Wrong**: Seven of the ten variant bullets repeat error checks already stated in the Full-AST Pre-Validation intro sentence immediately above them.
+* **How to Fix**: Add empty `All`/`Any` `conditions` to the intro summary and reduce the variant bullets to pure boolean evaluation semantics.
+
+#### REV-068: Trim Verbatim `§2.3.3 #5` Re-Summary Inside `§2.3.4` Phase 2 Step 5
+* **Scope**: `design.md` §2.3.4 (Phase 2 Step 5).
+* **What's Wrong**: Immediately after referencing `§2.3.3 #5`'s two-sub-pass batch flow, Step 5 re-lists Sub-pass A and Sub-pass B steps verbatim.
+* **How to Fix**: Cross-reference `§2.3.3 #5` and keep only the capitulation-specific delta (Sub-pass B also excludes previously capitulated nations and all Phase-1 batch nations from friendly-access candidates).
+
+#### REV-069: Remove Duplicate Empty-`triggered_events`/`registered_decisions` Line in `§2.3.3`
+* **Scope**: `design.md` §2.2.3 and §2.3.3 (`resolve_expired_pending_decisions`).
+* **What's Wrong**: `§2.3.3` repeats *"Always returns empty `triggered_events` and `registered_decisions`."* identically from `§2.2.3`.
+* **How to Fix**: Delete the trailing duplicate sentence in `§2.3.3`.
+
+#### REV-070: Trim `SpawnMinorNation` Deferred-Flush Echo in `§2.3.1` Step 3
+* **Scope**: `design.md` §2.3.1 Step 3 vs. §2.3.3 #4.
+* **What's Wrong**: `§2.3.1` Step 3 echoes the deferred flush rule right before referring to `§2.3.3 #4`.
+* **How to Fix**: Shorten the final sentence of `§2.3.1` Step 3 to *"For `SpawnMinorNation`, mobilization is deferred per `§2.3.3 #4`."*
+
+#### REV-071: Distinguish Public `evaluate_condition` From `pub(crate)` Calendar Helper in `§4.1` Deliverable 3
+* **Scope**: `design.md` §4.1 (row 3) vs. §2.2.3.
+* **What's Wrong**: Row 3 says *"Internal Calendar/Condition Helpers"* even though `evaluate_condition` is `pub fn` (only `CampaignCalendarDate` and `campaign_date_for_turn` were demoted to `pub(crate)` under `REV-023`).
+* **How to Fix**: Reword Deliverable 3 to *"Ruleset Constants, Reserved SimPhaseIds, Error Taxonomy, Event Annotation, Internal Calendar Helper & Public `evaluate_condition` (`campaign_and_events`)"*.
+
+#### REV-072: Align `G-4` "Canonical Order" Wording With `§2.3.3` "Authored Slice Order"
+* **Scope**: `design.md` §1.3 (`G-4`) vs. §2.3.3.
+* **What's Wrong**: `G-4` writes *"in canonical order"* for effects, which can be misread as sorted order rather than `§2.3.3`'s authored slice order.
+* **How to Fix**: Reword `G-4` to *"in authored slice order (evaluating events in ascending `EventId` order)"*.
+
+#### REV-073: Include `scenario_schema` Node in `§2.1` Architecture Flowchart
+* **Scope**: `design.md` §2.1 (Mermaid diagram).
+* **What's Wrong**: `scenario_schema` is a direct runtime dependency in `§2.2.1` and `§2.5` but omitted from the `§2.1` flowchart.
+* **How to Fix**: Add `scenario_schema` to the `§2.1` diagram.
+
+#### REV-074: Mark `§2.2.2` Constants Explicitly as `pub const`
+* **Scope**: `design.md` §2.2.2.
+* **What's Wrong**: The constants table does not explicitly state `pub const` visibility.
+* **How to Fix**: Add one short phrase noting the tabulated constants are `pub const`.
+
+#### REV-075: Clarify `world.turn_meta().turn` Is a 1-Based Round Counter
+* **Scope**: `design.md` §2.3.3 (`Calendar Evaluation`) and §2.3.5.
+* **What's Wrong**: `turn` is compared against `max_rounds` and used in `(turn - 1) * days_per_round` without stating once that `turn` is a 1-based round counter rather than a per-power turn counter.
+* **How to Fix**: Add one brief parenthetical defining `world.turn_meta().turn` as a 1-based round counter.
+
+#### REV-076: Replace Unexplained `owner_slot` With `owner` (`Option<NationId>`) in `HexControlledBy`
+* **Scope**: `design.md` §2.3.3 (`HexControlledBy`).
+* **What's Wrong**: `owner_slot` is unexplained jargon when `hex_dynamic.owner` is `Option<NationId>`.
+* **How to Fix**: Replace `owner_slot` with `owner` (`Option<NationId>`).
+
+#### REV-077: Mention `EventEffect::TriggerVictory` in `§1.3` `G-6` (Matching `INV-6`)
+* **Scope**: `design.md` §1.3 (`G-6`) vs. §2.4 (`INV-6`).
+* **What's Wrong**: `G-6` lists total capitulation and `max_rounds` VP but omits `EventEffect::TriggerVictory`, which `INV-6` includes.
+* **How to Fix**: Add `EventEffect::TriggerVictory` to `G-6`.
+
+#### REV-078: Qualify `scenario_schema::OobSpec::minor_mobilization_forces` & Expand `AST`/`DAG`
+* **Scope**: `design.md` §1.1 and §2.1.
+* **What's Wrong**: `OobSpec::minor_mobilization_forces` lacks the `scenario_schema::` qualifier on first use, and `AST` and `DAG` are unexpanded on first mention.
+* **How to Fix**: Qualify `scenario_schema::OobSpec::minor_mobilization_forces` and expand `AST` (Abstract Syntax Tree) and `DAG` (Directed Acyclic Graph) on first mention.
+
+---
+
+### Clean Architectural Passes
+
+* 🟢 **PASS: Fast-Pass (`sdd_egm_gr_operability`)** — Operability review omitted for non-containerized `module` archetype (`crates/campaign_and_events` is a pure-Rust deterministic simulation library with zero daemon/server health probes or cloud infrastructure).
+* **Physical Codebase Grounding (`sdd_egm_gr_codebase_details`)** — 0 `🔴 Blocker`, 0 `🟡 Major`: all referenced file paths, workspace dependency pins (`1.100.1`, `edition = "2024"`, `thiserror 2.0.21`, `wasm-bindgen =0.2.130`, `wasm-bindgen-test 0.3.80`), `SimPhaseId(300..400)` reservation, `ConditionExpr` (10 variants), `EventEffect` (11 variants), `CampaignAction` (3 variants), `CommandableEntityRef` (4 variants), `sim_core` mutators/accessors, `fog_of_war` exports/`EventAttribution`/`FowSession`, `ground_and_supply` and `economy_and_production` APIs, and `xtask -- check` match the repository on disk.
+* **Archetype, Scope & Structural Economy (`sdd_egm_gr_boundary`, `sdd_egm_gr_zoom_out`, `sdd_egm_gr_conciseness`)** — `sdd_cut_archetype: module` matches `architecture_brief.md` with zero silent downgrade and zero edits to Cuts 1–8; zero un-settled `ARCHITECTURAL_DIVERGENCE`; zero embedded implementation/sample code bloat; prior Iteration 1 fixes (`REV-001`–`REV-038`) remain respected with zero relitigations.
+* **OpenSpec Frontmatter & Verification Scaffolding (`sdd_egm_gr_implementation_readiness`)** — `sdd_impl_status: NOT_STARTED`, 9 unique unchecked deliverables in `§4.1`, complete `§4.2` coverage table (`REV-033` preserved), concrete native/`wasm32`/`xtask` commands in `§4.3.1`, and `Eval Scope: None` in `§4.3.2` are intact.
