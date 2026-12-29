@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { unsealMemoryEnvelope } from "../../agent-prompts-and-memory/dist/index.js";
 import { runMajorPowerTurn, runMatchLoop } from "../dist/browser/index.js";
 import { createProviderProfile, createRuntimeConfig } from "./config_fixtures.js";
 import {
@@ -306,6 +307,20 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
       providers: { mock_primary: adapter }
     });
     assert.equal(outcome.ok, true);
+    const unsealedStrategic = unsealMemoryEnvelope(outcome.value.updatedMemory.strategicEnvelope, {
+      side_id: "allies",
+      major_power_id: "britain",
+      bank_kind: "strategic"
+    });
+    assert.equal(unsealedStrategic.ok, true);
+    const persistedOpsNote = unsealedStrategic.value.strategic_notes.find((note) => note.topic === "ops");
+    assert.ok(persistedOpsNote && persistedOpsNote.summary.includes("[REDACTED]"));
+    const strategicDispatch = outcome.value.staffDispatches.find(
+      (entry) => entry.kind === "stage2_strategic" && entry.archetype === "high_command"
+    );
+    assert.ok(strategicDispatch);
+    const dispatchOpsNote = strategicDispatch.strategicNotes.find((note) => note.topic === "ops");
+    assert.ok(dispatchOpsNote && dispatchOpsNote.summary.includes("[REDACTED]"));
     assertNoSecretLeaked(
       "PowerTurnOutcome",
       JSON.stringify({
@@ -317,8 +332,8 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
     );
   });
 
-  /** Verifies runMatchLoop decrements roundTokenBudget within a round and resets it on Turn-2 increment. */
-  test("runMatchLoop inherits reduced roundTokenBudget within a round and resets it across Turn-2 boundary", async () => {
+  /** Builds a fixed-usage mock provider and low-output profile for round-token budget boundary tests. */
+  function createFixedUsageLoopSetup() {
     const tightUsage = { inputTokens: 250, outputTokens: 250, cachedInputTokens: 0 };
     const lowOutputProfile = createProviderProfile("mock", {
       maxConcurrency: 1,
@@ -334,8 +349,12 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
         return { ok: true, value: createLlmResponse(createRoleJsonPayload(request), { usage: tightUsage }) };
       }
     }).adapter;
+    return { lowOutputProfile, fixedUsageProvider };
+  }
 
-    // 7 Britain seats x 500 tokens = 3500 tokens/turn; budget 5000 fits 1 full turn, fails 2 cumulative turns without reset.
+  /** Verifies runMatchLoop resets roundTokenBudget when campaign turn increments from Turn 1 to Turn 2. */
+  test("runMatchLoop resets roundTokenBudget across Turn-2 boundary so Turn 2 Britain finishes with zero budget_exceeded", async () => {
+    const { lowOutputProfile, fixedUsageProvider } = createFixedUsageLoopSetup();
     const resetMatch = await runMatchLoop({
       matchId: "match_round_reset",
       matchSeed: DEFAULT_MATCH_SEED,
@@ -352,8 +371,11 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
     assert.equal(resetMatch.value.turnsCompleted, 3);
     assert.equal(resetMatch.value.turnOutcomes[2].turn, 2);
     assert.equal(resetMatch.value.turnOutcomes[2].fallbackSummary.byCause.budget_exceeded, 0);
+  });
 
-    // Same-round 2-LLM-power test: Britain spends ~3500 leaving ~1500, so Germany's Turn 1 hits budget_exceeded.
+  /** Verifies runMatchLoop passes reduced roundRemainingTokens from Power 1 to Power 2 within the same round. */
+  test("runMatchLoop passes reduced roundRemainingTokens to Power 2 within the same round", async () => {
+    const { lowOutputProfile, fixedUsageProvider } = createFixedUsageLoopSetup();
     const sharedRoundMatch = await runMatchLoop({
       matchId: "match_shared_round",
       matchSeed: DEFAULT_MATCH_SEED,
@@ -371,8 +393,8 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
     assert.ok(sharedRoundMatch.value.turnOutcomes[1].fallbackSummary.byCause.budget_exceeded >= 1);
   });
 
-  /** Verifies omitted powerProviderMap entries and explicit fallbackOnlyPowers independently route powers with 0 LLM calls. */
-  test("routes omitted powerProviderMap powers and mapped fallbackOnlyPowers through fallbackOnly with zero LLM calls", async () => {
+  /** Verifies powers omitted from powerProviderMap run via fallbackOnly with zero LLM calls and excluded from fallbackRate. */
+  test("routes powers omitted from powerProviderMap via fallbackOnly with zero LLM calls and zero fallbackRate impact", async () => {
     const omittedCalls = [];
     const omittedMatch = await runMatchLoop({
       matchId: "match_omitted_power",
@@ -391,8 +413,14 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
     });
     assert.equal(omittedMatch.ok, true);
     assert.equal(omittedCalls.includes("germany"), false);
-    assert.ok(omittedMatch.value.turnOutcomes[1].fallbackSummary.byCause.fallback_only_mode > 0);
+    assert.equal(omittedMatch.value.aggregateFallbackSummary.fallbackRoleSeats, 0);
+    assert.equal(omittedMatch.value.aggregateFallbackSummary.fallbackRate, 0);
+    assert.equal(omittedMatch.value.aggregateFallbackSummary.benchmarkInvalidated, false);
+    assert.ok(omittedMatch.value.aggregateFallbackSummary.byCause.fallback_only_mode > 0);
+  });
 
+  /** Verifies mapped powers flagged in fallbackOnlyPowers run via fallbackOnly with zero LLM calls and excluded from fallbackRate. */
+  test("routes mapped fallbackOnlyPowers entries via fallbackOnly with zero LLM calls and zero fallbackRate impact", async () => {
     const mappedFallbackCalls = [];
     const mappedFallbackMatch = await runMatchLoop({
       matchId: "match_mapped_fallback_only",
@@ -412,7 +440,10 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
     });
     assert.equal(mappedFallbackMatch.ok, true);
     assert.equal(mappedFallbackCalls.includes("germany"), false);
-    assert.ok(mappedFallbackMatch.value.turnOutcomes[1].fallbackSummary.byCause.fallback_only_mode > 0);
+    assert.equal(mappedFallbackMatch.value.aggregateFallbackSummary.fallbackRoleSeats, 0);
+    assert.equal(mappedFallbackMatch.value.aggregateFallbackSummary.fallbackRate, 0);
+    assert.equal(mappedFallbackMatch.value.aggregateFallbackSummary.benchmarkInvalidated, false);
+    assert.ok(mappedFallbackMatch.value.aggregateFallbackSummary.byCause.fallback_only_mode > 0);
   });
 
   /** Verifies runMatchLoop stops early on mid-match victory returning final victor and completed turn count. */

@@ -17,9 +17,62 @@ import {
   createHappyPathMockProvider,
   createLlmResponse,
   createMockEngineTransport,
-  createRoleJsonPayload
+  createRoleJsonPayload,
+  createStage2aDeltaSummaryFixture
 } from "./coordinator_fixtures.js";
 import { DEFAULT_MATCH_SEED } from "./scenario_fixtures.js";
+
+/** Static 3-theater zero-strategic topology providing 6 non-turn-aborting seats per turn. */
+const THREE_THEATER_ZERO_STRATEGIC_TOPOLOGY = {
+  staff_cycle: [
+    { stage_id: "stage_1_report", phase: "report", roles: ["theater_branch_commander"] },
+    { stage_id: "stage_3_ops", phase: "operational", roles: ["theater_branch_commander"] }
+  ],
+  major_powers: {
+    britain: {
+      side_id: "allies",
+      national_high_command: "uk_high_command",
+      command_tree: {
+        uk_high_command: {
+          kind: "national_high_command",
+          parent: null,
+          children: ["theater_west", "theater_east", "theater_north"]
+        },
+        theater_west: { kind: "theater_branch_command", parent: "uk_high_command", children: [] },
+        theater_east: { kind: "theater_branch_command", parent: "uk_high_command", children: [] },
+        theater_north: { kind: "theater_branch_command", parent: "uk_high_command", children: [] }
+      },
+      roles: {
+        uk_west_cmd: { archetype: "theater_branch_commander", command_node_id: "theater_west" },
+        uk_east_cmd: { archetype: "theater_branch_commander", command_node_id: "theater_east" },
+        uk_north_cmd: { archetype: "theater_branch_commander", command_node_id: "theater_north" }
+      }
+    },
+    germany: {
+      side_id: "axis",
+      national_high_command: "ger_high_command",
+      command_tree: {
+        ger_high_command: { kind: "national_high_command", parent: null, children: ["ger_theater_west"] },
+        ger_theater_west: { kind: "theater_branch_command", parent: "ger_high_command", children: [] }
+      },
+      roles: {
+        ger_hc: { archetype: "high_command", command_node_id: "ger_high_command" },
+        ger_west_cmd: { archetype: "theater_branch_commander", command_node_id: "ger_theater_west" }
+      }
+    }
+  }
+};
+
+/** Maps a 3-theater Britain command node identifier to its assigned ground unit identifier. */
+function unitIdForTheater(theaterId) {
+  if (theaterId === "theater_east") {
+    return "uk_inf_east";
+  }
+  if (theaterId === "theater_north") {
+    return "uk_inf_north";
+  }
+  return "uk_inf_1";
+}
 
 /** Creates a deterministic `sleepFn` recording requested delays without wall-clock waiting. */
 function createInstantSleepSpy() {
@@ -33,43 +86,8 @@ function createInstantSleepSpy() {
   return { sleepFn, delaysMs };
 }
 
-/** Builds a 3-theater zero-strategic topology + CINV-2-clean transport giving 6 non-turn-aborting seats. */
+/** Builds a CINV-2-clean 3-theater zero-strategic mock transport with matching Stage 2/3 snapshots. */
 function createThreeTheaterZeroStrategicTransport() {
-  const topology = {
-    staff_cycle: [
-      { stage_id: "stage_1_report", phase: "report", roles: ["theater_branch_commander"] },
-      { stage_id: "stage_3_ops", phase: "operational", roles: ["theater_branch_commander"] }
-    ],
-    major_powers: {
-      britain: {
-        side_id: "allies",
-        national_high_command: "uk_high_command",
-        command_tree: {
-          uk_high_command: { kind: "national_high_command", parent: null, children: ["theater_west", "theater_east", "theater_north"] },
-          theater_west: { kind: "theater_branch_command", parent: "uk_high_command", children: [] },
-          theater_east: { kind: "theater_branch_command", parent: "uk_high_command", children: [] },
-          theater_north: { kind: "theater_branch_command", parent: "uk_high_command", children: [] }
-        },
-        roles: {
-          uk_west_cmd: { archetype: "theater_branch_commander", command_node_id: "theater_west" },
-          uk_east_cmd: { archetype: "theater_branch_commander", command_node_id: "theater_east" },
-          uk_north_cmd: { archetype: "theater_branch_commander", command_node_id: "theater_north" }
-        }
-      },
-      germany: {
-        side_id: "axis",
-        national_high_command: "ger_high_command",
-        command_tree: {
-          ger_high_command: { kind: "national_high_command", parent: null, children: ["ger_theater_west"] },
-          ger_theater_west: { kind: "theater_branch_command", parent: "ger_high_command", children: [] }
-        },
-        roles: {
-          ger_hc: { archetype: "high_command", command_node_id: "ger_high_command" },
-          ger_west_cmd: { archetype: "theater_branch_commander", command_node_id: "ger_theater_west" }
-        }
-      }
-    }
-  };
   const baseFow = createFowViewFixture();
   const threeTheaterFow = createFowViewFixture({
     friendly_command_nodes: {
@@ -78,18 +96,32 @@ function createThreeTheaterZeroStrategicTransport() {
     },
     friendly_ground_units: {
       ...baseFow.friendly_ground_units,
-      uk_inf_north: { ...baseFow.friendly_ground_units.uk_inf_1, unit_id: "uk_inf_north", command_node_id: "theater_north", location: { kind: "land_hex", coord: { x: 1, y: 0 } } }
+      uk_inf_north: {
+        ...baseFow.friendly_ground_units.uk_inf_1,
+        unit_id: "uk_inf_north",
+        command_node_id: "theater_north",
+        location: { kind: "land_hex", coord: { x: 1, y: 0 } }
+      }
     }
   });
   return createMockEngineTransport({
-    roleTopology: topology,
+    roleTopology: THREE_THEATER_ZERO_STRATEGIC_TOPOLOGY,
     handlers: {
       getFowView() {
         return { ok: true, value: structuredClone(threeTheaterFow) };
       },
-      getTheaterFowSlice(_payload) {
-        const theaterId = _payload.theaterCommandId;
-        const unitId = theaterId === "theater_east" ? "uk_inf_east" : theaterId === "theater_north" ? "uk_inf_north" : "uk_inf_1";
+      finishStage2() {
+        return {
+          ok: true,
+          value: {
+            view: structuredClone(threeTheaterFow),
+            delta: createStage2aDeltaSummaryFixture({ major_power_id: "britain", turn: 1 })
+          }
+        };
+      },
+      getTheaterFowSlice(payload) {
+        const theaterId = payload.theaterCommandId;
+        const unitId = unitIdForTheater(theaterId);
         return {
           ok: true,
           value: {
@@ -332,7 +364,7 @@ describe("3-state ProviderRuntimeState circuit breaker (G-2, INV-7)", () => {
             : request.correlation.role_id === "uk_north_cmd"
               ? "theater_north"
               : "theater_west";
-        const unitId = theaterId === "theater_east" ? "uk_inf_east" : theaterId === "theater_north" ? "uk_inf_north" : "uk_inf_1";
+        const unitId = unitIdForTheater(theaterId);
         if (request.correlation.stage_id === "stage_3_ops") {
           return {
             ok: true,
@@ -497,8 +529,6 @@ describe("3-state ProviderRuntimeState circuit breaker (G-2, INV-7)", () => {
       providers: { mock_primary: createProviderProfile("mock", { maxConcurrency: 4 }) },
       limits: { maxTransportRetries: 2, outageConsecutiveFailures: 1 }
     });
-
-    // Trip breaker OPEN on Turn 1.
     await runMajorPowerTurn({
       matchId: "match_ho_fifo",
       matchSeed: DEFAULT_MATCH_SEED,
@@ -513,78 +543,77 @@ describe("3-state ProviderRuntimeState circuit breaker (G-2, INV-7)", () => {
       sleepFn
     });
 
-    // On Turn 2, share runtimeState across Turn A (probe), Turn B (waiter 1), Turn C (waiter 2).
-    const promotedMatches = [];
+    const promotedLabels = [];
     let markProbeAEntered;
     const probeAEntered = new Promise((resolve) => {
       markProbeAEntered = resolve;
     });
-    const controllerA = new AbortController();
-    const controllerB = new AbortController();
-    const controllerC = new AbortController();
-
-    const turnTwoAdapter = createHappyPathMockProvider({
-      async onRequest(request) {
-        promotedMatches.push(request.correlation.match_id);
-        if (request.correlation.match_id === "turn_a") {
-          markProbeAEntered();
-          return await new Promise((resolve) => {
-            if (request.signal.aborted) {
-              resolve({ ok: false, error: { code: "ABORTED", message: "Aborted", retryable: false } });
-              return;
-            }
-            request.signal.addEventListener(
-              "abort",
-              () => resolve({ ok: false, error: { code: "ABORTED", message: "Aborted", retryable: false } }),
-              { once: true }
-            );
-          });
+    /** Launches one Turn-2 sparse turn reusing match_ho_fifo with a per-turn label and pre-breaker slice gate. */
+    function launchTurn(label, controller, isProbeA) {
+      let markSliceReady;
+      const sliceReady = new Promise((resolve) => {
+        markSliceReady = resolve;
+      });
+      const baseTransport = createMockEngineTransport({ topologyVariant: "sparse", initialTurn: 2 });
+      const transport = {
+        ...baseTransport,
+        async getTheaterFowSlice(majorPowerId, theaterCommandId, sideId, aoMarginHexes) {
+          const result = await baseTransport.getTheaterFowSlice(majorPowerId, theaterCommandId, sideId, aoMarginHexes);
+          markSliceReady();
+          return result;
         }
-        await new Promise((resolve) => setTimeout(resolve, 25));
-        return { ok: false, error: { code: "PROVIDER_TRANSIENT_ERROR", message: "503", retryable: true } };
-      }
-    }).adapter;
+      };
+      const adapter = createHappyPathMockProvider({
+        async onRequest(request) {
+          promotedLabels.push(label);
+          if (isProbeA) {
+            markProbeAEntered();
+            return await new Promise((resolve) => {
+              if (request.signal.aborted) {
+                resolve({ ok: false, error: { code: "ABORTED", message: "Aborted", retryable: false } });
+                return;
+              }
+              request.signal.addEventListener(
+                "abort",
+                () => resolve({ ok: false, error: { code: "ABORTED", message: "Aborted", retryable: false } }),
+                { once: true }
+              );
+            });
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          return { ok: false, error: { code: "PROVIDER_TRANSIENT_ERROR", message: "503", retryable: true } };
+        }
+      }).adapter;
+      const promise = runMajorPowerTurn({
+        matchId: "match_ho_fifo",
+        matchSeed: DEFAULT_MATCH_SEED,
+        config,
+        transport,
+        providers: { mock_primary: adapter },
+        providerRuntimeState: runtimeState,
+        signal: controller.signal,
+        sleepFn
+      });
+      return { promise, sliceReady };
+    }
 
-    const promiseA = runMajorPowerTurn({
-      matchId: "turn_a",
-      matchSeed: DEFAULT_MATCH_SEED,
-      config,
-      transport: createMockEngineTransport({ topologyVariant: "sparse", initialTurn: 2 }),
-      providers: { mock_primary: turnTwoAdapter },
-      providerRuntimeState: runtimeState,
-      signal: controllerA.signal,
-      sleepFn
-    });
+    const controllerA = new AbortController();
+    const turnA = launchTurn("turn_a", controllerA, true);
     await probeAEntered;
 
-    const promiseB = runMajorPowerTurn({
-      matchId: "turn_b",
-      matchSeed: DEFAULT_MATCH_SEED,
-      config,
-      transport: createMockEngineTransport({ topologyVariant: "sparse", initialTurn: 2 }),
-      providers: { mock_primary: turnTwoAdapter },
-      providerRuntimeState: runtimeState,
-      signal: controllerB.signal,
-      sleepFn
-    });
-    await new Promise((resolve) => setTimeout(resolve, 15));
-    const promiseC = runMajorPowerTurn({
-      matchId: "turn_c",
-      matchSeed: DEFAULT_MATCH_SEED,
-      config,
-      transport: createMockEngineTransport({ topologyVariant: "sparse", initialTurn: 2 }),
-      providers: { mock_primary: turnTwoAdapter },
-      providerRuntimeState: runtimeState,
-      signal: controllerC.signal,
-      sleepFn
-    });
-    await new Promise((resolve) => setTimeout(resolve, 15));
-    controllerA.abort();
+    const turnB = launchTurn("turn_b", new AbortController(), false);
+    await turnB.sliceReady;
+    await new Promise((resolve) => setImmediate(resolve));
 
-    const [outcomeA, outcomeB, outcomeC] = await Promise.all([promiseA, promiseB, promiseC]);
+    const turnC = launchTurn("turn_c", new AbortController(), false);
+    await turnC.sliceReady;
+    await new Promise((resolve) => setImmediate(resolve));
+
+    controllerA.abort();
+    const [outcomeA, outcomeB, outcomeC] = await Promise.all([turnA.promise, turnB.promise, turnC.promise]);
     assert.equal(outcomeA.ok, false);
     assert.equal(outcomeA.error.code, "ABORTED");
-    assert.deepEqual(promotedMatches, ["turn_a", "turn_b"]);
+    assert.deepEqual(promotedLabels, ["turn_a", "turn_b"]);
     assert.equal(outcomeB.ok, true);
     assert.equal(outcomeC.ok, true);
     assert.ok(outcomeC.value.fallbackSummary.byCause.outage_short_circuit >= 1);
@@ -621,15 +650,20 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
     }
   });
 
-  /** Verifies concurrent call waits for in-flight token reconciliation so both Stage 1 and Stage 3 fit cleanly. */
+  /** Verifies concurrent call waits for in-flight token reconciliation (peak concurrency 1) so Stage 1 and Stage 3 fit cleanly. */
   test("waits for in-flight token reconciliation before rejecting and fits Stage 3 cleanly after low actual usage", async () => {
     let stage1Count = 0;
+    let inFlightStage1 = 0;
+    let peakStage1Concurrency = 0;
     const smallUsage = { inputTokens: 50, outputTokens: 50, cachedInputTokens: 0 };
     const { adapter } = createHappyPathMockProvider({
       async onRequest(request) {
         if (request.correlation.stage_id === "stage_1_report") {
           stage1Count += 1;
+          inFlightStage1 += 1;
+          peakStage1Concurrency = Math.max(peakStage1Concurrency, inFlightStage1);
           await new Promise((resolve) => setTimeout(resolve, 25));
+          inFlightStage1 -= 1;
         }
         return { ok: true, value: createLlmResponse(createRoleJsonPayload(request), { usage: smallUsage }) };
       }
@@ -657,70 +691,108 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
     });
     assert.equal(outcome.ok, true);
     assert.equal(stage1Count, 2);
+    assert.equal(peakStage1Concurrency, 1);
     assert.equal(outcome.value.fallbackSummary.byCause.budget_exceeded, 0);
   });
 
-  /** Verifies zero-usage responses charge Math.ceil(utf8Bytes/4) fallback tokens into budget accounting. */
-  test("charges Math.ceil(utf8Bytes/4) fallback tokens when provider reports zero usage", async () => {
-    const paddedAssessment = "A".repeat(4000);
-    const { adapter } = createHappyPathMockProvider({
-      onRequest(request) {
-        const text =
-          request.correlation.stage_id === "stage_1_report"
-            ? createRoleJsonPayload("stage1_report", {
-                role_id: request.correlation.role_id,
-                theater_command_id: request.correlation.role_id === "uk_east_cmd" ? "theater_east" : "theater_west",
-                frontline_assessment: paddedAssessment
-              })
-            : createRoleJsonPayload(request);
-        return {
-          ok: true,
-          value: createLlmResponse(text, { usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 } })
-        };
-      }
-    });
+  /** Verifies zero-usage responses charge Math.ceil(utf8Bytes/4) fallback tokens vs. an explicit-usage positive control. */
+  test("charges Math.ceil(utf8Bytes/4) fallback tokens when provider reports zero usage vs. explicit-usage control", async () => {
+    /** Runs zero_strategic with schema-valid ~3,350-byte Stage 1 reports under the specified usage object. */
+    async function runWithUsage(usageOverride) {
+      const { adapter } = createHappyPathMockProvider({
+        onRequest(request) {
+          const text =
+            request.correlation.stage_id === "stage_1_report"
+              ? createRoleJsonPayload("stage1_report", {
+                  role_id: request.correlation.role_id,
+                  theater_command_id: request.correlation.role_id === "uk_east_cmd" ? "theater_east" : "theater_west",
+                  frontline_assessment: "A".repeat(1000),
+                  logistics_and_supply_summary: "B".repeat(1000),
+                  enemy_activity_summary: "C".repeat(1000)
+                })
+              : createRoleJsonPayload(request);
+          return { ok: true, value: createLlmResponse(text, { usage: usageOverride }) };
+        }
+      });
+      return await runMajorPowerTurn({
+        matchId: "match_zero_usage_fallback",
+        matchSeed: DEFAULT_MATCH_SEED,
+        config: createRuntimeConfig({
+          providers: {
+            mock_primary: createProviderProfile("mock", {
+              maxConcurrency: 1,
+              maxOutputTokensByRole: { theater_branch_commander: 500 }
+            })
+          },
+          limits: { powerTokenBudget: 3000, roundTokenBudget: 100_000, maxSemanticRetries: 0 }
+        }),
+        transport: createMockEngineTransport({ topologyVariant: "zero_strategic" }),
+        providers: { mock_primary: adapter }
+      });
+    }
 
-    const outcome = await runMajorPowerTurn({
-      matchId: "match_zero_usage_fallback",
-      matchSeed: DEFAULT_MATCH_SEED,
-      config: createRuntimeConfig({
-        providers: {
-          mock_primary: createProviderProfile("mock", {
-            maxConcurrency: 1,
-            maxOutputTokensByRole: {
-              theater_branch_commander: 1000,
-              intelligence_office: 1000,
-              civilian_leadership: 1000,
-              high_command: 1000
-            }
-          })
-        },
-        // Each Stage 1 padded response charges >= 1000 fallback output tokens plus input estimate, exhausting 3200 before Stage 2 completes.
-        limits: { powerTokenBudget: 3200, roundTokenBudget: 100_000 }
-      }),
-      transport: createMockEngineTransport(),
-      providers: { mock_primary: adapter }
-    });
-    assert.equal(outcome.ok, true);
-    assert.ok(outcome.value.fallbackSummary.byCause.budget_exceeded >= 1);
+    const zeroUsageOutcome = await runWithUsage({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 });
+    assert.equal(zeroUsageOutcome.ok, true);
+    const stage1Telemetry = zeroUsageOutcome.value.roleTelemetry.filter(
+      (record) => record.correlation.stage_id === "stage_1_report"
+    );
+    assert.equal(stage1Telemetry.length, 2);
+    for (const record of stage1Telemetry) {
+      assert.equal(record.status, "succeeded");
+      assert.equal(record.attempts, 1);
+    }
+    assert.ok(zeroUsageOutcome.value.fallbackSummary.byCause.budget_exceeded >= 1);
+
+    const explicitUsageControl = await runWithUsage({ inputTokens: 50, outputTokens: 50, cachedInputTokens: 0 });
+    assert.equal(explicitUsageControl.ok, true);
+    assert.equal(explicitUsageControl.value.fallbackSummary.byCause.budget_exceeded, 0);
   });
 
-  /** Verifies failed transient attempt releases its full token reservation before backoff so retry fits tight powerTokenBudget. */
-  test("releases full pre-call token reservation prior to retry backoff so subsequent retry fits tight budget", async () => {
-    const { sleepFn } = createInstantSleepSpy();
+  /** Verifies failed attempt releases both semaphore permit and token reservation before backoff so sibling executes during sleep. */
+  test("releases semaphore permit and token reservation prior to retry backoff so sibling runs during backoff sleep", async () => {
     const smallUsage = { inputTokens: 50, outputTokens: 50, cachedInputTokens: 0 };
-    let westCalls = 0;
+    let failedRoleId = null;
+    let failedRoleCalls = 0;
+    let siblingRanDuringBackoff = false;
+    let releaseBackoffGate;
+    const backoffGate = new Promise((resolve) => {
+      releaseBackoffGate = resolve;
+    });
+
+    const sleepFn = async (_delayMs, signal) => {
+      if (signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      let guardTimer;
+      await Promise.race([
+        backoffGate,
+        new Promise((resolve) => {
+          guardTimer = setTimeout(resolve, 2_000);
+        })
+      ]);
+      clearTimeout(guardTimer);
+    };
+
     const { adapter } = createHappyPathMockProvider({
       onRequest(request) {
-        if (request.correlation.stage_id === "stage_1_report" && request.correlation.role_id === "uk_west_cmd") {
-          westCalls += 1;
-          if (westCalls === 1) {
-            return { ok: false, error: { code: "PROVIDER_TRANSIENT_ERROR", message: "503", retryable: true } };
+        if (request.correlation.stage_id === "stage_1_report") {
+          if (failedRoleId === null) {
+            failedRoleId = request.correlation.role_id;
+          }
+          if (request.correlation.role_id === failedRoleId) {
+            failedRoleCalls += 1;
+            if (failedRoleCalls === 1) {
+              return { ok: false, error: { code: "PROVIDER_TRANSIENT_ERROR", message: "503", retryable: true } };
+            }
+          } else {
+            siblingRanDuringBackoff = true;
+            releaseBackoffGate();
           }
         }
         return { ok: true, value: createLlmResponse(createRoleJsonPayload(request), { usage: smallUsage }) };
       }
     });
+
     const outcome = await runMajorPowerTurn({
       matchId: "match_retry_release",
       matchSeed: DEFAULT_MATCH_SEED,
@@ -741,10 +813,11 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
       transport: createMockEngineTransport(),
       providers: { mock_primary: adapter },
       sleepFn,
-      jitterFn: () => 0
+      jitterFn: () => 50
     });
     assert.equal(outcome.ok, true);
-    assert.equal(westCalls, 2);
+    assert.equal(siblingRanDuringBackoff, true);
+    assert.equal(failedRoleCalls, 2);
     assert.equal(outcome.value.fallbackSummary.byCause.budget_exceeded, 0);
   });
 

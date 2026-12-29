@@ -210,6 +210,24 @@ describe("Topology-generic turn lifecycle and Stage 2/3 invariants (G-2, INV-1, 
     assert.equal(unsealedIntel.ok, true);
     assert.equal(unsealedIntel.value.sightings.some((entry) => entry.entity_id === "ger_inf_1"), true);
     assert.equal(unsealedIntel.value.sightings.some((entry) => entry.entity_id === "ger_arm_spotted"), true);
+    assert.equal(
+      unsealedIntel.value.analytical.strategic_intel_summary,
+      "Enemy forces hold eastern river crossings."
+    );
+
+    const unsealedStrategic = unsealMemoryEnvelope(outcome.value.updatedMemory.strategicEnvelope, {
+      side_id: "allies",
+      major_power_id: "britain",
+      bank_kind: "strategic"
+    });
+    assert.equal(unsealedStrategic.ok, true);
+    const noteTopics = unsealedStrategic.value.strategic_notes.map((note) => note.topic);
+    assert.equal(noteTopics.includes("armor_research"), true);
+    assert.equal(noteTopics.includes("western_defense"), true);
+    assert.equal(
+      unsealedStrategic.value.active_standing_directives.national_intent,
+      "Hold forward approaches and conserve reserves."
+    );
     assert.ok(outcome.value.staffDispatches.length >= 5);
   });
 

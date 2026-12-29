@@ -37,7 +37,28 @@ function createMockWasmBridgeModule(options = {}) {
         handleRequest(requestJson) {
           const parsedRequest = JSON.parse(requestJson);
           if (typeof options.onRequest === "function") {
-            return options.onRequest(parsedRequest, instanceIndex, instanceRecord);
+            const overrideResponse = options.onRequest(parsedRequest, instanceIndex, instanceRecord);
+            if (overrideResponse !== undefined) {
+              return overrideResponse;
+            }
+          }
+          if (parsedRequest.op === "init_match") {
+            const validBase64Source =
+              parsedRequest.source?.kind === "open_hex_archive_base64" &&
+              typeof parsedRequest.source.openhex_base64 === "string" &&
+              typeof parsedRequest.abi_version === "string" &&
+              typeof parsedRequest.match_seed === "string";
+            if (!validBase64Source) {
+              return JSON.stringify({
+                kind: "error",
+                error: {
+                  code: "SCENARIO_ARCHIVE_ERROR",
+                  validation_error: null,
+                  fow_error_code: null,
+                  message: "WASM init_match requires open_hex_archive_base64"
+                }
+              });
+            }
           }
           const responses = {
             abi_version: { kind: "abi_version", abi_version: instanceRecord.abiVersion() },
@@ -114,10 +135,20 @@ describe("createWasmEngineTransport startup, packing bridge, and RPCs (G-5, INV-
     }
     assert.equal(noPackerMock.createdInstances[0].freeCount, 1);
 
-    const packedMock = createMockWasmBridgeModule();
+    const packedDirectories = [];
+    let capturedInitRequest = null;
+    const packedMock = createMockWasmBridgeModule({
+      onRequest(request) {
+        if (request.op === "init_match") {
+          capturedInitRequest = request;
+        }
+        return undefined;
+      }
+    });
     const packedTransport = await createWasmEngineTransport({
       wasmModule: packedMock.wasmModule,
-      async packScenarioDir() {
+      async packScenarioDir(scenarioDirectory) {
+        packedDirectories.push(scenarioDirectory);
         return { ok: true, value: new Uint8Array([0x50, 0x4b, 0x03, 0x04]) };
       }
     });
@@ -125,6 +156,8 @@ describe("createWasmEngineTransport startup, packing bridge, and RPCs (G-5, INV-
     const transport = packedTransport.value;
     try {
       assert.equal((await transport.initMatch({ kind: "directory_path", path: "/virtual/scenario" }, DEFAULT_MATCH_SEED)).ok, true);
+      assert.deepEqual(packedDirectories, ["/virtual/scenario"]);
+      assert.ok(capturedInitRequest && capturedInitRequest.source.openhex_base64 === "UEsDBA==");
       assert.equal((await transport.beginStage2()).ok, true);
       assert.equal((await transport.getStage2DeltaSummary()).ok, true);
       assert.equal((await transport.finishStage2()).ok, true);
