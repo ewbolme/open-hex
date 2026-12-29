@@ -12,22 +12,22 @@ sdd_impl_status: NOT_STARTED
 
 ### 1.1 Overview
 
-`packages/agent-prompts-and-memory` (`@open-hex/agent-prompts-and-memory`) is the pure-TypeScript, browser-safe (`zero-node:*`), offline prompt-assembly, structured-output schema validation, Stage 2 strategic-action translation, pre-move Stage 3 subtree validation, and dual-layer faction-scoped persistent memory layer for Open-Hex. It consumes strictly the Rust-generated JSON Schemas, TypeScript DTOs, and `PROTOCOL_ABI_VERSION` exported by `@open-hex/protocol-types` (Cut 5) with zero direct Rust crate linking and zero network I/O, enabling Cut 7 (`llm_orchestrator`) to run deterministic, Fog-of-War-safe multi-agent staff cycles in both Node 22 LTS CLI and browser environments.
+`packages/agent-prompts-and-memory` (`@open-hex/agent-prompts-and-memory`) provides the browser-safe, zero-dependency, offline prompt-assembly, structured-output schema validation, Stage 2 strategic-action translation, pre-move Stage 3 subtree validation, and dual-layer persistent memory layer for Open-Hex. It consumes strictly the Rust-generated JSON Schemas, TypeScript DTOs, and `PROTOCOL_ABI_VERSION` exported by `@open-hex/protocol-types` (Cut 5), enabling Cut 7 (`llm_orchestrator`) to execute deterministic, Fog-of-War-safe staff cycles in both Node 22 LTS CLI and browser environments.
 
 ### 1.2 Problem Statement
 
-With Cuts 1–5 (`scenario_schema`, `sim_core`, `fog_of_war`, `ground_and_supply`, `tactical_executor`) verified, Rust can execute deterministic land turns and validate/apply `TurnAction` and Stage 3 `TheaterPlanBundle` DTOs over `EngineTransport`, and `@open-hex/protocol-types` exports all 21 canonical wire schemas and TypeScript types. However, TypeScript currently has no role-generic prompt builder respecting `max_prompt_tokens` and KV-cache static-prefix ordering, no structured LLM output wrapper schemas or strict validator for Stage 1–3 roles, no topology-generic Stage 2 write-disjoint action partitioner or Intelligence Office read-only guard, no TS-side pre-move Stage 3 subtree validator, and no bounded dual-layer `IntelMemoryBank` / `StrategicMemoryBank` compaction or `MemoryEnvelope` SHA-256 codec matching `sim_core::MemoryEnvelope`. Pinning these contracts in `agent_prompts_and_memory` unblocks Cut 7 (`llm_orchestrator`) and the first playable CLI land-only vertical slice.
+With Cuts 1–5 (`scenario_schema`, `sim_core`, `fog_of_war`, `ground_and_supply`, `tactical_executor`) verified in Rust and exposed via `@open-hex/protocol-types`, TypeScript currently lacks deterministic staff-cycle prompt assembly, Draft 2020-12 output validation, write-disjoint Stage 2 action partitioning, pre-move Stage 3 subtree verification, and bounded SHA-256-sealed persistent memory. Defining these contracts cleanly in `agent_prompts_and_memory` unblocks Cut 7 (`llm_orchestrator`) and the playable CLI land-only vertical slice.
 
 ### 1.3 Measurable Goals
 
 | Goal ID | Measurable Target |
 | :--- | :--- |
-| **G-1** | Deliver `packages/agent-prompts-and-memory` (`@open-hex/agent-prompts-and-memory`) as a strict-TypeScript ESM package targeting Node 22 LTS and modern browsers with zero `node:*` imports, zero third-party runtime dependencies, zero network I/O, and strict consumption of `@open-hex/protocol-types` (`PROTOCOL_ABI_VERSION`, TS types, and JSON Schemas). |
-| **G-2** | Deliver role-generic, static-prefix-first prompt builders across configurable `RoleTopology.staff_cycle` topologies (`report`, `strategic`, `operational`) for all 4 v1 `RoleArchetype`s using structured JSON data blocks, front/theater-level aggregates for national strategic roles, capped Stage 1 report payloads, and priority-bucketed `max_prompt_tokens` packing that never truncates standing directives or engaged frontline units/threats behind rear reserves. |
-| **G-3** | Deliver Draft 2020-12 structured output schemas, a CSP-safe pure-TypeScript JSON Schema validator, and Stage 1–2 parsers/translators enforcing Intelligence Office zero-`TurnAction` read-only isolation and topology-generic pairwise write-disjoint Stage 2 `TurnAction` partitioning across strategic roles. |
-| **G-4** | Deliver pre-move TypeScript Stage 3 output parsing and command-subtree ownership validation for `TheaterPlanBundle` (`OperationalPlan`, `AirDirectivePlan`, `NavalMissionPlan`) enforcing `RoleTopology` bijection, cycle-guarded `FowView`/`TheaterFowSlice` subtree ownership, `MAX_PLAN_*` bounds, and `FowView`-only retry-safe error diagnostics. |
-| **G-5** | Deliver dual-layer `IntelMemoryBank` (immutable code-tracked sightings ledger with deterministic composite-priority eviction + separable LLM analytical layer) and `StrategicMemoryBank` (including `FallbackPolicy` standing-order synthesis) with deterministic entry-count and per-entry/per-bank UTF-8 byte compaction plus exact-match `memory_schema_version = "1.0"` raw-byte SHA-256 `MemoryEnvelope` sealing and unsealing bit-identical to `sim_core::MemoryEnvelope`. |
-| **G-6** | Enforce strict Fog-of-War and cross-faction prompt/memory isolation across every builder, validator, and memory operation, rejecting mismatched `viewing_side`/`side_id` inputs, opposing-faction free text, and tainted ground-truth keys fail-closed. |
+| **G-1** | Deliver `@open-hex/agent-prompts-and-memory` as a strict ESM package targeting Node 22 LTS and browsers with zero `node:*` imports, zero third-party runtime dependencies, zero network I/O, and verified `PROTOCOL_ABI_VERSION` alignment. |
+| **G-2** | Deliver topology-generic, static-prefix-first prompt builders with native/compact schema options, front/theater national aggregates, and priority-bucketed token packing preserving high-priority directives and engaged frontline context. |
+| **G-3** | Deliver Draft 2020-12 role schemas, provider structured-output projections, a Content Security Policy (CSP)-safe validator, and Stage 1–2 parsers enforcing Intelligence Office read-only isolation and write-disjoint Stage 2 action partitioning. |
+| **G-4** | Deliver pre-move Stage 3 `TheaterPlanBundle` parsing and subtree ownership verification aligned with Cut 5 `tactical_executor` and `FowView`/`TheaterFowSlice` semantics. |
+| **G-5** | Deliver dual-layer `IntelMemoryBank` and `StrategicMemoryBank` compaction (with deterministic fallback directive synthesis) and raw-byte SHA-256 `MemoryEnvelope` sealing/unsealing bit-identical to `sim_core::MemoryEnvelope`. |
+| **G-6** | Enforce strict Fog-of-War (`CINV-2`) and cross-faction isolation across every prompt builder, validator, and memory operation via depth-guarded allowlist auditing and non-reflecting diagnostics. |
 
 ---
 
@@ -37,13 +37,13 @@ With Cuts 1–5 (`scenario_schema`, `sim_core`, `fog_of_war`, `ground_and_supply
 
 ```mermaid
 flowchart TD
-    PT["@open-hex/protocol-types<br/>(21 JSON Schemas, TS DTOs, PROTOCOL_ABI_VERSION)"]
+    PT["@open-hex/protocol-types<br/>(Runtime Schemas: TurnAction, TheaterPlanBundle, MemoryEnvelope;<br/>TS DTOs, PROTOCOL_ABI_VERSION)"]
 
     subgraph APM["packages/agent-prompts-and-memory (Browser-Safe, Zero node:*, Zero Network I/O)"]
-        SCH["Schema Registry & Pure-TS Draft 2020-12 Validator<br/>(Role Output Wrapper Schemas + Canonical Wire Schemas)"]
+        SCH["Role Output Schemas, Provider Projections & Draft 2020-12 Validator<br/>(3 Runtime Wire Schemas + Role Wrappers)"]
         TOP["Staff-Cycle & Write-Disjoint Stage 2 Partitioner<br/>(RoleTopology Validation + Role Action Subsets)"]
         MEM["Dual-Layer Memory & Envelope Codec<br/>(IntelMemoryBank Sightings + Analytical, StrategicMemoryBank,<br/>UTF-8 Compaction, Pure-TS SHA-256 MemoryEnvelope)"]
-        PRM["Static-Prefix-First Prompt Builders & Priority Packer<br/>(National Aggregates, Theater Slices, Bucketed Token Budgets,<br/>CINV-2 Hygiene & FowView-Only Retry Diffs)"]
+        PRM["Static-Prefix-First Prompt Builders & Priority Packer<br/>(National Aggregates, Theater Slices, Bucketed Token Budgets,<br/>CINV-2 Allowlist Hygiene & Non-Reflecting Retry Diffs)"]
         VAL["Stage 1–3 Output Parsers & Subtree Validator<br/>(Report Parser, Intel Zero-Action Guard, Stage 2 Translator,<br/>Pre-Move Stage 3 Subtree Ownership Check)"]
     end
 
@@ -70,8 +70,8 @@ flowchart TD
 
 * **Workspace Path & Name:** `packages/agent-prompts-and-memory` (`@open-hex/agent-prompts-and-memory`, `"type": "module"`, `"private": true`), auto-discovered via `pnpm-workspace.yaml` (`packages/*`).
 * **Entrypoint Exports:** `"exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } }`.
-* **Runtime Boundary:** Zero `node:*` imports in production source (`src/**/*.ts` and compiled `dist/**/*.js`), zero `eval` / `new Function` dynamic code generation (browser Content Security Policy safe), zero network or filesystem I/O, and zero third-party runtime npm dependencies (only `"@open-hex/protocol-types": "workspace:*"`, consuming Rust-generated schemas and TypeScript types per `RSK-037`, `RSK-039`, `RSK-079`).
-* **ABI Re-Export:** Re-exports `PROTOCOL_ABI_VERSION` from `@open-hex/protocol-types` alongside `assertProtocolAbiVersion(expectedAbiVersion: string)` so callers verify exact ABI alignment cleanly.
+* **Runtime Boundary:** Zero `node:*` imports in production source (`src/**/*.ts` and compiled `dist/**/*.js`), zero `eval` / `new Function` dynamic code generation (browser CSP safe), zero network or filesystem I/O, and zero third-party runtime npm dependencies (only `"@open-hex/protocol-types": "workspace:*"`, consuming Rust-generated schemas and TypeScript types per `RSK-037`, `RSK-039`, `RSK-079`).
+* **ABI Re-Export:** Re-exports `PROTOCOL_ABI_VERSION` from `@open-hex/protocol-types` alongside `verifyProtocolAbiVersion(expectedAbiVersion: string): PromptMemoryResult<void>` so callers verify exact ABI alignment without throwing.
 
 #### 2.2.2 Normative Constants
 
@@ -79,16 +79,25 @@ flowchart TD
 | :--- | :--- | :--- |
 | `MEMORY_SCHEMA_VERSION` | `"1.0"` | Exact supported `MemoryEnvelope.memory_schema_version` matching `sim_core` (`RSK-077`). |
 | `MAX_MEMORY_PAYLOAD_BYTES` | `4_194_304` (4 MiB) | Hard UTF-8 byte ceiling on `MemoryEnvelope.payload_utf8` matching `sim_core`. |
+| `MAX_RAW_LLM_OUTPUT_BYTES` | `262_144` (256 KiB) | Pre-`JSON.parse` UTF-8 byte ceiling across all Stage 1–3 `parse*` entrypoints. |
+| `MAX_JSON_DEPTH` | `32` | Maximum nesting depth across Draft 2020-12 schema validation, allowlist taint auditing, and canonical serialization. |
+| `MAX_STAGE2_ACTIONS_PER_ROLE` | `64` | Hard `maxItems` bound on `strategic_actions` per Stage 2 strategic role output. |
+| `MAX_STAFF_STAGES` | `16` | Maximum sequential waves permitted in `RoleTopology.staff_cycle`. |
+| `MAX_THEATERS_PER_POWER` | `32` | Maximum `TheaterBranchCommand` nodes permitted per major power. |
 | `DEFAULT_MAX_INTEL_BANK_BYTES` | `65_536` (64 KiB) | Default compacted per-bank UTF-8 byte cap for `IntelMemoryBank` (`RSK-101`). |
+| `DEFAULT_MAX_INTEL_SIGHTINGS_BYTES` | `32_768` (32 KiB) | Default disjoint Layer 1 (`sightings`) UTF-8 byte cap within `IntelMemoryBank`. |
+| `DEFAULT_MAX_INTEL_ANALYTICAL_BYTES` | `30_720` (30 KiB) | Default disjoint Layer 2 (`analytical`) UTF-8 byte cap within `IntelMemoryBank`. |
+| `INTEL_BANK_FRAMING_RESERVE_BYTES` | `2_048` (2 KiB) | Mandatory metadata and JSON framing reserve inside `IntelMemoryBank` (`maxIntelSightingsBytes + maxIntelAnalyticalBytes + INTEL_BANK_FRAMING_RESERVE_BYTES <= maxIntelBankBytes`). |
 | `DEFAULT_MAX_STRATEGIC_BANK_BYTES` | `65_536` (64 KiB) | Default compacted per-bank UTF-8 byte cap for `StrategicMemoryBank`. |
 | `DEFAULT_MAX_SIGHTING_ENTRIES` | `256` | Default maximum entries in `IntelMemoryBank.sightings`. |
 | `DEFAULT_MAX_ANALYTICAL_ENTRIES` | `64` | Default maximum entries per analytical array (`estimated_whereabouts`, `sector_assessments`, `inferred_enemy_priorities`, `sector_briefs`). |
 | `DEFAULT_MAX_STRATEGIC_ENTRIES` | `64` | Default maximum entries in `StrategicMemoryBank.strategic_notes`. |
 | `DEFAULT_MAX_DIRECTIVE_HISTORY_ENTRIES` | `8` | Default maximum archived prior-turn standing directive snapshots in `StrategicMemoryBank.directive_history`. |
-| `DEFAULT_MAX_ENTRY_TEXT_BYTES` | `1_024` | Default maximum UTF-8 byte length per single free-text memory entry or note field. |
+| `DEFAULT_MAX_ENTRY_TEXT_BYTES` | `1_024` | Default maximum UTF-8 byte length per single free-text memory entry or scalar narrative field. |
 | `DEFAULT_MAX_STAGE1_REPORT_BYTES` | `4_096` | Default maximum UTF-8 byte cap per serialized Stage 1 theater staff report (`RSK-020`). |
 | `DEFAULT_MAX_STAGE1_REPORTS_TOTAL_BYTES` | `16_384` | Default combined UTF-8 byte cap for all Stage 1 reports injected into a Stage 2 prompt. |
-| `DEFAULT_MAX_PROMPT_TOKENS` | `8_192` | Default per-role `max_prompt_tokens` ceiling when no role-specific override is passed. |
+| `DEFAULT_MAX_PROMPT_TOKENS` | `16_384` | Default per-role `maxPromptTokens` ceiling when no role-specific override is passed. |
+| `DEFAULT_RETRY_RESERVE_TOKENS` | `512` | Default fixed retry-feedback token headroom reserved upfront on Attempt 1 and retries. |
 | `DEFAULT_MAX_SIGHTING_STALENESS_TURNS` | `12` | Default turn-age threshold beyond which stale sightings are pruned during sightings sync. |
 | `DEFAULT_FRONTLINE_DISTANCE_HEXES` | `3` | Hex-distance threshold classifying friendly units and spotted enemy entities as frontline/engaged for priority bucketing and sighting proximity scoring. |
 | `MAX_PLAN_OBJECTIVES` / `MAX_WAYPOINTS_PER_OBJECTIVE` / `MAX_ASSIGNED_UNITS_PER_OBJECTIVE` / `MAX_SHIPS_PER_FLEET` / `MAX_PLAN_NOTES_BYTES` | `128` / `64` / `256` / `128` / `2_048` | Stage 3 plan bounds mirrored verbatim from Cut 5 `tactical_executor`. |
@@ -98,43 +107,47 @@ flowchart TD
 All fallible library entrypoints return a pure discriminated union `PromptMemoryResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: PromptMemoryError }` (never throwing untyped exceptions on caller/LLM input validation faults).
 
 * `PromptMemoryError`: `{ readonly code: PromptMemoryErrorCode; readonly message: string; readonly details: readonly PromptMemoryErrorDetail[] }`
-* `PromptMemoryErrorDetail`: `{ readonly path: string; readonly code: string; readonly summary: string }` — strictly `FowView`-only, non-secret, and safe to feed back into `llm_orchestrator` retry prompts without echoing hidden ground truth.
+* `PromptMemoryErrorDetail`: `{ readonly path: string; readonly code: string; readonly summary: string }` — strictly `FowView`-only, non-secret, and safe to feed back into `llm_orchestrator` retry prompts.
+* **Non-Reflecting Diagnostics Rule:** Neither `PromptMemoryError.message` nor `PromptMemoryErrorDetail.summary` may ever interpolate raw string values from LLM outputs, tainted views, or cross-faction inputs; diagnostics emit only static template summaries, JSON paths, canonical key names, and error codes.
 * `PromptMemoryErrorCode` (flat `SCREAMING_SNAKE_CASE` union):
   * `ABI_VERSION_MISMATCH`: Supplied ABI version does not match `PROTOCOL_ABI_VERSION`.
-  * `INVALID_JSON`: Raw LLM output text is not valid UTF-8 JSON or is not a JSON object.
-  * `SCHEMA_VALIDATION_FAILED`: Parsed JSON violates the role's Draft 2020-12 output schema (including unknown keys, missing required fields, type/bound/pattern mismatches, or `oneOf` ambiguity).
-  * `UNKNOWN_ROLE_OR_POWER`: Requested `major_power_id`, `role_id`, or `theater_command_id` is absent from `RoleTopology` or does not match the bound `RoleArchetype` / `TheaterBranchCommand` bijection.
-  * `INVALID_STAFF_STAGE`: `RoleTopology.staff_cycle` is empty, violates phase monotonicity (`report <= strategic <= operational`), contains duplicate `stage_id`s, or the requested role archetype is not active in the specified `stage_id`.
-  * `INVALID_ACTION_PARTITION`: Custom Stage 2 action partition references a non-Stage-2 tactical action, assigns any action to `intelligence_office` or `theater_branch_commander`, or assigns the same action kind to multiple strategic archetypes.
+  * `PAYLOAD_TOO_LARGE`: Raw LLM output text exceeds `MAX_RAW_LLM_OUTPUT_BYTES` (checked pre-`JSON.parse`).
+  * `STAGE1_REPORT_TOO_LARGE`: Stage 1 theater staff report exceeds `maxStage1ReportBytes` on raw input or canonical minified UTF-8 bytes.
+  * `INVALID_JSON`: Raw text is non-well-formed UTF-16 (`!text.isWellFormed()`), not valid JSON, or not a JSON object.
+  * `SCHEMA_VALIDATION_FAILED`: Parsed JSON violates the role's Draft 2020-12 output schema (unknown keys, prototype-polluting keys, depth `> MAX_JSON_DEPTH`, missing required fields, type/bound/pattern mismatches, `oneOf` ambiguity, turn mismatch, or duplicate `theater_command_id`).
+  * `UNKNOWN_ROLE_OR_POWER`: Requested or referenced `major_power_id`, `role_id`, or `theater_command_id` is absent from `RoleTopology` or violates the `RoleArchetype` / `TheaterBranchCommand` bijection.
+  * `INVALID_STAFF_STAGE`: `RoleTopology.staff_cycle` violates phase monotonicity (`report <= strategic <= operational`), non-empty deduplicated `roles`, phase-to-archetype compatibility, `(phase, archetype)` uniqueness, `MAX_STAFF_STAGES` / `MAX_THEATERS_PER_POWER` ceilings, unique `stage_id`s, or active stage role membership.
+  * `INVALID_ACTION_PARTITION`: Custom Stage 2 action partition references an unknown archetype, non-Stage-2 action, duplicate action kind within an archetype, any action on `intelligence_office`/`theater_branch_commander`, or overlaps across strategic archetypes.
   * `INTELLIGENCE_ACTION_FORBIDDEN`: Intelligence Office output contains or attempts to emit any `TurnAction` (`RSK-013`).
   * `DISALLOWED_ACTION_FOR_ROLE`: Stage 2 strategic output emits a `TurnAction` outside the role's write-disjoint partition (including any tactical Stage 3 ground/naval/air action).
-  * `SUBTREE_OWNERSHIP_VIOLATION`: Stage 3 `TheaterPlanBundle` targets a foreign-owned, missing, out-of-subtree, non-`FieldHq`, or cap-violating entity/objective.
-  * `CROSS_FACTION_ISOLATION_VIOLATION`: Input `FowView`, `TheaterFowSlice`, `TurnEventLog`, `CombatReportLog`, memory bank, Stage 1 report, standing directive, intel brief, or retry feedback belongs to a different `side_id` or `major_power_id` than the active target role.
-  * `TAINTED_GROUND_TRUTH_FIELD`: Input view or context contains forbidden ground-truth fields (`action_seq`, `fired_one_shot_events`, `decision_flags`, or raw unspotted enemy structures).
+  * `SUBTREE_OWNERSHIP_VIOLATION`: Stage 3 `TheaterPlanBundle` fails root preconditions, targets a foreign-owned, missing, out-of-subtree, non-`FieldHq`, or cap-violating entity/objective, or encounters a corrupted `FieldHq` parent cycle.
+  * `CROSS_FACTION_ISOLATION_VIOLATION`: Input `FowView`, `TheaterFowSlice`, `TurnEventLog`, `CombatReportLog`, `Stage2aDeltaSummary`, memory bank, Stage 1 report, standing directive, scoped intel brief, or retry feedback belongs to a different `side_id` or `major_power_id` than the active target role.
+  * `TAINTED_GROUND_TRUTH_FIELD`: Input view, log, or delta contains non-allowlisted keys (`action_seq`, `fired_one_shot_events`, `decision_flags`, `ObserverView` keys, unredacted `spotted_*` fields) or fails semantic `CINV-2` side isolation checks.
   * `INCOMPATIBLE_MEMORY_SCHEMA_VERSION`: `MemoryEnvelope.memory_schema_version !== "1.0"`.
   * `MEMORY_DIGEST_MISMATCH`: `MemoryEnvelope.payload_digest` does not equal lowercase SHA-256 over raw UTF-8 bytes of `payload_utf8`.
   * `MEMORY_PAYLOAD_TOO_LARGE`: `payload_utf8` exceeds `MAX_MEMORY_PAYLOAD_BYTES` (4 MiB) or configured hard envelope limit.
   * `MEMORY_SCOPE_MISMATCH`: `MemoryEnvelope` `side_id`, `major_power_id`, or `bank_kind` does not match the requested faction/bank scope or embedded payload scope.
-  * `PROMPT_BUDGET_INSUFFICIENT`: Configured `max_prompt_tokens` is smaller than the mandatory `staticPrefix` plus minimum required Turn/Scope header block.
-  * `INVALID_CONFIGURATION`: Invalid compaction or budget configuration (e.g., negative/non-integer/NaN caps, `maxBankBytes > MAX_MEMORY_PAYLOAD_BYTES`, or zero `maxPromptTokens`).
+  * `PROMPT_BUDGET_INSUFFICIENT`: Configured `maxPromptTokens` is smaller than `staticPrefix` plus compact mandatory Bucket 1 plus `retryReserveTokens`.
+  * `INVALID_CONFIGURATION`: Invalid compaction, budget, or schema configuration (e.g., negative/non-integer/`NaN`/`Infinity` caps or `estimateTokens` return values, `maxIntelSightingsBytes + maxIntelAnalyticalBytes + INTEL_BANK_FRAMING_RESERVE_BYTES > maxIntelBankBytes`, cap below empty-bank JSON skeleton floor, `maxBankBytes > MAX_MEMORY_PAYLOAD_BYTES`, or unsupported Draft 2020-12 keyword/format).
 
 #### 2.2.4 Structured LLM Output Wrapper DTOs (Cut 6 Owned)
 
-Every LLM role outputs strictly one JSON object conforming to a Draft 2020-12 schema with `additionalProperties: false` and explicit owning-scope headers (`side_id`, `major_power_id`, `role_id`, `turn`):
+Every LLM role outputs strictly one JSON object conforming to a Draft 2020-12 schema with `additionalProperties: false`, explicit owning-scope headers (`side_id`, `major_power_id`, `role_id`, `turn`), and bounded `maxItems` / `maxLength` ceilings (`DEFAULT_MAX_ENTRY_TEXT_BYTES` on scalar text strings unless narrower):
 
-| Role Output DTO | Phase & Archetype | Normative Fields |
+| Role Output DTO | Phase & Archetype | Normative Fields & Bounds |
 | :--- | :--- | :--- |
-| `TheaterStaffReportOutput` | `report` / `theater_branch_commander` | `side_id`, `major_power_id`, `theater_command_id`, `role_id`, `turn`, `sector_status` (`"advancing" \| "holding" \| "pressured" \| "critical" \| "inactive"`), `frontline_assessment`, `logistics_and_supply_summary`, `enemy_activity_summary`, `recommended_priorities: string[]` (`<= 8`), `resource_requests: string[]` (`<= 8`). Serialized UTF-8 size bounded by `maxStage1ReportBytes`. |
-| `IntelligenceOfficeOutput` | `strategic` / `intelligence_office` | `side_id`, `major_power_id`, `role_id`, `turn`, `strategic_intel_summary`, `estimated_enemy_spare_resources`, `inferred_enemy_priorities: string[]`, `estimated_whereabouts: EstimatedWhereaboutsEntry[]`, `sector_assessments: SectorAssessmentEntry[]`, `sector_briefs: TheaterSectorBrief[]`. Strictly **zero** `TurnAction` fields permitted (`additionalProperties: false` + explicit prohibition). |
-| `CivilianLeadershipOutput` | `strategic` / `civilian_leadership` | `side_id`, `major_power_id`, `role_id`, `turn`, `strategic_actions: TurnAction[]` (schema-filtered strictly to Civilian Leadership's write-disjoint Stage 2 action variants), `policy_summary`, `industrial_outlook`, `strategic_notes: StrategicMemoryNoteInput[]`. |
-| `HighCommandOutput` | `strategic` / `high_command` | `side_id`, `major_power_id`, `role_id`, `turn`, `strategic_actions: TurnAction[]` (schema-filtered strictly to High Command's write-disjoint Stage 2 action variants), `standing_directives: StandingDirectivesInput` (`national_intent`, `theater_directives: Record<CommandNodeId, TheaterDirectiveInput>`), `strategic_notes: StrategicMemoryNoteInput[]`. |
+| `TheaterStaffReportOutput` | `report` / `theater_branch_commander` | `side_id`, `major_power_id`, `theater_command_id`, `role_id`, `turn`, `sector_status` (`"advancing" \| "holding" \| "pressured" \| "critical" \| "inactive"`), `frontline_assessment`, `logistics_and_supply_summary`, `enemy_activity_summary`, `recommended_priorities: readonly string[]` (`maxItems: 8`), `resource_requests: readonly string[]` (`maxItems: 8`). Serialized UTF-8 size bounded by `maxStage1ReportBytes`. |
+| `IntelligenceOfficeOutput` | `strategic` / `intelligence_office` | `side_id`, `major_power_id`, `role_id`, `turn`, `strategic_intel_summary`, `estimated_enemy_spare_resources`, `inferred_enemy_priorities: readonly string[]` (`maxItems: 16`), `estimated_whereabouts: readonly EstimatedWhereaboutsEntry[]` (`maxItems: 32`), `sector_assessments: readonly SectorAssessmentEntry[]` (`maxItems: 32`), `sector_briefs: readonly TheaterSectorBrief[]` (`maxItems: 32`). Strictly **zero** `TurnAction` fields permitted (`additionalProperties: false` + explicit prohibition). |
+| `CivilianLeadershipOutput` | `strategic` / `civilian_leadership` | `side_id`, `major_power_id`, `role_id`, `turn`, `strategic_actions: readonly TurnAction[]` (`maxItems: MAX_STAGE2_ACTIONS_PER_ROLE`; embeds canonical `TurnAction` variants filtered strictly to Civilian Leadership's partition), `policy_summary`, `industrial_outlook`, `strategic_notes: readonly StrategicMemoryNoteInput[]` (`maxItems: 16`). |
+| `HighCommandOutput` | `strategic` / `high_command` | `side_id`, `major_power_id`, `role_id`, `turn`, `strategic_actions: readonly TurnAction[]` (`maxItems: MAX_STAGE2_ACTIONS_PER_ROLE`; embeds canonical `TurnAction` variants filtered strictly to High Command's partition), `standing_directives: StandingDirectivesInput` (`national_intent`, `theater_directives: readonly TheaterDirectiveEntry[]`, `maxItems: MAX_THEATERS_PER_POWER`), `strategic_notes: readonly StrategicMemoryNoteInput[]` (`maxItems: 16`). |
 | `TheaterOperationalOutput` | `operational` / `theater_branch_commander` | `side_id`, `major_power_id`, `theater_command_id`, `role_id`, `turn`, `plan_bundle: TheaterPlanBundle` (embedding canonical `OperationalPlan`, `AirDirectivePlan`, and `NavalMissionPlan` schemas from `@open-hex/protocol-types`), `commander_summary: string \| null`. |
 
-* Supporting sub-record schemas (all `additionalProperties: false`, bounded string lengths):
+* Supporting sub-record schemas (all `additionalProperties: false`, scalar strings capped at `DEFAULT_MAX_ENTRY_TEXT_BYTES` unless narrower):
   * `EstimatedWhereaboutsEntry`: `{ entity_label, estimated_region, estimated_hex: HexCoord | null, confidence: "low" | "medium" | "high", rationale }`
   * `SectorAssessmentEntry`: `{ sector_id, threat_level: "low" | "moderate" | "high" | "critical", strategic_importance: "low" | "moderate" | "high" | "critical", assessment }`
-  * `TheaterSectorBrief`: `{ theater_command_id: CommandNodeId, threat_summary, priority_targets: string[], suspected_enemy_intent }`
-  * `TheaterDirectiveInput`: `{ posture_guidance: OperationalPosture, priority: number (1..=5), objectives_summary, constraints: string[] }`
+  * `TheaterSectorBrief`: `{ theater_command_id: CommandNodeId, threat_summary, priority_targets: readonly string[] (maxItems: 8), suspected_enemy_intent }`
+  * `TheaterDirectiveEntry`: `{ theater_command_id: CommandNodeId, posture_guidance: OperationalPosture (@open-hex/protocol-types), priority: number (1..=5), objectives_summary, constraints: readonly string[] (maxItems: 8, maxLength: 256) }`
+  * `StandingDirectivesInput`: `{ national_intent: string, theater_directives: readonly TheaterDirectiveEntry[] }`
   * `StrategicMemoryNoteInput`: `{ topic, priority: number (1..=5), summary }`
 
 #### 2.2.5 Dual-Layer Persistent Memory Models (`IntelMemoryBank` & `StrategicMemoryBank`)
@@ -142,112 +155,337 @@ Every LLM role outputs strictly one JSON object conforming to a Draft 2020-12 sc
 1. **`IntelMemoryBank` (`bank_kind: "intel"`, `RSK-008`, `RSK-053`, `RSK-092`):**
    * Top-level metadata: `bank_kind: "intel"`, `side_id: SideId`, `major_power_id: MajorPowerId`, `last_updated_turn: number`, `last_sightings_sync_turn: number`.
    * **Layer 1 — `sightings: readonly SightingLedgerEntry[]` (Deterministic Code-Tracked Only; LLM-Immutable):**
-     * Derived exclusively from committed `FowView` spotted enemy entities (`spotted_ground_units`, `spotted_task_forces`, `spotted_air_wings`, `spotted_port_ships`, `spotted_field_hqs`).
-     * Fields: `entity_kind` (`"ground_unit" | "task_force" | "air_wing" | "port_ship" | "field_hq"`), `entity_id: string`, `owner_nation: NationId`, `unit_type_id: UnitTypeId | null` (`null` for task forces / Field HQs), `ship_count: number | null` (populated strictly for task forces), `last_seen_hex: HexCoord`, `first_seen_turn: number`, `last_seen_turn: number`, `strength_bps: number | null` (or `hp_bps` for port ships; `null` for task forces / Field HQs), `entrenchment: number | null` (ground units only), `priority_score: number` (deterministic integer composite score).
+     * Derived exclusively from committed `FowView` spotted enemy entities (`spotted_ground_units`, `spotted_task_forces`, `spotted_air_wings`, `spotted_port_ships`, `spotted_field_hqs`) keyed by composite `(entity_kind, entity_id)`.
+     * Fields: `entity_kind` (`"ground_unit" | "task_force" | "air_wing" | "port_ship" | "field_hq"`), `entity_id: string`, `owner_nation: NationId` (for `field_hq`, synthesized as `{ kind: "major", id: hq.major_power_id }` from `SpottedFieldHqView`), `unit_type_id: UnitTypeId | null` (`null` for task forces / Field HQs), `ship_count: number | null` (populated strictly for task forces), `last_seen_hex: HexCoord`, `first_seen_turn: number`, `last_seen_turn: number`, `strength_bps: number | null` (`basis points, 0..=10_000`; stores `hp_bps` for `port_ship`; `null` for `task_force` / `field_hq`), `entrenchment: number | null` (ground units only), `priority_score: number` (deterministic integer composite score).
    * **Layer 2 — `analytical: IntelAnalyticalLayer` (Separable LLM-Writable Layer):**
      * Fields: `last_analytical_turn: number`, `strategic_intel_summary: string`, `estimated_enemy_spare_resources: string`, `inferred_enemy_priorities: readonly string[]`, `estimated_whereabouts: readonly EstimatedWhereaboutsEntry[]`, `sector_assessments: readonly SectorAssessmentEntry[]`, `sector_briefs: readonly TheaterSectorBrief[]`.
-     * Because `sightings` and `analytical` are strictly separated and updated via pure functions returning new immutable bank objects, Cut 7 (`llm_orchestrator`) can discard/rollback `analytical` on Stage 1/2 failure while retaining unconditional `syncIntelSightingsFromFowView` updates cleanly.
+     * Because `sightings` and `analytical` reside in disjoint byte budgets and are updated via pure functions returning new immutable bank objects, Cut 7 (`llm_orchestrator`) can discard/rollback `analytical` on Stage 1/2 failure while retaining unconditional `syncIntelSightingsFromFowView` updates cleanly.
 2. **`StrategicMemoryBank` (`bank_kind: "strategic"`):**
    * Top-level metadata: `bank_kind: "strategic"`, `side_id: SideId`, `major_power_id: MajorPowerId`, `last_updated_turn: number`.
    * Fields:
-     * `active_standing_directives: StandingDirectivesSnapshot | null` — `{ turn: number, source: "high_command" | "carried_forward" | "fallback_synthesized", fallback_reason: string | null, national_intent: string, theater_directives: Record<CommandNodeId, TheaterDirectiveInput> }`.
+     * `active_standing_directives: StandingDirectivesSnapshot | null` — `{ side_id: SideId, major_power_id: MajorPowerId, turn: number, source: "high_command" | "carried_forward" | "fallback_synthesized", fallback_reason: string | null, national_intent: string, theater_directives: readonly TheaterDirectiveEntry[] }` (`theater_directives` sorted ascending by `theater_command_id` via UTF-16 code-point order).
      * `directive_history: readonly StandingDirectivesSnapshot[]` — bounded chronological archive of prior standing directives (newest retained under `maxDirectiveHistoryEntries`).
      * `strategic_notes: readonly StrategicMemoryNote[]` — `{ id: string, turn_recorded: number, author_archetype: "civilian_leadership" | "high_command", topic: string, priority: number, summary: string }`.
-3. **No Unused Theater/Branch Memory Bank:** Theater/Branch Commanders are stateless across turns in v1 and receive prior-turn standing directives from `StrategicMemoryBank` plus sector briefs from `IntelMemoryBank`; no Theater/Branch persistent memory toggle exists (`RSK-020`).
+3. **No Unused Theater/Branch Memory Bank:** Theater/Branch Commanders are stateless across turns in v1 and receive prior-turn standing directives from `StrategicMemoryBank` plus scoped sector briefs from `IntelMemoryBank`; no Theater/Branch persistent memory toggle exists (`RSK-020`).
+
+#### 2.2.6 Public Input, Output & Configuration Contracts
+
+All exported TypeScript DTOs and configuration interfaces use immutable `readonly` fields and consume generated primitives (`SideId`, `MajorPowerId`, `CommandNodeId`, `RoleId`, `RoleArchetype`, `StaffStagePhase`, `StageId`, `TurnAction`, `TheaterPlanBundle`, `FowView`, `TheaterFowSlice`, `TurnEventLog`, `CombatReportLog`, `Stage2aDeltaSummary`, `RoleTopology`, `MemoryBankKind`, `MemoryEnvelope`, `ValidationErrorCode`) from `@open-hex/protocol-types`:
+
+```ts
+export type JsonSchemaObject = { readonly [keyword: string]: unknown };
+
+export type Stage2ActionKind =
+  | "economy:convert_civilian_factory"
+  | "economy:build_military_factory"
+  | "economy:develop_mine"
+  | "economy:repair_infra"
+  | "economy:invest_research"
+  | "economy:queue_production"
+  | "economy:reinforce_ground_unit"
+  | "economy:repair_port_ship"
+  | "economy:reinforce_air_wing"
+  | "economy:refit_entity"
+  | "campaign:declare_war"
+  | "campaign:influence_minor"
+  | "campaign:respond_decision"
+  | "ground:reassign_command";
+
+export type Stage2ActionPartition = Readonly<Record<RoleArchetype, readonly Stage2ActionKind[]>>;
+
+export interface ValidatedStage2ActionPartition {
+  readonly byArchetype: Readonly<Record<RoleArchetype, readonly Stage2ActionKind[]>>;
+  readonly ownerByActionKind: Readonly<Record<Stage2ActionKind, "civilian_leadership" | "high_command">>;
+}
+
+export interface ResolvedStaffSeat {
+  readonly roleId: RoleId;
+  readonly archetype: RoleArchetype;
+  readonly commandNodeId: CommandNodeId;
+  readonly allowedStage2Actions: readonly Stage2ActionKind[];
+}
+
+export interface ResolvedStaffStage {
+  readonly stageId: StageId;
+  readonly phase: StaffStagePhase;
+  readonly seats: readonly ResolvedStaffSeat[];
+}
+
+export interface ResolvedStaffCyclePlan {
+  readonly majorPowerId: MajorPowerId;
+  readonly sideId: SideId;
+  readonly nationalHighCommandId: CommandNodeId;
+  readonly stages: readonly ResolvedStaffStage[];
+  readonly partition: ValidatedStage2ActionPartition;
+}
+
+export interface PromptBudgetConfig {
+  readonly maxPromptTokens?: number;
+  readonly retryReserveTokens?: number;
+  readonly schemaInPrompt?: "omit" | "compact";
+  readonly maxStage1ReportBytes?: number;
+  readonly maxStage1ReportsTotalBytes?: number;
+  readonly frontlineDistanceHexes?: number;
+  readonly estimateTokens?: (text: string) => number;
+}
+
+export interface PromptBudgetReport {
+  readonly maxPromptTokens: number;
+  readonly retryReserveTokens: number;
+  readonly estimatedStaticPrefixTokens: number;
+  readonly estimatedDynamicTokens: number;
+  readonly estimatedTotalTokens: number;
+  readonly bucketTokens: {
+    readonly bucket1: number;
+    readonly bucket2: number;
+    readonly bucket3: number;
+    readonly bucket4: number;
+    readonly retryFeedback: number;
+  };
+  readonly truncatedBuckets: readonly string[];
+}
+
+export interface RetryErrorItem {
+  readonly code: PromptMemoryErrorCode | ValidationErrorCode;
+  readonly path: string;
+  readonly summary: string;
+}
+
+export interface RetryErrorFeedback {
+  readonly side_id: SideId;
+  readonly major_power_id: MajorPowerId;
+  readonly role_id: RoleId;
+  readonly turn: number;
+  readonly phase: StaffStagePhase;
+  readonly theater_command_id: CommandNodeId | null;
+  readonly errors: readonly RetryErrorItem[];
+}
+
+export interface ScopedTheaterSectorBrief {
+  readonly side_id: SideId;
+  readonly major_power_id: MajorPowerId;
+  readonly turn: number;
+  readonly brief: TheaterSectorBrief;
+}
+
+export interface BuildRolePromptInput {
+  readonly roleTopology: RoleTopology;
+  readonly majorPowerId: MajorPowerId;
+  readonly roleId: RoleId;
+  readonly stageId: StageId;
+  readonly fowView?: FowView;
+  readonly theaterSlice?: TheaterFowSlice;
+  readonly stage1Reports?: readonly TheaterStaffReportOutput[];
+  readonly intelligenceOutput?: IntelligenceOfficeOutput | null;
+  readonly sectorBrief?: ScopedTheaterSectorBrief | null;
+  readonly standingDirectives?: StandingDirectivesSnapshot | null;
+  readonly intelBank?: IntelMemoryBank | null;
+  readonly strategicBank?: StrategicMemoryBank | null;
+  readonly priorStage2Delta?: Stage2aDeltaSummary | null;
+  readonly turnEventLog?: TurnEventLog | null;
+  readonly combatReportLog?: CombatReportLog | null;
+  readonly retryFeedback?: RetryErrorFeedback | null;
+  readonly actionPartition?: Stage2ActionPartition;
+  readonly budgetConfig?: PromptBudgetConfig;
+}
+
+export interface AssembledPrompt {
+  readonly staticPrefix: string;
+  readonly dynamicContext: string;
+  readonly outputSchema: JsonSchemaObject;
+  readonly providerOutputSchema: JsonSchemaObject;
+  readonly budgetReport: PromptBudgetReport;
+}
+
+export interface TheaterRoleScope {
+  readonly side_id: SideId;
+  readonly major_power_id: MajorPowerId;
+  readonly theater_command_id: CommandNodeId;
+  readonly role_id: RoleId;
+  readonly turn: number;
+}
+
+export interface NationalRoleScope {
+  readonly side_id: SideId;
+  readonly major_power_id: MajorPowerId;
+  readonly role_id: RoleId;
+  readonly turn: number;
+}
+
+export interface StrategicRoleScope extends NationalRoleScope {
+  readonly archetype: "civilian_leadership" | "high_command";
+}
+
+export interface ReportLimitsConfig {
+  readonly maxStage1ReportBytes?: number;
+}
+
+export interface TranslatedStage2Output {
+  readonly archetype: "civilian_leadership" | "high_command";
+  readonly actions: readonly TurnAction[];
+  readonly summary: string;
+  readonly industrialOutlook?: string;
+  readonly standingDirectives?: StandingDirectivesInput;
+  readonly strategicNotes: readonly StrategicMemoryNoteInput[];
+}
+
+export interface Stage3ValidationContext {
+  readonly roleTopology: RoleTopology;
+  readonly expectedScope: TheaterRoleScope;
+  readonly fowView?: FowView;
+  readonly theaterSlice?: TheaterFowSlice;
+}
+
+export interface MemoryCompactionConfig {
+  readonly maxIntelBankBytes?: number;
+  readonly maxIntelSightingsBytes?: number;
+  readonly maxIntelAnalyticalBytes?: number;
+  readonly maxStrategicBankBytes?: number;
+  readonly maxSightingEntries?: number;
+  readonly maxAnalyticalEntries?: number;
+  readonly maxStrategicEntries?: number;
+  readonly maxDirectiveHistoryEntries?: number;
+  readonly maxEntryTextBytes?: number;
+  readonly maxSightingStalenessTurns?: number;
+  readonly frontlineDistanceHexes?: number;
+}
+
+export interface StrategicMemoryUpdateInput {
+  readonly side_id: SideId;
+  readonly major_power_id: MajorPowerId;
+  readonly turn: number;
+  readonly standingDirectives?: StandingDirectivesSnapshot;
+  readonly highCommandDirectives?: StandingDirectivesInput;
+  readonly strategicNotes?: readonly {
+    readonly author_archetype: "civilian_leadership" | "high_command";
+    readonly note: StrategicMemoryNoteInput;
+  }[];
+}
+
+export interface MemoryEnvelopeScope<K extends MemoryBankKind = MemoryBankKind> {
+  readonly side_id: SideId;
+  readonly major_power_id: MajorPowerId;
+  readonly bank_kind: K;
+  readonly maxTurn?: number;
+}
+```
 
 ### 2.3 Public Functional Contracts & Behavioral Rules
 
-#### 2.3.1 Schema Registry & Pure-TS Draft 2020-12 Schema Validator
+#### 2.3.1 Schema Registry, Provider Projections & Pure-TS Draft 2020-12 Schema Validator
 
-* `getCanonicalSchema(name: CanonicalSchemaName): JsonSchemaObject`: Returns a read-only deep-frozen Draft 2020-12 schema imported from `@open-hex/protocol-types/schemas/*.schema.json`.
-* `getRoleOutputSchema(archetype: RoleArchetype, phase: StaffStagePhase, partition?: Stage2ActionPartition): PromptMemoryResult<JsonSchemaObject>`: Returns the deterministic Draft 2020-12 JSON Schema for the requested `(archetype, phase)` pair. For `strategic` roles (`civilian_leadership`, `high_command`), embeds strictly the `TurnAction` sub-variants permitted by `partition` (so the schema itself statically excludes disallowed domains/kinds); for `intelligence_office`, emits a schema with zero `TurnAction` properties.
-* `validateAgainstJsonSchema(schema: JsonSchemaObject, candidate: unknown): PromptMemoryResult<void>`: Pure-TypeScript, CSP-safe (zero `eval`/`new Function`) Draft 2020-12 validator supporting the full vocabulary emitted by `schemars 1.2.3` and Cut 6 wrapper schemas (`$defs`, `$ref` with cycle protection, `type`, `properties`, `required`, `additionalProperties`, `propertyNames`, `oneOf`, `anyOf`, `const`, `enum`, `items`, `uniqueItems`, `minItems`, `maxItems`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, and integer `format` bounds `uint8`/`uint16`/`uint32`/`int32`/`int64` with `Number.isSafeInteger` checks). Fails closed on any unknown property, type mismatch, or ambiguous `oneOf` match (requiring exactly 1 matching branch).
+* **Minimal Static Schema Imports:** Production code statically imports **only** the 3 canonical `@open-hex/protocol-types/schemas/*.schema.json` schemas actively validated or embedded at runtime (`TurnAction.schema.json`, `TheaterPlanBundle.schema.json`, `MemoryEnvelope.schema.json`). No generic 21-schema registry is exported from production code.
+* `getRoleOutputSchema(archetype: RoleArchetype, phase: StaffStagePhase, partition?: Stage2ActionPartition): PromptMemoryResult<JsonSchemaObject>`: Returns Cut 6's authoritative, deep-frozen (or defensive-cloned) local Draft 2020-12 post-parse validation schema for `(archetype, phase)` (preserving `oneOf`, `pattern`, `minimum`/`maximum`, and integer `format` annotations).
+  * For `strategic` roles (`civilian_leadership`, `high_command`), embeds canonical `TurnAction` sub-variants filtered strictly by `partition`: each `Stage2ActionKind` (`"domain:kind"`) maps onto `TurnAction.schema.json`'s 4-domain `oneOf` union by selecting the branch whose `properties.domain.const === domain` and retaining strictly the nested `action.$ref` variant(s) whose `properties.kind.const === kind`. When a custom partition grants zero actions to a strategic archetype, `strategic_actions` emits `{ "type": "array", "maxItems": 0 }` (never `"oneOf": []`).
+  * For `intelligence_office`, emits a closed schema with zero `TurnAction` properties.
+* `projectProviderStructuredOutputSchema(schema: JsonSchemaObject): PromptMemoryResult<JsonSchemaObject>`: Returns a deep-frozen (or defensive-cloned), deterministic provider-compatible structured-output projection for Cut 7 native OpenAI `strict: true` and Anthropic Claude structured-output APIs: converts mutually exclusive `const`-tagged `oneOf` unions to `anyOf`, includes all nullable properties in `required`, and strips integer `format` annotations while preserving structural types, `enum`, `const`, and `additionalProperties: false`. Cut 6's Draft 2020-12 schema and validator remain authoritative post-parse.
+* `validateAgainstJsonSchema(schema: JsonSchemaObject, candidate: unknown): PromptMemoryResult<void>`: Pure-TypeScript, CSP-safe (zero `eval`/`new Function`) Draft 2020-12 validator bounded by `MAX_JSON_DEPTH = 32` (never throwing `RangeError`) with prototype-safe key lookups (`Object.hasOwn` / `Map` / `Object.create(null)`), explicitly rejecting `"__proto__"`, `"constructor"`, and `"prototype"` under closed schemas and map lookups. Supports `schemars 1.2.3` and Cut 6 wrapper keywords (`$defs`, local `#/$defs/...` `$ref` with cycle guard, array-valued `type` such as `["string", "null"]`, `properties`, `required`, boolean or schema-valued `additionalProperties`, `propertyNames`, `oneOf` requiring exactly 1 matching branch, `anyOf`, `const`, `enum`, `items`, `uniqueItems`, `minItems`, `maxItems`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, and integer `format` bounds `uint8`/`uint16`/`uint32`/`int32`/`int64` with `Number.isSafeInteger`). Fails closed (`INVALID_CONFIGURATION`) on unsupported Draft 2020-12 keywords (`allOf`, `not`, `if`/`then`/`else`, `exclusiveMinimum`, `multipleOf`, external `$ref`) or unknown `format`.
 
 #### 2.3.2 Configurable Staff-Cycle Resolution & Write-Disjoint Stage 2 Partitioning
 
-* **Legal Stage 2 Strategic Action Catalog (`14` variants; zero unit moves, attacks, or tactical naval/air actions):**
+* **Legal Stage 2 Strategic Action Catalog (`14` `"domain:kind"` variants; zero unit moves, attacks, or tactical naval/air actions):**
   * Default `civilian_leadership` partition (`8` kinds): `economy:convert_civilian_factory`, `economy:build_military_factory`, `economy:develop_mine`, `economy:repair_infra`, `economy:invest_research`, `campaign:declare_war`, `campaign:influence_minor`, `campaign:respond_decision`.
   * Default `high_command` partition (`6` kinds): `economy:queue_production`, `economy:reinforce_ground_unit`, `economy:repair_port_ship`, `economy:reinforce_air_wing`, `economy:refit_entity`, `ground:reassign_command`.
   * `intelligence_office` partition: strictly `[]` (empty — read-only).
   * `theater_branch_commander` Stage 2 partition: strictly `[]` (empty — operates in `report` and `operational` phases only).
   * Strictly excluded from ALL Stage 2 partitions: `ground:move_unit`, `ground:attack_hex`, `ground:entrench_unit`, `ground:move_field_hq`, and all `naval_air:*` actions.
-* `validateStage2ActionPartition(partition: Stage2ActionPartition): PromptMemoryResult<ValidatedStage2ActionPartition>`: Fails closed (`INVALID_ACTION_PARTITION`) if any entry is outside the 14-kind Stage 2 catalog, if `intelligence_office` or `theater_branch_commander` has any action kind, or if two strategic archetypes share any `(domain, kind)` pair (`RSK-041`).
+* `validateStage2ActionPartition(partition: Stage2ActionPartition): PromptMemoryResult<ValidatedStage2ActionPartition>`: Fails closed (`INVALID_ACTION_PARTITION`) if `partition` contains unknown archetype keys, any entry outside the 14-kind Stage 2 catalog, intra-archetype duplicate action kinds, any action on `intelligence_office` or `theater_branch_commander`, or any `(domain, kind)` shared across strategic archetypes (`RSK-041`).
 * `resolveStaffCyclePlan(roleTopology: RoleTopology, majorPowerId: MajorPowerId, partition?: Stage2ActionPartition): PromptMemoryResult<ResolvedStaffCyclePlan>`:
-  * Validates `majorPowerId` exists in `roleTopology.major_powers`, validates `staff_cycle` is non-empty with unique `stage_id`s and monotonic phases (`report <= strategic <= operational`), validates 1:1 `TheaterBranchCommander <-> TheaterBranchCommand` bijection and `0..=1` cardinality for national archetypes within `powerTopology.roles`.
-  * Resolves each configured `StaffStageDef` wave to its sorted active `(roleId, archetype, commandNodeId)` seats present in `powerTopology.roles` (skipping archetypes absent under sparse `power_roles`), attaching each strategic seat's write-disjoint allowed action set. Never hard-codes stage count or stage IDs (`CINV-7`).
+  * Resolves `powerTopology = roleTopology.major_powers[majorPowerId]` (prototype-safe lookup; `UNKNOWN_ROLE_OR_POWER` if absent), and validates `roleTopology.staff_cycle` (`INVALID_STAFF_STAGE`) for: (1) non-empty length `<= MAX_STAFF_STAGES` (`16`), unique `stage_id`s, and monotonic phases (`report <= strategic <= operational`); (2) non-empty deduplicated `StaffStageDef.roles`; (3) phase-to-archetype compatibility (`report` and `operational` permit only `theater_branch_commander`; `strategic` permits only national archetypes); (4) `(phase, archetype)` uniqueness across waves; and (5) active theater count `<= MAX_THEATERS_PER_POWER` (`32`).
+  * Validates `powerTopology.roles` and `powerTopology.command_tree` (`UNKNOWN_ROLE_OR_POWER` on violations): 1:1 `theater_branch_commander <-> TheaterBranchCommand` bijection, `0..=1` cardinality for national archetypes, and `command_tree` binding integrity requiring every national role (`civilian_leadership`, `intelligence_office`, `high_command`) to bind strictly to `powerTopology.national_high_command`.
+  * Resolves each configured `StaffStageDef` wave to its sorted active `ResolvedStaffSeat`s present in `powerTopology.roles` (skipping archetypes absent under sparse `power_roles`), attaching each strategic seat's write-disjoint allowed action set without hard-coding stage counts or stage IDs (`CINV-7`).
 
 #### 2.3.3 Static-Prefix-First Prompt Builders, Priority-Bucketed Token Packing & Prompt Hygiene
 
-* `buildRolePrompt(input: BuildRolePromptInput): PromptMemoryResult<AssembledPrompt>` (plus typed phase helpers `buildReportPrompt`, `buildIntelligencePrompt`, `buildCivilianLeadershipPrompt`, `buildHighCommandPrompt`, `buildOperationalPrompt`).
+* `buildRolePrompt(input: BuildRolePromptInput): PromptMemoryResult<AssembledPrompt>` and typed phase entrypoints:
+  * `buildReportPrompt(input: Omit<BuildRolePromptInput, "intelligenceOutput" | "priorStage2Delta">): PromptMemoryResult<AssembledPrompt>`
+  * `buildIntelligencePrompt(input: Omit<BuildRolePromptInput, "theaterSlice" | "sectorBrief" | "standingDirectives" | "priorStage2Delta">): PromptMemoryResult<AssembledPrompt>`
+  * `buildCivilianLeadershipPrompt(input: Omit<BuildRolePromptInput, "theaterSlice" | "sectorBrief">): PromptMemoryResult<AssembledPrompt>`
+  * `buildHighCommandPrompt(input: Omit<BuildRolePromptInput, "theaterSlice" | "sectorBrief">): PromptMemoryResult<AssembledPrompt>`
+  * `buildOperationalPrompt(input: Omit<BuildRolePromptInput, "stage1Reports" | "intelligenceOutput" | "priorStage2Delta">): PromptMemoryResult<AssembledPrompt>`
+  * *(Any strategic prompt builder accepts optional `priorStage2Delta?: Stage2aDeltaSummary | null` so non-default `RoleTopology.staff_cycle` wave orderings remain topology-generic; Stage 1/3 builders resolve standing directives and theater briefs from scoped `standingDirectives` / `sectorBrief` inputs or scoped `strategicBank` / `intelBank` / `intelligenceOutput`.)*
 * **Static-Prefix-First Layout (`RSK-142`):**
-  * `AssembledPrompt.staticPrefix` contains strictly (1) static role doctrine & output contract instructions for `(archetype, phase)` and (2) the deterministically canonicalized JSON Schema (sorted keys, fixed formatting) for that role's output (reflecting its write-disjoint Stage 2 partition when strategic).
+  * `AssembledPrompt` exposes both `outputSchema: JsonSchemaObject` (local Draft 2020-12) and `providerOutputSchema: JsonSchemaObject` (strict provider projection).
+  * `AssembledPrompt.staticPrefix` contains strictly (1) static role doctrine & output contract instructions for `(archetype, phase)` and (2) when `budgetConfig.schemaInPrompt === "compact"`, the deterministically canonicalized JSON Schema (sorted keys, unused `$defs` pruned, verbose `description` annotations stripped). Default `schemaInPrompt` is `"omit"` for native structured-output providers.
   * `staticPrefix` MUST be byte-for-byte identical across turns, scenarios, theaters of the same archetype/partition, memory updates, and retries, enabling LLM KV-cache prefix hits in Cut 7.
-  * `AssembledPrompt.dynamicContext` serializes strictly structured JSON data blocks in deterministic bucket order; optional `retryFeedback` (`RetryErrorFeedback`, containing strictly `FowView`/Stage-2-typed error codes and paths) is placed **strictly as the final JSON block** at the end of `dynamicContext` so retries reuse both `staticPrefix` and the turn-context prefix.
-* **National Front/Theater Aggregate Summarization (`RSK-020`):**
+  * `AssembledPrompt.dynamicContext` serializes strictly structured JSON data blocks in deterministic serialization order (`Bucket 1 core -> Bucket 2 -> Bucket 3 -> Bucket 4 -> optional retryFeedback` tail block), so retries reuse both `staticPrefix` and the Buckets 1–4 turn-context prefix.
+* **National Front/Theater Aggregate Summarization (`RSK-020`, `RSK-075`):**
   * National roles (`civilian_leadership`, `intelligence_office`, `high_command`) receive compact deterministic aggregates derived from `FowView` rather than raw map hex arrays:
-    * Own-side `economy` (`stockpiles`, `unlocked_tech_tier`, `tech_progress_ic`, `production_queue`, `convoy_interdiction_bps`), `diplomacy` (`major_powers`, `minor_nations`, own `pending_decisions`), `weather_zones`, and per-`TheaterBranchCommand` force/frontline/supply aggregates (counts of ground units, total/average strength, frontline unit counts, Field HQ counts/positions, air wing counts, task force & port ship counts, spotted enemy entity counts near each theater, and supply-level distribution).
-    * Stage 2b (`high_command`) additionally receives Stage 2a's `Stage2aDeltaSummary` (if Stage 2a ran earlier in the turn) without projecting a new `FowView`, plus capped Stage 1 `TheaterStaffReportOutput` summaries and the current turn's `IntelligenceOfficeOutput` strategic intel summary.
+    * Dedicated `own_power` JSON block containing strictly `majorPowerId`'s own `economy` (`stockpiles`, `unlocked_tech_tier`, `tech_progress_ic`, `production_queue`), own convoy routes, `diplomacy.pending_decisions` filtered strictly to entries owned by `majorPowerId`, and per-`TheaterBranchCommand` aggregates for `powerTopology`'s theaters (counts of ground units, total/average strength, frontline unit counts, Field HQ counts/positions, air wing counts, task force & port ship counts, spotted enemy entity counts near each theater, and supply-level distribution).
+    * Clearly labeled read-only `allied_powers_read_only` summary block containing visible status/economy summaries for any same-side allied powers, alongside `weather_zones` and compact diplomacy status.
+    * Strategic roles (`civilian_leadership`, `high_command`) additionally receive optional `priorStage2Delta` (`Stage2aDeltaSummary`, when a prior strategic wave ran earlier in the turn), capped Stage 1 `TheaterStaffReportOutput` summaries, and the current turn's `IntelligenceOfficeOutput` strategic intel summary.
     * Stage 1 reports injected into Stage 2 prompts are deterministically capped per report (`maxStage1ReportBytes`) and combined (`maxStage1ReportsTotalBytes`, truncating secondary fields/lists safely on UTF-8 boundaries while preserving `theater_command_id`, `sector_status`, and `frontline_assessment` before omitting low-priority trailing detail).
 * **Priority-Bucketed Token Packing (`RSK-055`):**
-  * Token estimation uses an injectable `estimateTokens?: (text: string) => number`, defaulting to deterministic `Math.ceil(utf8ByteLength(text) / 4)`.
-  * Fails closed (`PROMPT_BUDGET_INSUFFICIENT`) if `maxPromptTokens` cannot fit `staticPrefix` plus the mandatory Bucket 1 core header.
-  * Remaining dynamic token budget is allocated strictly in descending priority bucket order, never allowing lower buckets to displace higher buckets:
-    * **Bucket 1 (Mandatory Command & Directives):** Turn/power/side header, active diplomacy & pending decisions, prior-turn standing High Command directives (Stage 1), current High Command theater directive + Intelligence Office sector brief (Stage 3), Stage 2a `Stage2aDeltaSummary` (Stage 2b), and `retryFeedback` (if present — always preserved on retry!).
+  * Token estimation uses an injectable `estimateTokens?: (text: string) => number`, defaulting to deterministic `Math.ceil(utf8ByteLength(text) / 4)`. Any non-finite, negative, or non-integer return from `estimateTokens` fails closed with `INVALID_CONFIGURATION`.
+  * **Budget-Reservation vs. Serialization Order:** Budget reservation allocates `staticPrefix` + compact mandatory Bucket 1 + fixed `retryReserveTokens` (default `DEFAULT_RETRY_RESERVE_TOKENS = 512`, bounding top-K `RetryErrorItem`s) upfront on **both** Attempt 1 and retries, failing closed (`PROMPT_BUDGET_INSUFFICIENT`) if `maxPromptTokens` cannot fit those three reserves. Serialization always appends `retryFeedback` strictly at the tail of `dynamicContext` after Bucket 4.
+  * Remaining dynamic token budget is allocated strictly in descending priority bucket order, accounting for JSON framing and omission-marker bytes upfront:
+    * **Bucket 1 (Mandatory Command & Directives):** Minimal turn/power/side header, `majorPowerId`'s own `pending_decisions`, compact own-war major-power diplomacy summary, prior-turn standing High Command directives (Stage 1), strictly the target theater's High Command directive + Intelligence Office `ScopedTheaterSectorBrief` (Stage 3), and `priorStage2Delta` (when provided to strategic roles).
     * **Bucket 2 (Engaged Frontline Forces & Immediate Threats):** For theater roles (`TheaterFowSlice`), subtree ground units within `frontlineDistanceHexes` of any spotted enemy entity or with `strength_bps < 10_000` (damaged/engaged), active subtree `FieldHq`s, and spotted enemy ground units / task forces / air wings / Field HQs sorted by proximity & priority. For national roles, per-theater frontline aggregates, Stage 1 reports (sorted by `sector_status` severity then `theater_command_id` ASC), and top-priority `IntelMemoryBank.sightings`.
-    * **Bucket 3 (Logistics, Economy, Air & Naval Aggregates):** Own economy/tech/production/convoy summary, weather zones, supply summaries, subtree air wings, naval task forces, docked port ships, and allied-in-AO unit summary.
-    * **Bucket 4 (Rear Reserves, Analytical Memory & Recent Logs):** Non-frontline rear subtree units, secondary/older sightings, `IntelMemoryBank.analytical` / `StrategicMemoryBank` notes & history, sparse hex terrain/supply details, and recent `TurnEventLog` / `CombatReportLog` entries. When Bucket 4 (or lower items within Bucket 3/2) exceeds remaining budget, items are dropped from lowest priority upward and replaced with an explicit deterministic `{ omitted_count, truncation_reason: "max_prompt_tokens" }` summary marker.
-  * `AssembledPrompt.budgetReport` reports `{ maxPromptTokens, estimatedStaticPrefixTokens, estimatedDynamicTokens, estimatedTotalTokens, bucketTokens: { bucket1, bucket2, bucket3, bucket4 }, truncatedBuckets: string[] }`, guaranteeing `estimatedTotalTokens <= maxPromptTokens`.
+    * **Bucket 3 (Logistics, Economy, Air & Naval Aggregates):** `own_power` economy/tech/production/convoy summary, full `diplomacy.minor_nations` and `allied_powers_read_only` tables, weather zones, supply summaries, subtree air wings, naval task forces, docked port ships, and allied-in-AO (Area of Operations) unit summary.
+    * **Bucket 4 (Rear Reserves, Analytical Memory & Recent Logs):** Non-frontline rear subtree units, secondary/older sightings, `IntelMemoryBank.analytical` / `StrategicMemoryBank` notes & history, sparse hex terrain/supply details, and recent `TurnEventLog` / `CombatReportLog` entries. Excess items are dropped from lowest priority upward and replaced with a deterministic `{ omitted_count, truncation_reason: "max_prompt_tokens" }` marker.
+  * After serialization, verifies `estimateTokens(staticPrefix + "\n" + dynamicContext) <= maxPromptTokens` (dropping trailing lowest-priority Bucket 4/3/2 items in a bounded loop if a non-additive tokenizer overshoots). `AssembledPrompt.budgetReport` reports `{ maxPromptTokens, retryReserveTokens, estimatedStaticPrefixTokens, estimatedDynamicTokens, estimatedTotalTokens, bucketTokens: { bucket1, bucket2, bucket3, bucket4, retryFeedback }, truncatedBuckets }`.
 * **Prompt Hygiene & Cross-Faction Isolation (`CINV-2`):**
-  * Validates `fowView.viewing_side === powerTopology.side_id` (and `theaterSlice.viewing_side === powerTopology.side_id`, `theaterSlice.major_power_id === majorPowerId`, `theaterSlice.theater_node_id === roleBinding.command_node_id`).
-  * Recursively inspects supplied context objects and rejects (`TAINTED_GROUND_TRUTH_FIELD`) if forbidden keys (`action_seq`, `fired_one_shot_events`, `decision_flags`) are present anywhere on input views.
-  * Rejects (`CROSS_FACTION_ISOLATION_VIOLATION`) any memory bank, Stage 1 report, standing directive, intel brief, `TurnEventLog`, `CombatReportLog`, `Stage2aDeltaSummary`, or `RetryErrorFeedback` whose `side_id` or `major_power_id` conflicts with the target power/side.
+  * Let `roleBinding = powerTopology.roles[roleId]` (`UNKNOWN_ROLE_OR_POWER` if absent). Validates `fowView.viewing_side === powerTopology.side_id`, and for `theaterSlice`: `theaterSlice.viewing_side === powerTopology.side_id`, `theaterSlice.major_power_id === majorPowerId`, and `theaterSlice.theater_node_id === roleBinding.command_node_id`.
+  * **Allowlist Key & Semantic `CINV-2` Audit:** Runs a cycle- and depth-guarded (`MAX_JSON_DEPTH = 32`) allowlist key audit + semantic side audit across `FowView`, `TheaterFowSlice`, `TurnEventLog`, `CombatReportLog`, and `Stage2aDeltaSummary`: rejects (`TAINTED_GROUND_TRUTH_FIELD`) any non-allowlisted key (including `action_seq`, `fired_one_shot_events`, `decision_flags`, `ObserverView` keys, and unredacted fields on `spotted_*` records), and semantically verifies that all `economy.*` keys and `diplomacy.pending_decisions` owners belong to `viewing_side`, opposing-side `morale_bps`/`mobilization_bps`/`default_command_node_id` are `null`, `combat_support.attacker_side` (when non-null) equals `viewing_side`, all `friendly_*`/`subtree_*` entities belong to `viewing_side`, and `hexes[*].supply_level` is `null` on non-friendly hexes.
+  * **Upstream Scope Alignment:** Validates `TurnEventLog.viewing_side === powerTopology.side_id`, `CombatReportLog.viewing_side === powerTopology.side_id` (`CombatReportLog` is `@open-hex/protocol-types`'s per-side wrapper around `CombatReport`), and `Stage2aDeltaSummary.major_power_id === majorPowerId` (aligned via `RoleTopology`), rejecting any mismatched memory bank, Stage 1 report, standing directive, scoped intel brief, log, delta summary, or `RetryErrorFeedback` with `CROSS_FACTION_ISOLATION_VIOLATION`.
 
 #### 2.3.4 Stage 1–3 Parsing, Stage 2 Translation & Pre-Move Stage 3 Subtree Validation
 
-* `parseTheaterStaffReport(rawJson: string, expectedScope: TheaterRoleScope, config?: ReportLimitsConfig): PromptMemoryResult<TheaterStaffReportOutput>`: Parses JSON, validates against `TheaterStaffReportOutput` schema, verifies exact scope match (`side_id`, `major_power_id`, `theater_command_id`, `role_id`, `turn`), and enforces `maxStage1ReportBytes`.
-* `parseIntelligenceOfficeOutput(rawJson: string, expectedScope: NationalRoleScope): PromptMemoryResult<IntelligenceOfficeOutput>`: Parses JSON, explicitly rejects any `strategic_actions` / `actions` / `turn_actions` keys with `INTELLIGENCE_ACTION_FORBIDDEN`, validates against `IntelligenceOfficeOutput` schema, and verifies exact scope match (`RSK-013`).
-* `parseAndTranslateStage2Output(rawJson: string, expectedScope: StrategicRoleScope, partition?: Stage2ActionPartition): PromptMemoryResult<TranslatedStage2Output>`:
+All `parse*` entrypoints reject `!rawJson.isWellFormed()` (`INVALID_JSON`) and `utf8ByteLength(rawJson) > MAX_RAW_LLM_OUTPUT_BYTES` (`PAYLOAD_TOO_LARGE`) **before** calling `JSON.parse`. Scope mismatches map deterministically: `side_id` / `major_power_id` -> `CROSS_FACTION_ISOLATION_VIOLATION`; `role_id` / `theater_command_id` (including unknown or foreign-power theater references) -> `UNKNOWN_ROLE_OR_POWER`; `turn` -> `SCHEMA_VALIDATION_FAILED`.
+
+* `parseTheaterStaffReport(rawJson: string, expectedScope: TheaterRoleScope, config?: ReportLimitsConfig): PromptMemoryResult<TheaterStaffReportOutput>`: Enforces `maxStage1ReportBytes` pre-`JSON.parse` AND on canonical minified UTF-8 bytes (`STAGE1_REPORT_TOO_LARGE`), validates against `TheaterStaffReportOutput` schema, and verifies `expectedScope`.
+* `parseIntelligenceOfficeOutput(rawJson: string, expectedScope: NationalRoleScope, roleTopology: RoleTopology): PromptMemoryResult<IntelligenceOfficeOutput>`: Parses JSON, explicitly rejects any `strategic_actions` / `actions` / `turn_actions` keys with `INTELLIGENCE_ACTION_FORBIDDEN`, validates against `IntelligenceOfficeOutput` schema, verifies `expectedScope`, and validates every `sector_briefs[*].theater_command_id` against `roleTopology.major_powers[expectedScope.major_power_id]`'s active theaters (rejecting unknown/foreign IDs with `UNKNOWN_ROLE_OR_POWER` and duplicate IDs with `SCHEMA_VALIDATION_FAILED`; omitted active theaters are permitted and receive `null` brief).
+* `parseAndTranslateStage2Output(rawJson: string, expectedScope: StrategicRoleScope, roleTopology: RoleTopology, partition?: Stage2ActionPartition): PromptMemoryResult<TranslatedStage2Output>`:
   * Rejects `intelligence_office` with `INTELLIGENCE_ACTION_FORBIDDEN` and `theater_branch_commander` with `DISALLOWED_ACTION_FOR_ROLE`.
-  * Parses JSON, validates against the role's schema, verifies exact scope match, validates every `TurnAction` against both the canonical `TurnAction.schema.json` and the role's write-disjoint partition (`DISALLOWED_ACTION_FOR_ROLE` on any out-of-partition or tactical action), and returns typed `{ actions: readonly TurnAction[], summary, standingDirectives?, strategicNotes }` (`RSK-012`).
+  * Stage 2 LLM outputs embed canonical `TurnAction` variants directly (no intermediate Stage 2 action DTO). Parses JSON, verifies `expectedScope`, checks every element of `strategic_actions` against canonical `TurnAction.schema.json` and the role's write-disjoint partition **before** partition-filtered schema rejection so well-formed out-of-partition or tactical actions deterministically return `DISALLOWED_ACTION_FOR_ROLE` (`RSK-012`), validates against the role's schema, and for `high_command` validates `standing_directives.theater_directives[*].theater_command_id` against active `roleTopology` theaters (rejecting unknown/foreign IDs with `UNKNOWN_ROLE_OR_POWER` and duplicate IDs with `SCHEMA_VALIDATION_FAILED`; omitted active theaters are permitted and carry forward prior directives or receive default defensive directives during `applyStrategicMemoryUpdate`).
 * `parseAndValidateTheaterOperationalOutput(rawJson: string, context: Stage3ValidationContext): PromptMemoryResult<TheaterOperationalOutput>`:
-  * Parses JSON, validates against `TheaterOperationalOutput` schema (including embedded canonical `OperationalPlan`, `AirDirectivePlan`, and `NavalMissionPlan` schemas), verifies exact header scope (`side_id`, `major_power_id`, `theater_command_id`, `role_id`, `turn`) and `RoleTopology` 1:1 `TheaterBranchCommander <-> theater_command_id` bijection.
-  * Computes the cycle-guarded owned subtree (`{ theater_command_id } ∪ active FieldHQs whose parent chain terminates at theater_command_id under major_power_id`) from `FowView` or `TheaterFowSlice` (rejecting corrupted cycles fail-closed).
-  * Validates every `OperationalPlan` (`objectives.length <= 128`, `waypoints` `1..=64`, `assigned_units <= 256`, `notes <= 2_048` UTF-8 bytes, every `assigned_units` entry owned by a power-controlled nation and attached to the subtree and non-embarked, every `RelocateFieldHq` targeting an in-subtree `FieldHq`), `AirDirectivePlan` (`directives.length <= 128`, `notes <= 2_048`, every `air_wing_id` owned and in subtree), and `NavalMissionPlan` (`missions.length <= 128`, `notes <= 2_048`, `AssembleFleet` `ship_ids` `1..=128` owned and in subtree, every `task_force_id` and embark/disembark `unit_id` owned and in subtree). Fails closed with `SUBTREE_OWNERSHIP_VIOLATION` and structured `FowView`-only error details identifying every offending objective path (`RSK-013`).
+  * Runs the §2.3.3 allowlist taint + semantic `CINV-2` audit on `context.fowView` / `context.theaterSlice`.
+  * Parses JSON, validates against `TheaterOperationalOutput` schema (embedding canonical `TheaterPlanBundle`, `OperationalPlan`, `AirDirectivePlan`, and `NavalMissionPlan` schemas), normalizes omitted optional nullable fields (`operational`, `air`, `naval`, `notes`, `rebase_to_airfield`) to `null`, and verifies `RoleTopology` 1:1 `theater_branch_commander <-> theater_command_id` bijection plus exact `(major_power_id, theater_command_id, role_id, turn)` parity across the outer wrapper, every non-null inner sub-plan (`operational`, `air`, `naval`), and `view.turn`.
+  * Enforces root preconditions (`view.victor === null`, `view.active_power === major_power_id`, non-capitulated active power in `diplomacy.major_powers`) and `FowView` coordinate bounds (`0 <= x < map_width && 0 <= y < map_height`).
+  * Computes the cycle-guarded owned command subtree (corrupted `FieldHq` parent cycles fail with `SUBTREE_OWNERSHIP_VIOLATION`):
+    * On `FowView`: verifies `friendly_command_nodes[theater_command_id]` belongs to `major_power_id` and collects `{ theater_command_id } ∪` active `FieldHq`s whose parent chain terminates at `theater_command_id`.
+    * On `TheaterFowSlice`: validates `subtree_command_nodes[theater_command_id].parent === powerTopology.national_high_command`, stops `FieldHq` ancestor walks at `theater_command_id`, and strictly excludes `allied_in_ao_ground_units` from owned subtree units.
+  * Validates every sub-plan against §2.2.2 bounds and ownership (`SUBTREE_OWNERSHIP_VIOLATION` with non-reflecting `FowView`-only details, `RSK-013`):
+    * `OperationalPlan`: `objectives.length <= MAX_PLAN_OBJECTIVES`, `waypoints` `1..=MAX_WAYPOINTS_PER_OBJECTIVE`, `assigned_units <= MAX_ASSIGNED_UNITS_PER_OBJECTIVE`, `notes <= MAX_PLAN_NOTES_BYTES` UTF-8 bytes; every `assigned_units` entry owned by a power-controlled nation, attached to the subtree, and `location.kind === "land_hex"`; every `"relocate_field_hq"` targeting an in-subtree `FieldHq`.
+    * `AirDirectivePlan`: `directives.length <= MAX_PLAN_OBJECTIVES`, `notes <= MAX_PLAN_NOTES_BYTES`; every `air_wing_id` owned and in subtree.
+    * `NavalMissionPlan`: `missions.length <= MAX_PLAN_OBJECTIVES`, `notes <= MAX_PLAN_NOTES_BYTES`; validates all 8 `NavalObjective` variants matching Cut 5 — `patrol_or_move`, `convoy_mission`, `naval_strike`, and `return_to_port` require owned in-subtree `task_force_id`; `embark_unit` requires owned in-subtree `task_force_id` plus owned in-subtree `unit_id` with `location.kind === "land_hex"`; `disembark_unit` and `amphibious_landing` require owned in-subtree `task_force_id` plus owned in-subtree `unit_id` with `location.kind === "embarked" && location.task_force_id === task_force_id`; `"assemble_fleet"` requires `owner_nation` controlled by `major_power_id`, `ship_ids` length `1..=MAX_SHIPS_PER_FLEET`, and every `ship_id` owned, in subtree, and stationed at `ship.port_hex === assemble_fleet.port_hex`.
 
 #### 2.3.5 Dual-Layer Memory Updates, Composite-Priority Eviction, Fallback Synthesis & Envelope Codec
 
-* `createEmptyIntelMemoryBank(sideId, majorPowerId, turn)` / `createEmptyStrategicMemoryBank(sideId, majorPowerId, turn)`: Construct valid zero-entry banks scoped to `(sideId, majorPowerId)`.
+* `createEmptyIntelMemoryBank(sideId: SideId, majorPowerId: MajorPowerId, turn: number): PromptMemoryResult<IntelMemoryBank>` and `createEmptyStrategicMemoryBank(sideId: SideId, majorPowerId: MajorPowerId, turn: number): PromptMemoryResult<StrategicMemoryBank>`: Validate IDs and safe `uint32` `turn`, returning zero-entry banks scoped to `(sideId, majorPowerId)`.
 * `syncIntelSightingsFromFowView(bank: IntelMemoryBank, fowView: FowView, config?: MemoryCompactionConfig): PromptMemoryResult<IntelMemoryBank>`:
-  * Enforces `bank.side_id === fowView.viewing_side` and `bank.major_power_id` belongs to `fowView.viewing_side` (`CROSS_FACTION_ISOLATION_VIOLATION` otherwise).
-  * Extracts all currently spotted enemy entities from `fowView` (`spotted_ground_units`, `spotted_task_forces`, `spotted_air_wings`, `spotted_port_ships`, `spotted_field_hqs`), upserts them into `sightings` (preserving `first_seen_turn`, advancing `last_seen_turn = fowView.turn`, updating observed hex/strength/entrenchment/ship_count), prunes entries with `fowView.turn - last_seen_turn > maxSightingStalenessTurns`, and leaves `bank.analytical` completely unchanged.
+  * Runs §2.3.3 allowlist taint + semantic `CINV-2` audit on `fowView`, enforces `bank.side_id === fowView.viewing_side` and `bank.major_power_id` on `fowView.viewing_side` (`CROSS_FACTION_ISOLATION_VIOLATION`), and validates monotonic turns (`fowView.turn >= bank.last_sightings_sync_turn` and `first_seen_turn <= last_seen_turn <= fowView.turn`).
+  * Upserts all currently spotted enemy entities (`spotted_ground_units`, `spotted_task_forces`, `spotted_air_wings`, `spotted_port_ships`, `spotted_field_hqs`) by composite `(entity_kind, entity_id)` key (mapping `SpottedFieldHqView` to `owner_nation = { kind: "major", id: hq.major_power_id }` and storing `hp_bps` in `strength_bps` for `port_ship`), prunes entries with `fowView.turn - last_seen_turn > maxSightingStalenessTurns`, and leaves `bank.analytical` completely unchanged.
   * Computes each sighting's deterministic integer `priority_score` (`RSK-055`):
-    * `tierWeight`: `task_force` = `500`, `field_hq` = `450`, `ground_unit` = `400 + Math.floor(strength_bps / 100)`, `air_wing` = `350 + Math.floor(strength_bps / 200)`, `port_ship` = `250 + Math.floor(hp_bps / 200)`.
+    * `tierWeight`: `task_force` = `500`, `field_hq` = `450`, `ground_unit` = `400 + Math.floor((strength_bps ?? 0) / 100)`, `air_wing` = `350 + Math.floor((strength_bps ?? 0) / 200)`, `port_ship` = `250 + Math.floor((strength_bps ?? 0) / 200)`.
     * `proximityWeight`: let `nearestFriendlyHexDist` be the minimum `odd-q` hex distance from `last_seen_hex` to any friendly land unit, Field HQ, task force, air wing, or friendly-owned hex in `fowView` (clamped at `20` when none exist); `proximityWeight = (20 - Math.min(20, nearestFriendlyHexDist)) * 20`.
     * `stalenessPenalty`: `Math.max(0, fowView.turn - last_seen_turn) * 35`.
     * `priority_score = Math.max(0, tierWeight + proximityWeight - stalenessPenalty)`.
-  * Sorts deterministically by `(priority_score DESC, last_seen_turn DESC, entity_kind ASC, entity_id ASC)`, trims to `maxSightingEntries`, and compacts the full bank to `maxIntelBankBytes`.
+  * Sorts deterministically using UTF-16 code-point `<`/`>` comparisons (explicitly banning `localeCompare`) by `(priority_score DESC, last_seen_turn DESC, entity_kind ASC, entity_id ASC)`, trims to `maxSightingEntries`, and compacts `bank.sightings` strictly within `maxIntelSightingsBytes` without touching `bank.analytical`.
 * `applyIntelligenceAnalyticalUpdate(bank: IntelMemoryBank, output: IntelligenceOfficeOutput, config?: MemoryCompactionConfig): PromptMemoryResult<IntelMemoryBank>`:
-  * Validates exact `(side_id, major_power_id)` match; updates **strictly** `bank.analytical` (never touching `bank.sightings`!), truncates per-entry strings safely on UTF-8 code-point boundaries to `maxEntryTextBytes`, caps each analytical array to `maxAnalyticalEntries` (retaining highest-importance/newest entries deterministically), and enforces `maxIntelBankBytes` (evicting lowest-priority analytical entries first, then lowest-priority sightings only if still above `maxIntelBankBytes`).
+  * Validates exact `(side_id, major_power_id)` match; updates **strictly** `bank.analytical` (never mutating or evicting `bank.sightings`!), truncates scalar and per-entry strings safely on UTF-8 code-point boundaries to `maxEntryTextBytes`, caps each analytical array to `maxAnalyticalEntries`, and compacts `bank.analytical` strictly within `maxIntelAnalyticalBytes` via a guaranteed-terminating cascade (evicting lowest-priority optional array entries first, then truncating `strategic_intel_summary` and `estimated_enemy_spare_resources` on UTF-8 code-point boundaries).
 * `applyStrategicMemoryUpdate(bank: StrategicMemoryBank, update: StrategicMemoryUpdateInput, config?: MemoryCompactionConfig): PromptMemoryResult<StrategicMemoryBank>`:
-  * Validates exact `(side_id, major_power_id)` match; archives any replaced `active_standing_directives` into `directive_history` (capped at `maxDirectiveHistoryEntries`), appends normalized `strategic_notes` (deduplicated/truncated safely to `maxEntryTextBytes`, capped at `maxStrategicEntries` sorted by `(priority DESC, turn_recorded DESC, id ASC)`), and enforces `maxStrategicBankBytes` (preserving `active_standing_directives` ahead of older `directive_history` and lower-priority notes).
+  * Validates exact `(side_id, major_power_id)` match and enforces partial-update frame conditions: notes-only updates preserve `active_standing_directives` and `directive_history` verbatim; directives-only updates preserve `strategic_notes` verbatim.
+  * Archives any replaced `active_standing_directives` into `directive_history` (capped at `maxDirectiveHistoryEntries`), derives deterministic `StrategicMemoryNote.id` (`t${turn}_${author_archetype}_${sha256(topic + "\0" + summary).slice(0, 12)}`), truncates strings safely to `maxEntryTextBytes`, sorts `strategic_notes` by `(priority DESC, turn_recorded DESC, id ASC)` via code-point `<`/`>` order (capped at `maxStrategicEntries`), sorts `theater_directives` ascending by `theater_command_id`, and compacts within `maxStrategicBankBytes` via a guaranteed-terminating cascade: evict oldest `directive_history`, then lowest-priority `strategic_notes`, then trim lowest-priority `TheaterDirectiveEntry.constraints` (`maxItems: 8`, `maxLength: 256`), then truncate `objectives_summary`, `national_intent`, and `fallback_reason` on UTF-8 code-point boundaries while preserving `theater_command_id`, `posture_guidance`, and `priority`.
+* `MemoryCompactionConfig` validation rejects (`INVALID_CONFIGURATION`) any negative, non-integer, or non-finite cap, `maxIntelSightingsBytes + maxIntelAnalyticalBytes + INTEL_BANK_FRAMING_RESERVE_BYTES > maxIntelBankBytes`, any cap below the deterministic empty-bank/empty-layer JSON skeleton floor, or `maxBankBytes > MAX_MEMORY_PAYLOAD_BYTES`.
 * `synthesizeFallbackStandingDirectives(strategicBank: StrategicMemoryBank, fowView: FowView, roleTopology: RoleTopology, majorPowerId: MajorPowerId, fallbackReason: string): PromptMemoryResult<StandingDirectivesSnapshot>`:
-  * Validates scope and produces a deterministic `StandingDirectivesSnapshot` for `fowView.turn`: if `strategicBank.active_standing_directives` already exists, carries forward its `national_intent` and theater directives (pruned to active `TheaterBranchCommand`s in `roleTopology`, with any newly added theater assigned a default `defensive` hold directive) tagged `source: "carried_forward"`; if none exists (e.g., Turn 1 fallback), synthesizes deterministic `defensive` hold directives for every active `TheaterBranchCommand` tagged `source: "fallback_synthesized"` (`CINV-7`).
-* `computeSha256Hex(utf8Text: string): string`: Pure-TypeScript, zero-dependency, synchronous FIPS 180-4 SHA-256 over `TextEncoder.encode(utf8Text)` returning an unprefixed lowercase 64-char hex digest.
+  * Runs §2.3.3 allowlist taint + semantic `CINV-2` audit on `fowView`, validates scope and `!fallbackReason.isWellFormed()` (`INVALID_JSON`), and produces a deterministic `StandingDirectivesSnapshot` for `fowView.turn`: if `strategicBank.active_standing_directives` exists, carries forward its `national_intent` and theater directives (pruned to active `TheaterBranchCommand`s in `roleTopology`, assigning newly added theaters the default directive below) tagged `source: "carried_forward"`; if none exists, synthesizes `source: "fallback_synthesized"` using `national_intent: "Maintain defensive posture and preserve force integrity under fallback policy."` and, for every active `TheaterBranchCommand`, `posture_guidance: "defensive"` (`OperationalPosture` from `@open-hex/protocol-types`), `priority: 3`, `objectives_summary: "Hold current positions and defend assigned theater sector."`, and `constraints: []` (`CINV-7`).
+* `computeSha256Hex(utf8Text: string): PromptMemoryResult<string>`: Rejects `!utf8Text.isWellFormed()` (`INVALID_JSON`), and executes pure-TypeScript, zero-dependency, synchronous FIPS 180-4 SHA-256 over `TextEncoder.encode(utf8Text)` returning an unprefixed lowercase 64-char hex digest.
 * `sealMemoryEnvelope(bank: IntelMemoryBank | StrategicMemoryBank, turnUpdated: number, config?: MemoryCompactionConfig): PromptMemoryResult<MemoryEnvelope>`:
-  * Runs deterministic compaction, serializes canonical UTF-8 JSON (`payload_utf8`), verifies `utf8ByteLength(payload_utf8) <= Math.min(maxBankBytes, MAX_MEMORY_PAYLOAD_BYTES)`, computes `payload_digest = computeSha256Hex(payload_utf8)`, and returns a schema-valid `MemoryEnvelope` with `memory_schema_version: "1.0"`.
+  * Validates `turnUpdated` as a safe `uint32 >= bank.last_updated_turn`, stamps `last_updated_turn = turnUpdated` consistently onto the bank payload before deterministic compaction, serializes canonical UTF-8 JSON (`payload_utf8`, rejecting `!payload_utf8.isWellFormed()`), verifies `utf8ByteLength(payload_utf8) <= Math.min(configuredBankCap, MAX_MEMORY_PAYLOAD_BYTES)`, computes `payload_digest = computeSha256Hex(payload_utf8)`, and returns a schema-valid `MemoryEnvelope` with `memory_schema_version: "1.0"` and `turn_updated: turnUpdated`.
 * `unsealMemoryEnvelope<K extends MemoryBankKind>(envelope: unknown, expectedScope: MemoryEnvelopeScope<K>): PromptMemoryResult<K extends "intel" ? IntelMemoryBank : StrategicMemoryBank>`:
-  * Verifies strictly in order **before** parsing `payload_utf8`: (1) `MemoryEnvelope` schema validity (no unknown fields), (2) `memory_schema_version === "1.0"`, (3) `side_id`, `major_power_id`, and `bank_kind` match `expectedScope`, (4) `utf8ByteLength(payload_utf8) <= MAX_MEMORY_PAYLOAD_BYTES`, (5) `computeSha256Hex(payload_utf8) === envelope.payload_digest` (`RSK-049`), and only then (6) parses and schema-validates the inner bank payload and confirms inner `(side_id, major_power_id, bank_kind)` match the outer envelope.
+  * Verifies strictly in order **before** parsing `payload_utf8`: (1) `envelope.memory_schema_version === MEMORY_SCHEMA_VERSION` (`INCOMPATIBLE_MEMORY_SCHEMA_VERSION`, noting `MemoryEnvelope.schema.json` types `memory_schema_version` as `string`), (2) `MemoryEnvelope` schema validity (no unknown fields, depth `<= MAX_JSON_DEPTH`), (3) `side_id`, `major_power_id`, `bank_kind` match `expectedScope` and `turn_updated <= expectedScope.maxTurn` when supplied, (4) `payload_utf8.isWellFormed()` and `utf8ByteLength(payload_utf8) <= MAX_MEMORY_PAYLOAD_BYTES`, (5) `computeSha256Hex(payload_utf8) === envelope.payload_digest` (`RSK-049`), and only then (6) parses (bounded by `MAX_JSON_DEPTH = 32`) and schema-validates the inner bank payload and confirms inner `(side_id, major_power_id, bank_kind)` match the outer envelope.
 
 ### 2.4 System Invariants
 
 | ID | Core Link | Normative Invariant |
 | :--- | :--- | :--- |
-| **INV-1** | `CINV-2` | **Fog-of-War & Cross-Faction Isolation:** Zero unspotted enemy ground truth, zero `WorldState::action_seq` / `fired_one_shot_events` / `decision_flags` fields, zero hidden opponent stockpiles/plans, and zero opposing-faction free text may enter any assembled prompt, retry diff, or faction-scoped memory bank; any cross-side or tainted input fails closed with `CROSS_FACTION_ISOLATION_VIOLATION` or `TAINTED_GROUND_TRUTH_FIELD`. |
-| **INV-2** | `CINV-4` | **Fail-Closed Schema, Intelligence Read-Only & Write-Disjoint Stage 2 Partitioning:** All Stage 1–3 LLM outputs fail closed against strict `additionalProperties: false` Draft 2020-12 schemas; `intelligence_office` emits zero `TurnAction`s (`INTELLIGENCE_ACTION_FORBIDDEN`); Stage 2 strategic roles emit strictly pairwise write-disjoint subsets of the 14 legal Stage 2 `TurnAction` kinds (zero tactical moves/attacks/naval-air actions). |
-| **INV-3** | `CINV-4` | **Pre-Move Stage 3 Subtree Ownership:** Every `OperationalPlan`, `AirDirectivePlan`, and `NavalMissionPlan` inside `TheaterOperationalOutput` is validated against `RoleTopology` bijection, cycle-guarded `FowView`/`TheaterFowSlice` command subtrees, and `MAX_PLAN_*` bounds before returning `ok: true`, rejecting foreign, missing, non-`FieldHq`, or out-of-subtree targets with `SUBTREE_OWNERSHIP_VIOLATION`. |
-| **INV-4** | `CINV-7` | **Immutable Sightings Ledger & Separable Analytical Layer:** `applyIntelligenceAnalyticalUpdate` never modifies `IntelMemoryBank.sightings`; `syncIntelSightingsFromFowView` never modifies `IntelMemoryBank.analytical` and enforces deterministic composite-priority eviction `(priority_score DESC, last_seen_turn DESC, entity_kind ASC, entity_id ASC)`. |
-| **INV-5** | `CINV-7` | **Deterministic Memory Compaction & Raw-Byte `MemoryEnvelope` Parity:** Both memory banks strictly satisfy entry-count, per-entry UTF-8 byte (code-point safe), and per-bank UTF-8 byte bounds across arbitrary multi-turn updates; `sealMemoryEnvelope` / `unsealMemoryEnvelope` enforce exact `memory_schema_version === "1.0"`, `MAX_MEMORY_PAYLOAD_BYTES`, and raw-byte SHA-256 verification before JSON parsing, matching `sim_core::MemoryEnvelope` digests identically. |
-| **INV-6** | `CINV-7` | **Configurable Staff-Cycle, Priority-Bucketed Budgets & Static-Prefix-First Layout:** Prompt builders support arbitrary phase-monotonic `RoleTopology.staff_cycle` topologies, guarantee `estimatedTotalTokens <= maxPromptTokens` without truncating Bucket 1–2 directives or engaged frontline units/threats behind Bucket 4 rear reserves, inject standing directives (including `FallbackPolicy` synthesized/carried-forward directives) and Intel sector briefs accurately, and emit byte-identical `staticPrefix` across turns and retries for KV-cache reuse. |
+| **INV-1** | `CINV-2` | **Fog-of-War & Cross-Faction Isolation:** Zero unspotted enemy ground truth, zero `WorldState::action_seq` / `fired_one_shot_events` / `decision_flags` / `ObserverView` fields, zero hidden opponent stockpiles/plans, and zero opposing-faction free text may enter any assembled prompt, retry diff, Stage 3 validation, or faction-scoped memory bank; any cross-side, non-allowlisted, or semantically tainted input fails closed with non-reflecting `CROSS_FACTION_ISOLATION_VIOLATION` or `TAINTED_GROUND_TRUTH_FIELD`. |
+| **INV-2** | `CINV-4` | **Fail-Closed Schema, Intelligence Read-Only & Write-Disjoint Stage 2 Partitioning:** All Stage 1–3 LLM outputs fail closed within `MAX_RAW_LLM_OUTPUT_BYTES` and `MAX_JSON_DEPTH` against prototype-safe, strict `additionalProperties: false` Draft 2020-12 schemas; `intelligence_office` emits zero `TurnAction`s (`INTELLIGENCE_ACTION_FORBIDDEN`); Stage 2 strategic roles emit strictly pairwise write-disjoint subsets of the 14 legal Stage 2 `TurnAction` kinds (`DISALLOWED_ACTION_FOR_ROLE` on out-of-partition/tactical actions). |
+| **INV-3** | `CINV-4` | **Pre-Move Stage 3 Subtree Ownership:** Every `OperationalPlan`, `AirDirectivePlan`, and `NavalMissionPlan` inside `TheaterOperationalOutput` is validated against root preconditions, inner sub-plan header parity, `RoleTopology` bijection, cycle-guarded `FowView`/`TheaterFowSlice` command subtrees, all 8 `NavalObjective` ownership/custody rules, and `MAX_PLAN_*` bounds before returning `ok: true`, rejecting violations with `SUBTREE_OWNERSHIP_VIOLATION`. |
+| **INV-4** | `CINV-7` | **Immutable Sightings Ledger & Disjoint Separable Analytical Layer:** `applyIntelligenceAnalyticalUpdate` never modifies or evicts `IntelMemoryBank.sightings` (compacting strictly within `maxIntelAnalyticalBytes`); `syncIntelSightingsFromFowView` never modifies `IntelMemoryBank.analytical` (compacting strictly within `maxIntelSightingsBytes`) and enforces deterministic composite-priority eviction `(priority_score DESC, last_seen_turn DESC, entity_kind ASC, entity_id ASC)`. |
+| **INV-5** | `CINV-7` | **Deterministic Memory Compaction & Raw-Byte `MemoryEnvelope` Parity:** Both memory banks strictly satisfy entry-count, per-entry UTF-8 byte (code-point safe), and guaranteed-terminating per-bank/per-layer UTF-8 byte bounds across partial and multi-turn updates; `sealMemoryEnvelope` / `unsealMemoryEnvelope` enforce UTF-16 well-formedness, `memory_schema_version === "1.0"`, `MAX_MEMORY_PAYLOAD_BYTES`, and raw-byte SHA-256 verification before JSON parsing, matching `sim_core::MemoryEnvelope` digests identically. |
+| **INV-6** | `CINV-7` | **Configurable Staff-Cycle, Priority-Bucketed Budgets & Static-Prefix-First Layout:** Prompt builders support arbitrary phase-monotonic `RoleTopology.staff_cycle` topologies, guarantee final serialized `estimatedTotalTokens <= maxPromptTokens` with fixed `retryReserveTokens` headroom without displacing Bucket 1–2 directives or engaged frontline context behind Bucket 4 reserves, expose frozen `outputSchema` / `providerOutputSchema`, and emit byte-identical `staticPrefix` across turns and retries for KV-cache reuse. |
 | **INV-7** | Scope | **Browser-Safe Zero-`node:*` & Upstream Immutability:** `packages/agent-prompts-and-memory` production code contains zero `node:*` imports, zero `eval`/`new Function`, zero network/filesystem calls, and zero modifications to upstream Rust crates or `packages/protocol-types/generated/**`. |
 
 ### 2.5 External Versions & Dependencies
@@ -258,8 +496,6 @@ Every LLM role outputs strictly one JSON object conforming to a Draft 2020-12 sc
 | `pnpm` | `12.25.1` | Workspace package manager | Root `package.json` (`packageManager`) |
 | `typescript` | `6.0.3` | Strict ESM compilation and declaration generation | Root `package.json` (`devDependencies`) |
 | `@open-hex/protocol-types` | `workspace:*` (`PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a`) | Canonical generated JSON Schemas and TS DTOs | `packages/protocol-types/package.json` |
-
-*(No external HTTP APIs, cloud services, or third-party runtime npm packages are used in Cut 6; zero `UNVERIFIED_LIVE_ASSUMPTION` tags apply.)*
 
 ---
 
@@ -283,7 +519,7 @@ Every LLM role outputs strictly one JSON object conforming to a Draft 2020-12 sc
 | Option | Decision | Rationale / Revisit Path |
 | :--- | :--- | :--- |
 | Third-party JSON Schema validator (`ajv`) | Deferred / Avoided | `ajv` relies on `new Function()` (breaking strict browser CSP) and adds transitive npm dependencies; a pure-TS Draft 2020-12 validator covering `schemars 1.2.3`'s bounded keyword set is CSP-safe, zero-dependency, and offline-deterministic. |
-| `node:crypto` / async WebCrypto for `MemoryEnvelope` SHA-256 | Deferred / Avoided | `node:crypto` breaks browser zero-`node:*` isolation and WebCrypto `crypto.subtle` is async and unavailable in non-secure contexts; a synchronous pure-TS FIPS 180-4 SHA-256 helper works identically in browsers and Node 22 LTS with zero dependencies. |
+| `node:crypto` / async WebCrypto for `MemoryEnvelope` SHA-256 | Deferred / Avoided | `node:crypto` breaks browser zero-`node:*` isolation and WebCrypto `crypto.subtle` is async, whereas `sealMemoryEnvelope`, `unsealMemoryEnvelope`, and deterministic note-ID derivation require synchronous pure-function ergonomics; a synchronous pure-TS FIPS 180-4 SHA-256 helper works identically in browsers and Node 22 LTS with zero dependencies. |
 | Bundled BPE tokenizer (`tiktoken` WASM) | Deferred / Pluggable override | Deterministic `Math.ceil(utf8Bytes / 4)` with an optional `estimateTokens` callback keeps Cut 6 zero-dependency and provider-agnostic while allowing Cut 7 or model-specific callers to supply exact tokenizers later. |
 | Automatic sparse-role Stage 2 action absorption | Deferred / Strict default | Keeping default Stage 2 partitioning strictly archetype-bound prevents accidental cross-role leakage on sparse fixtures while custom `Stage2ActionPartition` overrides remain available for custom topologies. |
 
@@ -297,7 +533,7 @@ Every LLM role outputs strictly one JSON object conforming to a Draft 2020-12 sc
 | :---: | :--- | :--- |
 | [ ] | `packages/agent-prompts-and-memory/package.json` | linter |
 | [ ] | `packages/agent-prompts-and-memory/tsconfig.json` | linter |
-| [ ] | Schema Registry & Pure-TS Draft 2020-12 Validator (`@open-hex/agent-prompts-and-memory`) | unit, linter |
+| [ ] | Role Output Schemas, Provider Projections & Pure-TS Draft 2020-12 Validator (`@open-hex/agent-prompts-and-memory`) | unit, linter |
 | [ ] | Staff-Cycle Resolver & Write-Disjoint Stage 2 Action Partitioner | unit, linter |
 | [ ] | Static-Prefix-First Role Prompt Builders & Priority-Bucketed Token Packer | unit, linter |
 | [ ] | Stage 1–3 Output Parsers, Stage 2 Translator & Pre-Move Stage 3 Subtree Validator | unit, linter |
@@ -326,19 +562,20 @@ Every LLM role outputs strictly one JSON object conforming to a Draft 2020-12 sc
 #### 4.3.1 Offline Verification Plan
 
 1. **TypeScript Build & Workspace Wiring:**
+   * `pnpm install --offline`
    * `pnpm --filter @open-hex/protocol-types build`
    * `pnpm --filter @open-hex/agent-prompts-and-memory build` (`tsc -p tsconfig.json` with `strict: true`, `verbatimModuleSyntax: true`, `isolatedModules: true`, `module: "NodeNext"`)
    * `pnpm -r build`
 2. **Offline Unit & Integration Tests (`node --test` with `CI=true`):**
    * `pnpm --filter @open-hex/agent-prompts-and-memory test` — covers:
-     * Draft 2020-12 schema registry & validator against all canonical `@open-hex/protocol-types` schemas and Cut 6 role output wrapper schemas (strict `additionalProperties: false`, `oneOf`, integer bounds, pattern checks, `$ref` resolution, zero `eval`/`new Function`).
-     * Configurable `RoleTopology.staff_cycle` resolution (default 3-stage Stage 1 -> Stage 2a -> Stage 2b -> Stage 3, custom wave counts, sparse `power_roles`, monotonic/duplicate/bijection error rejections) and pairwise write-disjoint Stage 2 action partitioning (`CivilianLeadership` 8 kinds, `HighCommand` 6 kinds, custom valid/invalid overrides, `IntelligenceOffice` zero-action enforcement).
-     * Static-prefix-first KV-cache invariance (`staticPrefix` byte-identical across turns, theaters, memory updates, and retries; `retryFeedback` strictly appended at tail of `dynamicContext`), national front/theater aggregate summarization, Stage 1 report byte capping, and priority-bucketed `max_prompt_tokens` packing on dense theaters proving Bucket 1 standing directives and Bucket 2 engaged frontline units/threats are never displaced by Bucket 4 rear reserves.
-     * `CINV-2` canary/taint isolation tests placing sentinel strings in opposing-faction reports/directives/memories and forbidden keys (`action_seq`, `fired_one_shot_events`, `decision_flags`) in views, asserting fail-closed rejection and zero sentinel leakage in every assembled prompt and retry feedback block.
-     * Stage 1–3 output parsing, Stage 2 `TurnAction` translation (accepting valid in-partition actions, rejecting cross-partition actions, tactical Stage 3 actions, and Intelligence Office actions), and Stage 3 pre-move `TheaterPlanBundle` subtree validation (foreign owner, out-of-subtree, non-`FieldHq`, cycle-guarded parent walk, `MAX_PLAN_*` caps, embarked unit exclusion).
-     * Dual-layer `IntelMemoryBank` & `StrategicMemoryBank` multi-turn compaction (100+ turn soak asserting deterministic entry-count, UTF-8 code-point-safe per-entry byte caps, and per-bank byte ceilings), immutable code-tracked sightings vs. separable analytical update/rollback, composite-priority sighting eviction (`tierWeight` + `proximityWeight` - `stalenessPenalty` + deterministic tie-break), `FallbackPolicy` standing-order synthesis/carry-forward, and `MemoryEnvelope` exact `memory_schema_version === "1.0"` + raw-byte SHA-256 verification before JSON parsing (including NIST SHA-256 test vectors and exact byte-for-byte digest parity with `sim_core::MemoryEnvelope`).
+     * Role output schemas, `projectProviderStructuredOutputSchema` (`anyOf`, required nullables, stripped integer `format`), deep-frozen/cloned immutability, and pure-TS Draft 2020-12 validator against the 3 runtime wire schemas, unit-test-imported `@open-hex/protocol-types/schemas/*.schema.json` schemas, and Cut 6 role wrapper schemas (`additionalProperties: false`, `oneOf`, array-`type`, schema-`additionalProperties`, `MAX_JSON_DEPTH`, prototype-key rejection, unsupported-keyword `INVALID_CONFIGURATION`, zero `eval`/`new Function`).
+     * Configurable `RoleTopology.staff_cycle` resolution (default Stage 1 -> Stage 2a -> Stage 2b -> Stage 3, custom wave counts, sparse `power_roles`, phase-archetype compatibility, `(phase, archetype)` uniqueness, `MAX_STAFF_STAGES`/`MAX_THEATERS_PER_POWER` ceilings, `command_tree` binding integrity) and write-disjoint Stage 2 action partitioning (`CivilianLeadership` 8 kinds, `HighCommand` 6 kinds, custom/empty/duplicate/unknown partition checks, `IntelligenceOffice` zero-action enforcement).
+     * Static-prefix-first KV-cache invariance (`staticPrefix` byte-identical across turns, theaters, memory updates, and retries; `schemaInPrompt: "omit" | "compact"`; `retryReserveTokens` upfront reservation with `retryFeedback` strictly at tail of `dynamicContext`), `own_power` vs. `allied_powers_read_only` national aggregates, Stage 1 report byte capping, and priority-bucketed `maxPromptTokens` packing (including non-additive `estimateTokens` validation and final serialized bound check).
+     * `CINV-2` canary/taint isolation tests placing sentinel strings in opposing-faction reports/directives/memories, `ObserverView` keys, unredacted `spotted_*` fields, and cross-side `economy`/`diplomacy`/`combat_support`/`hexes[*].supply_level` across prompt builders, Stage 3 validation, and memory ops, asserting fail-closed rejection and strictly non-reflecting diagnostics.
+     * Stage 1–3 output parsing (pre-`JSON.parse` `MAX_RAW_LLM_OUTPUT_BYTES`, `STAGE1_REPORT_TOO_LARGE`, lone-surrogate rejection, `DISALLOWED_ACTION_FOR_ROLE` precedence before filtered schema rejection, `roleTopology` theater validation in `sector_briefs`/`theater_directives`) and Stage 3 pre-move `TheaterPlanBundle` validation (outer/inner header parity, root/map-bounds preconditions, all 8 `NavalObjective` rules, `FowView` vs. `TheaterFowSlice` root-stop & `allied_in_ao_ground_units` exclusion, cycle-guarded parent walk, `MAX_PLAN_*` caps, nullable field normalization).
+     * Dual-layer `IntelMemoryBank` (disjoint `maxIntelSightingsBytes` / `maxIntelAnalyticalBytes` eviction & rollback isolation, composite-priority sighting eviction, `(entity_kind, entity_id)` key, turn monotonicity) & `StrategicMemoryBank` (partial-update frame conditions, deterministic `StrategicMemoryNote.id`, code-point sorting, guaranteed-terminating secondary compaction cascade), `FallbackPolicy` directive synthesis/carry-forward, and `MemoryEnvelope` UTF-16 well-formedness, `memory_schema_version === "1.0"` pre-check, `turnUpdated` alignment, and raw-byte SHA-256 parity with `sim_core::MemoryEnvelope`.
 3. **Static Hygiene & Upstream Immutability Checks:**
-   * Static zero-`node:*` / zero-`eval` / zero-`new Function` / zero-`fetch` scan across `packages/agent-prompts-and-memory/src/**` and `dist/**`.
+   * `pnpm --filter @open-hex/agent-prompts-and-memory lint` (declared in `package.json`) — statically scans `packages/agent-prompts-and-memory/src/**` and `dist/**` for forbidden `node:*`, `eval`, `new Function`, and `fetch` usage, and asserts `package.json` declares zero third-party runtime `dependencies` beyond `"@open-hex/protocol-types": "workspace:*"`.
    * `cargo run -p xtask -- check` confirming zero drift or mutations in `crates/*` and `packages/protocol-types/generated/**`.
 
 #### 4.3.2 Behavioral Evaluation Harness Architecture
