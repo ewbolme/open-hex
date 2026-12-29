@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-llm_orchestrator
 sdd_level: COMPONENT
 sdd_implements: llm_orchestrator
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # `llm_orchestrator` Technical Design Specification
@@ -861,15 +861,15 @@ Deterministic CLI exit codes (`RSK-131`):
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `packages/llm-orchestrator/package.json` | linter |
-| [ ] | `packages/llm-orchestrator/tsconfig.browser.json` | linter |
-| [ ] | `packages/llm-orchestrator/tsconfig.node.json` | linter |
-| [ ] | Runtime Configuration Validator & Shared Secret-Scrubbing Provider Transport (`@open-hex/llm-orchestrator`) | unit, linter |
-| [ ] | Browser-Safe `StaffCycleCoordinator`, `WasmEngineTransport` Wrapper, Retry/Budget Controller & Fallback Telemetry (`@open-hex/llm-orchestrator`) | unit, linter |
-| [ ] | Node `StdioEngineTransport` & Atomic `NodeFsStorageAdapter` (`@open-hex/llm-orchestrator/node`) | unit |
-| [ ] | Node `127.0.0.1` Local Launcher, On-the-Fly `.openhex` Packer & Same-Origin HTTP Proxy (`@open-hex/llm-orchestrator/node`) | unit |
-| [ ] | Playable Headless & Interactive CLI (`open-hex-cli`) | unit |
-| [ ] | Browser-Hygiene & Package-Boundary Lint Script (`pnpm --filter @open-hex/llm-orchestrator lint`) | linter |
+| [x] | `packages/llm-orchestrator/package.json` | linter |
+| [x] | `packages/llm-orchestrator/tsconfig.browser.json` | linter |
+| [x] | `packages/llm-orchestrator/tsconfig.node.json` | linter |
+| [x] | Runtime Configuration Validator & Shared Secret-Scrubbing Provider Transport (`@open-hex/llm-orchestrator`) | unit, linter |
+| [x] | Browser-Safe `StaffCycleCoordinator`, `WasmEngineTransport` Wrapper, Retry/Budget Controller & Fallback Telemetry (`@open-hex/llm-orchestrator`) | unit, linter |
+| [x] | Node `StdioEngineTransport` & Atomic `NodeFsStorageAdapter` (`@open-hex/llm-orchestrator/node`) | unit |
+| [x] | Node `127.0.0.1` Local Launcher, On-the-Fly `.openhex` Packer & Same-Origin HTTP Proxy (`@open-hex/llm-orchestrator/node`) | unit |
+| [x] | Playable Headless & Interactive CLI (`open-hex-cli`) | unit |
+| [x] | Browser-Hygiene & Package-Boundary Lint Script (`pnpm --filter @open-hex/llm-orchestrator lint`) | linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 

@@ -956,6 +956,24 @@
 - **Affected Contracts / Cuts:** `llm_orchestrator` (Step 5 Repair Round 2 + delta Code Critic Iteration 3 -> Step 6 Finalization).
 - **How to Revisit:** Independently re-audited by fresh delta `sdd_egm_synthesizer_code_critic` Iteration 3.
 
+### DEC-069 — Cut 7 (`llm_orchestrator`) Code Critic Iteration 3 (`APPROVED` `0/0/3`) Deferrals, Confirmation 3 Approval & Step 6 Finalization (`VERIFIED`)
+- **Authority:** Elephant decision (delegated upfront by user — Confirmation 3 gate & user discretion on re-reviews beyond 3)
+- **Cut:** `llm_orchestrator` (`packages/llm-orchestrator`, `docs/openspec/specs/llm_orchestrator/design.md`, `docs/openspec/architecture_brief.md`)
+- **Impact:** Medium (closes Cut 7 — the **first playable CLI land-only vertical slice** — at `sdd_impl_status: VERIFIED` with all 9 §4.1 deliverables `[x]`, `185/185` locked tests passing across `60` suites + `46/46` real Windows NTFS junction/symlink tests + live offline playable CLI verification against `open-hex-stdio-host.exe` + `45/45` production files cleanly full-audited across 3 Code Critic iterations with `0` Blockers, `0` Majors, and `0` compactions, advancing the roadmap to Cut 8 `economy_and_production`)
+- **Related Findings:** `llm_orchestrator` `code_critic_report.md` Iteration 3 (`APPROVED`, `0` 🔴 Blockers, `0` 🟡 Majors, `3` 🟢 Nits `CODE-001`–`CODE-003`; `31/31` Iteration 2 findings verified `RESOLVED`; `authenticity`, `security`, `general`, `agentic_security`, and `prompt_governance` all `PASS` `0/0/0`; `0` compactions; all `45/45` Cut 7 production/config files cleanly full-audited across Iterations 1–3)
+- **Decision:**
+  1. **Defer 3 Optional Cosmetic Iteration 3 Nits (`CODE-001`, `CODE-002`, `CODE-003`) With Zero Post-Audit Code Edits:**
+     - `Iter3:CODE-001` (`src/browser/seat_executor.ts:699-701`): replacing per-attempt `AbortSignal.any` with scoped `AbortController` listener teardown (marginal memory optimization over extremely long matches with a single persistent external signal).
+     - `Iter3:CODE-002` (`src/browser/stage3_operational.ts:323-330`): simplifying unreachable `"fallback_only_mode"` ternary branch inside `if (bypassLlms)`.
+     - `Iter3:CODE-003` (`src/node/cli_runtime.ts:186-192`): mentioning the 4-byte ZIP lower bound alongside the upper bound in the post-read archive-size error string.
+  2. **Final Offline Playable CLI Probe Verified on Audited Build (`c63420e`):** Executed `open-hex-cli` directly against `target/debug/open-hex-stdio-host.exe` across `inspect` (plain & `--json`), `step` legal move, `step --end-turn`, `replay` (manual session verified Exit `0`), `run --mode mock --turns 2 --replay-verify --log-jsonl` (`turnsCompleted: 2`, `replayVerified: true`, `8` JSONL lines), and `replay` (mock session verified Exit `0`).
+  3. **Confirmation 3 Approval & Step 6 Finalization:** Approved Confirmation 3 (`1. Proceed to Finalization (Recommended)`), promoted `docs/openspec/specs/llm_orchestrator/design.md` to `sdd_impl_status: VERIFIED` with all 9 §4.1 deliverables `[x]` (preserving the 2 manual opt-in live-LLM/browser playtest items in §4.3.3 #2 unchecked `[ ]` pending human verification), marked Cut 7 `Completed` in `docs/openspec/architecture_brief.md` Section 5, retained `test_audit_report.md` and Iteration 3 `code_critic_report.md` intact on disk, unlocked `.test_lock.json`, and verified concordance lint (`0`) + workspace health (`PASS`).
+- **Rationale:** Three consecutive Code Critic iterations converged to `0` Blockers, `0` Majors, `31/31` Iteration 2 closure, `5/7` lenses clean `PASS`, and `45/45` files cleanly full-audited with zero compactions; finalizing with zero edits after Iteration 3 ensures every shipped line is independently audited and preserves quota for Cuts 8–17.
+- **Main Alternative & Trade-off:** Run a 4th Code Critic repair/re-audit cycle to polish the 3 Nits. Declined under explicit user discretion on re-reviews beyond 3 and MVP scope discipline.
+- **Affected Contracts / Cuts:** Completes Cut 7 (`llm_orchestrator` — first playable CLI land-only vertical slice); unblocks Cut 16 (`web_client`) once Cuts 14–15 land; advances goal execution immediately to Cut 8 (`economy_and_production`).
+- **How to Revisit:** Fold `Iter3:CODE-001`–`CODE-003` opportunistically into any future Cut 7 touchpoint (e.g., during Cut 16 integration).
+
+
 
 
 
