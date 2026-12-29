@@ -412,7 +412,10 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
       maxPowerTurns: 2
     });
     assert.equal(omittedMatch.ok, true);
+    assert.equal(omittedCalls.includes("britain"), true);
     assert.equal(omittedCalls.includes("germany"), false);
+    assert.equal(omittedMatch.value.turnOutcomes[0].fallbackSummary.byCause.fallback_only_mode, 0);
+    assert.ok(omittedMatch.value.turnOutcomes[1].fallbackSummary.byCause.fallback_only_mode > 0);
     assert.equal(omittedMatch.value.aggregateFallbackSummary.fallbackRoleSeats, 0);
     assert.equal(omittedMatch.value.aggregateFallbackSummary.fallbackRate, 0);
     assert.equal(omittedMatch.value.aggregateFallbackSummary.benchmarkInvalidated, false);
@@ -439,7 +442,10 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
       maxPowerTurns: 2
     });
     assert.equal(mappedFallbackMatch.ok, true);
+    assert.equal(mappedFallbackCalls.includes("britain"), true);
     assert.equal(mappedFallbackCalls.includes("germany"), false);
+    assert.equal(mappedFallbackMatch.value.turnOutcomes[0].fallbackSummary.byCause.fallback_only_mode, 0);
+    assert.ok(mappedFallbackMatch.value.turnOutcomes[1].fallbackSummary.byCause.fallback_only_mode > 0);
     assert.equal(mappedFallbackMatch.value.aggregateFallbackSummary.fallbackRoleSeats, 0);
     assert.equal(mappedFallbackMatch.value.aggregateFallbackSummary.fallbackRate, 0);
     assert.equal(mappedFallbackMatch.value.aggregateFallbackSummary.benchmarkInvalidated, false);

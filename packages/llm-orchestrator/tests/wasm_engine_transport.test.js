@@ -52,7 +52,7 @@ function createMockWasmBridgeModule(options = {}) {
               return JSON.stringify({
                 kind: "error",
                 error: {
-                  code: "SCENARIO_ARCHIVE_ERROR",
+                  code: "UNSUPPORTED_OPERATION",
                   validation_error: null,
                   fow_error_code: null,
                   message: "WASM init_match requires open_hex_archive_base64"
@@ -120,7 +120,15 @@ describe("createWasmEngineTransport startup, packing bridge, and RPCs (G-5, INV-
 
   /** Verifies directory_path requires packScenarioDir and executes stage RPCs cleanly before freeing on shutdown. */
   test("supports directory_path with packScenarioDir, rejects without it, executes stage RPCs, and frees on shutdown", async () => {
-    const noPackerMock = createMockWasmBridgeModule();
+    let noPackerInitRequests = 0;
+    const noPackerMock = createMockWasmBridgeModule({
+      onRequest(request) {
+        if (request.op === "init_match") {
+          noPackerInitRequests += 1;
+        }
+        return undefined;
+      }
+    });
     const noPackerTransport = await createWasmEngineTransport({ wasmModule: noPackerMock.wasmModule });
     assert.equal(noPackerTransport.ok, true);
     try {
@@ -130,6 +138,7 @@ describe("createWasmEngineTransport startup, packing bridge, and RPCs (G-5, INV-
       );
       assert.equal(rejected.ok, false);
       assert.equal(rejected.error.code, "SCENARIO_ARCHIVE_ERROR");
+      assert.equal(noPackerInitRequests, 0);
     } finally {
       await noPackerTransport.value.shutdown();
     }
@@ -195,10 +204,7 @@ describe("createWasmEngineTransport WebAssembly.RuntimeError recovery (G-5, INV-
         if (instanceIndex === 0 && request.op === "get_state_summary") {
           throw new WebAssembly.RuntimeError("unreachable trap");
         }
-        if (request.op === "abi_version") {
-          return JSON.stringify({ kind: "abi_version", abi_version: PROTOCOL_ABI_VERSION });
-        }
-        return JSON.stringify({ kind: "state_summary", summary: createEngineStateSummaryFixture() });
+        return undefined;
       }
     });
 
@@ -281,13 +287,7 @@ describe("createWasmEngineTransport WebAssembly.RuntimeError recovery (G-5, INV-
           if (request.op === "get_state_summary" && (instanceIndex === 0 || failureCase.trapFresh)) {
             throw new WebAssembly.RuntimeError("trap");
           }
-          if (request.op === "abi_version") {
-            return JSON.stringify({
-              kind: "abi_version",
-              abi_version: failureCase.abiVersionForInstance(instanceIndex)
-            });
-          }
-          return JSON.stringify({ kind: "state_summary", summary: createEngineStateSummaryFixture() });
+          return undefined;
         }
       });
       const transportResult = await createWasmEngineTransport({
@@ -329,7 +329,7 @@ describe("createWasmEngineTransport WebAssembly.RuntimeError recovery (G-5, INV-
         if (instanceIndex === 0 && request.op === "get_state_summary") {
           throw new WebAssembly.RuntimeError("trap");
         }
-        return JSON.stringify({ kind: "state_summary", summary: createEngineStateSummaryFixture() });
+        return undefined;
       }
     });
     const transportResult = await createWasmEngineTransport({

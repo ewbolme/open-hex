@@ -751,8 +751,12 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
   /** Verifies failed attempt releases both semaphore permit and token reservation before backoff so sibling executes during sleep. */
   test("releases semaphore permit and token reservation prior to retry backoff so sibling runs during backoff sleep", async () => {
     const smallUsage = { inputTokens: 50, outputTokens: 50, cachedInputTokens: 0 };
+    const stage1CallOrder = [];
     let failedRoleId = null;
     let failedRoleCalls = 0;
+    let sleepCalls = 0;
+    let inBackoffSleep = false;
+    let backoffGateTimedOut = false;
     let siblingRanDuringBackoff = false;
     let releaseBackoffGate;
     const backoffGate = new Promise((resolve) => {
@@ -763,19 +767,29 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
       if (signal?.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
+      sleepCalls += 1;
+      inBackoffSleep = true;
       let guardTimer;
-      await Promise.race([
-        backoffGate,
-        new Promise((resolve) => {
-          guardTimer = setTimeout(resolve, 2_000);
-        })
-      ]);
-      clearTimeout(guardTimer);
+      try {
+        await Promise.race([
+          backoffGate,
+          new Promise((resolve) => {
+            guardTimer = setTimeout(() => {
+              backoffGateTimedOut = true;
+              resolve();
+            }, 2_000);
+          })
+        ]);
+      } finally {
+        clearTimeout(guardTimer);
+        inBackoffSleep = false;
+      }
     };
 
     const { adapter } = createHappyPathMockProvider({
       onRequest(request) {
         if (request.correlation.stage_id === "stage_1_report") {
+          stage1CallOrder.push(request.correlation.role_id);
           if (failedRoleId === null) {
             failedRoleId = request.correlation.role_id;
           }
@@ -784,7 +798,7 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
             if (failedRoleCalls === 1) {
               return { ok: false, error: { code: "PROVIDER_TRANSIENT_ERROR", message: "503", retryable: true } };
             }
-          } else {
+          } else if (inBackoffSleep && failedRoleCalls === 1) {
             siblingRanDuringBackoff = true;
             releaseBackoffGate();
           }
@@ -816,8 +830,11 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
       jitterFn: () => 50
     });
     assert.equal(outcome.ok, true);
+    assert.equal(sleepCalls, 1);
+    assert.equal(backoffGateTimedOut, false);
     assert.equal(siblingRanDuringBackoff, true);
     assert.equal(failedRoleCalls, 2);
+    assert.equal(stage1CallOrder[1] !== failedRoleId && stage1CallOrder[2] === failedRoleId, true);
     assert.equal(outcome.value.fallbackSummary.byCause.budget_exceeded, 0);
   });
 
