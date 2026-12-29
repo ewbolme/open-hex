@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
+  applyStrategicMemoryUpdate,
   createEmptyIntelMemoryBank,
   createEmptyStrategicMemoryBank,
   sealMemoryEnvelope,
@@ -91,8 +92,8 @@ describe("Coordinator pre-flight validation and memory integrity (G-2, INV-4)", 
     assert.equal(seenRequests.length, 0);
   });
 
-  /** Verifies tampered intel/strategic envelopes and scope mismatches fail closed with MEMORY_ENVELOPE_ERROR. */
-  test("fails closed with MEMORY_ENVELOPE_ERROR on tampered intel or strategic envelopes and scope mismatch", async () => {
+  /** Verifies tampered digests fail with MEMORY_ENVELOPE_ERROR and cross-faction scope mismatch fails with CINV2_ISOLATION_VIOLATION. */
+  test("fails closed with MEMORY_ENVELOPE_ERROR on tampered digests and CINV2_ISOLATION_VIOLATION on scope mismatch", async () => {
     const intelBank = createEmptyIntelMemoryBank("allies", "britain", 0);
     const strategicBank = createEmptyStrategicMemoryBank("allies", "britain", 0);
     const wrongScopeBank = createEmptyStrategicMemoryBank("axis", "germany", 0);
@@ -104,9 +105,21 @@ describe("Coordinator pre-flight validation and memory integrity (G-2, INV-4)", 
     assert.equal(sealedIntel.ok && sealedStrategic.ok && sealedWrongScope.ok, true);
 
     const envelopeCases = [
-      { label: "tampered intel digest", memoryState: { intelEnvelope: { ...sealedIntel.value, payload_digest: "f".repeat(64) }, strategicEnvelope: null, priorTheaterPlans: {} } },
-      { label: "tampered strategic digest", memoryState: { intelEnvelope: null, strategicEnvelope: { ...sealedStrategic.value, payload_digest: "f".repeat(64) }, priorTheaterPlans: {} } },
-      { label: "cross-faction strategic scope mismatch", memoryState: { intelEnvelope: null, strategicEnvelope: sealedWrongScope.value, priorTheaterPlans: {} } }
+      {
+        label: "tampered intel digest",
+        memoryState: { intelEnvelope: { ...sealedIntel.value, payload_digest: "f".repeat(64) }, strategicEnvelope: null, priorTheaterPlans: {} },
+        expectedCode: "MEMORY_ENVELOPE_ERROR"
+      },
+      {
+        label: "tampered strategic digest",
+        memoryState: { intelEnvelope: null, strategicEnvelope: { ...sealedStrategic.value, payload_digest: "f".repeat(64) }, priorTheaterPlans: {} },
+        expectedCode: "MEMORY_ENVELOPE_ERROR"
+      },
+      {
+        label: "cross-faction strategic scope mismatch",
+        memoryState: { intelEnvelope: null, strategicEnvelope: sealedWrongScope.value, priorTheaterPlans: {} },
+        expectedCode: "CINV2_ISOLATION_VIOLATION"
+      }
     ];
     for (const envelopeCase of envelopeCases) {
       const transport = createMockEngineTransport();
@@ -119,7 +132,7 @@ describe("Coordinator pre-flight validation and memory integrity (G-2, INV-4)", 
         memoryState: envelopeCase.memoryState
       });
       assert.equal(outcome.ok, false, envelopeCase.label);
-      assert.equal(outcome.error.code, "MEMORY_ENVELOPE_ERROR", envelopeCase.label);
+      assert.equal(outcome.error.code, envelopeCase.expectedCode, envelopeCase.label);
       assert.equal(transport.isPoisoned, false, envelopeCase.label);
     }
   });
@@ -186,18 +199,22 @@ describe("Topology-generic turn lifecycle and Stage 2/3 invariants (G-2, INV-1, 
       ["uk_east_cmd", "uk_west_cmd"]
     );
 
+    const intelPrompt = seenRequests.find((request) => request.archetype === "intelligence_office");
+    assert.ok(intelPrompt && intelPrompt.dynamicContext.includes("ger_inf_1"));
+
     const unsealedIntel = unsealMemoryEnvelope(outcome.value.updatedMemory.intelEnvelope, {
       side_id: "allies",
       major_power_id: "britain",
       bank_kind: "intel"
     });
     assert.equal(unsealedIntel.ok, true);
+    assert.equal(unsealedIntel.value.sightings.some((entry) => entry.entity_id === "ger_inf_1"), true);
     assert.equal(unsealedIntel.value.sightings.some((entry) => entry.entity_id === "ger_arm_spotted"), true);
     assert.ok(outcome.value.staffDispatches.length >= 5);
   });
 
-  /** Verifies sparse REV-092, 0-strategic-wave, multi-wave strategic, and fallbackOnly topologies execute cleanly. */
-  test("executes sparse REV-092, zero-strategic-wave, multi-wave strategic, and fallbackOnly topologies", async () => {
+  /** Verifies sparse REV-092, zero-strategic-wave, multi-wave strategic ordering, and fallbackOnly topologies. */
+  test("executes sparse REV-092, zero-strategic-wave, multi-wave strategic ordering, and fallbackOnly topologies", async () => {
     const topologyCases = [
       { label: "sparse REV-092", variant: "sparse", fallbackOnly: false },
       { label: "zero strategic waves", variant: "zero_strategic", fallbackOnly: false },
@@ -205,26 +222,80 @@ describe("Topology-generic turn lifecycle and Stage 2/3 invariants (G-2, INV-1, 
       { label: "fallbackOnly mode", variant: "default", fallbackOnly: true }
     ];
     for (const topologyCase of topologyCases) {
-      const transport = createMockEngineTransport({
-        topologyVariant: topologyCase.variant
-      });
+      const transport = createMockEngineTransport({ topologyVariant: topologyCase.variant });
+      const mockProvider = createHappyPathMockProvider();
       const outcome = await runMajorPowerTurn({
         matchId: `match_${topologyCase.variant}`,
         matchSeed: DEFAULT_MATCH_SEED,
         config: createRuntimeConfig(topologyCase.fallbackOnly ? { powerProviderMap: {} } : {}),
         transport,
-        providers: topologyCase.fallbackOnly ? {} : { mock_primary: createHappyPathMockProvider().adapter },
+        providers: topologyCase.fallbackOnly ? {} : { mock_primary: mockProvider.adapter },
         fallbackOnly: topologyCase.fallbackOnly
       });
       assert.equal(outcome.ok, true, topologyCase.label);
-      assert.equal(transport.calls.filter((entry) => entry.method === "beginStage2").length, 1, topologyCase.label);
-      assert.equal(transport.calls.filter((entry) => entry.method === "finishStage2").length, 1, topologyCase.label);
+      const methods = transport.calls.map((entry) => entry.method);
+      assert.equal(methods.filter((name) => name === "beginStage2").length, 1, topologyCase.label);
+      assert.equal(methods.filter((name) => name === "finishStage2").length, 1, topologyCase.label);
       assert.equal(outcome.value.fallbackSummary.fallbackRate, 0, topologyCase.label);
       assert.equal(outcome.value.fallbackSummary.benchmarkInvalidated, false, topologyCase.label);
+      if (topologyCase.variant === "multi_wave_strategic") {
+        const strategicRoles = mockProvider.seenRequests
+          .filter((request) => request.correlation.stage_id.startsWith("stage_2"))
+          .map((request) => request.correlation.role_id);
+        assert.deepEqual(strategicRoles, ["uk_intel", "uk_civilian", "uk_hc"]);
+        const beginIndex = methods.indexOf("beginStage2");
+        const finishIndex = methods.indexOf("finishStage2");
+        assert.equal(methods.slice(beginIndex + 1, finishIndex).includes("getStage2DeltaSummary"), true);
+      }
       if (topologyCase.fallbackOnly) {
         assert.ok(outcome.value.fallbackSummary.byCause.fallback_only_mode > 0, topologyCase.label);
       }
     }
+  });
+
+  /** Verifies Turn-2 sparse REV-092 carries forward prior standingDirectives into Stage 3 with zero fallback. */
+  test("carries forward prior strategicEnvelope standingDirectives on Turn-2 sparse REV-092 without fallback", async () => {
+    const emptyStrategic = createEmptyStrategicMemoryBank("allies", "britain", 1);
+    assert.equal(emptyStrategic.ok, true);
+    const updatedStrategic = applyStrategicMemoryUpdate(emptyStrategic.value, {
+      side_id: "allies",
+      major_power_id: "britain",
+      turn: 1,
+      standingDirectives: {
+        side_id: "allies",
+        major_power_id: "britain",
+        turn: 1,
+        source: "high_command",
+        fallback_reason: null,
+        national_intent: "CARRIED_FORWARD_DIRECTIVE_TOKEN",
+        theater_directives: [
+          {
+            theater_command_id: "theater_west",
+            posture_guidance: "defensive",
+            priority: 5,
+            objectives_summary: "Hold western perimeter.",
+            constraints: []
+          }
+        ]
+      }
+    });
+    assert.equal(updatedStrategic.ok, true);
+    const sealedStrategic = sealMemoryEnvelope(updatedStrategic.value, 1);
+    assert.equal(sealedStrategic.ok, true);
+
+    const { adapter, seenRequests } = createHappyPathMockProvider();
+    const outcome = await runMajorPowerTurn({
+      matchId: "match_sparse_carry",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig(),
+      transport: createMockEngineTransport({ topologyVariant: "sparse", initialTurn: 2 }),
+      providers: { mock_primary: adapter },
+      memoryState: { intelEnvelope: null, strategicEnvelope: sealedStrategic.value, priorTheaterPlans: {} }
+    });
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.value.fallbackSummary.fallbackRoleSeats, 0);
+    const stage3Prompt = seenRequests.find((request) => request.correlation.stage_id === "stage_3_ops");
+    assert.ok(stage3Prompt && stage3Prompt.dynamicContext.includes("CARRIED_FORWARD_DIRECTIVE_TOKEN"));
   });
 
   /** Verifies intelligence_office executes before action-emitting seats inside a combined strategic wave. */
@@ -370,7 +441,7 @@ describe("Stage 2 pre-validation, partial degradation, and FallbackPolicy (G-2, 
     assert.equal(intelBank.value.analytical.strategic_intel_summary, "");
   });
 
-  /** Verifies high_command exhaustion discards uncommitted deltas, validates additionalStage2Actions, and bypasses Stage 3 LLMs. */
+  /** Verifies high_command exhaustion discards uncommitted deltas, pre-validates additionalStage2Actions, and bypasses Stage 3 LLMs. */
   test("bypasses Stage 3 LLMs on high_command exhaustion while discarding uncommitted deltas and validating fallback actions", async () => {
     const seenRequests = [];
     const adapter = createHappyPathMockProvider({
@@ -382,30 +453,61 @@ describe("Stage 2 pre-validation, partial degradation, and FallbackPolicy (G-2, 
         return undefined;
       }
     }).adapter;
-    const extraAction = { domain: "economy", action: { kind: "invest_research", tech_track_id: "armor", ic_spend: 10 } };
+    const invalidFallbackAction = { domain: "economy", action: { kind: "invest_research", tech_track_id: "armor", ic_spend: 999 } };
+    const validFallbackAction = { domain: "economy", action: { kind: "invest_research", tech_track_id: "armor", ic_spend: 10 } };
     const fallbackPolicy = {
       policyId: "strategic_extra_action_policy",
       theaterFallbackMode: "hold",
       async resolveStrategicFallback(input) {
         const base = await createDefaultFallbackPolicy("hold").resolveStrategicFallback(input);
-        return { ok: true, value: { ...base.value, additionalStage2Actions: [extraAction] } };
+        return {
+          ok: true,
+          value: { ...base.value, additionalStage2Actions: [invalidFallbackAction, validFallbackAction] }
+        };
       },
       resolveTheaterFallbackPlan(input) {
         return createDefaultFallbackPolicy("hold").resolveTheaterFallbackPlan(input);
       }
     };
+    const transport = createMockEngineTransport({
+      handlers: {
+        validateAction(action) {
+          if (action.action.ic_spend === 999) {
+            return {
+              ok: true,
+              value: { valid: false, validationError: { code: "INSUFFICIENT_RESOURCES", message: "Too expensive." } }
+            };
+          }
+          return { ok: true, value: { valid: true } };
+        }
+      }
+    });
 
     const outcome = await runMajorPowerTurn({
       matchId: "match_hc_fallback",
       matchSeed: DEFAULT_MATCH_SEED,
       config: createRuntimeConfig({ limits: { maxSemanticRetries: 0 } }),
-      transport: createMockEngineTransport(),
+      transport,
       providers: { mock_primary: adapter },
       fallbackPolicy
     });
     assert.equal(outcome.ok, true);
     assert.equal(seenRequests.some((request) => request.correlation.stage_id === "stage_3_ops"), false);
-    assert.equal(outcome.value.committedStage2Actions.some((action) => action.action.ic_spend === 10), true);
+
+    const validatedSpends = transport.calls
+      .filter((entry) => entry.method === "validateAction")
+      .map((entry) => entry.payload.action.ic_spend);
+    const appliedSpends = transport.calls
+      .filter((entry) => entry.method === "applyAction")
+      .map((entry) => entry.payload.action.ic_spend);
+    assert.equal(validatedSpends.includes(999), true);
+    assert.equal(validatedSpends.includes(10), true);
+    assert.equal(appliedSpends.includes(999), false);
+    assert.equal(appliedSpends.includes(10), true);
+
+    const committedSpends = outcome.value.committedStage2Actions.map((action) => action.action.ic_spend);
+    assert.deepEqual(committedSpends, [30, 10]);
+
     const intelBank = unsealMemoryEnvelope(outcome.value.updatedMemory.intelEnvelope, {
       side_id: "allies",
       major_power_id: "britain",
@@ -413,6 +515,17 @@ describe("Stage 2 pre-validation, partial degradation, and FallbackPolicy (G-2, 
     });
     assert.equal(intelBank.ok, true);
     assert.equal(intelBank.value.analytical.strategic_intel_summary, "");
+
+    const strategicBank = unsealMemoryEnvelope(outcome.value.updatedMemory.strategicEnvelope, {
+      side_id: "allies",
+      major_power_id: "britain",
+      bank_kind: "strategic"
+    });
+    assert.equal(strategicBank.ok, true);
+    assert.equal(
+      strategicBank.value.strategic_notes.some((note) => note.topic === "armor_research"),
+      false
+    );
   });
 
   /** Verifies Stage 3 subtree validation error falls back only the offending theater while sibling executes its LLM plan. */

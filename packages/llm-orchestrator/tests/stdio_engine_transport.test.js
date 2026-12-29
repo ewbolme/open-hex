@@ -50,8 +50,8 @@ function writeFakeStdioHostScript(directoryPath, behaviorMode) {
     `    requestCount += 1;`,
     `    const parsed = JSON.parse(line);`,
     `    if (parsed.op === "shutdown") {`,
-    `      process.stdout.write(JSON.stringify({ kind: "shutdown_ack" }) + "\\n");`,
-    `      process.exit(0);`,
+    `      process.stdout.write(JSON.stringify({ kind: "shutdown_ack" }) + "\\n", () => process.exit(0));`,
+    `      return;`,
     `    }`,
     `    if (requestCount === 1) {`,
     `      if (mode === "startup_hang") return;`,
@@ -61,15 +61,15 @@ function writeFakeStdioHostScript(directoryPath, behaviorMode) {
     `    }`,
     `    if (mode === "verify_env_isolation") {`,
     `      if (process.env.LEAK_CANARY !== undefined) {`,
-    `        process.stderr.write("ENV_LEAKED\\n");`,
-    `        process.exit(2);`,
+    `        process.stderr.write("ENV_LEAKED\\n", () => process.exit(2));`,
+    `        return;`,
     `      }`,
     `      process.stdout.write(JSON.stringify({ kind: "state_summary", summary }) + "\\n");`,
     `      continue;`,
     `    }`,
     `    if (mode === "crash_on_second") {`,
-    `      process.stderr.write("STDERR_CRASH_TAIL_DIAGNOSTIC\\n");`,
-    `      process.exit(1);`,
+    `      process.stderr.write("STDERR_CRASH_TAIL_DIAGNOSTIC\\n", () => process.exit(1));`,
+    `      return;`,
     `    }`,
     `    if (mode === "hang_on_second") {`,
     `      return;`,
@@ -167,9 +167,11 @@ describe("resolveStdioHostBinary, engineArgs validation, and env isolation (G-5,
 
       const envCheckScript = writeFakeStdioHostScript(temporary.directoryPath, "verify_env_isolation");
       const transportResult = await createStdioEngineTransport({
-        engineBin: process.execPath,
         engineArgs: [envCheckScript],
-        env: { LEAK_CANARY: "SECRET_SHOULD_NOT_ENTER_CHILD" },
+        env: {
+          OPEN_HEX_ENGINE_BIN: process.execPath,
+          LEAK_CANARY: "SECRET_SHOULD_NOT_ENTER_CHILD"
+        },
         startupTimeoutMs: 3_000
       });
       assert.equal(transportResult.ok, true);
@@ -380,9 +382,12 @@ describe("StdioEngineTransport fault handling and listener lifecycle (G-5, INV-7
 
     const defaultTransport = await createStdioEngineTransport({ engineBin: resolveBuiltStdioHostBinary() });
     assert.equal(defaultTransport.ok, true);
-    assert.equal(process.listenerCount("SIGINT"), beforeSigint);
-    assert.equal(process.listenerCount("SIGTERM"), beforeSigterm);
-    await defaultTransport.value.shutdown();
+    try {
+      assert.equal(process.listenerCount("SIGINT"), beforeSigint);
+      assert.equal(process.listenerCount("SIGTERM"), beforeSigterm);
+    } finally {
+      await defaultTransport.value.shutdown();
+    }
     assert.equal(process.listenerCount("exit"), beforeExit);
 
     const optInTransport = await createStdioEngineTransport({
@@ -390,9 +395,12 @@ describe("StdioEngineTransport fault handling and listener lifecycle (G-5, INV-7
       installSignalHandlers: true
     });
     assert.equal(optInTransport.ok, true);
-    assert.equal(process.listenerCount("SIGINT"), beforeSigint + 1);
-    assert.equal(process.listenerCount("SIGTERM"), beforeSigterm + 1);
-    await optInTransport.value.shutdown();
+    try {
+      assert.equal(process.listenerCount("SIGINT"), beforeSigint + 1);
+      assert.equal(process.listenerCount("SIGTERM"), beforeSigterm + 1);
+    } finally {
+      await optInTransport.value.shutdown();
+    }
     assert.equal(process.listenerCount("exit"), beforeExit);
     assert.equal(process.listenerCount("SIGINT"), beforeSigint);
     assert.equal(process.listenerCount("SIGTERM"), beforeSigterm);

@@ -45,12 +45,10 @@ describe("open-hex-cli inspect over real open-hex-stdio-host (G-6, INV-1)", () =
       assert.equal(jsonRun.exitCode, 0);
       assertNoSecretLeaked("inspect JSON output", jsonRun.stdoutText, ["ger_arm_1"]);
       const parsed = JSON.parse(jsonRun.stdoutText);
-      const fowView = parsed.fowView ?? parsed.view ?? parsed;
-      const stateHash = parsed.state_hash ?? parsed.stateHash ?? "";
-      assert.equal(fowView.viewing_side, "allies");
-      assert.equal(fowView.active_power, "uk");
-      assert.ok(fowView.friendly_ground_units.uk_inf_1);
-      assert.match(String(stateHash), /^[0-9a-f]{64}$/);
+      assert.equal(parsed.view.viewing_side, "allies");
+      assert.equal(parsed.view.active_power, "uk");
+      assert.ok(parsed.view.friendly_ground_units.uk_inf_1);
+      assert.match(parsed.state_hash, /^[0-9a-f]{64}$/);
     } finally {
       temporary.cleanup();
     }
@@ -75,8 +73,8 @@ describe("open-hex-cli inspect over real open-hex-stdio-host (G-6, INV-1)", () =
       ]);
       assert.equal(inspectRun.exitCode, 0);
       const parsed = JSON.parse(inspectRun.stdoutText);
-      const fowView = parsed.fowView ?? parsed.view ?? parsed;
-      assert.deepEqual(fowView.friendly_ground_units.uk_inf_1.location.coord, { x: 2, y: 1 });
+      assert.deepEqual(parsed.view.friendly_ground_units.uk_inf_1.location.coord, { x: 2, y: 1 });
+      assert.match(parsed.state_hash, /^[0-9a-f]{64}$/);
     } finally {
       temporary.cleanup();
     }
@@ -174,10 +172,10 @@ describe("open-hex-cli step mutations, zero-write guards, and --run-llm-turn (G-
         "inspect", "--session", sessionPath, "--side", "allies", "--engine-bin", engineBin, "--json"
       ]);
       assert.equal(inspectAfterLlm.exitCode, 0);
-      const fowAfterLlm = JSON.parse(inspectAfterLlm.stdoutText);
-      const view = fowAfterLlm.fowView ?? fowAfterLlm.view ?? fowAfterLlm;
-      assert.equal(view.turn, 2);
-      assert.equal(view.active_power, "uk");
+      const parsedInspect = JSON.parse(inspectAfterLlm.stdoutText);
+      assert.equal(parsedInspect.view.turn, 2);
+      assert.equal(parsedInspect.view.active_power, "uk");
+      assert.match(parsedInspect.state_hash, /^[0-9a-f]{64}$/);
 
       const followUpStep = await invokeCapturedCli([
         "step", "--session", sessionPath, "--end-turn", "--engine-bin", engineBin
@@ -211,7 +209,7 @@ describe("open-hex-cli step mutations, zero-write guards, and --run-llm-turn (G-
       const rejectedRun = await invokeCapturedCli([
         "step", "--session", sessionPath, "--end-turn", "--engine-bin", engineBin
       ]);
-      assert.notEqual(rejectedRun.exitCode, 0);
+      assert.equal(rejectedRun.exitCode, 1);
       assert.equal(fs.readFileSync(sessionPath, "utf8"), tamperedRaw);
     } finally {
       temporary.cleanup();

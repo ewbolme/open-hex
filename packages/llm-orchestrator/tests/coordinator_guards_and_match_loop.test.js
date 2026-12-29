@@ -119,8 +119,8 @@ describe("External cancellation state machine and poison rules (G-2, INV-3, INV-
     assert.equal(transport.isPoisoned, false);
   });
 
-  /** Verifies Case 2 post-beginStage2 cancellation poisons transport while WASM_RUNTIME_RECOVERED stays exempt. */
-  test("poisons transport on post-beginStage2 zero-mutation abort (Case 2) while exempting WASM_RUNTIME_RECOVERED", async () => {
+  /** Verifies Case 2 post-beginStage2 zero-mutation cancellation returns ABORTED and poisons transport. */
+  test("returns ABORTED and poisons transport on post-beginStage2 zero-mutation cancellation (Case 2)", async () => {
     const abortController = new AbortController();
     const abortTransport = createMockEngineTransport({
       handlers: {
@@ -139,8 +139,12 @@ describe("External cancellation state machine and poison rules (G-2, INV-3, INV-
       signal: abortController.signal
     });
     assert.equal(abortOutcome.ok, false);
+    assert.equal(abortOutcome.error.code, "ABORTED");
     assert.equal(abortTransport.isPoisoned, true);
+  });
 
+  /** Verifies WASM_RUNTIME_RECOVERED aborts the turn without poisoning the recovered WasmEngineTransport. */
+  test("exempts WASM_RUNTIME_RECOVERED from transport poisoning after beginStage2", async () => {
     const wasmTransport = createMockEngineTransport({
       runtimeKind: "wasm",
       handlers: {
@@ -313,33 +317,106 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
     );
   });
 
-  /** Verifies runMatchLoop advances across 3 turns resetting round budgets on turn 2 and routing omitted/fallbackOnlyPowers. */
-  test("runMatchLoop spans round boundary resetting round budgets and routes omitted and fallbackOnlyPowers cleanly", async () => {
-    const completed = [];
-    const transport = createMockEngineTransport();
-    const matchResult = await runMatchLoop({
-      matchId: "match_loop_rounds",
-      matchSeed: DEFAULT_MATCH_SEED,
-      config: createRuntimeConfig({
-        powerProviderMap: { britain: "mock_primary" },
-        limits: { powerTokenBudget: 100_000, roundTokenBudget: 100_000 }
-      }),
-      transport,
-      providers: { mock_primary: createHappyPathMockProvider().adapter },
-      maxPowerTurns: 3,
-      fallbackOnlyPowers: { germany: true },
-      onTurnComplete(outcome) {
-        completed.push(`${outcome.turn}:${outcome.majorPowerId}`);
+  /** Verifies runMatchLoop decrements roundTokenBudget within a round and resets it on Turn-2 increment. */
+  test("runMatchLoop inherits reduced roundTokenBudget within a round and resets it across Turn-2 boundary", async () => {
+    const tightUsage = { inputTokens: 250, outputTokens: 250, cachedInputTokens: 0 };
+    const lowOutputProfile = createProviderProfile("mock", {
+      maxConcurrency: 1,
+      maxOutputTokensByRole: {
+        theater_branch_commander: 300,
+        intelligence_office: 300,
+        civilian_leadership: 300,
+        high_command: 300
       }
     });
-    assert.equal(matchResult.ok, true);
-    assert.equal(matchResult.value.turnsCompleted, 3);
-    assert.deepEqual(completed, ["1:britain", "1:germany", "2:britain"]);
-    assert.equal(matchResult.value.aggregateFallbackSummary.fallbackRate, 0);
+    const fixedUsageProvider = createHappyPathMockProvider({
+      onRequest(request) {
+        return { ok: true, value: createLlmResponse(createRoleJsonPayload(request), { usage: tightUsage }) };
+      }
+    }).adapter;
+
+    // 7 Britain seats x 500 tokens = 3500 tokens/turn; budget 5000 fits 1 full turn, fails 2 cumulative turns without reset.
+    const resetMatch = await runMatchLoop({
+      matchId: "match_round_reset",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({
+        providers: { mock_primary: lowOutputProfile },
+        powerProviderMap: { britain: "mock_primary" },
+        limits: { powerTokenBudget: 5000, roundTokenBudget: 5000 }
+      }),
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: fixedUsageProvider },
+      maxPowerTurns: 3
+    });
+    assert.equal(resetMatch.ok, true);
+    assert.equal(resetMatch.value.turnsCompleted, 3);
+    assert.equal(resetMatch.value.turnOutcomes[2].turn, 2);
+    assert.equal(resetMatch.value.turnOutcomes[2].fallbackSummary.byCause.budget_exceeded, 0);
+
+    // Same-round 2-LLM-power test: Britain spends ~3500 leaving ~1500, so Germany's Turn 1 hits budget_exceeded.
+    const sharedRoundMatch = await runMatchLoop({
+      matchId: "match_shared_round",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({
+        providers: { mock_primary: lowOutputProfile },
+        powerProviderMap: { britain: "mock_primary", germany: "mock_primary" },
+        limits: { powerTokenBudget: 5000, roundTokenBudget: 5000 }
+      }),
+      transport: createMockEngineTransport(),
+      providers: { mock_primary: fixedUsageProvider },
+      maxPowerTurns: 2
+    });
+    assert.equal(sharedRoundMatch.ok, true);
+    assert.equal(sharedRoundMatch.value.turnOutcomes[0].fallbackSummary.byCause.budget_exceeded, 0);
+    assert.ok(sharedRoundMatch.value.turnOutcomes[1].fallbackSummary.byCause.budget_exceeded >= 1);
   });
 
-  /** Verifies runMatchLoop stops early on victory, halts on onTurnComplete error, and halts cleanly after Case 3 cancel. */
-  test("runMatchLoop halts early on victory, onTurnComplete rejection, and Case 3 external cancellation", async () => {
+  /** Verifies omitted powerProviderMap entries and explicit fallbackOnlyPowers independently route powers with 0 LLM calls. */
+  test("routes omitted powerProviderMap powers and mapped fallbackOnlyPowers through fallbackOnly with zero LLM calls", async () => {
+    const omittedCalls = [];
+    const omittedMatch = await runMatchLoop({
+      matchId: "match_omitted_power",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({ powerProviderMap: { britain: "mock_primary" } }),
+      transport: createMockEngineTransport(),
+      providers: {
+        mock_primary: createHappyPathMockProvider({
+          onRequest(request) {
+            omittedCalls.push(request.correlation.major_power_id);
+            return undefined;
+          }
+        }).adapter
+      },
+      maxPowerTurns: 2
+    });
+    assert.equal(omittedMatch.ok, true);
+    assert.equal(omittedCalls.includes("germany"), false);
+    assert.ok(omittedMatch.value.turnOutcomes[1].fallbackSummary.byCause.fallback_only_mode > 0);
+
+    const mappedFallbackCalls = [];
+    const mappedFallbackMatch = await runMatchLoop({
+      matchId: "match_mapped_fallback_only",
+      matchSeed: DEFAULT_MATCH_SEED,
+      config: createRuntimeConfig({ powerProviderMap: { britain: "mock_primary", germany: "mock_primary" } }),
+      transport: createMockEngineTransport(),
+      providers: {
+        mock_primary: createHappyPathMockProvider({
+          onRequest(request) {
+            mappedFallbackCalls.push(request.correlation.major_power_id);
+            return undefined;
+          }
+        }).adapter
+      },
+      fallbackOnlyPowers: { germany: true },
+      maxPowerTurns: 2
+    });
+    assert.equal(mappedFallbackMatch.ok, true);
+    assert.equal(mappedFallbackCalls.includes("germany"), false);
+    assert.ok(mappedFallbackMatch.value.turnOutcomes[1].fallbackSummary.byCause.fallback_only_mode > 0);
+  });
+
+  /** Verifies runMatchLoop stops early on mid-match victory returning final victor and completed turn count. */
+  test("runMatchLoop terminates early when a turn triggers victory", async () => {
     const victoryTransport = createMockEngineTransport({
       handlers: {
         applyAction(_action, stateControl) {
@@ -363,7 +440,10 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
     assert.equal(victoryMatch.ok, true);
     assert.equal(victoryMatch.value.turnsCompleted, 1);
     assert.equal(victoryMatch.value.victor, "allies");
+  });
 
+  /** Verifies runMatchLoop halts fail-closed when onTurnComplete rejects. */
+  test("runMatchLoop halts fail-closed when onTurnComplete rejects", async () => {
     const callbackFailure = await runMatchLoop({
       matchId: "match_loop_cb_err",
       matchSeed: DEFAULT_MATCH_SEED,
@@ -376,7 +456,10 @@ describe("CINV-2 taint guard, CINV-3 scrubbing, and runMatchLoop (G-2, INV-1, IN
       }
     });
     assert.equal(callbackFailure.ok, false);
+  });
 
+  /** Verifies runMatchLoop persists a Case 3 externally canceled turn via onTurnComplete before halting with ABORTED. */
+  test("runMatchLoop persists Case 3 canceled turn via onTurnComplete and halts with ABORTED", async () => {
     const abortController = new AbortController();
     let savedCount = 0;
     const abortTransport = createMockEngineTransport({

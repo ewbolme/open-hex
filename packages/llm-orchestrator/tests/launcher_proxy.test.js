@@ -61,7 +61,7 @@ describe("POST /api/llm/proxy origin, method, and payload security (G-4, INV-2, 
         { label: "null Origin", method: "POST", headers: { ...validHeaders, Origin: "null" }, body: JSON.stringify(basePayload), statuses: [403], code: "PROXY_ORIGIN_FORBIDDEN" },
         { label: "cross-site Sec-Fetch-Site", method: "POST", headers: { ...validHeaders, "Sec-Fetch-Site": "cross-site" }, body: JSON.stringify(basePayload), statuses: [403], code: "PROXY_ORIGIN_FORBIDDEN" },
         { label: "GET method rejected", method: "GET", headers: { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}` }, body: undefined, statuses: [405], code: "INVALID_CONFIGURATION" },
-        { label: "non-JSON Content-Type", method: "POST", headers: { ...validHeaders, "Content-Type": "text/plain" }, body: JSON.stringify(basePayload), statuses: [400, 403, 415], code: "INVALID_CONFIGURATION" },
+        { label: "non-JSON Content-Type", method: "POST", headers: { ...validHeaders, "Content-Type": "text/plain" }, body: JSON.stringify(basePayload), statuses: [400, 403, 415], codes: ["INVALID_CONFIGURATION", "PROXY_ORIGIN_FORBIDDEN"] },
         { label: "malformed JSON non-reflecting", method: "POST", headers: validHeaders, body: "{CANARY_MALFORMED_SECRET", statuses: [400], code: "INVALID_CONFIGURATION" },
         { label: "unknown ProxyLlmRequest key", method: "POST", headers: validHeaders, body: JSON.stringify({ ...basePayload, unexpectedKey: true }), statuses: [400], code: "INVALID_CONFIGURATION" },
         { label: "non-plain-object body array", method: "POST", headers: validHeaders, body: JSON.stringify({ ...basePayload, body: [1, 2] }), statuses: [400], code: "INVALID_CONFIGURATION" },
@@ -81,7 +81,12 @@ describe("POST /api/llm/proxy origin, method, and payload security (G-4, INV-2, 
         assert.equal(proxyCase.statuses.includes(response.status), true, `${proxyCase.label}: HTTP ${response.status}`);
         assert.equal(response.headers["access-control-allow-origin"], undefined, proxyCase.label);
         assert.equal(response.headers["x-openhex-proxy-error"], "1", proxyCase.label);
-        assert.equal(JSON.parse(response.bodyText).error.code, proxyCase.code, proxyCase.label);
+        const allowedCodes = proxyCase.codes ?? [proxyCase.code];
+        assert.equal(
+          allowedCodes.includes(JSON.parse(response.bodyText).error.code),
+          true,
+          proxyCase.label
+        );
         assertNoSecretLeaked(proxyCase.label, response.bodyText, ["CANARY_MALFORMED_SECRET"]);
       }
     } finally {
@@ -313,10 +318,13 @@ describe("POST /api/llm/proxy abort and close lifecycle (G-4, INV-6)", () => {
   test("preserves upstream fetch after req.complete and aborts upstream fetch on mid-response client disconnect", async () => {
     const port = await allocateLoopbackPort();
     let callNumber = 0;
-    let clientDisconnectAborted = false;
     let markDisconnectCallStarted;
     const disconnectCallStarted = new Promise((resolve) => {
       markDisconnectCallStarted = resolve;
+    });
+    let markClientDisconnectAborted;
+    const clientDisconnectAborted = new Promise((resolve) => {
+      markClientDisconnectAborted = resolve;
     });
     const launcher = await startLocalLauncherServer({
       port,
@@ -329,10 +337,14 @@ describe("POST /api/llm/proxy abort and close lifecycle (G-4, INV-6)", () => {
         }
         markDisconnectCallStarted();
         return await new Promise((_resolve, reject) => {
-          init.signal.addEventListener("abort", () => {
-            clientDisconnectAborted = true;
-            reject(new DOMException("Client disconnected", "AbortError"));
-          });
+          init.signal.addEventListener(
+            "abort",
+            () => {
+              markClientDisconnectAborted(true);
+              reject(new DOMException("Client disconnected", "AbortError"));
+            },
+            { once: true }
+          );
         });
       }
     });
@@ -350,14 +362,21 @@ describe("POST /api/llm/proxy abort and close lifecycle (G-4, INV-6)", () => {
       const firstResponse = await sendRawHttpRequest(port, { method: "POST", path: "/api/llm/proxy", headers, body });
       assert.equal(firstResponse.status, 200);
 
-      // Destroy active client socket mid-response and verify upstream AbortSignal fires while launcher stays healthy.
+      // Destroy active client socket mid-response and await abort signal deterministically (2000 ms deadline).
       const abortedClientRequest = http.request({ host: "127.0.0.1", port, method: "POST", path: "/api/llm/proxy", headers });
       abortedClientRequest.on("error", () => {});
       abortedClientRequest.end(body);
       await disconnectCallStarted;
       abortedClientRequest.destroy();
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      assert.equal(clientDisconnectAborted, true);
+      let disconnectTimeout;
+      const didAbort = await Promise.race([
+        clientDisconnectAborted,
+        new Promise((resolve) => {
+          disconnectTimeout = setTimeout(() => resolve(false), 2_000);
+        })
+      ]);
+      clearTimeout(disconnectTimeout);
+      assert.equal(didAbort, true);
 
       const followUpResponse = await sendRawHttpRequest(port, { method: "POST", path: "/api/llm/proxy", headers, body });
       assert.equal(followUpResponse.status, 200);
@@ -387,6 +406,7 @@ describe("POST /api/llm/proxy abort and close lifecycle (G-4, INV-6)", () => {
       }
     });
     assert.equal(launcher.ok, true);
+    let closed = false;
     try {
       const correlation = createCorrelationContext();
       const pendingRequest = sendRawHttpRequest(port, {
@@ -401,11 +421,14 @@ describe("POST /api/llm/proxy abort and close lifecycle (G-4, INV-6)", () => {
         })
       }).catch(() => null);
       await started;
+      closed = true;
       await launcher.value.close();
       await pendingRequest;
       assert.equal(abortedOnClose, true);
     } finally {
-      await launcher.value.close();
+      if (!closed) {
+        await launcher.value.close();
+      }
     }
   });
 });

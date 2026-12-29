@@ -102,7 +102,12 @@ describe("validateOutboundUrl and scrubSecrets (G-3, INV-2)", () => {
     ].join(" | ");
 
     const scrubbedText = scrubSecrets(rawText, secretContext);
+    assert.equal(scrubbedText.includes("auth=[REDACTED]"), true);
     assert.equal(scrubbedText.includes("shortAuth=[REDACTED]"), true);
+    assert.equal(scrubbedText.includes("tenant=[REDACTED]"), true);
+    assert.equal(scrubbedText.includes("url=[REDACTED]"), true);
+    assert.equal(scrubbedText.includes("host=[REDACTED]"), true);
+    assert.equal(scrubbedText.includes("hostname=[REDACTED]"), true);
     assert.equal(scrubbedText.includes("shortCustom=xy"), true);
     assert.equal(scrubbedText.includes("allowlisted=application/json"), true);
     assert.equal(scrubbedText.includes("version=2026-10-21"), true);
@@ -111,6 +116,9 @@ describe("validateOutboundUrl and scrubSecrets (G-3, INV-2)", () => {
       "k9",
       "tenant-secret-xyz",
       "proxy.private-corp.internal",
+      ":8443",
+      "/gateway/v1",
+      "user:pass999",
       "pass999",
       "querySecret77",
       "tok88"
