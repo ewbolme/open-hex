@@ -18,7 +18,12 @@ import {
   MAX_TOTAL_DECOMPRESSED_BYTES,
   type OrchestratorResult
 } from "@open-hex/llm-orchestrator";
-import { compareCodePoints, errorResult, okResult } from "../../dist/browser/shared_helpers.js";
+import {
+  compareCodePoints,
+  errorResult,
+  okResult,
+  toAsciiLowerCase
+} from "../../dist/browser/shared_helpers.js";
 
 /** ZIP General Purpose Bit Flag bit 11 (Language Encoding / UTF-8 Flag, EFS). */
 const ZIP_UTF8_EFS_FLAG = 0x0800;
@@ -153,11 +158,6 @@ function validateArchiveRelativePath(
     );
   }
   return okResult(undefined);
-}
-
-/** Lowers strictly ASCII uppercase letters (`A`–`Z`) for case-insensitive collision detection. */
-function toAsciiLowerCase(input: string): string {
-  return input.replace(/[A-Z]/g, (character) => character.toLowerCase());
 }
 
 /** Validates one filesystem entry via `lstat`, enforces Cut 1 size/collision ceilings, and recurses on subdirs. */

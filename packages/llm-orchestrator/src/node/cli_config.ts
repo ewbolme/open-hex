@@ -8,7 +8,6 @@ import {
   CONFIG_VERSION,
   CREDENTIAL_CONFIG_KEYS,
   type LocalLauncherConfig,
-  MAX_CALL_TIMEOUT_MS,
   type OrchestratorResult,
   type RuntimeOrchestratorConfig,
   validateRuntimeConfig
@@ -19,11 +18,10 @@ import {
   findUnknownObjectKey,
   formatUntrustedPrimitiveSafely,
   isPlainObject,
-  isSafeIntegerInRange,
   okResult,
   parseJsonSafely
 } from "../../dist/browser/shared_helpers.js";
-import { readBoundedRegularUtf8File } from "./node_utils.js";
+import { readBoundedRegularUtf8File, validateLauncherNumericBounds } from "./node_utils.js";
 
 /** Maximum permitted size in bytes for operator JSON configuration files (1 MiB). */
 const MAX_CONFIG_FILE_BYTES = 1_048_576;
@@ -158,48 +156,6 @@ export function loadNodeRuntimeConfigFile(
   });
 }
 
-/** Validates numeric field bounds on a parsed `LocalLauncherConfig` record. */
-function validateLauncherConfigBounds(rawConfig: Record<string, unknown>): OrchestratorResult<void> {
-  if (rawConfig.port !== undefined && !isSafeIntegerInRange(rawConfig.port, 1024, 65535)) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "Launcher config port must be an integer in 1024..=65535.",
-      false
-    );
-  }
-  if (
-    rawConfig.callTimeoutMs !== undefined &&
-    !isSafeIntegerInRange(rawConfig.callTimeoutMs, 1, MAX_CALL_TIMEOUT_MS)
-  ) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      `Launcher config callTimeoutMs must be an integer in 1..=${MAX_CALL_TIMEOUT_MS}.`,
-      false
-    );
-  }
-  if (
-    rawConfig.proxyMaxRequestBytes !== undefined &&
-    !isSafeIntegerInRange(rawConfig.proxyMaxRequestBytes, 1, Number.MAX_SAFE_INTEGER)
-  ) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "Launcher config proxyMaxRequestBytes must be a positive integer.",
-      false
-    );
-  }
-  if (
-    rawConfig.proxyMaxResponseBytes !== undefined &&
-    !isSafeIntegerInRange(rawConfig.proxyMaxResponseBytes, 1, Number.MAX_SAFE_INTEGER)
-  ) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "Launcher config proxyMaxResponseBytes must be a positive integer.",
-      false
-    );
-  }
-  return okResult(undefined);
-}
-
 /**
  * Loads and validates a fail-closed non-secret `LocalLauncherConfig` for `open-hex-cli serve --config`.
  *
@@ -248,7 +204,7 @@ export function loadLocalLauncherConfigFile(
       false
     );
   }
-  const boundsCheck = validateLauncherConfigBounds(rawConfig);
+  const boundsCheck = validateLauncherNumericBounds(rawConfig, "Launcher config");
   if (!boundsCheck.ok) {
     return boundsCheck;
   }

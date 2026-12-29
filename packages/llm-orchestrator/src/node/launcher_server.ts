@@ -17,20 +17,19 @@ import {
   type LocalLauncherHandle,
   type LocalLauncherOptions,
   MAX_ARCHIVE_COMPRESSED_BYTES,
-  MAX_CALL_TIMEOUT_MS,
   type OrchestratorResult
 } from "@open-hex/llm-orchestrator";
 import {
   createOrchestratorError,
   errorResult,
-  isSafeIntegerInRange,
   okResult
 } from "../../dist/browser/shared_helpers.js";
 import { handleProxyLlmRequest, writeProxyErrorResponse } from "./launcher_proxy.js";
 import {
   getErrnoCode,
   hasZipLocalFileSignature,
-  isPathContainedWithinRoot
+  isPathContainedWithinRoot,
+  validateLauncherNumericBounds
 } from "./node_utils.js";
 import { packScenarioDirToOpenHexBytes } from "./scenario_zip_packer.js";
 import {
@@ -106,39 +105,16 @@ function validateLauncherNumericOptions(options: LocalLauncherOptions): Orchestr
       false
     );
   }
-  const port = options.port ?? DEFAULT_LAUNCHER_PORT;
-  if (!isSafeIntegerInRange(port, 1024, 65535)) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "Launcher port must be an integer in 1024..=65535.",
-      false
-    );
+  const boundsCheck = validateLauncherNumericBounds(options, "Launcher");
+  if (!boundsCheck.ok) {
+    return boundsCheck;
   }
-  const callTimeoutMs = options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
-  if (!isSafeIntegerInRange(callTimeoutMs, 1, MAX_CALL_TIMEOUT_MS)) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      `Launcher callTimeoutMs must be an integer in 1..=${MAX_CALL_TIMEOUT_MS}.`,
-      false
-    );
-  }
-  const proxyMaxRequestBytes = options.proxyMaxRequestBytes ?? DEFAULT_PROXY_MAX_REQUEST_BYTES;
-  if (!isSafeIntegerInRange(proxyMaxRequestBytes, 1, Number.MAX_SAFE_INTEGER)) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "proxyMaxRequestBytes must be a positive integer.",
-      false
-    );
-  }
-  const proxyMaxResponseBytes = options.proxyMaxResponseBytes ?? DEFAULT_PROXY_MAX_RESPONSE_BYTES;
-  if (!isSafeIntegerInRange(proxyMaxResponseBytes, 1, Number.MAX_SAFE_INTEGER)) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "proxyMaxResponseBytes must be a positive integer.",
-      false
-    );
-  }
-  return okResult({ port, callTimeoutMs, proxyMaxRequestBytes, proxyMaxResponseBytes });
+  return okResult({
+    port: options.port ?? DEFAULT_LAUNCHER_PORT,
+    callTimeoutMs: options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+    proxyMaxRequestBytes: options.proxyMaxRequestBytes ?? DEFAULT_PROXY_MAX_REQUEST_BYTES,
+    proxyMaxResponseBytes: options.proxyMaxResponseBytes ?? DEFAULT_PROXY_MAX_RESPONSE_BYTES
+  });
 }
 
 /** Validates explicit `webDistDir`, `scenarioDir`, and `scenarioArchivePath` options rejecting symlinks. */
@@ -265,6 +241,13 @@ async function readValidatedArchiveBytes(
   } catch {
     return errorResult("SCENARIO_ARCHIVE_ERROR", "Failed to read scenario archive file.", false);
   }
+  if (bytes.byteLength < 4 || bytes.byteLength > MAX_ARCHIVE_COMPRESSED_BYTES) {
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      "Scenario archive size is outside valid ZIP bounds.",
+      false
+    );
+  }
   if (!hasZipLocalFileSignature(bytes)) {
     return errorResult(
       "SCENARIO_ARCHIVE_ERROR",
@@ -303,11 +286,14 @@ async function resolveOrPackScenarioDirectory(
     );
   }
 
+  const activePackPromise = state.inFlightPackPromise;
   let packedResult: OrchestratorResult<Uint8Array>;
   try {
-    packedResult = await state.inFlightPackPromise;
+    packedResult = await activePackPromise;
   } catch {
-    state.inFlightPackPromise = null;
+    if (state.inFlightPackPromise === activePackPromise) {
+      state.inFlightPackPromise = null;
+    }
     return errorResult(
       "SCENARIO_ARCHIVE_ERROR",
       "Failed packing scenario directory into .openhex archive.",

@@ -19,6 +19,7 @@ import {
 import { buildScrubContextFromProfile, scrubSecrets } from "./security.js";
 import {
   errorResult,
+  formatUntrustedPrimitiveSafely,
   isAbortError,
   isPlainObject,
   isSafeIntegerInRange,
@@ -170,7 +171,11 @@ function buildCleanUpstreamHeaders(
   if (profile.extraHeaders) {
     for (const [headerName, headerValue] of Object.entries(profile.extraHeaders)) {
       const lowered = headerName.toLowerCase();
-      if (lowered === "content-type" || isStrippedOutboundHeader(lowered)) {
+      if (
+        lowered === "content-type" ||
+        lowered === "content-length" ||
+        isStrippedOutboundHeader(lowered)
+      ) {
         continue;
       }
       if (AUTH_HEADER_NAME_SET.has(lowered)) {
@@ -692,18 +697,25 @@ function unwrapProxyHttpResponse(
     if (
       parsedProxyError.ok &&
       isPlainObject(parsedProxyError.value) &&
-      isPlainObject(parsedProxyError.value.error)
+      isPlainObject(parsedProxyError.value.error) &&
+      typeof parsedProxyError.value.error.code === "string" &&
+      parsedProxyError.value.error.code.length > 0
     ) {
       const errorPayload = parsedProxyError.value as unknown as ProxyErrorResponse;
       const code = errorPayload.error.code;
       const retryable = NON_RETRYABLE_PROXY_ERROR_CODES.has(code)
         ? false
         : Boolean(errorPayload.error.retryable);
+      const rawMessage =
+        typeof errorPayload.error.message === "string"
+          ? errorPayload.error.message
+          : formatUntrustedPrimitiveSafely(errorPayload.error.message ?? "Proxy error.");
       return errorResult(
         code,
-        scrubSecrets(String(errorPayload.error.message ?? "Proxy error."), scrubContext),
+        scrubSecrets(rawMessage, scrubContext),
         retryable,
-        errorPayload.error.retryAfterMs !== undefined
+        typeof errorPayload.error.retryAfterMs === "number" &&
+          Number.isFinite(errorPayload.error.retryAfterMs)
           ? { retryAfterMs: errorPayload.error.retryAfterMs }
           : undefined
       );

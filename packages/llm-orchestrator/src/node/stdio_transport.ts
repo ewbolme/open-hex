@@ -32,6 +32,7 @@ import {
 import {
   createOrchestratorError,
   errorResult,
+  formatUntrustedPrimitiveSafely,
   isSafeIntegerInRange,
   okResult,
   parseJsonSafely
@@ -229,11 +230,12 @@ function rejectAllPendingRequests(
   }
 }
 
-/** Permanently poisons transport, kills child subprocess, and rejects all queued callers. */
+/** Permanently poisons transport, detaches process listeners, kills child subprocess, and rejects queued callers. */
 function poisonAndKillTransport(state: StdioTransportState, reason: OrchestratorError): void {
   if (state.poisonedReason === null) {
     state.poisonedReason = reason;
   }
+  state.unregisterProcessListeners();
   forceKillChild(state.child);
   rejectAllPendingRequests(state, state.poisonedReason);
 }
@@ -456,6 +458,19 @@ function handleStdoutDataChunk(state: StdioTransportState, chunk: Buffer): void 
 
 /** Attaches `stdout`, `stderr`, `stdin`, `error`, and `exit` listeners onto `state.child`. */
 function attachChildProcessListeners(state: StdioTransportState): void {
+  const handlePipeError = (streamLabel: string): void => {
+    if (!state.shuttingDown && state.poisonedReason === null) {
+      poisonAndKillTransport(
+        state,
+        createOrchestratorError(
+          "ENGINE_PROCESS_CRASHED",
+          `Engine subprocess ${streamLabel} pipe error.${formatStderrDiagnostic(state)}`,
+          false
+        )
+      );
+    }
+  };
+
   state.child.stderr.on("data", (chunk: Buffer) => {
     const combined = Buffer.concat([state.stderrTail, chunk]);
     state.stderrTail =
@@ -464,25 +479,25 @@ function attachChildProcessListeners(state: StdioTransportState): void {
         : combined;
   });
 
+  state.child.stderr.on("error", () => {
+    handlePipeError("stderr");
+  });
+
   state.child.stdin.on("error", () => {
-    if (!state.shuttingDown && state.poisonedReason === null) {
-      poisonAndKillTransport(
-        state,
-        createOrchestratorError(
-          "ENGINE_PROCESS_CRASHED",
-          `Engine subprocess stdin pipe error.${formatStderrDiagnostic(state)}`,
-          false
-        )
-      );
-    }
+    handlePipeError("stdin");
   });
 
   state.child.stdout.on("data", (chunk: Buffer) => {
     handleStdoutDataChunk(state, chunk);
   });
 
+  state.child.stdout.on("error", () => {
+    handlePipeError("stdout");
+  });
+
   state.child.on("error", () => {
     state.childExited = true;
+    state.unregisterProcessListeners();
     if (!state.shuttingDown) {
       poisonAndKillTransport(
         state,
@@ -495,8 +510,9 @@ function attachChildProcessListeners(state: StdioTransportState): void {
     }
   });
 
-  state.child.on("exit", (exitCode, signalCode) => {
+  state.child.once("exit", (exitCode, signalCode) => {
     state.childExited = true;
+    state.unregisterProcessListeners();
     if (!state.shuttingDown && state.poisonedReason === null) {
       const exitDetail =
         signalCode !== null
@@ -718,7 +734,9 @@ async function performStartupAbiHandshake(
     startupResponse.value.abi_version !== PROTOCOL_ABI_VERSION
   ) {
     const receivedAbi =
-      startupResponse.value.kind === "abi_version" ? startupResponse.value.abi_version : "unknown";
+      startupResponse.value.kind === "abi_version"
+        ? formatUntrustedPrimitiveSafely(startupResponse.value.abi_version)
+        : "unknown";
     state.shuttingDown = true;
     state.unregisterProcessListeners();
     forceKillChild(state.child);

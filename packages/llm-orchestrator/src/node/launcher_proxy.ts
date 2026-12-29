@@ -36,6 +36,7 @@ import {
   okResult,
   parseJsonSafely
 } from "../../dist/browser/shared_helpers.js";
+import { CORRELATION_ALLOWED_KEYS, isValidCorrelationContext } from "./node_utils.js";
 
 /** Allowed top-level keys on `ProxyLlmRequest`. */
 const PROXY_REQUEST_ALLOWED_KEYS: ReadonlySet<string> = new Set([
@@ -44,16 +45,6 @@ const PROXY_REQUEST_ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "body",
   "correlation",
   "timeoutMs"
-]);
-
-/** Allowed keys on `CorrelationContext`. */
-const CORRELATION_ALLOWED_KEYS: ReadonlySet<string> = new Set([
-  "match_id",
-  "turn_seq",
-  "major_power_id",
-  "stage_id",
-  "role_id",
-  "attempt"
 ]);
 
 /** Allowlisted upstream response headers forwarded inside `ProxyLlmResponse.headers`. */
@@ -92,7 +83,7 @@ interface ProxyValidationFailure {
   readonly correlation?: CorrelationContext;
 }
 
-/** Extracts a single lowercase header string value from a Node `IncomingHttpHeaders` map. */
+/** Extracts a single lowercase header string value, failing closed on multi-valued arrays. */
 function getSingleHeaderValue(
   headers: http.IncomingHttpHeaders,
   loweredName: string
@@ -101,8 +92,8 @@ function getSingleHeaderValue(
   if (typeof headerValue === "string") {
     return headerValue;
   }
-  if (Array.isArray(headerValue) && headerValue.length > 0) {
-    return headerValue[0];
+  if (Array.isArray(headerValue)) {
+    return headerValue.length === 1 ? headerValue[0] : undefined;
   }
   return undefined;
 }
@@ -174,8 +165,9 @@ function validateProxyTransportHeaders(
   boundPort: number
 ): { readonly statusCode: number; readonly error: OrchestratorError } | null {
   const expectedOrigin = `http://127.0.0.1:${boundPort}`;
+  const hasOriginHeader = request.headers.origin !== undefined;
   const originHeader = getSingleHeaderValue(request.headers, "origin");
-  if (originHeader !== undefined && originHeader !== expectedOrigin) {
+  if (hasOriginHeader && originHeader !== expectedOrigin) {
     return {
       statusCode: 403,
       error: createOrchestratorError(
@@ -186,8 +178,9 @@ function validateProxyTransportHeaders(
     };
   }
 
+  const hasFetchSiteHeader = request.headers["sec-fetch-site"] !== undefined;
   const fetchSite = getSingleHeaderValue(request.headers, "sec-fetch-site");
-  if (fetchSite !== undefined && fetchSite !== "same-origin") {
+  if (hasFetchSiteHeader && fetchSite !== "same-origin") {
     return {
       statusCode: 403,
       error: createOrchestratorError(
@@ -328,26 +321,15 @@ function validateCorrelationParity(
       false
     );
   }
-
-  const { match_id, turn_seq, major_power_id, stage_id, role_id, attempt } = rawCorrelation;
-  if (
-    typeof match_id !== "string" ||
-    match_id.length === 0 ||
-    !isSafeIntegerInRange(turn_seq, 0, Number.MAX_SAFE_INTEGER) ||
-    typeof major_power_id !== "string" ||
-    major_power_id.length === 0 ||
-    typeof stage_id !== "string" ||
-    stage_id.length === 0 ||
-    typeof role_id !== "string" ||
-    role_id.length === 0 ||
-    !isSafeIntegerInRange(attempt, 0, Number.MAX_SAFE_INTEGER)
-  ) {
+  if (!isValidCorrelationContext(rawCorrelation)) {
     return errorResult(
       "INVALID_CONFIGURATION",
       "ProxyLlmRequest.correlation contains missing or invalid correlation fields.",
       false
     );
   }
+
+  const { match_id, turn_seq, major_power_id, stage_id, role_id, attempt } = rawCorrelation;
 
   const expectedHeaderPairs: readonly [string, string][] = [
     [CORRELATION_HEADER_MAP.match_id, match_id],
@@ -743,7 +725,7 @@ async function dispatchUpstreamProxyFetch(
   }
 }
 
-/** Executes a validated forwarding plan with Node 22 disconnect, timeout, and shutdown signals. */
+/** Executes a validated forwarding plan with request-scoped disconnect, timeout, and shutdown signals. */
 async function executeValidatedProxyCall(
   request: http.IncomingMessage,
   response: http.ServerResponse,
@@ -751,7 +733,14 @@ async function executeValidatedProxyCall(
   plan: ValidatedProxyForwardingPlan
 ): Promise<void> {
   const clientAbortController = new AbortController();
-  const timeoutController = new AbortController();
+  const requestAbortController = new AbortController();
+  let timedOut = false;
+
+  const forwardAbortToRequest = (): void => {
+    if (!requestAbortController.signal.aborted) {
+      requestAbortController.abort();
+    }
+  };
 
   // Node 22 fires `req.close` right after body read completes (`req.complete === true`).
   const onRequestClose = (): void => {
@@ -780,18 +769,21 @@ async function executeValidatedProxyCall(
     return;
   }
 
+  clientAbortController.signal.addEventListener("abort", forwardAbortToRequest, { once: true });
+  context.shutdownSignal.addEventListener("abort", forwardAbortToRequest, { once: true });
   const timeoutHandle = setTimeout(() => {
-    timeoutController.abort();
+    timedOut = true;
+    forwardAbortToRequest();
   }, plan.clampedTimeoutMs);
 
-  const combinedSignal = AbortSignal.any([
-    clientAbortController.signal,
-    timeoutController.signal,
-    context.shutdownSignal
-  ]);
-
   try {
-    await dispatchUpstreamProxyFetch(request, response, context, plan, combinedSignal);
+    await dispatchUpstreamProxyFetch(
+      request,
+      response,
+      context,
+      plan,
+      requestAbortController.signal
+    );
   } catch (caughtError) {
     handleUpstreamProxyError(
       request,
@@ -800,10 +792,12 @@ async function executeValidatedProxyCall(
       plan,
       clientAbortController.signal.aborted,
       context.shutdownSignal.aborted,
-      timeoutController.signal.aborted
+      timedOut
     );
   } finally {
     clearTimeout(timeoutHandle);
+    clientAbortController.signal.removeEventListener("abort", forwardAbortToRequest);
+    context.shutdownSignal.removeEventListener("abort", forwardAbortToRequest);
     request.off("close", onRequestClose);
     response.off("close", onResponseClose);
   }

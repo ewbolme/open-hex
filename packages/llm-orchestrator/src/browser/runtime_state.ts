@@ -201,9 +201,15 @@ export class ProviderCircuitBreaker {
    * Records an HTTP-reachable outcome (`2xx`, refusal, or `4xx` terminal error), resetting
    * consecutive transient failure counts and closing any active `HALF_OPEN` probe.
    *
+   * Ignores stale non-probe completions arriving while the breaker is already `OPEN` so
+   * concurrent in-flight requests cannot clear `trippedTurnKey` mid-cooldown.
+   *
    * @param wasProbe - Whether the completing call owned the single-flight `HALF_OPEN` probe.
    */
   recordHttpReachable(wasProbe: boolean): void {
+    if (this.status === "OPEN" && !wasProbe) {
+      return;
+    }
     this.consecutiveFailures = 0;
     this.trippedTurnKey = null;
     if (wasProbe || this.status === "HALF_OPEN") {

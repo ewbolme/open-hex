@@ -155,6 +155,31 @@ export function compareCodePoints(left: string, right: string): number {
 }
 
 /**
+ * Converts ASCII uppercase letters (`A`–`Z`) in `text` to lowercase (`a`–`z`) without
+ * regular expressions, preserving non-ASCII characters and exact UTF-16 code-unit length.
+ *
+ * @param text - Input string to convert.
+ * @returns String with ASCII uppercase letters lowered and identical UTF-16 length.
+ */
+export function toAsciiLowerCase(text: string): string {
+  let converted = "";
+  let changed = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const charCode = text.charCodeAt(i);
+    if (charCode >= 0x41 && charCode <= 0x5a) {
+      if (!changed) {
+        converted = text.slice(0, i);
+        changed = true;
+      }
+      converted += String.fromCharCode(charCode + 0x20);
+    } else if (changed) {
+      converted += text[i]!;
+    }
+  }
+  return changed ? converted : text;
+}
+
+/**
  * Reports whether `candidate` is a safe integer within `[minimum, maximum]`.
  *
  * @param candidate - Unknown value to inspect.

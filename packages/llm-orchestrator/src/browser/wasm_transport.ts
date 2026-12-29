@@ -1,5 +1,5 @@
 /**
- * Browser-safe `createWasmEngineTransport` implementing all 12 Cut 5 RPCs,
+ * Browser-safe `createWasmEngineTransport` implementing all 13 Cut 5 RPCs,
  * serialized single-operation queueing, `directory_path` archive packing bridge,
  * quarantined `WebAssembly.RuntimeError` recovery, and mutex-synchronized
  * `shutdown()` (`design.md` §2.3.4; covers `G-5`, `INV-5`, `INV-7`).
@@ -13,6 +13,7 @@ import type {
 } from "@open-hex/protocol-types";
 import { PROTOCOL_ABI_VERSION } from "./constants.js";
 import { buildEngineTransportRpcMethods, validateWireResponseEnvelope } from "./engine_wire.js";
+import { scrubSecrets } from "./security.js";
 import {
   createOrchestratorError,
   encodeUint8ArrayToBase64,
@@ -100,7 +101,20 @@ async function packDirectorySourceIfNeeded(
       false
     );
   }
-  const packed = await packScenarioDir(source.path);
+  let packed: OrchestratorResult<Uint8Array>;
+  try {
+    packed = await packScenarioDir(source.path);
+  } catch (caughtError) {
+    const rawDetail =
+      caughtError instanceof Error
+        ? caughtError.message
+        : "Unexpected error while packing scenario directory.";
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      scrubSecrets(`Failed to pack scenario directory: ${rawDetail}`, {}),
+      false
+    );
+  }
   if (!packed.ok) {
     return packed;
   }
@@ -308,6 +322,28 @@ function settleRecoveryCallers(
   failAllQueued(state, error);
 }
 
+/** Frees an untrapped recovery instance and settles callers when shutdown raced with recovery. */
+function settleRecoveryForShutdown(
+  state: WasmTransportState,
+  freshInstance: WasmBridgeInstance,
+  instanceTrapped: boolean,
+  affectedCallers: readonly QueuedWasmOperation[]
+): void {
+  if (!instanceTrapped) {
+    freeUntrappedInstance(freshInstance);
+  }
+  state.currentInstance = null;
+  settleRecoveryCallers(
+    state,
+    affectedCallers,
+    createOrchestratorError(
+      "ENGINE_TRANSPORT_ERROR",
+      "WASM transport shut down while trap recovery was in progress.",
+      false
+    )
+  );
+}
+
 /** Executes quarantined single-flight trap recovery after `WebAssembly.RuntimeError`. */
 async function recoverFromTrap(
   state: WasmTransportState,
@@ -335,6 +371,11 @@ async function recoverFromTrap(
   }
   const freshInstance = freshInstanceResult.value;
 
+  if (state.shutdownRequested) {
+    settleRecoveryForShutdown(state, freshInstance, false, affectedCallers);
+    return;
+  }
+
   if (state.poisonedReason !== null) {
     freeUntrappedInstance(freshInstance);
     state.currentInstance = null;
@@ -354,19 +395,7 @@ async function recoverFromTrap(
   }
 
   if (state.shutdownRequested) {
-    if (!directRecovery.didTrap()) {
-      freeUntrappedInstance(freshInstance);
-    }
-    state.currentInstance = null;
-    settleRecoveryCallers(
-      state,
-      affectedCallers,
-      createOrchestratorError(
-        "ENGINE_TRANSPORT_ERROR",
-        "WASM transport shut down while trap recovery was in progress.",
-        false
-      )
-    );
+    settleRecoveryForShutdown(state, freshInstance, directRecovery.didTrap(), affectedCallers);
     return;
   }
 

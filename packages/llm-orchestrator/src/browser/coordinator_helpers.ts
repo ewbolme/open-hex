@@ -42,7 +42,6 @@ import {
 import { scrubSecrets, validateOutboundUrl } from "./security.js";
 import {
   errorResult,
-  isCinv2PromptMemoryError,
   isValidMatchSeedHex,
   okResult
 } from "./shared_helpers.js";
@@ -57,8 +56,6 @@ import type {
   RuntimeOrchestratorConfig,
   SecretScrubContext
 } from "./types.js";
-
-export { isCinv2PromptMemoryError };
 
 /** Resolved numeric runtime limits with every default applied. */
 export interface ResolvedOrchestratorLimits {
@@ -441,6 +438,12 @@ export function formatStage1DispatchSummary(
       scrubContext
     );
   }
+  if (fallbackCause === "fallback_only_mode") {
+    return scrubSecrets(
+      `${theaterLabel} Report: standing fallback orders active (no staff report requested).`,
+      scrubContext
+    );
+  }
   const reason = fallbackCause ? describeFallbackCausePlain(fallbackCause) : "unavailable report";
   return scrubSecrets(
     `${theaterLabel} Report: no staff report filed due to ${reason}.`,
@@ -471,6 +474,12 @@ export function formatStage2DispatchSummary(
         : "High Command";
   if (summaryBody !== null && summaryBody.trim().length > 0) {
     return scrubSecrets(`${roleLabel}: ${summaryBody}`, scrubContext);
+  }
+  if (fallbackCause === "fallback_only_mode") {
+    return scrubSecrets(
+      `${roleLabel}: operating under standing defensive fallback directives.`,
+      scrubContext
+    );
   }
   const reason = fallbackCause ? describeFallbackCausePlain(fallbackCause) : "fallback policy";
   return scrubSecrets(
@@ -507,6 +516,12 @@ export function formatStage3DispatchSummary(
         ? commanderSummary
         : `executed ${actionCountPhrase}.`;
     return scrubSecrets(`${theaterLabel} Operational Plan: ${detail}`, scrubContext);
+  }
+  if (fallbackCause === "fallback_only_mode") {
+    return scrubSecrets(
+      `${theaterLabel} Operational Plan: holding assigned positions under standing defensive orders.`,
+      scrubContext
+    );
   }
   const reason = describeFallbackCausePlain(fallbackCause);
   return scrubSecrets(
@@ -581,6 +596,17 @@ export function scrubIntelligenceOfficeOutput(
   };
 }
 
+/** Scrubs free-text `objectives_summary` and `constraints` across theater directive entries. */
+function scrubTheaterDirectiveEntries<
+  Entry extends { readonly objectives_summary: string; readonly constraints: readonly string[] }
+>(entries: readonly Entry[], scrubContext: SecretScrubContext): Entry[] {
+  return entries.map((entry) => ({
+    ...entry,
+    objectives_summary: scrubSecrets(entry.objectives_summary, scrubContext),
+    constraints: entry.constraints.map((constraint) => scrubSecrets(constraint, scrubContext))
+  }));
+}
+
 /** Scrubs free-text directive intent, summaries, and constraints on `StandingDirectivesInput`. */
 function scrubStandingDirectivesInput(
   directives: StandingDirectivesInput,
@@ -588,11 +614,7 @@ function scrubStandingDirectivesInput(
 ): StandingDirectivesInput {
   return {
     national_intent: scrubSecrets(directives.national_intent, scrubContext),
-    theater_directives: directives.theater_directives.map((entry) => ({
-      ...entry,
-      objectives_summary: scrubSecrets(entry.objectives_summary, scrubContext),
-      constraints: entry.constraints.map((constraint) => scrubSecrets(constraint, scrubContext))
-    }))
+    theater_directives: scrubTheaterDirectiveEntries(directives.theater_directives, scrubContext)
   };
 }
 
@@ -615,11 +637,7 @@ export function scrubStandingDirectivesSnapshot(
         ? null
         : scrubSecrets(directives.fallback_reason, scrubContext),
     national_intent: scrubSecrets(directives.national_intent, scrubContext),
-    theater_directives: directives.theater_directives.map((entry) => ({
-      ...entry,
-      objectives_summary: scrubSecrets(entry.objectives_summary, scrubContext),
-      constraints: entry.constraints.map((constraint) => scrubSecrets(constraint, scrubContext))
-    }))
+    theater_directives: scrubTheaterDirectiveEntries(directives.theater_directives, scrubContext)
   };
 }
 

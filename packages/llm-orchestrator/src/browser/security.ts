@@ -14,7 +14,8 @@ import {
   errorResult,
   isCanonicalLoopbackHostname,
   isPlainObject,
-  okResult
+  okResult,
+  toAsciiLowerCase
 } from "./shared_helpers.js";
 import type {
   OrchestratorResult,
@@ -50,7 +51,15 @@ interface ScrubNeedle {
   readonly caseInsensitive: boolean;
 }
 
-/** Reports whether `text` contains any ASCII control character (`0x00..=0x1f` or `0x7f`). */
+/**
+ * Reports whether `text` contains any ASCII control character (`0x00..=0x1f` or `0x7f`).
+ *
+ * Rejects horizontal tab (`HTAB`, `0x09`) alongside all other C0 controls and `DEL` (`0x7f`),
+ * unlike `isValidHttpHeaderValue` which permits `HTAB` per RFC 9110 header-value rules.
+ *
+ * @param text - Candidate URL, model identifier, or path string to inspect.
+ * @returns `true` when any UTF-16 code unit in `text` falls in `0x00..=0x1f` or equals `0x7f`.
+ */
 export function containsAsciiControlCharacter(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
     const charCode = text.charCodeAt(i);
@@ -59,25 +68,6 @@ export function containsAsciiControlCharacter(text: string): boolean {
     }
   }
   return false;
-}
-
-/** Converts ASCII uppercase letters (`A`–`Z`) to lowercase while preserving exact UTF-16 length. */
-function toAsciiLowerCase(text: string): string {
-  let converted = "";
-  let changed = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const charCode = text.charCodeAt(i);
-    if (charCode >= 0x41 && charCode <= 0x5a) {
-      if (!changed) {
-        converted = text.slice(0, i);
-        changed = true;
-      }
-      converted += String.fromCharCode(charCode + 0x20);
-    } else if (changed) {
-      converted += text[i]!;
-    }
-  }
-  return changed ? converted : text;
 }
 
 /** Reports whether `charCode` is permitted inside an RFC 3986 URL scheme name. */
@@ -465,6 +455,10 @@ function extractHeaderCredentialsIntoApiKeys(
     const loweredName = headerName.toLowerCase();
     if (AUTH_HEADER_NAME_SET.has(loweredName)) {
       apiKeys.push(headerValue);
+      const trimmedValue = headerValue.trim();
+      if (trimmedValue.length > 0 && trimmedValue !== headerValue) {
+        apiKeys.push(trimmedValue);
+      }
     } else if (isSensitiveCustomHeader(loweredName)) {
       const trimmedValue = headerValue.trim();
       if (trimmedValue.length >= 4) {
@@ -486,6 +480,14 @@ function collectAllSecretNeedles(text: string, secretContext: SecretScrubContext
         const schemeToken = extractAuthSchemeToken(rawKey);
         if (schemeToken !== null) {
           addTokenVariants(exactNeedles, schemeToken);
+        }
+        const trimmed = rawKey.trim();
+        if (trimmed.length > 0 && trimmed !== rawKey) {
+          addTokenVariants(exactNeedles, trimmed);
+          const trimmedSchemeToken = extractAuthSchemeToken(trimmed);
+          if (trimmedSchemeToken !== null) {
+            addTokenVariants(exactNeedles, trimmedSchemeToken);
+          }
         }
       }
     }

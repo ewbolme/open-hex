@@ -31,6 +31,8 @@ import {
   scrubTheaterPlanBundle
 } from "./coordinator_helpers.js";
 import {
+  type SeatAccumulators,
+  type SeatExecutionOutcome,
   buildAndEmitSeatRecord,
   emitTelemetrySafely,
   executeRoleSeat
@@ -47,6 +49,7 @@ import type { FallbackCause, OrchestratorResult, RoleDispatchRecord } from "./ty
 const TRUSTED_STAGE3_CONTEXT_PATH_PREFIXES = [
   "$.fowView",
   "$.theaterSlice",
+  "$.theater_slice",
   "$.expectedScope"
 ] as const;
 
@@ -189,6 +192,127 @@ async function generateSingleTheaterOperationalPlan(
   });
 }
 
+/** Emits a cumulative Case 3 `"aborted"` telemetry record for a Stage 3 theater seat. */
+function recordAbortedOperationalSeat(
+  state: TurnExecutionState,
+  stageId: string,
+  seat: ResolvedStaffSeat,
+  model: string,
+  accumulators: SeatAccumulators
+): RoleDispatchRecord {
+  const record = buildAndEmitSeatRecord(
+    {
+      matchId: state.input.matchId,
+      turn: state.turn,
+      majorPowerId: state.majorPowerId,
+      stageId,
+      roleId: seat.roleId,
+      archetype: seat.archetype,
+      providerId: state.profile?.providerId ?? "fallback_policy",
+      model,
+      scrubContext: state.scrubContext,
+      onTelemetry: state.input.onTelemetry
+    },
+    accumulators,
+    "fallback",
+    "aborted",
+    "External cancellation shifted Stage 3 theater to fallback."
+  );
+  state.roleTelemetry.push(record);
+  return record;
+}
+
+/** Records bypassed Stage 3 theater seats without invoking any LLM provider. */
+function collectBypassedOperationalSeats(
+  state: TurnExecutionState,
+  stageId: string,
+  sliceEntries: readonly { readonly seat: ResolvedStaffSeat; readonly slice: TheaterFowSlice }[],
+  bypassCause: FallbackCause
+): PreparedStage3Seat[] {
+  const errorSummary = `Stage 3 LLM bypassed (${describeFallbackCausePlain(bypassCause)}).`;
+  return sliceEntries.map(({ seat, slice }) => {
+    const record = recordBypassedSeat(state, stageId, seat, bypassCause, errorSummary);
+    return {
+      seat,
+      theaterSlice: slice,
+      record,
+      telemetryDeferred: false,
+      llmOutput: null,
+      fallbackCause: bypassCause
+    };
+  });
+}
+
+/** Converts one parallel Stage 3 seat generation outcome into a `PreparedStage3Seat`, victory, or fatal error. */
+function classifyGeneratedOperationalSeat(
+  state: TurnExecutionState,
+  stageId: string,
+  seat: ResolvedStaffSeat,
+  slice: TheaterFowSlice,
+  outcome: SeatExecutionOutcome<TheaterOperationalOutput>
+): OrchestratorResult<
+  { readonly kind: "prepared"; readonly entry: PreparedStage3Seat } | { readonly kind: "victory" }
+> {
+  if (outcome.kind === "fatal_cinv2") {
+    return errorResult("CINV2_ISOLATION_VIOLATION", outcome.message, false);
+  }
+  if (outcome.kind === "fatal_engine") {
+    return { ok: false, error: outcome.error };
+  }
+  if (outcome.kind === "victory") {
+    state.midTurnVictory = true;
+    return okResult({ kind: "victory" });
+  }
+  if (outcome.kind === "aborted") {
+    if (state.committedMutationCount === 0) {
+      return errorResult("ABORTED", "Turn externally aborted during Stage 3 generation.", false);
+    }
+    const record = recordAbortedOperationalSeat(
+      state,
+      stageId,
+      seat,
+      outcome.model,
+      outcome.accumulators
+    );
+    return okResult({
+      kind: "prepared",
+      entry: {
+        seat,
+        theaterSlice: slice,
+        record,
+        telemetryDeferred: false,
+        llmOutput: null,
+        fallbackCause: "aborted"
+      }
+    });
+  }
+  if (outcome.kind === "fallback") {
+    state.roleTelemetry.push(outcome.record);
+    return okResult({
+      kind: "prepared",
+      entry: {
+        seat,
+        theaterSlice: slice,
+        record: outcome.record,
+        telemetryDeferred: false,
+        llmOutput: null,
+        fallbackCause: outcome.cause
+      }
+    });
+  }
+  return okResult({
+    kind: "prepared",
+    entry: {
+      seat,
+      theaterSlice: slice,
+      record: outcome.record,
+      telemetryDeferred: true,
+      llmOutput: outcome.parsed,
+      fallbackCause: null
+    }
+  });
+}
+
 /** Generates or bypasses Stage 3 operational theater plans for one wave in parallel. */
 async function generateOperationalWavePlans(
   state: TurnExecutionState,
@@ -199,25 +323,11 @@ async function generateOperationalWavePlans(
   const bypassLlms =
     state.unrecoverableStage12Cause !== null ||
     (state.input.signal?.aborted === true && state.committedMutationCount >= 1);
-  const bypassCause: FallbackCause =
-    state.unrecoverableStage12Cause ??
-    (state.input.signal?.aborted ? "aborted" : "fallback_only_mode");
-
-  const preparedSeats: PreparedStage3Seat[] = [];
   if (bypassLlms) {
-    const errorSummary = `Stage 3 LLM bypassed (${describeFallbackCausePlain(bypassCause)}).`;
-    for (const { seat, slice } of sliceEntries) {
-      const record = recordBypassedSeat(state, stage.stageId, seat, bypassCause, errorSummary);
-      preparedSeats.push({
-        seat,
-        theaterSlice: slice,
-        record,
-        telemetryDeferred: false,
-        llmOutput: null,
-        fallbackCause: bypassCause
-      });
-    }
-    return okResult(preparedSeats);
+    const bypassCause: FallbackCause =
+      state.unrecoverableStage12Cause ??
+      (state.input.signal?.aborted ? "aborted" : "fallback_only_mode");
+    return okResult(collectBypassedOperationalSeats(state, stage.stageId, sliceEntries, bypassCause));
   }
 
   const generatedResults = await Promise.all(
@@ -234,72 +344,43 @@ async function generateOperationalWavePlans(
     }))
   );
 
+  const preparedSeats: PreparedStage3Seat[] = [];
   for (const { seat, slice, outcome } of generatedResults) {
-    if (outcome.kind === "fatal_cinv2") {
-      return errorResult("CINV2_ISOLATION_VIOLATION", outcome.message, false);
+    const classified = classifyGeneratedOperationalSeat(state, stage.stageId, seat, slice, outcome);
+    if (!classified.ok) {
+      return classified;
     }
-    if (outcome.kind === "fatal_engine") {
-      return { ok: false, error: outcome.error };
-    }
-    if (outcome.kind === "aborted") {
-      if (state.committedMutationCount === 0) {
-        return errorResult("ABORTED", "Turn externally aborted during Stage 3 generation.", false);
-      }
-      const record = buildAndEmitSeatRecord(
-        {
-          matchId: state.input.matchId,
-          turn: state.turn,
-          majorPowerId: state.majorPowerId,
-          stageId: stage.stageId,
-          roleId: seat.roleId,
-          archetype: seat.archetype,
-          providerId: state.profile?.providerId ?? "fallback_policy",
-          model: outcome.model,
-          scrubContext: state.scrubContext,
-          onTelemetry: state.input.onTelemetry
-        },
-        outcome.accumulators,
-        "fallback",
-        "aborted",
-        "External cancellation shifted Stage 3 theater to fallback."
-      );
-      state.roleTelemetry.push(record);
-      preparedSeats.push({
-        seat,
-        theaterSlice: slice,
-        record,
-        telemetryDeferred: false,
-        llmOutput: null,
-        fallbackCause: "aborted"
-      });
-      continue;
-    }
-    if (outcome.kind === "victory") {
-      state.midTurnVictory = true;
+    if (classified.value.kind === "victory") {
       return okResult(preparedSeats);
     }
-    if (outcome.kind === "fallback") {
-      state.roleTelemetry.push(outcome.record);
-      preparedSeats.push({
-        seat,
-        theaterSlice: slice,
-        record: outcome.record,
-        telemetryDeferred: false,
-        llmOutput: null,
-        fallbackCause: outcome.cause
-      });
-      continue;
-    }
-    preparedSeats.push({
-      seat,
-      theaterSlice: slice,
-      record: outcome.record,
-      telemetryDeferred: true,
-      llmOutput: outcome.parsed,
-      fallbackCause: null
-    });
+    preparedSeats.push(classified.value.entry);
   }
   return okResult(preparedSeats);
+}
+
+/** Resolves standing directives for Stage 3 theater fallback when no active directives were synthesized yet. */
+async function resolveOperationalFallbackDirectives(
+  state: TurnExecutionState,
+  waveFow: FowView,
+  fallbackCause: FallbackCause
+) {
+  if (state.activeStandingDirectives !== null) {
+    return okResult(state.activeStandingDirectives);
+  }
+  const synthesizedFallback = await state.fallbackPolicy.resolveStrategicFallback({
+    sideId: state.sideId,
+    majorPowerId: state.majorPowerId,
+    turn: state.turn,
+    roleTopology: state.roleTopology,
+    fowView: waveFow,
+    strategicBank: state.strategicBank,
+    cause: fallbackCause,
+    reasonSummary: describeFallbackCausePlain(fallbackCause)
+  });
+  if (!synthesizedFallback.ok) {
+    return synthesizedFallback;
+  }
+  return okResult(synthesizedFallback.value.standingDirectives);
 }
 
 /** Builds the `TacticalExecuteRequest` and optional persisted plan for one Stage 3 seat. */
@@ -333,22 +414,9 @@ async function buildTheaterExecuteRequest(
   }
 
   const fallbackCause = effectiveFallbackCause ?? "fallback_only_mode";
-  let directivesForFallback = state.activeStandingDirectives;
-  if (directivesForFallback === null) {
-    const synthesizedFallback = await state.fallbackPolicy.resolveStrategicFallback({
-      sideId: state.sideId,
-      majorPowerId: state.majorPowerId,
-      turn: state.turn,
-      roleTopology: state.roleTopology,
-      fowView: waveFow,
-      strategicBank: state.strategicBank,
-      cause: fallbackCause,
-      reasonSummary: describeFallbackCausePlain(fallbackCause)
-    });
-    if (!synthesizedFallback.ok) {
-      return synthesizedFallback;
-    }
-    directivesForFallback = synthesizedFallback.value.standingDirectives;
+  const directivesResult = await resolveOperationalFallbackDirectives(state, waveFow, fallbackCause);
+  if (!directivesResult.ok) {
+    return directivesResult;
   }
 
   const resolution = await state.fallbackPolicy.resolveTheaterFallbackPlan({
@@ -361,7 +429,7 @@ async function buildTheaterExecuteRequest(
     roleTopology: state.roleTopology,
     fowView: waveFow,
     theaterSlice: prepared.theaterSlice,
-    standingDirectives: directivesForFallback,
+    standingDirectives: directivesResult.value,
     priorPlan,
     cause: fallbackCause
   });
@@ -397,6 +465,90 @@ async function buildTheaterExecuteRequest(
   });
 }
 
+/** Executes one prepared Stage 3 theater seat live, emitting deferred telemetry and updating turn state. */
+async function executeSinglePreparedTheaterSeat(
+  state: TurnExecutionState,
+  waveFow: FowView,
+  prepared: PreparedStage3Seat
+): Promise<OrchestratorResult<void>> {
+  let effectiveLlmOutput = prepared.llmOutput;
+  let effectiveFallbackCause = prepared.fallbackCause;
+  let finalRecord = prepared.record;
+
+  if (state.input.signal?.aborted) {
+    if (state.committedMutationCount === 0) {
+      return errorResult("ABORTED", "Turn externally aborted prior to Stage 3 execution.", false);
+    }
+    if (effectiveFallbackCause === null) {
+      finalRecord = {
+        ...prepared.record,
+        status: "fallback",
+        fallbackCause: "aborted",
+        redactedErrorSummary: "External cancellation shifted Stage 3 theater execution to fallback."
+      };
+    }
+    effectiveLlmOutput = null;
+    effectiveFallbackCause = "aborted";
+  }
+
+  if (prepared.telemetryDeferred) {
+    state.roleTelemetry.push(finalRecord);
+    emitTelemetrySafely(state.input.onTelemetry, finalRecord);
+  }
+
+  const requestResult = await buildTheaterExecuteRequest(
+    state,
+    waveFow,
+    prepared,
+    effectiveLlmOutput,
+    effectiveFallbackCause
+  );
+  if (!requestResult.ok) {
+    return requestResult;
+  }
+
+  const executeResult = await state.input.transport.executeTheaterPlan(
+    requestResult.value.executeRequest
+  );
+  if (!executeResult.ok) {
+    if (isMatchEndedError(executeResult.error)) {
+      state.midTurnVictory = true;
+      return okResult(undefined);
+    }
+    return executeResult;
+  }
+
+  const tacticalResponse = executeResult.value;
+  state.tacticalResponses.push(tacticalResponse);
+  state.committedStage3Actions.push(...tacticalResponse.applied_actions);
+  state.committedMutationCount += 1;
+  state.lastKnownStateHash = tacticalResponse.final_state_hash;
+
+  if (requestResult.value.planToPersist !== null) {
+    state.updatedPriorTheaterPlans[prepared.seat.commandNodeId] = requestResult.value.planToPersist;
+  }
+
+  state.staffDispatches.push({
+    kind: "stage3_operational",
+    correlation: finalRecord.correlation,
+    theaterCommandId: prepared.seat.commandNodeId,
+    status: effectiveFallbackCause === null ? "succeeded" : "fallback",
+    redactedSummary: formatStage3DispatchSummary(
+      prepared.seat.commandNodeId,
+      effectiveLlmOutput?.commander_summary ?? null,
+      effectiveFallbackCause,
+      tacticalResponse.applied_actions.length,
+      state.scrubContext
+    ),
+    appliedActionsCount: tacticalResponse.applied_actions.length
+  });
+
+  if (hasVictoryTriggeredEvent(tacticalResponse.events)) {
+    state.midTurnVictory = true;
+  }
+  return okResult(undefined);
+}
+
 /** Executes prepared Stage 3 theater plans live in canonical `role_id ASC` order. */
 async function commitOperationalWavePlans(
   state: TurnExecutionState,
@@ -411,82 +563,9 @@ async function commitOperationalWavePlans(
       }
       continue;
     }
-
-    let effectiveLlmOutput = prepared.llmOutput;
-    let effectiveFallbackCause = prepared.fallbackCause;
-    let finalRecord = prepared.record;
-
-    if (state.input.signal?.aborted) {
-      if (state.committedMutationCount === 0) {
-        return errorResult("ABORTED", "Turn externally aborted prior to Stage 3 execution.", false);
-      }
-      if (effectiveFallbackCause === null) {
-        finalRecord = {
-          ...prepared.record,
-          status: "fallback",
-          fallbackCause: "aborted",
-          redactedErrorSummary: "External cancellation shifted Stage 3 theater execution to fallback."
-        };
-      }
-      effectiveLlmOutput = null;
-      effectiveFallbackCause = "aborted";
-    }
-
-    if (prepared.telemetryDeferred) {
-      state.roleTelemetry.push(finalRecord);
-      emitTelemetrySafely(state.input.onTelemetry, finalRecord);
-    }
-
-    const requestResult = await buildTheaterExecuteRequest(
-      state,
-      waveFow,
-      prepared,
-      effectiveLlmOutput,
-      effectiveFallbackCause
-    );
-    if (!requestResult.ok) {
-      return requestResult;
-    }
-
-    const executeResult = await state.input.transport.executeTheaterPlan(
-      requestResult.value.executeRequest
-    );
-    if (!executeResult.ok) {
-      if (isMatchEndedError(executeResult.error)) {
-        state.midTurnVictory = true;
-        continue;
-      }
-      return executeResult;
-    }
-
-    const tacticalResponse = executeResult.value;
-    state.tacticalResponses.push(tacticalResponse);
-    state.committedStage3Actions.push(...tacticalResponse.applied_actions);
-    state.committedMutationCount += 1;
-    state.lastKnownStateHash = tacticalResponse.final_state_hash;
-
-    if (requestResult.value.planToPersist !== null) {
-      state.updatedPriorTheaterPlans[prepared.seat.commandNodeId] =
-        requestResult.value.planToPersist;
-    }
-
-    state.staffDispatches.push({
-      kind: "stage3_operational",
-      correlation: finalRecord.correlation,
-      theaterCommandId: prepared.seat.commandNodeId,
-      status: effectiveFallbackCause === null ? "succeeded" : "fallback",
-      redactedSummary: formatStage3DispatchSummary(
-        prepared.seat.commandNodeId,
-        effectiveLlmOutput?.commander_summary ?? null,
-        effectiveFallbackCause,
-        tacticalResponse.applied_actions.length,
-        state.scrubContext
-      ),
-      appliedActionsCount: tacticalResponse.applied_actions.length
-    });
-
-    if (hasVictoryTriggeredEvent(tacticalResponse.events)) {
-      state.midTurnVictory = true;
+    const executionResult = await executeSinglePreparedTheaterSeat(state, waveFow, prepared);
+    if (!executionResult.ok) {
+      return executionResult;
     }
   }
   return okResult(undefined);

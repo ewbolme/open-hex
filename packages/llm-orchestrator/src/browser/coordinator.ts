@@ -408,19 +408,21 @@ export async function executeMajorPowerTurn(
       return failTurn(state, reportResult.error);
     }
 
-    const strategicResult = await executeStrategicPhase(state, strategicStages);
-    if (!strategicResult.ok) {
-      return failTurn(state, strategicResult.error);
-    }
+    if (!state.midTurnVictory) {
+      const strategicResult = await executeStrategicPhase(state, strategicStages);
+      if (!strategicResult.ok) {
+        return failTurn(state, strategicResult.error);
+      }
 
-    if (!state.midTurnVictory && strategicResult.value !== null) {
-      const operationalResult = await executeOperationalPhase(
-        state,
-        operationalStages,
-        strategicResult.value
-      );
-      if (!operationalResult.ok) {
-        return failTurn(state, operationalResult.error);
+      if (!state.midTurnVictory && strategicResult.value !== null) {
+        const operationalResult = await executeOperationalPhase(
+          state,
+          operationalStages,
+          strategicResult.value
+        );
+        if (!operationalResult.ok) {
+          return failTurn(state, operationalResult.error);
+        }
       }
     }
 

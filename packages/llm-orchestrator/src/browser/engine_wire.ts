@@ -126,11 +126,11 @@ function expectResponseKind<Kind extends EngineTransportResponse["kind"]>(
 }
 
 /**
- * Binds all 12 Cut 5 typed RPC methods onto a low-level `WireRequestDispatcher`,
+ * Binds all 13 Cut 5 typed RPC methods onto a low-level `WireRequestDispatcher`,
  * sharing identical marshaling and `validateAction` error unwrapping across transports.
  *
  * @param dispatch - Low-level request dispatcher returning parsed `EngineTransportResponse`.
- * @returns Partial `EngineTransport` containing the 12 typed RPC methods (excluding lifecycle).
+ * @returns Partial `EngineTransport` containing the 13 typed RPC methods (excluding lifecycle).
  */
 export function buildEngineTransportRpcMethods(
   dispatch: WireRequestDispatcher

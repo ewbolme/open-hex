@@ -349,6 +349,28 @@ function computeTransportBackoffMs(
   return Math.min(Math.max(0, rawJittered), retryAfterCapMs);
 }
 
+/** Classifies an aborted wait or call into external `"aborted"` vs internal `"timeout"` fallback. */
+function classifyAbortOrTimeout(
+  externalSignal: AbortSignal | undefined,
+  timeoutErrorSummary: string
+):
+  | { readonly kind: "aborted" }
+  | {
+      readonly kind: "fallback";
+      readonly cause: "timeout";
+      readonly turnLevelCause: "timeout";
+      readonly errorSummary: string;
+    } {
+  return externalSignal?.aborted
+    ? { kind: "aborted" }
+    : {
+        kind: "fallback",
+        cause: "timeout",
+        turnLevelCause: "timeout",
+        errorSummary: timeoutErrorSummary
+      };
+}
+
 /** Acquires circuit-breaker admission, semaphore permit, and atomic token reservation. */
 async function acquireBreakerAndDispatchResources<Parsed>(
   input: ExecuteRoleSeatInput<Parsed>,
@@ -374,14 +396,10 @@ async function acquireBreakerAndDispatchResources<Parsed>(
 > {
   const breakerDecision = await breaker.enter(turnKey, combinedSignal);
   if (breakerDecision.kind === "aborted") {
-    return input.externalSignal?.aborted
-      ? { kind: "aborted" }
-      : {
-          kind: "fallback",
-          cause: "timeout",
-          turnLevelCause: "timeout",
-          errorSummary: "Turn or stage deadline reached while waiting on circuit breaker."
-        };
+    return classifyAbortOrTimeout(
+      input.externalSignal,
+      "Turn or stage deadline reached while waiting on circuit breaker."
+    );
   }
   if (breakerDecision.kind === "short_circuit") {
     return {
@@ -403,14 +421,10 @@ async function acquireBreakerAndDispatchResources<Parsed>(
     if (isHalfOpenProbe) {
       breaker.abandonProbe();
     }
-    return input.externalSignal?.aborted
-      ? { kind: "aborted" }
-      : {
-          kind: "fallback",
-          cause: "timeout",
-          turnLevelCause: "timeout",
-          errorSummary: "Turn or stage deadline reached while acquiring dispatch resources."
-        };
+    return classifyAbortOrTimeout(
+      input.externalSignal,
+      "Turn or stage deadline reached while acquiring dispatch resources."
+    );
   }
   if (resourceOutcome.kind === "budget_exceeded") {
     if (isHalfOpenProbe) {
@@ -430,6 +444,77 @@ async function acquireBreakerAndDispatchResources<Parsed>(
     releasePermit: resourceOutcome.releasePermit,
     lease: resourceOutcome.lease
   };
+}
+
+/** Classifies an uncaught provider adapter exception after releasing dispatch resources. */
+function classifyAdapterThrow<Parsed>(
+  input: ExecuteRoleSeatInput<Parsed>,
+  breaker: ProviderCircuitBreaker,
+  isHalfOpenProbe: boolean,
+  turnKey: string
+): SingleTransportAttemptOutcome {
+  if (input.externalSignal?.aborted) {
+    if (isHalfOpenProbe) {
+      breaker.abandonProbe();
+    }
+    return { kind: "aborted" };
+  }
+  if (input.llmBarrierSignal.aborted) {
+    if (isHalfOpenProbe) {
+      breaker.abandonProbe();
+    }
+    return {
+      kind: "fallback",
+      cause: "timeout",
+      turnLevelCause: "timeout",
+      errorSummary: "LLM call aborted by turn or stage deadline."
+    };
+  }
+  if (isHalfOpenProbe) {
+    breaker.recordTransientExhausted(true, turnKey, input.limits.outageConsecutiveFailures);
+    return {
+      kind: "fallback",
+      cause: "provider_transient_exhausted",
+      turnLevelCause: "outage_short_circuit",
+      errorSummary: "Provider adapter threw an unexpected error during HALF_OPEN probe."
+    };
+  }
+  return {
+    kind: "error",
+    isHalfOpenProbe: false,
+    error: {
+      code: "PROVIDER_TRANSIENT_ERROR",
+      message: "Provider adapter threw an unexpected runtime exception.",
+      retryable: true
+    }
+  };
+}
+
+/** Reconciles token usage, breaker state, and cumulative telemetry counters on a 2xx response. */
+function reconcileSuccessfulAttempt(
+  response: LlmCallResponse,
+  estimatedInputTokens: number,
+  lease: TokenReservationLease,
+  releasePermit: () => void,
+  breaker: ProviderCircuitBreaker,
+  isHalfOpenProbe: boolean,
+  accumulators: SeatAccumulators
+): SingleTransportAttemptOutcome {
+  const actualInputTokens =
+    response.usage.inputTokens > 0 ? response.usage.inputTokens : estimatedInputTokens;
+  const actualOutputTokens =
+    response.usage.outputTokens > 0
+      ? response.usage.outputTokens
+      : estimateTokensFromText(response.rawText);
+  lease.reconcile(actualInputTokens + actualOutputTokens);
+  releasePermit();
+  breaker.recordHttpReachable(isHalfOpenProbe);
+
+  accumulators.inputTokens += actualInputTokens;
+  accumulators.outputTokens += actualOutputTokens;
+  accumulators.cachedInputTokens += Math.max(0, response.usage.cachedInputTokens);
+  accumulators.latencyMs += Math.max(0, response.latencyMs);
+  return { kind: "response", response };
 }
 
 /** Executes one circuit-breaker-gated, resource-leased single attempt against `adapter`. */
@@ -482,65 +567,49 @@ async function runTransportAttempt<Parsed>(
   } catch {
     lease.releaseUnspent();
     releasePermit();
-    if (input.externalSignal?.aborted) {
-      if (isHalfOpenProbe) {
-        breaker.abandonProbe();
-      }
-      return { kind: "aborted" };
-    }
-    if (input.llmBarrierSignal.aborted) {
-      if (isHalfOpenProbe) {
-        breaker.abandonProbe();
-      }
-      return {
-        kind: "fallback",
-        cause: "timeout",
-        turnLevelCause: "timeout",
-        errorSummary: "LLM call aborted by turn or stage deadline."
-      };
-    }
-    if (isHalfOpenProbe) {
-      breaker.recordTransientExhausted(true, turnKey, input.limits.outageConsecutiveFailures);
-      return {
-        kind: "fallback",
-        cause: "provider_transient_exhausted",
-        turnLevelCause: "outage_short_circuit",
-        errorSummary: "Provider adapter threw an unexpected error during HALF_OPEN probe."
-      };
-    }
-    return {
-      kind: "error",
-      isHalfOpenProbe: false,
-      error: {
-        code: "PROVIDER_TRANSIENT_ERROR",
-        message: "Provider adapter threw an unexpected runtime exception.",
-        retryable: true
-      }
-    };
+    return classifyAdapterThrow(input, breaker, isHalfOpenProbe, turnKey);
   }
 
   if (callResult.ok) {
-    const response = callResult.value;
-    const actualInputTokens =
-      response.usage.inputTokens > 0 ? response.usage.inputTokens : estimatedInputTokens;
-    const actualOutputTokens =
-      response.usage.outputTokens > 0
-        ? response.usage.outputTokens
-        : estimateTokensFromText(response.rawText);
-    lease.reconcile(actualInputTokens + actualOutputTokens);
-    releasePermit();
-    breaker.recordHttpReachable(isHalfOpenProbe);
-
-    accumulators.inputTokens += actualInputTokens;
-    accumulators.outputTokens += actualOutputTokens;
-    accumulators.cachedInputTokens += Math.max(0, response.usage.cachedInputTokens);
-    accumulators.latencyMs += Math.max(0, response.latencyMs);
-    return { kind: "response", response };
+    return reconcileSuccessfulAttempt(
+      callResult.value,
+      estimatedInputTokens,
+      lease,
+      releasePermit,
+      breaker,
+      isHalfOpenProbe,
+      accumulators
+    );
   }
 
   lease.releaseUnspent();
   releasePermit();
   return { kind: "error", error: callResult.error, isHalfOpenProbe };
+}
+
+/** Sleeps for bounded retry backoff while honoring external cancellation and turn deadlines. */
+async function sleepBeforeTransportRetry<Parsed>(
+  input: ExecuteRoleSeatInput<Parsed>,
+  transportAttempt: number,
+  retryAfterMs: number | undefined,
+  combinedSignal: AbortSignal
+): Promise<{ readonly kind: "retry" } | TransportLoopOutcome> {
+  const delayMs = computeTransportBackoffMs(
+    transportAttempt,
+    retryAfterMs,
+    input.limits.retryAfterCapMs,
+    input.jitterFn
+  );
+  const sleepImplementation = input.sleepFn ?? defaultAbortableSleep;
+  try {
+    await sleepImplementation(delayMs, combinedSignal);
+  } catch {
+    return classifyAbortOrTimeout(
+      input.externalSignal,
+      "Turn or stage deadline elapsed during retry backoff."
+    );
+  }
+  return { kind: "retry" };
 }
 
 /** Classifies a non-ok transport attempt, updating breaker state and sleeping before retry when eligible. */
@@ -558,14 +627,10 @@ async function handleTransportFailure<Parsed>(
     if (isHalfOpenProbe) {
       breaker.abandonProbe();
     }
-    return input.externalSignal?.aborted
-      ? { kind: "aborted" }
-      : {
-          kind: "fallback",
-          cause: "timeout",
-          turnLevelCause: "timeout",
-          errorSummary: "LLM call aborted by turn or stage deadline."
-        };
+    return classifyAbortOrTimeout(
+      input.externalSignal,
+      "LLM call aborted by turn or stage deadline."
+    );
   }
   if (error.code === "PROVIDER_REFUSAL") {
     breaker.recordHttpReachable(isHalfOpenProbe);
@@ -601,26 +666,7 @@ async function handleTransportFailure<Parsed>(
 
   if (transportAttempt < input.limits.maxTransportRetries) {
     accumulators.transportRetries += 1;
-    const delayMs = computeTransportBackoffMs(
-      transportAttempt,
-      error.retryAfterMs,
-      input.limits.retryAfterCapMs,
-      input.jitterFn
-    );
-    const sleepImplementation = input.sleepFn ?? defaultAbortableSleep;
-    try {
-      await sleepImplementation(delayMs, combinedSignal);
-    } catch {
-      return input.externalSignal?.aborted
-        ? { kind: "aborted" }
-        : {
-            kind: "fallback",
-            cause: "timeout",
-            turnLevelCause: "timeout",
-            errorSummary: "Turn or stage deadline elapsed during retry backoff."
-          };
-    }
-    return { kind: "retry" };
+    return await sleepBeforeTransportRetry(input, transportAttempt, error.retryAfterMs, combinedSignal);
   }
 
   const { trippedOpen } = breaker.recordTransientExhausted(
@@ -759,6 +805,47 @@ type SemanticAttemptStep<Parsed> =
   | { readonly kind: "done"; readonly outcome: SeatExecutionOutcome<Parsed> }
   | { readonly kind: "retry"; readonly nextFeedback: RetryErrorFeedback };
 
+/** Translates a `SeatOutputValidation` result into a terminal outcome or next semantic retry step. */
+function handleValidatedSeatOutput<Parsed>(
+  input: ExecuteRoleSeatInput<Parsed>,
+  recordBase: SeatRecordMetadata,
+  accumulators: SeatAccumulators,
+  validation: SeatOutputValidation<Parsed>,
+  finishReason: LlmCallResponse["finishReason"],
+  semanticAttempt: number
+): SemanticAttemptStep<Parsed> {
+  if (validation.kind === "valid") {
+    const record = input.deferSuccessTelemetry
+      ? buildSeatRecord(recordBase, accumulators, "succeeded", null, null)
+      : buildAndEmitSeatRecord(recordBase, accumulators, "succeeded", null, null);
+    return { kind: "done", outcome: { kind: "succeeded", parsed: validation.parsed, record } };
+  }
+  if (validation.kind !== "retryable_semantic") {
+    return { kind: "done", outcome: validation };
+  }
+  if (semanticAttempt < input.limits.maxSemanticRetries) {
+    return {
+      kind: "retry",
+      nextFeedback: buildSemanticRetryFeedback(input, validation.feedbackItems, finishReason)
+    };
+  }
+  const finalCause = resolveFinalSemanticFallbackCause(
+    validation.cause,
+    input.limits.maxSemanticRetries
+  );
+  const record = buildAndEmitSeatRecord(
+    recordBase,
+    accumulators,
+    "fallback",
+    finalCause,
+    validation.errorSummary
+  );
+  return {
+    kind: "done",
+    outcome: { kind: "fallback", cause: finalCause, turnLevelCause: null, record }
+  };
+}
+
 /** Runs one prompt-assembly, transport, and output-validation semantic attempt. */
 async function runSingleSemanticAttempt<Parsed>(
   input: ExecuteRoleSeatInput<Parsed>,
@@ -828,41 +915,14 @@ async function runSingleSemanticAttempt<Parsed>(
     transportOutcome.response.rawText,
     transportOutcome.response.finishReason
   );
-  if (validation.kind === "valid") {
-    const record = input.deferSuccessTelemetry
-      ? buildSeatRecord(recordBase, accumulators, "succeeded", null, null)
-      : buildAndEmitSeatRecord(recordBase, accumulators, "succeeded", null, null);
-    return { kind: "done", outcome: { kind: "succeeded", parsed: validation.parsed, record } };
-  }
-  if (validation.kind !== "retryable_semantic") {
-    return { kind: "done", outcome: validation };
-  }
-  if (semanticAttempt < input.limits.maxSemanticRetries) {
-    return {
-      kind: "retry",
-      nextFeedback: buildSemanticRetryFeedback(
-        input,
-        validation.feedbackItems,
-        transportOutcome.response.finishReason
-      )
-    };
-  }
-
-  const finalCause = resolveFinalSemanticFallbackCause(
-    validation.cause,
-    input.limits.maxSemanticRetries
-  );
-  const record = buildAndEmitSeatRecord(
+  return handleValidatedSeatOutput(
+    input,
     recordBase,
     accumulators,
-    "fallback",
-    finalCause,
-    validation.errorSummary
+    validation,
+    transportOutcome.response.finishReason,
+    semanticAttempt
   );
-  return {
-    kind: "done",
-    outcome: { kind: "fallback", cause: finalCause, turnLevelCause: null, record }
-  };
 }
 
 /**

@@ -47,14 +47,15 @@ export interface PreparedCliRuntime {
 }
 
 /**
- * Resolves a CLI path relative to `cwd` when not already absolute.
+ * Resolves and normalizes a CLI path against `cwd`, stripping trailing separators and
+ * dot segments consistently before `lstat` symlink checks.
  *
  * @param cwd - Working directory supplied by `ResolvedCliIo`.
- * @param rawPath - Caller-provided filesystem path string.
- * @returns Absolute filesystem path.
+ * @param rawPath - Caller-provided relative or absolute filesystem path string.
+ * @returns Normalized absolute filesystem path.
  */
 export function resolveCliPath(cwd: string, rawPath: string): string {
-  return path.isAbsolute(rawPath) ? rawPath : path.resolve(cwd, rawPath);
+  return path.resolve(cwd, rawPath);
 }
 
 /**
@@ -179,6 +180,13 @@ export function resolveScenarioLoadSource(
       return errorResult(
         "SCENARIO_ARCHIVE_ERROR",
         `Failed to read scenario archive "${rawScenarioPath}".`,
+        false
+      );
+    }
+    if (bytes.byteLength < 4 || bytes.byteLength > MAX_OPENHEX_BASE64_DECODED_BYTES) {
+      return errorResult(
+        "SCENARIO_ARCHIVE_ERROR",
+        `Scenario archive size is outside valid bounds (<= ${MAX_OPENHEX_BASE64_DECODED_BYTES} bytes).`,
         false
       );
     }

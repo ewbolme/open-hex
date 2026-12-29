@@ -848,15 +848,18 @@ function validateTsconfigFiles(packageRoot, violations) {
 }
 
 /** Recursively collects scanned code files under `directoryPath`, rejecting symlinks and recording I/O faults. */
-function collectBrowserCodeFiles(directoryPath, packageRoot, violations) {
+function collectBrowserCodeFiles(directoryPath, packageRoot, violations, isRoot = true) {
+  const relativeDirectory = (path.relative(packageRoot, directoryPath) || ".").replaceAll("\\", "/");
   let directoryStat;
   try {
     directoryStat = fs.lstatSync(directoryPath);
   } catch {
+    if (!isRoot) {
+      violations.push(`${relativeDirectory}: failed to inspect directory metadata`);
+    }
     return { exists: false, files: [] };
   }
 
-  const relativeDirectory = path.relative(packageRoot, directoryPath) || ".";
   if (directoryStat.isSymbolicLink()) {
     violations.push(`${relativeDirectory}: symbolic links are forbidden`);
     return { exists: true, files: [] };
@@ -877,7 +880,7 @@ function collectBrowserCodeFiles(directoryPath, packageRoot, violations) {
   const collected = [];
   for (const entryName of entryNames) {
     const fullPath = path.join(directoryPath, entryName);
-    const relativePath = path.relative(packageRoot, fullPath);
+    const relativePath = path.relative(packageRoot, fullPath).replaceAll("\\", "/");
     let entryStat;
     try {
       entryStat = fs.lstatSync(fullPath);
@@ -891,7 +894,7 @@ function collectBrowserCodeFiles(directoryPath, packageRoot, violations) {
       continue;
     }
     if (entryStat.isDirectory()) {
-      collected.push(...collectBrowserCodeFiles(fullPath, packageRoot, violations).files);
+      collected.push(...collectBrowserCodeFiles(fullPath, packageRoot, violations, false).files);
     } else if (
       entryStat.isFile() &&
       SCANNED_FILE_EXTENSIONS.has(path.extname(entryName).toLowerCase())
@@ -941,7 +944,8 @@ export function lintPackage(packageRoot = DEFAULT_PACKAGE_ROOT) {
   const sourceScan = collectBrowserCodeFiles(
     path.join(packageRoot, "src", "browser"),
     packageRoot,
-    violations
+    violations,
+    true
   );
   if (!sourceScan.exists || sourceScan.files.length === 0) {
     violations.push("src/browser/ is missing or contains zero TypeScript source files");
@@ -950,7 +954,8 @@ export function lintPackage(packageRoot = DEFAULT_PACKAGE_ROOT) {
   const distScan = collectBrowserCodeFiles(
     path.join(packageRoot, "dist", "browser"),
     packageRoot,
-    violations
+    violations,
+    true
   );
   const compiledJsFiles = distScan.files.filter((filePath) =>
     COMPILED_JS_EXTENSIONS.has(path.extname(filePath).toLowerCase())

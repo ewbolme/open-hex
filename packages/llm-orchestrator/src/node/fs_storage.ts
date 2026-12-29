@@ -223,10 +223,10 @@ function resolveContainedTarget(
   if (parentExists) {
     try {
       const targetStat = fs.lstatSync(targetPath);
-      if (targetStat.isSymbolicLink() || targetStat.isDirectory()) {
+      if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
         return errorResult(
           "STORAGE_IO_ERROR",
-          "Storage target must not be a symbolic link or directory.",
+          "Storage target must be a regular file (not a symbolic link, directory, FIFO, or device).",
           false
         );
       }
@@ -293,8 +293,11 @@ function walkStorageKeys(
     let entryStat: fs.Stats;
     try {
       entryStat = fs.lstatSync(fullPath);
-    } catch {
-      continue;
+    } catch (caughtError) {
+      if (getErrnoCode(caughtError) === "ENOENT") {
+        continue;
+      }
+      throw caughtError;
     }
     if (entryStat.isSymbolicLink()) {
       continue;
