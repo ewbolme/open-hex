@@ -19,7 +19,11 @@ import type {
   TheaterFowSlice,
   TurnEventLog
 } from "@open-hex/protocol-types";
-import { PROTOCOL_INPUT_ALLOWLIST_TABLES } from "./allowlist_tables.js";
+import {
+  PROTOCOL_INPUT_ALLOWLIST_TABLES,
+  isAllowlistPropertyNullable,
+  isAllowlistPropertyOptional
+} from "./allowlist_tables.js";
 import { MAX_JSON_DEPTH } from "./constants.js";
 import {
   getOwnProperty,
@@ -42,6 +46,9 @@ import type {
   StrategicMemoryBank
 } from "./types.js";
 
+/** Closed set of canonical `HexVisibility` string literals. */
+const VALID_HEX_VISIBILITIES = new Set<string>(["unseen", "transient", "persistent"]);
+
 /** Creates a non-reflecting `TAINTED_GROUND_TRUTH_FIELD` error at a canonical path. */
 function taintedError(
   path: string,
@@ -57,166 +64,225 @@ function taintedError(
   );
 }
 
+/** Audits every property of a plain object against an allowlist property map. */
+function inspectObjectProperties(
+  current: Record<string, unknown>,
+  allowedProperties: Readonly<Record<string, ProtocolAllowlistNode>>,
+  path: string,
+  nextDepth: number,
+  activeAncestors: Set<object>,
+  disallowedSummary: string
+): PromptMemoryResult<void> {
+  const presentKeys = Object.keys(current);
+  for (let index = 0; index < presentKeys.length; index += 1) {
+    const key = presentKeys[index]!;
+    if (isPrototypePollutingKey(key) || !Object.hasOwn(allowedProperties, key)) {
+      return taintedError(path, "DISALLOWED_FIELD", disallowedSummary);
+    }
+  }
+
+  const schemaKeys = Object.keys(allowedProperties);
+  for (let index = 0; index < schemaKeys.length; index += 1) {
+    const key = schemaKeys[index]!;
+    const childNode = allowedProperties[key]!;
+    const isOptional = isAllowlistPropertyOptional(allowedProperties, key);
+    const isNullable = isAllowlistPropertyNullable(allowedProperties, key);
+    const hasOwnValue = Object.hasOwn(current, key);
+    const propertyValue = hasOwnValue ? current[key] : undefined;
+
+    if (!hasOwnValue || propertyValue === undefined) {
+      if (isOptional) {
+        continue;
+      }
+      if (childNode.kind !== "primitive") {
+        return taintedError(
+          `${path}.${key}`,
+          "NULL_CONTAINER",
+          "Required container value is missing or undefined."
+        );
+      }
+      continue;
+    }
+
+    const childAllowNull = childNode.kind === "primitive" ? true : isNullable;
+    const propertyResult = inspectAllowlistValue(
+      propertyValue,
+      childNode,
+      `${path}.${key}`,
+      nextDepth,
+      childAllowNull,
+      activeAncestors
+    );
+    if (!propertyResult.ok) {
+      return propertyResult;
+    }
+  }
+
+  return okResult(undefined);
+}
+
+/** Audits a tagged-union object's discriminator and selected variant properties. */
+function inspectTaggedUnionAllowlist(
+  current: unknown,
+  node: Extract<ProtocolAllowlistNode, { readonly kind: "tagged_union" }>,
+  path: string,
+  nextDepth: number,
+  activeAncestors: Set<object>
+): PromptMemoryResult<void> {
+  if (!isPlainObject(current)) {
+    return taintedError(path, "EXPECTED_OBJECT", "Expected a tagged union object.");
+  }
+  const tagValue = getOwnProperty(current, node.discriminator);
+  if (typeof tagValue !== "string" || !Object.hasOwn(node.variants, tagValue)) {
+    return taintedError(
+      path,
+      "INVALID_DISCRIMINATOR",
+      "Tagged union object has an invalid or missing discriminator."
+    );
+  }
+  return inspectObjectProperties(
+    current,
+    node.variants[tagValue]!,
+    path,
+    nextDepth,
+    activeAncestors,
+    "Tagged union variant contains a non-allowlisted field."
+  );
+}
+
+/** Audits one structured container (`array`, `record`, `object`, or `tagged_union`) against its allowlist node. */
+function inspectAllowlistContainer(
+  current: unknown,
+  node: Exclude<ProtocolAllowlistNode, { readonly kind: "primitive" }>,
+  path: string,
+  nextDepth: number,
+  activeAncestors: Set<object>
+): PromptMemoryResult<void> {
+  if (node.kind === "array") {
+    if (!Array.isArray(current)) {
+      return taintedError(path, "EXPECTED_ARRAY", "Expected an array value.");
+    }
+    for (let index = 0; index < current.length; index += 1) {
+      const itemResult = inspectAllowlistValue(
+        current[index],
+        node.items,
+        `${path}[${index}]`,
+        nextDepth,
+        false,
+        activeAncestors
+      );
+      if (!itemResult.ok) {
+        return itemResult;
+      }
+    }
+    return okResult(undefined);
+  }
+
+  if (node.kind === "record") {
+    if (!isPlainObject(current)) {
+      return taintedError(path, "EXPECTED_OBJECT", "Expected a plain map object.");
+    }
+    const keys = Object.keys(current);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index]!;
+      if (isPrototypePollutingKey(key)) {
+        return taintedError(path, "FORBIDDEN_KEY", "Map contains a forbidden reserved key.");
+      }
+      const entryResult = inspectAllowlistValue(
+        current[key],
+        node.values,
+        path,
+        nextDepth,
+        false,
+        activeAncestors
+      );
+      if (!entryResult.ok) {
+        return entryResult;
+      }
+    }
+    return okResult(undefined);
+  }
+
+  if (node.kind === "object") {
+    if (!isPlainObject(current)) {
+      return taintedError(path, "EXPECTED_OBJECT", "Expected a plain object.");
+    }
+    return inspectObjectProperties(
+      current,
+      node.properties,
+      path,
+      nextDepth,
+      activeAncestors,
+      "Object contains a non-allowlisted or tainted field."
+    );
+  }
+
+  return inspectTaggedUnionAllowlist(current, node, path, nextDepth, activeAncestors);
+}
+
+/** Recursively validates one runtime value against its structural allowlist descriptor. */
+function inspectAllowlistValue(
+  current: unknown,
+  node: ProtocolAllowlistNode,
+  path: string,
+  containerDepth: number,
+  allowNull: boolean,
+  activeAncestors: Set<object>
+): PromptMemoryResult<void> {
+  if (current === null || current === undefined) {
+    if (allowNull && (current === null || node.kind === "primitive")) {
+      return okResult(undefined);
+    }
+    return taintedError(path, "NULL_CONTAINER", "Required container value is missing or null.");
+  }
+
+  if (node.kind === "primitive") {
+    if (typeof current === "object") {
+      return taintedError(
+        path,
+        "UNEXPECTED_OBJECT",
+        "Expected a primitive value rather than a structured container."
+      );
+    }
+    return okResult(undefined);
+  }
+
+  const nextDepth = containerDepth + 1;
+  if (nextDepth > MAX_JSON_DEPTH) {
+    return taintedError(
+      path,
+      "MAX_DEPTH_EXCEEDED",
+      "Input exceeds maximum allowed nesting depth during allowlist audit."
+    );
+  }
+  if (typeof current !== "object" || activeAncestors.has(current as object)) {
+    return taintedError(path, "INVALID_CONTAINER", "Expected an acyclic structured container.");
+  }
+
+  activeAncestors.add(current as object);
+  try {
+    return inspectAllowlistContainer(current, node, path, nextDepth, activeAncestors);
+  } finally {
+    activeAncestors.delete(current as object);
+  }
+}
+
 /**
  * Recursively verifies that `candidate` contains strictly keys permitted by `allowlistNode`,
- * zero prototype-polluting keys, zero reference cycles, and nesting depth `<= MAX_JSON_DEPTH`.
- * Never reflects unknown or tainted key names in error paths or messages.
+ * rejects `null`/`undefined` on non-nullable required containers, record values, and array
+ * elements, forbids prototype-polluting keys, and enforces acyclicity within `MAX_JSON_DEPTH`.
+ *
+ * @param candidate - Arbitrary input object to audit.
+ * @param allowlistNode - Canonical `ProtocolAllowlistNode` descriptor for `candidate`.
+ * @param rootPath - Canonical root path prefix used in non-reflecting diagnostics.
+ * @returns `ok: true` when clean, or `TAINTED_GROUND_TRUTH_FIELD` without reflecting unknown keys.
  */
 export function auditAgainstAllowlist(
   candidate: unknown,
   allowlistNode: ProtocolAllowlistNode,
   rootPath: string
 ): PromptMemoryResult<void> {
-  const activeAncestors = new Set<object>();
-
-  /** Validates one node recursively against its structural allowlist descriptor. */
-  function inspect(
-    current: unknown,
-    node: ProtocolAllowlistNode,
-    path: string,
-    containerDepth: number,
-    allowNull: boolean
-  ): PromptMemoryResult<void> {
-    if (current === null || current === undefined) {
-      if (allowNull) {
-        return okResult(undefined);
-      }
-      return taintedError(path, "NULL_CONTAINER", "Required container value is missing or null.");
-    }
-
-    if (node.kind === "primitive") {
-      if (typeof current === "object") {
-        return taintedError(
-          path,
-          "UNEXPECTED_OBJECT",
-          "Expected a primitive value rather than a structured container."
-        );
-      }
-      return okResult(undefined);
-    }
-
-    const nextDepth = containerDepth + 1;
-    if (nextDepth > MAX_JSON_DEPTH) {
-      return taintedError(
-        path,
-        "MAX_DEPTH_EXCEEDED",
-        "Input exceeds maximum allowed nesting depth during allowlist audit."
-      );
-    }
-    if (typeof current !== "object" || activeAncestors.has(current as object)) {
-      return taintedError(
-        path,
-        "INVALID_CONTAINER",
-        "Expected an acyclic structured container."
-      );
-    }
-
-    activeAncestors.add(current as object);
-    let result: PromptMemoryResult<void> = okResult(undefined);
-
-    if (node.kind === "array") {
-      if (!Array.isArray(current)) {
-        result = taintedError(path, "EXPECTED_ARRAY", "Expected an array value.");
-      } else {
-        for (let index = 0; index < current.length; index += 1) {
-          const itemResult = inspect(current[index], node.items, `${path}[${index}]`, nextDepth, true);
-          if (!itemResult.ok) {
-            result = itemResult;
-            break;
-          }
-        }
-      }
-    } else if (node.kind === "record") {
-      if (!isPlainObject(current)) {
-        result = taintedError(path, "EXPECTED_OBJECT", "Expected a plain map object.");
-      } else {
-        const keys = Object.keys(current);
-        for (let index = 0; index < keys.length; index += 1) {
-          const key = keys[index]!;
-          if (isPrototypePollutingKey(key)) {
-            result = taintedError(path, "FORBIDDEN_KEY", "Map contains a forbidden reserved key.");
-            break;
-          }
-          const entryResult = inspect(current[key], node.values, path, nextDepth, true);
-          if (!entryResult.ok) {
-            result = entryResult;
-            break;
-          }
-        }
-      }
-    } else if (node.kind === "object") {
-      if (!isPlainObject(current)) {
-        result = taintedError(path, "EXPECTED_OBJECT", "Expected a plain object.");
-      } else {
-        const keys = Object.keys(current);
-        for (let index = 0; index < keys.length; index += 1) {
-          const key = keys[index]!;
-          if (isPrototypePollutingKey(key) || !Object.hasOwn(node.properties, key)) {
-            result = taintedError(
-              path,
-              "DISALLOWED_FIELD",
-              "Object contains a non-allowlisted or tainted field."
-            );
-            break;
-          }
-          const propertyResult = inspect(
-            current[key],
-            node.properties[key]!,
-            `${path}.${key}`,
-            nextDepth,
-            true
-          );
-          if (!propertyResult.ok) {
-            result = propertyResult;
-            break;
-          }
-        }
-      }
-    } else {
-      if (!isPlainObject(current)) {
-        result = taintedError(path, "EXPECTED_OBJECT", "Expected a tagged union object.");
-      } else {
-        const tagValue = getOwnProperty(current, node.discriminator);
-        if (typeof tagValue !== "string" || !Object.hasOwn(node.variants, tagValue)) {
-          result = taintedError(
-            path,
-            "INVALID_DISCRIMINATOR",
-            "Tagged union object has an invalid or missing discriminator."
-          );
-        } else {
-          const allowedVariantProperties = node.variants[tagValue]!;
-          const keys = Object.keys(current);
-          for (let index = 0; index < keys.length; index += 1) {
-            const key = keys[index]!;
-            if (isPrototypePollutingKey(key) || !Object.hasOwn(allowedVariantProperties, key)) {
-              result = taintedError(
-                path,
-                "DISALLOWED_FIELD",
-                "Tagged union variant contains a non-allowlisted field."
-              );
-              break;
-            }
-            const propertyResult = inspect(
-              current[key],
-              allowedVariantProperties[key]!,
-              `${path}.${key}`,
-              nextDepth,
-              true
-            );
-            if (!propertyResult.ok) {
-              result = propertyResult;
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    activeAncestors.delete(current as object);
-    return result;
-  }
-
-  return inspect(candidate, allowlistNode, rootPath, 0, false);
+  return inspectAllowlistValue(candidate, allowlistNode, rootPath, 0, false, new Set<object>());
 }
 
 /** Verifies `FowDiplomacyView` redaction of morale, mobilization, default command nodes, and decisions. */
@@ -364,7 +430,7 @@ function auditEconomyView(
   return okResult(undefined);
 }
 
-/** Verifies `FowHexView[]` supply redaction and unseen visibility-gated field redaction. */
+/** Verifies `FowHexView[]` visibility validity, supply redaction, and non-visible field redaction. */
 function auditHexViews(
   hexes: readonly FowHexView[],
   diplomacy: FowDiplomacyView,
@@ -381,6 +447,14 @@ function auditHexViews(
       return taintedError(`${basePath}[${index}]`, "INVALID_HEX", "Hex view entry must be an object.");
     }
     const hex = rawHex as unknown as FowHexView;
+    if (typeof hex.visibility !== "string" || !VALID_HEX_VISIBILITIES.has(hex.visibility)) {
+      return taintedError(
+        `${basePath}[${index}].visibility`,
+        "INVALID_HEX_VISIBILITY",
+        "Hex view declares a missing, null, or unrecognized visibility state."
+      );
+    }
+
     const isFriendlyHex =
       hex.owner !== null &&
       hex.owner !== undefined &&
@@ -394,7 +468,8 @@ function auditHexViews(
           "Non-friendly hex exposes a non-null supply_level."
         );
       }
-      if (hex.visibility === "unseen") {
+      const isVisibleHex = hex.visibility === "transient" || hex.visibility === "persistent";
+      if (!isVisibleHex) {
         const gatedFields = [
           hex.infra_damage,
           hex.air_interdiction,
@@ -535,65 +610,32 @@ function auditPowerOwnedMap(
   return okResult(undefined);
 }
 
-/**
- * Runs complete allowlist key and semantic `CINV-2` isolation auditing on a `FowView`.
- * Returns the deterministically resolved `viewingPlayableSide` on success.
- */
-export function auditFowView(
-  fowView: FowView
-): PromptMemoryResult<{ readonly viewingPlayableSide: PlayableSide }> {
-  const allowlistCheck = auditAgainstAllowlist(
-    fowView,
-    PROTOCOL_INPUT_ALLOWLIST_TABLES.FowView,
-    "$.fow_view"
+/** Verifies optional `FowView.combat_support` side alignment when non-null. */
+function auditFowCombatSupport(fowView: FowView): PromptMemoryResult<void> {
+  if (fowView.combat_support === null || fowView.combat_support === undefined) {
+    return okResult(undefined);
+  }
+  const activePowerEntry = getOwnProperty(
+    fowView.diplomacy.major_powers,
+    fowView.active_power
   );
-  if (!allowlistCheck.ok) {
-    return allowlistCheck;
-  }
-
-  const diplomacyCheck = auditDiplomacyView(
-    fowView.diplomacy,
-    fowView.viewing_side,
-    "$.fow_view.diplomacy"
-  );
-  if (!diplomacyCheck.ok) {
-    return diplomacyCheck;
-  }
-
-  const playableSideResult = resolveViewingPlayableSide(fowView);
-  if (!playableSideResult.ok) {
-    return playableSideResult;
-  }
-
-  const economyCheck = auditEconomyView(
-    fowView.economy,
-    fowView.diplomacy,
-    fowView.viewing_side,
-    "$.fow_view.economy"
-  );
-  if (!economyCheck.ok) {
-    return economyCheck;
-  }
-
-  if (fowView.combat_support !== null && fowView.combat_support !== undefined) {
-    const activePowerEntry = getOwnProperty(
-      fowView.diplomacy.major_powers,
-      fowView.active_power
+  if (
+    !isPlainObject(fowView.combat_support) ||
+    activePowerEntry === undefined ||
+    activePowerEntry.side_id !== fowView.viewing_side ||
+    fowView.combat_support.attacker_side !== fowView.active_side
+  ) {
+    return taintedError(
+      "$.fow_view.combat_support",
+      "UNREDACTED_COMBAT_SUPPORT",
+      "Non-null combat_support does not match viewing_side active attacker_side."
     );
-    if (
-      !isPlainObject(fowView.combat_support) ||
-      activePowerEntry === undefined ||
-      activePowerEntry.side_id !== fowView.viewing_side ||
-      fowView.combat_support.attacker_side !== fowView.active_side
-    ) {
-      return taintedError(
-        "$.fow_view.combat_support",
-        "UNREDACTED_COMBAT_SUPPORT",
-        "Non-null combat_support does not match viewing_side active attacker_side."
-      );
-    }
   }
+  return okResult(undefined);
+}
 
+/** Runs semantic ownership audits over all friendly unit, ship, air, HQ, and hex collections in `FowView`. */
+function auditFriendlyFowCollections(fowView: FowView): PromptMemoryResult<void> {
   const checks: readonly PromptMemoryResult<void>[] = [
     auditHexViews(fowView.hexes, fowView.diplomacy, fowView.viewing_side, "$.fow_view.hexes"),
     auditPowerOwnedMap(
@@ -647,39 +689,75 @@ export function auditFowView(
       return check;
     }
   }
-  return okResult({ viewingPlayableSide: playableSideResult.value });
+  return okResult(undefined);
 }
 
 /**
- * Runs complete allowlist key and semantic `CINV-2` isolation auditing on a `TheaterFowSlice`.
- * Returns the deterministically resolved `viewingPlayableSide` on success.
+ * Runs complete allowlist key auditing and semantic `CINV-2` isolation verification on a `FowView`.
+ *
+ * @param fowView - Full-map Fog-of-War snapshot to verify.
+ * @returns Deterministically resolved `{ viewingPlayableSide }` on success, or
+ * `TAINTED_GROUND_TRUTH_FIELD` on non-allowlisted keys, null containers, invalid `viewing_side`
+ * or `visibility`, or unredacted enemy fields.
  */
-export function auditTheaterFowSlice(
-  theaterSlice: TheaterFowSlice
+export function auditFowView(
+  fowView: FowView
 ): PromptMemoryResult<{ readonly viewingPlayableSide: PlayableSide }> {
   const allowlistCheck = auditAgainstAllowlist(
-    theaterSlice,
-    PROTOCOL_INPUT_ALLOWLIST_TABLES.TheaterFowSlice,
-    "$.theater_slice"
+    fowView,
+    PROTOCOL_INPUT_ALLOWLIST_TABLES.FowView,
+    "$.fow_view"
   );
   if (!allowlistCheck.ok) {
     return allowlistCheck;
   }
 
+  if (typeof fowView.viewing_side !== "string" || !isValidIdentifier(fowView.viewing_side)) {
+    return taintedError(
+      "$.fow_view.viewing_side",
+      "INVALID_VIEWING_SIDE",
+      "FowView viewing_side must be a valid side identifier."
+    );
+  }
+
   const diplomacyCheck = auditDiplomacyView(
-    theaterSlice.diplomacy,
-    theaterSlice.viewing_side,
-    "$.theater_slice.diplomacy"
+    fowView.diplomacy,
+    fowView.viewing_side,
+    "$.fow_view.diplomacy"
   );
   if (!diplomacyCheck.ok) {
     return diplomacyCheck;
   }
 
-  const playableSideResult = resolveViewingPlayableSide(theaterSlice);
+  const playableSideResult = resolveViewingPlayableSide(fowView);
   if (!playableSideResult.ok) {
     return playableSideResult;
   }
 
+  const economyCheck = auditEconomyView(
+    fowView.economy,
+    fowView.diplomacy,
+    fowView.viewing_side,
+    "$.fow_view.economy"
+  );
+  if (!economyCheck.ok) {
+    return economyCheck;
+  }
+
+  const combatSupportCheck = auditFowCombatSupport(fowView);
+  if (!combatSupportCheck.ok) {
+    return combatSupportCheck;
+  }
+
+  const collectionsCheck = auditFriendlyFowCollections(fowView);
+  if (!collectionsCheck.ok) {
+    return collectionsCheck;
+  }
+  return okResult({ viewingPlayableSide: playableSideResult.value });
+}
+
+/** Runs semantic ownership audits across all subtree, allied-in-AO, attachment, and hex collections in `TheaterFowSlice`. */
+function auditTheaterSliceCollections(theaterSlice: TheaterFowSlice): PromptMemoryResult<void> {
   const checks: readonly PromptMemoryResult<void>[] = [
     auditHexViews(
       theaterSlice.hexes,
@@ -745,10 +823,70 @@ export function auditTheaterFowSlice(
       return check;
     }
   }
+  return okResult(undefined);
+}
+
+/**
+ * Runs complete allowlist key auditing and semantic `CINV-2` isolation verification on a `TheaterFowSlice`.
+ *
+ * @param theaterSlice - Theater-scoped Fog-of-War projection to verify.
+ * @returns Deterministically resolved `{ viewingPlayableSide }` on success, or
+ * `TAINTED_GROUND_TRUTH_FIELD` on non-allowlisted keys, null containers, invalid `viewing_side`
+ * or `visibility`, or foreign subtree/allied entities.
+ */
+export function auditTheaterFowSlice(
+  theaterSlice: TheaterFowSlice
+): PromptMemoryResult<{ readonly viewingPlayableSide: PlayableSide }> {
+  const allowlistCheck = auditAgainstAllowlist(
+    theaterSlice,
+    PROTOCOL_INPUT_ALLOWLIST_TABLES.TheaterFowSlice,
+    "$.theater_slice"
+  );
+  if (!allowlistCheck.ok) {
+    return allowlistCheck;
+  }
+
+  if (
+    typeof theaterSlice.viewing_side !== "string" ||
+    !isValidIdentifier(theaterSlice.viewing_side)
+  ) {
+    return taintedError(
+      "$.theater_slice.viewing_side",
+      "INVALID_VIEWING_SIDE",
+      "TheaterFowSlice viewing_side must be a valid side identifier."
+    );
+  }
+
+  const diplomacyCheck = auditDiplomacyView(
+    theaterSlice.diplomacy,
+    theaterSlice.viewing_side,
+    "$.theater_slice.diplomacy"
+  );
+  if (!diplomacyCheck.ok) {
+    return diplomacyCheck;
+  }
+
+  const playableSideResult = resolveViewingPlayableSide(theaterSlice);
+  if (!playableSideResult.ok) {
+    return playableSideResult;
+  }
+
+  const collectionsCheck = auditTheaterSliceCollections(theaterSlice);
+  if (!collectionsCheck.ok) {
+    return collectionsCheck;
+  }
   return okResult({ viewingPlayableSide: playableSideResult.value });
 }
 
-/** Audits `TurnEventLog` keys, viewing_side isolation, and `minor_*` command_node_id redaction. */
+/**
+ * Audits `TurnEventLog` keys, `viewing_side` isolation, and `minor_*` `command_node_id` redaction.
+ *
+ * @param turnEventLog - Per-side filtered turn event log.
+ * @param targetSideId - Expected faction side identifier for the active role.
+ * @param diplomacy - Active view's diplomacy table used to verify minor nation controller sides.
+ * @returns `ok: true` when clean; `TAINTED_GROUND_TRUTH_FIELD` on taint/redaction violations;
+ * `CROSS_FACTION_ISOLATION_VIOLATION` when `viewing_side` differs from `targetSideId`.
+ */
 export function auditTurnEventLog(
   turnEventLog: TurnEventLog,
   targetSideId: SideId,
@@ -787,10 +925,10 @@ export function auditTurnEventLog(
     }
     const event = entry.event;
     if (event.kind === "minor_aligned" || event.kind === "minor_spawned") {
-      const controllerPower = getOwnProperty(
-        diplomacy.major_powers,
-        event.controlling_major_power
-      );
+      const controllerPower =
+        typeof event.controlling_major_power === "string"
+          ? getOwnProperty(diplomacy.major_powers, event.controlling_major_power)
+          : undefined;
       if (controllerPower === undefined || controllerPower.side_id !== targetSideId) {
         if (event.command_node_id !== null && event.command_node_id !== undefined) {
           return taintedError(
@@ -806,7 +944,16 @@ export function auditTurnEventLog(
   return okResult(undefined);
 }
 
-/** Audits `CombatReportLog` keys, viewing_side isolation, and `own_combat_support_summary` side alignment. */
+/**
+ * Audits `CombatReportLog` keys, `viewing_side` isolation, and `own_combat_support_summary`
+ * side alignment against both `targetSideId` (`SideId`) and `viewingPlayableSide` (`PlayableSide`).
+ *
+ * @param combatReportLog - Per-side filtered combat report log.
+ * @param targetSideId - Expected faction side identifier for the active role.
+ * @param viewingPlayableSide - Deterministically resolved `PlayableSide` of the viewing faction.
+ * @returns `ok: true` when clean; `TAINTED_GROUND_TRUTH_FIELD` on taint or unredacted combat support;
+ * `CROSS_FACTION_ISOLATION_VIOLATION` when `viewing_side` differs from `targetSideId`.
+ */
 export function auditCombatReportLog(
   combatReportLog: CombatReportLog,
   targetSideId: SideId,
@@ -864,7 +1011,15 @@ export function auditCombatReportLog(
   return okResult(undefined);
 }
 
-/** Audits `Stage2aDeltaSummary` keys, power isolation, and turn parity. */
+/**
+ * Audits `Stage2aDeltaSummary` keys, owning `major_power_id` isolation, and turn parity.
+ *
+ * @param deltaSummary - Stage 2a economic/decision delta summary to verify.
+ * @param targetMajorPowerId - Active major power expected to own the delta summary.
+ * @param expectedTurn - Active campaign turn expected to match `deltaSummary.turn`.
+ * @returns `ok: true` when valid; `TAINTED_GROUND_TRUTH_FIELD` on non-allowlisted keys;
+ * `CROSS_FACTION_ISOLATION_VIOLATION` on power mismatch; `SCHEMA_VALIDATION_FAILED` on turn mismatch.
+ */
 export function auditStage2aDeltaSummary(
   deltaSummary: Stage2aDeltaSummary,
   targetMajorPowerId: string,
@@ -903,18 +1058,34 @@ export function auditStage2aDeltaSummary(
 }
 
 /**
- * Shared fail-closed nested scope check verifying `active_standing_directives` and
- * every `directive_history[*]` entry match `(bank.side_id, bank.major_power_id)`.
+ * Shared fail-closed nested scope audit verifying `active_standing_directives` (when non-null)
+ * and every `directive_history[*]` entry are plain objects matching `(bank.side_id, bank.major_power_id)`.
+ *
+ * @param bank - `StrategicMemoryBank` whose embedded directive snapshots are verified.
+ * @param mismatchErrorCode - Error code to emit on scope or structural mismatch
+ * (`CROSS_FACTION_ISOLATION_VIOLATION` for runtime calls or `MEMORY_SCOPE_MISMATCH` for envelope checks).
+ * @returns `ok: true` when all nested scopes match, or `mismatchErrorCode` without throwing.
  */
 export function auditStrategicBankNestedScopes(
   bank: StrategicMemoryBank,
   mismatchErrorCode: PromptMemoryErrorCode
 ): PromptMemoryResult<void> {
+  if (!isPlainObject(bank)) {
+    return singleDetailError(
+      mismatchErrorCode,
+      "Strategic memory bank is malformed.",
+      "$",
+      mismatchErrorCode,
+      "Expected a plain StrategicMemoryBank object."
+    );
+  }
+
   if (
     bank.active_standing_directives !== null &&
     bank.active_standing_directives !== undefined
   ) {
     if (
+      !isPlainObject(bank.active_standing_directives) ||
       bank.active_standing_directives.side_id !== bank.side_id ||
       bank.active_standing_directives.major_power_id !== bank.major_power_id
     ) {
@@ -923,26 +1094,35 @@ export function auditStrategicBankNestedScopes(
         "Active standing directives scope does not match strategic memory bank scope.",
         "$.active_standing_directives",
         mismatchErrorCode,
-        "Embedded active_standing_directives belongs to a different faction or major power."
+        "Embedded active_standing_directives is malformed or belongs to a different faction or major power."
       );
     }
   }
 
-  if (Array.isArray(bank.directive_history)) {
-    for (let index = 0; index < bank.directive_history.length; index += 1) {
-      const archived = bank.directive_history[index]!;
-      if (
-        archived.side_id !== bank.side_id ||
-        archived.major_power_id !== bank.major_power_id
-      ) {
-        return singleDetailError(
-          mismatchErrorCode,
-          "Archived standing directives entry scope does not match strategic memory bank scope.",
-          `$.directive_history[${index}]`,
-          mismatchErrorCode,
-          "Embedded directive_history entry belongs to a different faction or major power."
-        );
-      }
+  if (!Array.isArray(bank.directive_history)) {
+    return singleDetailError(
+      mismatchErrorCode,
+      "Strategic memory bank directive_history must be an array.",
+      "$.directive_history",
+      mismatchErrorCode,
+      "Expected an array for directive_history."
+    );
+  }
+
+  for (let index = 0; index < bank.directive_history.length; index += 1) {
+    const archived = bank.directive_history[index];
+    if (
+      !isPlainObject(archived) ||
+      archived.side_id !== bank.side_id ||
+      archived.major_power_id !== bank.major_power_id
+    ) {
+      return singleDetailError(
+        mismatchErrorCode,
+        "Archived standing directives entry scope does not match strategic memory bank scope.",
+        `$.directive_history[${index}]`,
+        mismatchErrorCode,
+        "Embedded directive_history entry is malformed or belongs to a different faction or major power."
+      );
     }
   }
 
@@ -952,6 +1132,11 @@ export function auditStrategicBankNestedScopes(
 /**
  * Enforces exact `(viewing_side, active_side, turn, active_power, victor, state_revision)`
  * parity when both `fowView` and `theaterSlice` are supplied to a theater entrypoint.
+ *
+ * @param fowView - Audited full-map Fog-of-War view.
+ * @param theaterSlice - Audited theater-scoped Fog-of-War slice.
+ * @returns `ok: true` when synchronized; `CROSS_FACTION_ISOLATION_VIOLATION` on `viewing_side`
+ * mismatch; `SCHEMA_VALIDATION_FAILED` on any other header mismatch.
  */
 export function verifyDualViewParity(
   fowView: FowView,

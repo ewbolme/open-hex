@@ -73,16 +73,9 @@ function stringConstUnion(values: readonly string[]): JsonSchemaObject {
   };
 }
 
-/** Shared common `$defs` used across Cut 6 role output schemas. */
-function buildCommonRoleDefinitions(): Record<string, JsonSchemaObject> {
-  const bundleDefinitions = THEATER_PLAN_BUNDLE_SCHEMA.$defs as Record<string, JsonSchemaObject>;
+/** Builds intelligence sub-record `$defs` shared across Intelligence Office output schemas. */
+function buildIntelSubRecordDefinitions(): Record<string, JsonSchemaObject> {
   return {
-    SideId: cloneJsonValue(PROTOCOL_ID_SCHEMA),
-    MajorPowerId: cloneJsonValue(PROTOCOL_ID_SCHEMA),
-    CommandNodeId: cloneJsonValue(PROTOCOL_ID_SCHEMA),
-    RoleId: cloneJsonValue(PROTOCOL_ID_SCHEMA),
-    HexCoord: cloneJsonValue(bundleDefinitions.HexCoord!),
-    OperationalPosture: cloneJsonValue(bundleDefinitions.OperationalPosture!),
     EstimatedWhereaboutsEntry: {
       type: "object",
       properties: {
@@ -125,7 +118,13 @@ function buildCommonRoleDefinitions(): Record<string, JsonSchemaObject> {
         "suspected_enemy_intent"
       ],
       additionalProperties: false
-    },
+    }
+  };
+}
+
+/** Builds standing directive and strategic note sub-record `$defs` for Stage 2 outputs. */
+function buildDirectiveAndNoteDefinitions(): Record<string, JsonSchemaObject> {
+  return {
     TheaterDirectiveEntry: {
       type: "object",
       properties: {
@@ -171,6 +170,21 @@ function buildCommonRoleDefinitions(): Record<string, JsonSchemaObject> {
       required: ["topic", "priority", "summary"],
       additionalProperties: false
     }
+  };
+}
+
+/** Builds shared identifier, geometry, posture, and wrapper sub-record `$defs` for role schemas. */
+function buildCommonRoleDefinitions(): Record<string, JsonSchemaObject> {
+  const bundleDefinitions = THEATER_PLAN_BUNDLE_SCHEMA.$defs as Record<string, JsonSchemaObject>;
+  return {
+    SideId: cloneJsonValue(PROTOCOL_ID_SCHEMA),
+    MajorPowerId: cloneJsonValue(PROTOCOL_ID_SCHEMA),
+    CommandNodeId: cloneJsonValue(PROTOCOL_ID_SCHEMA),
+    RoleId: cloneJsonValue(PROTOCOL_ID_SCHEMA),
+    HexCoord: cloneJsonValue(bundleDefinitions.HexCoord!),
+    OperationalPosture: cloneJsonValue(bundleDefinitions.OperationalPosture!),
+    ...buildIntelSubRecordDefinitions(),
+    ...buildDirectiveAndNoteDefinitions()
   };
 }
 
@@ -490,8 +504,15 @@ function buildOperationalOutputSchema(): JsonSchemaObject {
 }
 
 /**
- * Returns the authoritative Draft 2020-12 local output validation schema for `(archetype, phase)`
- * with unreachable `$defs` pruned and Stage 2 actions filtered by `partition`.
+ * Builds and deep-freezes the authoritative Draft 2020-12 local output validation schema for
+ * `(archetype, phase)` with unreachable `$defs` pruned and Stage 2 actions filtered strictly
+ * to `partition` (defaulting to `DEFAULT_STAGE2_ACTION_PARTITION`).
+ *
+ * @param archetype - Target role archetype (`theater_branch_commander`, `intelligence_office`, `civilian_leadership`, or `high_command`).
+ * @param phase - Target staff stage phase (`report`, `strategic`, or `operational`).
+ * @param partition - Optional custom write-disjoint Stage 2 action partition.
+ * @returns Deep-frozen Draft 2020-12 schema on success; `INVALID_STAFF_STAGE` for incompatible
+ * `(archetype, phase)` pairs; `INVALID_ACTION_PARTITION` when `partition` is invalid.
  */
 export function buildRoleOutputSchema(
   archetype: RoleArchetype,

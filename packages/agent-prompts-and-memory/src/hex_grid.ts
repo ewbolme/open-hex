@@ -19,24 +19,42 @@ const CUBE_RING_DIRECTIONS: readonly (readonly [number, number])[] = [
   [0, -1]
 ];
 
-/** Compares two `HexCoord` coordinates strictly by `(x, y)` numeric value equality. */
+/**
+ * Compares two `HexCoord` values strictly by `(x, y)` numeric equality.
+ *
+ * @param left - First hex coordinate.
+ * @param right - Second hex coordinate.
+ * @returns `true` when both `x` and `y` match identically.
+ */
 export function hexCoordsEqual(left: HexCoord, right: HexCoord): boolean {
   return left.x === right.x && left.y === right.y;
 }
 
-/** Encodes a `uint16` `(x, y)` hex coordinate into a unique 32-bit integer set key. */
+/**
+ * Packs a `uint16` `(x, y)` hex coordinate into a unique 32-bit integer set key.
+ * Precondition: `coord.x` and `coord.y` are integers in `[0, 65_535]`.
+ *
+ * @param coord - Hex coordinate to pack.
+ * @returns Packed 32-bit integer key `(coord.x << 16) | coord.y`.
+ */
 export function packHexKey(coord: HexCoord): number {
   return (coord.x << 16) | coord.y;
 }
 
-/** Converts a flat-top `odd-q` coordinate into axial `(q, r)` coordinates. */
+/** Converts a flat-top `odd-q` offset coordinate into axial `(q, r)` coordinates. */
 function oddQToAxial(coord: HexCoord): readonly [number, number] {
   const columnQ = coord.x;
   const rowR = coord.y - ((coord.x - (coord.x & 1)) >> 1);
   return [columnQ, rowR];
 }
 
-/** Computes exact flat-top `odd-q` cube-coordinate hex distance between `origin` and `target`. */
+/**
+ * Computes exact flat-top `odd-q` cube-coordinate hex distance between `origin` and `target`.
+ *
+ * @param origin - Starting hex coordinate.
+ * @param target - Destination hex coordinate.
+ * @returns Non-negative integer hex distance in flat-top `odd-q` geometry.
+ */
 export function oddQHexDistance(origin: HexCoord, target: HexCoord): number {
   const [originQ, originR] = oddQToAxial(origin);
   const [targetQ, targetR] = oddQToAxial(target);
@@ -49,7 +67,13 @@ export function oddQHexDistance(origin: HexCoord, target: HexCoord): number {
   ) / 2;
 }
 
-/** Builds a packed integer `Set` of coordinates for $O(1)$ spatial membership checks. */
+/**
+ * Builds a packed 32-bit integer `Set` from `coords` for $O(1)$ spatial membership checks.
+ * Precondition: every coordinate has `uint16` `(x, y)` components.
+ *
+ * @param coords - Array of `HexCoord` anchor positions.
+ * @returns Read-only `Set` of packed hex coordinate keys.
+ */
 export function buildHexCoordSet(coords: readonly HexCoord[]): ReadonlySet<number> {
   const coordSet = new Set<number>();
   for (let index = 0; index < coords.length; index += 1) {
@@ -59,8 +83,13 @@ export function buildHexCoordSet(coords: readonly HexCoord[]): ReadonlySet<numbe
 }
 
 /**
- * Computes minimum flat-top `odd-q` hex distance from `origin` to any coordinate in
- * `targetSet`, clamped to `maxRadius` via concentric hex-ring `Set` lookups (avoiding $O(S \times F)$ scans).
+ * Computes minimum flat-top `odd-q` hex distance from `origin` to any coordinate in `targetSet`,
+ * clamped to `maxRadius` via concentric hex-ring lookups (avoiding $O(S \times F)$ scans).
+ *
+ * @param origin - Query hex coordinate.
+ * @param targetSet - Packed integer `Set` built by `buildHexCoordSet`.
+ * @param maxRadius - Inclusive maximum ring radius to explore (defaults to `20`).
+ * @returns Minimum distance in `[0, maxRadius]`, or `maxRadius` when `targetSet` is empty or outside range.
  */
 export function findNearestHexDistanceInSet(
   origin: HexCoord,
@@ -102,7 +131,13 @@ export function findNearestHexDistanceInSet(
   return maxRadius;
 }
 
-/** Computes minimum flat-top `odd-q` distance from `origin` to any coordinate in `targets`, or `Infinity` if empty. */
+/**
+ * Computes minimum flat-top `odd-q` hex distance from `origin` to any coordinate in `targets`.
+ *
+ * @param origin - Query hex coordinate.
+ * @param targets - Candidate target coordinates.
+ * @returns Non-negative minimum hex distance, or `Number.POSITIVE_INFINITY` when `targets` is empty.
+ */
 export function findMinimumHexDistance(
   origin: HexCoord,
   targets: readonly HexCoord[]

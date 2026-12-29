@@ -45,6 +45,7 @@ import type {
   SightingLedgerEntry,
   StandingDirectivesSnapshot,
   StrategicMemoryBank,
+  StrategicMemoryNote,
   TheaterDirectiveEntry,
   TheaterSectorBrief
 } from "./types.js";
@@ -61,11 +62,54 @@ export interface ResolvedMemoryCompactionConfig {
   readonly maxDirectiveHistoryEntries: number;
   readonly maxEntryTextBytes: number;
   readonly maxSightingStalenessTurns: number;
-  readonly frontlineDistanceHexes: number;
 }
 
 /** Update mode governing `StrategicMemoryBank` compaction preservation order. */
 export type StrategicCompactionMode = "notes_only" | "directives_only" | "combined";
+
+/** Mutable internal copy of `IntelAnalyticalLayer` compacted in place before returning. */
+interface MutableIntelAnalyticalLayer {
+  last_analytical_turn: number;
+  strategic_intel_summary: string;
+  estimated_enemy_spare_resources: string;
+  inferred_enemy_priorities: string[];
+  estimated_whereabouts: EstimatedWhereaboutsEntry[];
+  sector_assessments: SectorAssessmentEntry[];
+  sector_briefs: {
+    theater_command_id: string;
+    threat_summary: string;
+    priority_targets: string[];
+    suspected_enemy_intent: string;
+  }[];
+}
+
+/** Mutable internal copy of `StandingDirectivesSnapshot` used during strategic compaction. */
+interface MutableStandingDirectives {
+  side_id: string;
+  major_power_id: string;
+  turn: number;
+  source: StandingDirectivesSnapshot["source"];
+  fallback_reason: string | null;
+  national_intent: string;
+  theater_directives: {
+    theater_command_id: string;
+    posture_guidance: TheaterDirectiveEntry["posture_guidance"];
+    priority: number;
+    objectives_summary: string;
+    constraints: string[];
+  }[];
+}
+
+/** Mutable internal copy of `StrategicMemoryBank` used during compaction. */
+interface MutableStrategicMemoryBank {
+  bank_kind: "strategic";
+  side_id: string;
+  major_power_id: string;
+  last_updated_turn: number;
+  active_standing_directives: MutableStandingDirectives | null;
+  directive_history: MutableStandingDirectives[];
+  strategic_notes: StrategicMemoryNote[];
+}
 
 /** Numeric rank for `EstimatedWhereaboutsConfidence` (`low < medium < high`). */
 const CONFIDENCE_RANK: Readonly<Record<EstimatedWhereaboutsConfidence, number>> = {
@@ -82,7 +126,14 @@ const SEVERITY_RANK: Readonly<Record<SectorSeverityLevel, number>> = {
   critical: 3
 };
 
-/** Validates and resolves `MemoryCompactionConfig`, enforcing normative floor and framing invariants. */
+/**
+ * Validates and resolves `MemoryCompactionConfig` with normative defaults, byte floors,
+ * `INTEL_BANK_FRAMING_RESERVE_BYTES` framing reserve, and `MAX_MEMORY_PAYLOAD_BYTES` ceilings.
+ *
+ * @param config - Optional caller overrides for memory byte and entry caps.
+ * @returns `ResolvedMemoryCompactionConfig` on success, or `INVALID_CONFIGURATION` on negative,
+ * non-integer, non-finite, below-floor, or inconsistent byte limits.
+ */
 export function resolveMemoryCompactionConfig(
   config?: MemoryCompactionConfig
 ): PromptMemoryResult<ResolvedMemoryCompactionConfig> {
@@ -97,43 +148,28 @@ export function resolveMemoryCompactionConfig(
   }
   const typedConfig: MemoryCompactionConfig = config ?? {};
 
-  const maxIntelBankBytes =
-    typedConfig.maxIntelBankBytes ?? DEFAULT_MAX_INTEL_BANK_BYTES;
-  const maxIntelSightingsBytes =
-    typedConfig.maxIntelSightingsBytes ?? DEFAULT_MAX_INTEL_SIGHTINGS_BYTES;
-  const maxIntelAnalyticalBytes =
-    typedConfig.maxIntelAnalyticalBytes ?? DEFAULT_MAX_INTEL_ANALYTICAL_BYTES;
-  const maxStrategicBankBytes =
-    typedConfig.maxStrategicBankBytes ?? DEFAULT_MAX_STRATEGIC_BANK_BYTES;
-  const maxSightingEntries =
-    typedConfig.maxSightingEntries ?? DEFAULT_MAX_SIGHTING_ENTRIES;
-  const maxAnalyticalEntries =
-    typedConfig.maxAnalyticalEntries ?? DEFAULT_MAX_ANALYTICAL_ENTRIES;
-  const maxStrategicEntries =
-    typedConfig.maxStrategicEntries ?? DEFAULT_MAX_STRATEGIC_ENTRIES;
-  const maxDirectiveHistoryEntries =
-    typedConfig.maxDirectiveHistoryEntries ?? DEFAULT_MAX_DIRECTIVE_HISTORY_ENTRIES;
-  const maxEntryTextBytes =
-    typedConfig.maxEntryTextBytes ?? DEFAULT_MAX_ENTRY_TEXT_BYTES;
-  const maxSightingStalenessTurns =
-    typedConfig.maxSightingStalenessTurns ?? DEFAULT_MAX_SIGHTING_STALENESS_TURNS;
-  const frontlineDistanceHexes =
+  const resolved: ResolvedMemoryCompactionConfig = {
+    maxIntelBankBytes: typedConfig.maxIntelBankBytes ?? DEFAULT_MAX_INTEL_BANK_BYTES,
+    maxIntelSightingsBytes:
+      typedConfig.maxIntelSightingsBytes ?? DEFAULT_MAX_INTEL_SIGHTINGS_BYTES,
+    maxIntelAnalyticalBytes:
+      typedConfig.maxIntelAnalyticalBytes ?? DEFAULT_MAX_INTEL_ANALYTICAL_BYTES,
+    maxStrategicBankBytes:
+      typedConfig.maxStrategicBankBytes ?? DEFAULT_MAX_STRATEGIC_BANK_BYTES,
+    maxSightingEntries: typedConfig.maxSightingEntries ?? DEFAULT_MAX_SIGHTING_ENTRIES,
+    maxAnalyticalEntries: typedConfig.maxAnalyticalEntries ?? DEFAULT_MAX_ANALYTICAL_ENTRIES,
+    maxStrategicEntries: typedConfig.maxStrategicEntries ?? DEFAULT_MAX_STRATEGIC_ENTRIES,
+    maxDirectiveHistoryEntries:
+      typedConfig.maxDirectiveHistoryEntries ?? DEFAULT_MAX_DIRECTIVE_HISTORY_ENTRIES,
+    maxEntryTextBytes: typedConfig.maxEntryTextBytes ?? DEFAULT_MAX_ENTRY_TEXT_BYTES,
+    maxSightingStalenessTurns:
+      typedConfig.maxSightingStalenessTurns ?? DEFAULT_MAX_SIGHTING_STALENESS_TURNS
+  };
+
+  // Validate frontlineDistanceHexes for config-contract compliance; §2.3.5 sighting proximity uses a fixed radius-20 formula.
+  const validatedFrontlineDistance =
     typedConfig.frontlineDistanceHexes ?? DEFAULT_FRONTLINE_DISTANCE_HEXES;
-
-  const nonNegativeFields = [
-    maxIntelBankBytes,
-    maxIntelSightingsBytes,
-    maxIntelAnalyticalBytes,
-    maxStrategicBankBytes,
-    maxSightingEntries,
-    maxAnalyticalEntries,
-    maxStrategicEntries,
-    maxDirectiveHistoryEntries,
-    maxEntryTextBytes,
-    maxSightingStalenessTurns,
-    frontlineDistanceHexes
-  ];
-
+  const nonNegativeFields = [...Object.values(resolved), validatedFrontlineDistance];
   for (let index = 0; index < nonNegativeFields.length; index += 1) {
     if (!isSafeIntegerInRange(nonNegativeFields[index], 0, Number.MAX_SAFE_INTEGER)) {
       return singleDetailError(
@@ -147,13 +183,15 @@ export function resolveMemoryCompactionConfig(
   }
 
   if (
-    maxIntelSightingsBytes < MIN_INTEL_SIGHTINGS_BYTES ||
-    maxIntelAnalyticalBytes < MIN_INTEL_ANALYTICAL_BYTES ||
-    maxStrategicBankBytes < MIN_STRATEGIC_BANK_BYTES ||
-    maxIntelBankBytes > MAX_MEMORY_PAYLOAD_BYTES ||
-    maxStrategicBankBytes > MAX_MEMORY_PAYLOAD_BYTES ||
-    maxIntelSightingsBytes + maxIntelAnalyticalBytes + INTEL_BANK_FRAMING_RESERVE_BYTES >
-      maxIntelBankBytes
+    resolved.maxIntelSightingsBytes < MIN_INTEL_SIGHTINGS_BYTES ||
+    resolved.maxIntelAnalyticalBytes < MIN_INTEL_ANALYTICAL_BYTES ||
+    resolved.maxStrategicBankBytes < MIN_STRATEGIC_BANK_BYTES ||
+    resolved.maxIntelBankBytes > MAX_MEMORY_PAYLOAD_BYTES ||
+    resolved.maxStrategicBankBytes > MAX_MEMORY_PAYLOAD_BYTES ||
+    resolved.maxIntelSightingsBytes +
+      resolved.maxIntelAnalyticalBytes +
+      INTEL_BANK_FRAMING_RESERVE_BYTES >
+      resolved.maxIntelBankBytes
   ) {
     return singleDetailError(
       "INVALID_CONFIGURATION",
@@ -164,22 +202,17 @@ export function resolveMemoryCompactionConfig(
     );
   }
 
-  return okResult({
-    maxIntelBankBytes,
-    maxIntelSightingsBytes,
-    maxIntelAnalyticalBytes,
-    maxStrategicBankBytes,
-    maxSightingEntries,
-    maxAnalyticalEntries,
-    maxStrategicEntries,
-    maxDirectiveHistoryEntries,
-    maxEntryTextBytes,
-    maxSightingStalenessTurns,
-    frontlineDistanceHexes
-  });
+  return okResult(resolved);
 }
 
-/** Verifies internal turn-ordering invariants on an `IntelMemoryBank`. */
+/**
+ * Verifies internal turn-ordering invariants on an `IntelMemoryBank`
+ * (`last_sightings_sync_turn <= last_updated_turn`, `analytical.last_analytical_turn <= last_updated_turn`,
+ * and `first_seen_turn <= last_seen_turn <= last_sightings_sync_turn` for every sighting).
+ *
+ * @param bank - `IntelMemoryBank` to validate.
+ * @returns `ok: true` when consistent, or `SCHEMA_VALIDATION_FAILED` on any turn inversion.
+ */
 export function validateIntelBankTurnOrdering(
   bank: IntelMemoryBank
 ): PromptMemoryResult<void> {
@@ -219,11 +252,27 @@ export function validateIntelBankTurnOrdering(
   return okResult(undefined);
 }
 
-/** Verifies theater directive uniqueness and `MAX_THEATERS_PER_POWER` bounds on a directive array. */
+/**
+ * Verifies `theater_directives` is an array of plain objects within `MAX_THEATERS_PER_POWER`
+ * containing zero duplicate `theater_command_id` entries.
+ *
+ * @param directives - Candidate array of `TheaterDirectiveEntry` items.
+ * @param path - Canonical error path prefix for diagnostics.
+ * @returns `ok: true` when valid, or `SCHEMA_VALIDATION_FAILED` on cap or duplicate violations.
+ */
 export function validateTheaterDirectivesStructure(
   directives: readonly TheaterDirectiveEntry[],
   path: string
 ): PromptMemoryResult<void> {
+  if (!Array.isArray(directives)) {
+    return singleDetailError(
+      "SCHEMA_VALIDATION_FAILED",
+      "theater_directives must be an array.",
+      path,
+      "INVALID_THEATER_DIRECTIVES",
+      "Expected an array of TheaterDirectiveEntry objects."
+    );
+  }
   if (directives.length > MAX_THEATERS_PER_POWER) {
     return singleDetailError(
       "SCHEMA_VALIDATION_FAILED",
@@ -235,8 +284,17 @@ export function validateTheaterDirectivesStructure(
   }
   const seenTheaters = new Set<string>();
   for (let index = 0; index < directives.length; index += 1) {
-    const theaterId = directives[index]!.theater_command_id;
-    if (seenTheaters.has(theaterId)) {
+    const entry = directives[index];
+    if (!isPlainObject(entry) || typeof entry.theater_command_id !== "string") {
+      return singleDetailError(
+        "SCHEMA_VALIDATION_FAILED",
+        "theater_directives contains a malformed entry.",
+        `${path}[${index}]`,
+        "INVALID_THEATER_DIRECTIVE",
+        "Every theater_directives entry must be an object with a string theater_command_id."
+      );
+    }
+    if (seenTheaters.has(entry.theater_command_id)) {
       return singleDetailError(
         "SCHEMA_VALIDATION_FAILED",
         "theater_directives contains duplicate theater_command_id entries.",
@@ -245,12 +303,18 @@ export function validateTheaterDirectivesStructure(
         "Duplicate theater_command_id inside standing directives."
       );
     }
-    seenTheaters.add(theaterId);
+    seenTheaters.add(entry.theater_command_id);
   }
   return okResult(undefined);
 }
 
-/** Verifies internal turn-ordering invariants and active directive structure on a `StrategicMemoryBank`. */
+/**
+ * Verifies internal turn-ordering invariants and active directive bounds on a `StrategicMemoryBank`.
+ *
+ * @param bank - `StrategicMemoryBank` to inspect.
+ * @returns `ok: true` when all turn stamps are `<= last_updated_turn` and directives are valid,
+ * or `SCHEMA_VALIDATION_FAILED` on any violation.
+ */
 export function validateStrategicBankTurnOrdering(
   bank: StrategicMemoryBank
 ): PromptMemoryResult<void> {
@@ -299,7 +363,15 @@ export function validateStrategicBankTurnOrdering(
   return okResult(undefined);
 }
 
-/** Sorts sightings deterministically and compacts them strictly within `maxSightingsBytes`. */
+/**
+ * Sorts sightings deterministically by `(priority_score DESC, last_seen_turn DESC, entity_kind ASC, entity_id ASC)`
+ * using UTF-16 code-point order, caps count to `maxSightingEntries`, and compacts strictly within `maxSightingsBytes`.
+ *
+ * @param entries - Candidate `SightingLedgerEntry` records.
+ * @param maxSightingEntries - Maximum retained entry count.
+ * @param maxSightingsBytes - Maximum serialized UTF-8 byte size for the sightings array.
+ * @returns Newly sorted and byte-compacted array of sightings.
+ */
 export function sortAndCompactSightings(
   entries: readonly SightingLedgerEntry[],
   maxSightingEntries: number,
@@ -329,7 +401,65 @@ export function sortAndCompactSightings(
   return compacted;
 }
 
-/** Truncates a string field in place on `holder` using UTF-8 code-point boundaries to fit `targetContainerBytes`. */
+/**
+ * Sorts strategic memory notes deterministically by `(priority DESC, turn_recorded DESC, id ASC)`
+ * using UTF-16 code-point order.
+ *
+ * @param notes - Array of `StrategicMemoryNote` entries.
+ * @returns New sorted array of strategic memory notes.
+ */
+export function sortStrategicNotesByPriority(
+  notes: readonly StrategicMemoryNote[]
+): StrategicMemoryNote[] {
+  return [...notes].sort((left, right) => {
+    if (left.priority !== right.priority) {
+      return right.priority - left.priority;
+    }
+    if (left.turn_recorded !== right.turn_recorded) {
+      return right.turn_recorded - left.turn_recorded;
+    }
+    return compareCodePoints(left.id, right.id);
+  });
+}
+
+/**
+ * Truncates all free-text fields of a `TheaterDirectiveEntry` safely on UTF-8 code-point boundaries.
+ *
+ * @param entry - Source theater standing directive entry.
+ * @param maxEntryTextBytes - Maximum UTF-8 byte length per string field.
+ * @returns New `TheaterDirectiveEntry` with clamped narrative and constraint strings.
+ */
+export function truncateTheaterDirective(
+  entry: TheaterDirectiveEntry,
+  maxEntryTextBytes: number
+): TheaterDirectiveEntry {
+  return {
+    theater_command_id: entry.theater_command_id,
+    posture_guidance: entry.posture_guidance,
+    priority: entry.priority,
+    objectives_summary: truncateUtf8ToBytes(entry.objectives_summary, maxEntryTextBytes),
+    constraints: entry.constraints.map((constraint) =>
+      truncateUtf8ToBytes(constraint, maxEntryTextBytes)
+    )
+  };
+}
+
+/** Truncates all free-text fields on a `TheaterSectorBrief` safely on UTF-8 code-point boundaries. */
+function truncateSectorBrief(
+  brief: TheaterSectorBrief,
+  maxEntryTextBytes: number
+): MutableIntelAnalyticalLayer["sector_briefs"][number] {
+  return {
+    theater_command_id: brief.theater_command_id,
+    threat_summary: truncateUtf8ToBytes(brief.threat_summary, maxEntryTextBytes),
+    priority_targets: brief.priority_targets.map((target) =>
+      truncateUtf8ToBytes(target, maxEntryTextBytes)
+    ),
+    suspected_enemy_intent: truncateUtf8ToBytes(brief.suspected_enemy_intent, maxEntryTextBytes)
+  };
+}
+
+/** Truncates a string field in place on its container using UTF-8 code-point boundaries to fit `targetBytes`. */
 function shrinkStringToFitContainer(
   measureContainerBytes: () => number,
   getCurrentValue: () => string,
@@ -340,7 +470,7 @@ function shrinkStringToFitContainer(
   if (current.length === 0) {
     return;
   }
-  let containerBytes = measureContainerBytes();
+  const containerBytes = measureContainerBytes();
   if (containerBytes <= targetBytes) {
     return;
   }
@@ -352,26 +482,22 @@ function shrinkStringToFitContainer(
 
   // Account for JSON escape expansion (e.g., quotes/backslashes) if needed.
   while (current.length > 0 && measureContainerBytes() > targetBytes) {
-    nextLimit = Math.max(0, utf8ByteLength(current) - Math.max(1, measureContainerBytes() - targetBytes));
+    nextLimit = Math.max(
+      0,
+      utf8ByteLength(current) - Math.max(1, measureContainerBytes() - targetBytes)
+    );
     current = truncateUtf8ToBytes(current, nextLimit);
     setValue(current);
   }
 }
 
-/**
- * Truncates all analytical strings to `maxEntryTextBytes`, caps arrays to `maxAnalyticalEntries`,
- * and compacts `IntelAnalyticalLayer` strictly within `maxIntelAnalyticalBytes` via the locked
- * 5-step eviction cascade (`design.md` §2.3.5).
- */
-export function compactIntelAnalyticalLayer(
+/** Builds a mutable, entry-capped, text-truncated working copy of `IntelAnalyticalLayer`. */
+function initializeTruncatedAnalyticalLayer(
   layer: IntelAnalyticalLayer,
-  config: ResolvedMemoryCompactionConfig
-): IntelAnalyticalLayer {
-  const maxText = config.maxEntryTextBytes;
-  const maxEntries = config.maxAnalyticalEntries;
-  const maxBytes = config.maxIntelAnalyticalBytes;
-
-  const mutable = {
+  maxText: number,
+  maxEntries: number
+): MutableIntelAnalyticalLayer {
+  return {
     last_analytical_turn: layer.last_analytical_turn,
     strategic_intel_summary: truncateUtf8ToBytes(layer.strategic_intel_summary, maxText),
     estimated_enemy_spare_resources: truncateUtf8ToBytes(
@@ -404,16 +530,157 @@ export function compactIntelAnalyticalLayer(
       ),
     sector_briefs: layer.sector_briefs
       .slice(0, maxEntries)
-      .map((brief) => ({
-        theater_command_id: brief.theater_command_id,
-        threat_summary: truncateUtf8ToBytes(brief.threat_summary, maxText),
-        priority_targets: brief.priority_targets.map((target) =>
-          truncateUtf8ToBytes(target, maxText)
-        ),
-        suspected_enemy_intent: truncateUtf8ToBytes(brief.suspected_enemy_intent, maxText)
-      }))
+      .map((brief) => truncateSectorBrief(brief, maxText))
   };
+}
 
+/** Step 2: Evicts `estimated_whereabouts` sorted by confidence ascending then reverse array order. */
+function evictEstimatedWhereabouts(
+  mutable: MutableIntelAnalyticalLayer,
+  measureBytes: () => number,
+  maxBytes: number
+): void {
+  if (measureBytes() <= maxBytes || mutable.estimated_whereabouts.length === 0) {
+    return;
+  }
+  const baseWhereabouts = [...mutable.estimated_whereabouts];
+  const evictionOrder = baseWhereabouts
+    .map((entry, originalIndex) => ({ entry, originalIndex }))
+    .sort((left, right) => {
+      const confidenceDiff =
+        CONFIDENCE_RANK[left.entry.confidence] - CONFIDENCE_RANK[right.entry.confidence];
+      if (confidenceDiff !== 0) {
+        return confidenceDiff;
+      }
+      return right.originalIndex - left.originalIndex;
+    });
+  const evictedIndices = new Set<number>();
+  for (let index = 0; index < evictionOrder.length && measureBytes() > maxBytes; index += 1) {
+    evictedIndices.add(evictionOrder[index]!.originalIndex);
+    mutable.estimated_whereabouts = baseWhereabouts.filter(
+      (_entry, candidateIndex) => !evictedIndices.has(candidateIndex)
+    );
+  }
+}
+
+/** Step 3: Evicts `sector_assessments` sorted by `(threat_level, strategic_importance)` ASC, then reverse `sector_id`. */
+function evictSectorAssessments(
+  mutable: MutableIntelAnalyticalLayer,
+  measureBytes: () => number,
+  maxBytes: number
+): void {
+  if (measureBytes() <= maxBytes || mutable.sector_assessments.length === 0) {
+    return;
+  }
+  const baseAssessments = [...mutable.sector_assessments];
+  const evictionOrder = baseAssessments
+    .map((entry, originalIndex) => ({ entry, originalIndex }))
+    .sort((left, right) => {
+      const threatDiff =
+        SEVERITY_RANK[left.entry.threat_level] - SEVERITY_RANK[right.entry.threat_level];
+      if (threatDiff !== 0) {
+        return threatDiff;
+      }
+      const importanceDiff =
+        SEVERITY_RANK[left.entry.strategic_importance] -
+        SEVERITY_RANK[right.entry.strategic_importance];
+      if (importanceDiff !== 0) {
+        return importanceDiff;
+      }
+      return compareCodePoints(right.entry.sector_id, left.entry.sector_id);
+    });
+  const evictedIndices = new Set<number>();
+  for (let index = 0; index < evictionOrder.length && measureBytes() > maxBytes; index += 1) {
+    evictedIndices.add(evictionOrder[index]!.originalIndex);
+    mutable.sector_assessments = baseAssessments.filter(
+      (_entry, candidateIndex) => !evictedIndices.has(candidateIndex)
+    );
+  }
+}
+
+/** Step 4: Trims `sector_briefs` targets and text before dropping briefs in reverse `theater_command_id` order. */
+function compactSectorBriefs(
+  mutable: MutableIntelAnalyticalLayer,
+  measureBytes: () => number,
+  maxBytes: number
+): void {
+  if (measureBytes() <= maxBytes || mutable.sector_briefs.length === 0) {
+    return;
+  }
+  const reverseBriefOrder = mutable.sector_briefs
+    .map((brief, index) => ({ theaterId: brief.theater_command_id, index }))
+    .sort((left, right) => compareCodePoints(right.theaterId, left.theaterId))
+    .map((entry) => entry.index);
+
+  for (const briefIndex of reverseBriefOrder) {
+    const brief = mutable.sector_briefs[briefIndex]!;
+    while (measureBytes() > maxBytes && brief.priority_targets.length > 0) {
+      brief.priority_targets.pop();
+    }
+  }
+  for (const briefIndex of reverseBriefOrder) {
+    if (measureBytes() <= maxBytes) {
+      return;
+    }
+    const brief = mutable.sector_briefs[briefIndex]!;
+    shrinkStringToFitContainer(
+      measureBytes,
+      () => brief.suspected_enemy_intent,
+      (next) => {
+        brief.suspected_enemy_intent = next;
+      },
+      maxBytes
+    );
+  }
+  for (const briefIndex of reverseBriefOrder) {
+    if (measureBytes() <= maxBytes) {
+      return;
+    }
+    const brief = mutable.sector_briefs[briefIndex]!;
+    shrinkStringToFitContainer(
+      measureBytes,
+      () => brief.threat_summary,
+      (next) => {
+        brief.threat_summary = next;
+      },
+      maxBytes
+    );
+  }
+  while (measureBytes() > maxBytes && mutable.sector_briefs.length > 0) {
+    let highestIndex = 0;
+    for (let index = 1; index < mutable.sector_briefs.length; index += 1) {
+      if (
+        compareCodePoints(
+          mutable.sector_briefs[index]!.theater_command_id,
+          mutable.sector_briefs[highestIndex]!.theater_command_id
+        ) > 0
+      ) {
+        highestIndex = index;
+      }
+    }
+    mutable.sector_briefs.splice(highestIndex, 1);
+  }
+}
+
+/**
+ * Truncates all analytical strings to `maxEntryTextBytes`, caps arrays to `maxAnalyticalEntries`,
+ * and compacts `IntelAnalyticalLayer` strictly within `maxIntelAnalyticalBytes` via the locked
+ * 5-step eviction cascade (`design.md` §2.3.5).
+ *
+ * @param layer - Input `IntelAnalyticalLayer` payload.
+ * @param config - Validated compaction limits.
+ * @returns Newly compacted `IntelAnalyticalLayer` fitting within `config.maxIntelAnalyticalBytes`.
+ */
+export function compactIntelAnalyticalLayer(
+  layer: IntelAnalyticalLayer,
+  config: ResolvedMemoryCompactionConfig
+): IntelAnalyticalLayer {
+  const mutable = initializeTruncatedAnalyticalLayer(
+    layer,
+    config.maxEntryTextBytes,
+    config.maxAnalyticalEntries
+  );
+  const maxBytes = config.maxIntelAnalyticalBytes;
   const measureBytes = (): number => utf8ByteLength(JSON.stringify(mutable));
 
   // Step 1: Evict trailing inferred_enemy_priorities.
@@ -421,121 +688,10 @@ export function compactIntelAnalyticalLayer(
     mutable.inferred_enemy_priorities.pop();
   }
 
-  // Step 2: Evict estimated_whereabouts sorted by confidence ASC, then reverse array order (index DESC).
-  if (measureBytes() > maxBytes && mutable.estimated_whereabouts.length > 0) {
-    const baseWhereabouts = [...mutable.estimated_whereabouts];
-    const evictionOrder = baseWhereabouts
-      .map((entry, originalIndex) => ({ entry, originalIndex }))
-      .sort((left, right) => {
-        const confidenceDiff =
-          CONFIDENCE_RANK[left.entry.confidence] - CONFIDENCE_RANK[right.entry.confidence];
-        if (confidenceDiff !== 0) {
-          return confidenceDiff;
-        }
-        return right.originalIndex - left.originalIndex;
-      });
-    const evictedIndices = new Set<number>();
-    for (let index = 0; index < evictionOrder.length && measureBytes() > maxBytes; index += 1) {
-      evictedIndices.add(evictionOrder[index]!.originalIndex);
-      mutable.estimated_whereabouts = baseWhereabouts.filter(
-        (_entry, candidateIndex) => !evictedIndices.has(candidateIndex)
-      );
-    }
-  }
-
-  // Step 3: Evict sector_assessments sorted by (threat_level, strategic_importance) ASC, then reverse sector_id code-point order.
-  if (measureBytes() > maxBytes && mutable.sector_assessments.length > 0) {
-    const baseAssessments = [...mutable.sector_assessments];
-    const evictionOrder = baseAssessments
-      .map((entry, originalIndex) => ({ entry, originalIndex }))
-      .sort((left, right) => {
-        const threatDiff =
-          SEVERITY_RANK[left.entry.threat_level] - SEVERITY_RANK[right.entry.threat_level];
-        if (threatDiff !== 0) {
-          return threatDiff;
-        }
-        const importanceDiff =
-          SEVERITY_RANK[left.entry.strategic_importance] -
-          SEVERITY_RANK[right.entry.strategic_importance];
-        if (importanceDiff !== 0) {
-          return importanceDiff;
-        }
-        return compareCodePoints(right.entry.sector_id, left.entry.sector_id);
-      });
-    const evictedIndices = new Set<number>();
-    for (let index = 0; index < evictionOrder.length && measureBytes() > maxBytes; index += 1) {
-      evictedIndices.add(evictionOrder[index]!.originalIndex);
-      mutable.sector_assessments = baseAssessments.filter(
-        (_entry, candidateIndex) => !evictedIndices.has(candidateIndex)
-      );
-    }
-  }
-
-  // Step 4: Trim sector_briefs[*].priority_targets and suspected_enemy_intent/threat_summary
-  // before dropping sector_briefs in reverse theater_command_id code-point order.
-  if (measureBytes() > maxBytes && mutable.sector_briefs.length > 0) {
-    const reverseBriefOrder = (): number[] =>
-      mutable.sector_briefs
-        .map((brief, index) => ({ theaterId: brief.theater_command_id, index }))
-        .sort((left, right) => compareCodePoints(right.theaterId, left.theaterId))
-        .map((entry) => entry.index);
-
-    // 4a-i: Pop priority_targets.
-    for (const briefIndex of reverseBriefOrder()) {
-      const brief = mutable.sector_briefs[briefIndex]!;
-      while (measureBytes() > maxBytes && brief.priority_targets.length > 0) {
-        brief.priority_targets.pop();
-      }
-    }
-
-    // 4a-ii: Truncate suspected_enemy_intent.
-    for (const briefIndex of reverseBriefOrder()) {
-      if (measureBytes() <= maxBytes) {
-        break;
-      }
-      const brief = mutable.sector_briefs[briefIndex]!;
-      shrinkStringToFitContainer(
-        measureBytes,
-        () => brief.suspected_enemy_intent,
-        (next) => {
-          brief.suspected_enemy_intent = next;
-        },
-        maxBytes
-      );
-    }
-
-    // 4a-iii: Truncate threat_summary.
-    for (const briefIndex of reverseBriefOrder()) {
-      if (measureBytes() <= maxBytes) {
-        break;
-      }
-      const brief = mutable.sector_briefs[briefIndex]!;
-      shrinkStringToFitContainer(
-        measureBytes,
-        () => brief.threat_summary,
-        (next) => {
-          brief.threat_summary = next;
-        },
-        maxBytes
-      );
-    }
-
-    // 4b: Drop sector_briefs in reverse theater_command_id code-point order.
-    while (measureBytes() > maxBytes && mutable.sector_briefs.length > 0) {
-      let highestIndex = 0;
-      for (let index = 1; index < mutable.sector_briefs.length; index += 1) {
-        if (
-          compareCodePoints(
-            mutable.sector_briefs[index]!.theater_command_id,
-            mutable.sector_briefs[highestIndex]!.theater_command_id
-          ) > 0
-        ) {
-          highestIndex = index;
-        }
-      }
-      mutable.sector_briefs.splice(highestIndex, 1);
-    }
-  }
+  // Steps 2–4: Whereabouts, sector assessments, and theater sector briefs.
+  evictEstimatedWhereabouts(mutable, measureBytes, maxBytes);
+  evictSectorAssessments(mutable, measureBytes, maxBytes);
+  compactSectorBriefs(mutable, measureBytes, maxBytes);
 
   // Step 5: Truncate estimated_enemy_spare_resources, then strategic_intel_summary.
   if (measureBytes() > maxBytes) {
@@ -562,21 +718,36 @@ export function compactIntelAnalyticalLayer(
   return mutable as IntelAnalyticalLayer;
 }
 
-/** Mutable copy of `StandingDirectivesSnapshot` used during strategic bank compaction. */
-interface MutableStandingDirectives {
-  side_id: string;
-  major_power_id: string;
-  turn: number;
-  source: StandingDirectivesSnapshot["source"];
-  fallback_reason: string | null;
-  national_intent: string;
-  theater_directives: {
-    theater_command_id: string;
-    posture_guidance: TheaterDirectiveEntry["posture_guidance"];
-    priority: number;
-    objectives_summary: string;
-    constraints: string[];
-  }[];
+/** Truncates all free-text fields on a mutable standing directives snapshot to `maxText` bytes. */
+function truncateMutableDirectivesSnapshot(
+  snapshot: MutableStandingDirectives,
+  maxText: number
+): void {
+  snapshot.national_intent = truncateUtf8ToBytes(snapshot.national_intent, maxText);
+  if (snapshot.fallback_reason !== null) {
+    snapshot.fallback_reason = truncateUtf8ToBytes(snapshot.fallback_reason, maxText);
+  }
+  for (let index = 0; index < snapshot.theater_directives.length; index += 1) {
+    const directive = snapshot.theater_directives[index]!;
+    directive.objectives_summary = truncateUtf8ToBytes(directive.objectives_summary, maxText);
+    directive.constraints = directive.constraints.map((constraint) =>
+      truncateUtf8ToBytes(constraint, maxText)
+    );
+  }
+}
+
+/** Truncates note text, sorts by `(priority DESC, turn_recorded DESC, id ASC)`, and caps count. */
+function normalizeMutableStrategicNotes(
+  notes: readonly StrategicMemoryNote[],
+  maxText: number,
+  maxStrategicEntries: number
+): StrategicMemoryNote[] {
+  const truncated = notes.map((note) => ({
+    ...note,
+    topic: truncateUtf8ToBytes(note.topic, maxText),
+    summary: truncateUtf8ToBytes(note.summary, maxText)
+  }));
+  return sortStrategicNotesByPriority(truncated).slice(0, maxStrategicEntries);
 }
 
 /** Trims `constraints` on `active_standing_directives` without touching summaries or headers. */
@@ -642,8 +813,17 @@ function trimActiveDirectivesText(
 }
 
 /**
- * Compacts a `StrategicMemoryBank` strictly within `maxStrategicBankBytes` using
+ * Compacts a `StrategicMemoryBank` strictly within `config.maxStrategicBankBytes` using
  * update-mode-aware preservation rules (`notes_only`, `directives_only`, `combined`).
+ * In `combined` mode, enforces `maxEntryTextBytes` text limits, trims `directive_history` to
+ * newest `maxDirectiveHistoryEntries`, and sorts/caps `strategic_notes` prior to byte eviction;
+ * in all modes, sorts `strategic_notes` by `(priority DESC, turn_recorded DESC, id ASC)` before
+ * any note eviction.
+ *
+ * @param bank - Input `StrategicMemoryBank` snapshot.
+ * @param config - Validated compaction limits.
+ * @param mode - Preservation mode (`"notes_only"`, `"directives_only"`, or `"combined"`).
+ * @returns Newly compacted `StrategicMemoryBank` guaranteed to fit within `maxStrategicBankBytes`.
  */
 export function compactStrategicMemoryBank(
   bank: StrategicMemoryBank,
@@ -651,19 +831,16 @@ export function compactStrategicMemoryBank(
   mode: StrategicCompactionMode
 ): StrategicMemoryBank {
   const maxBytes = config.maxStrategicBankBytes;
-  const mutable = cloneJsonValue(bank) as unknown as {
-    bank_kind: "strategic";
-    side_id: string;
-    major_power_id: string;
-    last_updated_turn: number;
-    active_standing_directives: MutableStandingDirectives | null;
-    directive_history: MutableStandingDirectives[];
-    strategic_notes: StrategicMemoryBank["strategic_notes"][number][];
-  };
-
+  const maxText = config.maxEntryTextBytes;
+  const mutable = cloneJsonValue(bank) as unknown as MutableStrategicMemoryBank;
   const measureBytes = (): number => utf8ByteLength(JSON.stringify(mutable));
 
   if (mode === "notes_only") {
+    mutable.strategic_notes = normalizeMutableStrategicNotes(
+      mutable.strategic_notes,
+      maxText,
+      config.maxStrategicEntries
+    );
     while (measureBytes() > maxBytes && mutable.strategic_notes.length > 0) {
       mutable.strategic_notes.pop();
     }
@@ -686,10 +863,30 @@ export function compactStrategicMemoryBank(
     if (measureBytes() > maxBytes) {
       trimActiveDirectivesText(mutable.active_standing_directives, measureBytes, maxBytes);
     }
-    while (measureBytes() > maxBytes && mutable.strategic_notes.length > 0) {
-      mutable.strategic_notes.pop();
+    if (measureBytes() > maxBytes && mutable.strategic_notes.length > 0) {
+      mutable.strategic_notes = sortStrategicNotesByPriority(mutable.strategic_notes);
+      while (measureBytes() > maxBytes && mutable.strategic_notes.length > 0) {
+        mutable.strategic_notes.pop();
+      }
     }
   } else {
+    if (mutable.active_standing_directives !== null) {
+      truncateMutableDirectivesSnapshot(mutable.active_standing_directives, maxText);
+    }
+    if (mutable.directive_history.length > config.maxDirectiveHistoryEntries) {
+      mutable.directive_history = mutable.directive_history.slice(
+        mutable.directive_history.length - config.maxDirectiveHistoryEntries
+      );
+    }
+    for (let index = 0; index < mutable.directive_history.length; index += 1) {
+      truncateMutableDirectivesSnapshot(mutable.directive_history[index]!, maxText);
+    }
+    mutable.strategic_notes = normalizeMutableStrategicNotes(
+      mutable.strategic_notes,
+      maxText,
+      config.maxStrategicEntries
+    );
+
     while (measureBytes() > maxBytes && mutable.directive_history.length > 0) {
       mutable.directive_history.shift();
     }
@@ -705,19 +902,4 @@ export function compactStrategicMemoryBank(
   }
 
   return mutable as unknown as StrategicMemoryBank;
-}
-
-/** Truncates all free-text fields on a `TheaterSectorBrief` to `maxEntryTextBytes` (helper export). */
-export function truncateSectorBrief(
-  brief: TheaterSectorBrief,
-  maxEntryTextBytes: number
-): TheaterSectorBrief {
-  return {
-    theater_command_id: brief.theater_command_id,
-    threat_summary: truncateUtf8ToBytes(brief.threat_summary, maxEntryTextBytes),
-    priority_targets: brief.priority_targets.map((target) =>
-      truncateUtf8ToBytes(target, maxEntryTextBytes)
-    ),
-    suspected_enemy_intent: truncateUtf8ToBytes(brief.suspected_enemy_intent, maxEntryTextBytes)
-  };
 }

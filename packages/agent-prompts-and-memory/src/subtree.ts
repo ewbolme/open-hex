@@ -29,41 +29,93 @@ export interface ResolvedCommandSubtree {
   readonly fieldHqNodeIds: readonly CommandNodeId[];
 }
 
-/** Returns true when `nation` belongs to `targetSide` according to `diplomacy`. */
+/**
+ * Reports whether `nation` belongs to `targetSide` according to `diplomacy`.
+ * Guards against malformed diplomacy objects without throwing.
+ *
+ * @param nation - Major power or minor nation identifier.
+ * @param targetSide - Faction side identifier to match against.
+ * @param diplomacy - Public and own-side-gated diplomacy table.
+ * @returns `true` if `nation` exists in `diplomacy` with `side_id === targetSide`.
+ */
 export function isNationOnSide(
   nation: NationId,
   targetSide: SideId,
   diplomacy: FowDiplomacyView
 ): boolean {
-  if (!isPlainObject(nation) || typeof nation.id !== "string") {
+  if (!isPlainObject(nation) || typeof nation.id !== "string" || !isPlainObject(diplomacy)) {
     return false;
   }
-  if (nation.kind === "major") {
+  if (nation.kind === "major" && isPlainObject(diplomacy.major_powers)) {
     const powerView = getOwnProperty(diplomacy.major_powers, nation.id);
-    return powerView !== undefined && powerView.side_id === targetSide;
+    return isPlainObject(powerView) && powerView.side_id === targetSide;
   }
-  if (nation.kind === "minor") {
+  if (nation.kind === "minor" && isPlainObject(diplomacy.minor_nations)) {
     const minorView = getOwnProperty(diplomacy.minor_nations, nation.id);
-    return minorView !== undefined && minorView.side_id === targetSide;
+    return isPlainObject(minorView) && minorView.side_id === targetSide;
   }
   return false;
 }
 
-/** Returns true when `nation` is `majorPowerId` itself or a minor controlled by `majorPowerId`. */
+/**
+ * Reports whether `nation` is `majorPowerId` itself or a minor nation aligned under
+ * `majorPowerId` (used for CINV-2 isolation and read-only prompt projection).
+ *
+ * @param nation - Major power or minor nation identifier.
+ * @param majorPowerId - Controlling major power identifier.
+ * @param diplomacy - Public and own-side-gated diplomacy table.
+ * @returns `true` if `nation` is `majorPowerId` or a minor controlled by `majorPowerId`.
+ */
 export function isNationControlledByMajorPower(
   nation: NationId,
   majorPowerId: MajorPowerId,
   diplomacy: FowDiplomacyView
 ): boolean {
-  if (!isPlainObject(nation) || typeof nation.id !== "string") {
+  if (!isPlainObject(nation) || typeof nation.id !== "string" || !isPlainObject(diplomacy)) {
     return false;
   }
   if (nation.kind === "major") {
     return nation.id === majorPowerId;
   }
-  if (nation.kind === "minor") {
+  if (nation.kind === "minor" && isPlainObject(diplomacy.minor_nations)) {
     const minorView = getOwnProperty(diplomacy.minor_nations, nation.id);
-    return minorView !== undefined && minorView.controlling_major_power === majorPowerId;
+    return isPlainObject(minorView) && minorView.controlling_major_power === majorPowerId;
+  }
+  return false;
+}
+
+/**
+ * Reports whether `nation` is active (spawned and non-capitulated) and controlled by
+ * `majorPowerId`, matching Cut 5 `tactical_executor::is_nation_controlled_by_power`.
+ *
+ * @param nation - Major power or minor nation identifier.
+ * @param majorPowerId - Controlling major power identifier.
+ * @param diplomacy - Public and own-side-gated diplomacy table.
+ * @returns `true` only when `nation` is spawned, non-capitulated, and controlled by `majorPowerId`.
+ */
+export function isActiveNationControlledByMajorPower(
+  nation: NationId,
+  majorPowerId: MajorPowerId,
+  diplomacy: FowDiplomacyView
+): boolean {
+  if (!isPlainObject(nation) || typeof nation.id !== "string" || !isPlainObject(diplomacy)) {
+    return false;
+  }
+  if (nation.kind === "major" && isPlainObject(diplomacy.major_powers)) {
+    if (nation.id !== majorPowerId) {
+      return false;
+    }
+    const powerView = getOwnProperty(diplomacy.major_powers, nation.id);
+    return isPlainObject(powerView) && powerView.capitulated === false;
+  }
+  if (nation.kind === "minor" && isPlainObject(diplomacy.minor_nations)) {
+    const minorView = getOwnProperty(diplomacy.minor_nations, nation.id);
+    return (
+      isPlainObject(minorView) &&
+      minorView.spawned === true &&
+      minorView.capitulated === false &&
+      minorView.controlling_major_power === majorPowerId
+    );
   }
   return false;
 }
@@ -71,6 +123,10 @@ export function isNationControlledByMajorPower(
 /**
  * Resolves `viewingPlayableSide` deterministically and fail-closed from an active
  * `FowView` or `TheaterFowSlice` without comparing `PlayableSide` directly to `SideId`.
+ *
+ * @param view - View header exposing `viewing_side`, `active_side`, `active_power`, and `diplomacy`.
+ * @returns Resolved `"allies" | "axis"` `PlayableSide` on success, or `TAINTED_GROUND_TRUTH_FIELD`
+ * when `active_side` is invalid or `active_power` is absent from `diplomacy.major_powers`.
  */
 export function resolveViewingPlayableSide(view: {
   readonly viewing_side: SideId;
@@ -88,8 +144,21 @@ export function resolveViewingPlayableSide(view: {
     );
   }
 
-  const activePowerEntry = getOwnProperty(view.diplomacy.major_powers, view.active_power);
-  if (activePowerEntry === undefined) {
+  if (!isPlainObject(view.diplomacy) || !isPlainObject(view.diplomacy.major_powers)) {
+    return singleDetailError(
+      "TAINTED_GROUND_TRUTH_FIELD",
+      "Diplomacy major_powers table is missing.",
+      "$.diplomacy.major_powers",
+      "INVALID_DIPLOMACY",
+      "Unable to resolve viewingPlayableSide without diplomacy.major_powers."
+    );
+  }
+
+  const activePowerEntry =
+    typeof view.active_power === "string"
+      ? getOwnProperty(view.diplomacy.major_powers, view.active_power)
+      : undefined;
+  if (!isPlainObject(activePowerEntry)) {
     return singleDetailError(
       "TAINTED_GROUND_TRUTH_FIELD",
       "Active power is absent from diplomacy.major_powers.",
@@ -108,11 +177,78 @@ export function resolveViewingPlayableSide(view: {
   return okResult(viewingPlayableSide);
 }
 
+/** Walks parent links from one `field_hq` node to check cycle freedom and theater-root ancestry. */
+function traceFieldHqToTheaterRoot(
+  commandNodes: Readonly<Record<string, CommandNodeState>>,
+  startNodeId: CommandNodeId,
+  theaterCommandId: CommandNodeId,
+  targetMajorPowerId: MajorPowerId
+): PromptMemoryResult<boolean> {
+  const visitedIds = new Set<string>();
+  const traversedFieldHqs: CommandNodeState[] = [];
+  let currentId: string | null = startNodeId;
+  let reachedTheaterRoot = false;
+
+  while (currentId !== null) {
+    if (currentId === theaterCommandId) {
+      reachedTheaterRoot = true;
+      break;
+    }
+    if (visitedIds.has(currentId)) {
+      return singleDetailError(
+        "SUBTREE_OWNERSHIP_VIOLATION",
+        "Command hierarchy contains a FieldHq parent cycle.",
+        "$.command_nodes",
+        "COMMAND_NODE_CYCLE",
+        "Encountered a cycle while traversing FieldHq parent references."
+      );
+    }
+    visitedIds.add(currentId);
+
+    const currentNode: CommandNodeState | undefined = getOwnProperty(commandNodes, currentId);
+    if (
+      currentNode === undefined ||
+      !isPlainObject(currentNode) ||
+      !isPlainObject(currentNode.kind)
+    ) {
+      break;
+    }
+    const typedNode = currentNode as CommandNodeState;
+    if (typedNode.kind.kind !== "field_hq") {
+      break;
+    }
+    traversedFieldHqs.push(typedNode);
+    currentId = typeof typedNode.parent === "string" ? typedNode.parent : null;
+  }
+
+  if (!reachedTheaterRoot) {
+    return okResult(false);
+  }
+
+  for (let index = 0; index < traversedFieldHqs.length; index += 1) {
+    if (traversedFieldHqs[index]!.major_power_id !== targetMajorPowerId) {
+      return singleDetailError(
+        "SUBTREE_OWNERSHIP_VIOLATION",
+        "FieldHq descendant under theater root belongs to another major power.",
+        "$.command_nodes",
+        "FOREIGN_SUBTREE_HQ",
+        "Every FieldHq descending from the theater root must belong to the target major power."
+      );
+    }
+  }
+  return okResult(true);
+}
+
 /**
  * Resolves `{ theaterCommandId } ∪` active descendant `FieldHq` command nodes from
  * either `FowView.friendly_command_nodes` or `TheaterFowSlice.subtree_command_nodes`.
- * Fails closed with `SUBTREE_OWNERSHIP_VIOLATION` on invalid theater root, corrupted
- * `FieldHq` `parent`-ID cycles, or wrong-power descendants under the theater root.
+ *
+ * @param commandNodes - Command node map from `FowView` or `TheaterFowSlice`.
+ * @param theaterCommandId - Target `TheaterBranchCommand` root identifier.
+ * @param targetMajorPowerId - Major power expected to own the theater root and every descendant `FieldHq`.
+ * @param expectedNationalHighCommandId - Expected `parent` of `theaterCommandId`.
+ * @returns `ResolvedCommandSubtree` on success, or `SUBTREE_OWNERSHIP_VIOLATION` on invalid
+ * theater root, corrupted `FieldHq` parent cycles, or foreign-owned descendant `FieldHq`s.
  */
 export function resolveCommandSubtree(
   commandNodes: Readonly<Record<string, CommandNodeState>>,
@@ -120,6 +256,16 @@ export function resolveCommandSubtree(
   targetMajorPowerId: MajorPowerId,
   expectedNationalHighCommandId: CommandNodeId
 ): PromptMemoryResult<ResolvedCommandSubtree> {
+  if (!isPlainObject(commandNodes)) {
+    return singleDetailError(
+      "SUBTREE_OWNERSHIP_VIOLATION",
+      "Command nodes map is missing or invalid.",
+      "$.command_nodes",
+      "INVALID_THEATER_ROOT",
+      "Expected a plain map of command nodes."
+    );
+  }
+
   const rootNode = getOwnProperty(commandNodes, theaterCommandId);
   if (
     rootNode === undefined ||
@@ -154,62 +300,16 @@ export function resolveCommandSubtree(
       continue;
     }
 
-    const visitedIds = new Set<string>();
-    const traversedFieldHqs: CommandNodeState[] = [];
-    let currentId: string | null = startNodeId;
-    let reachedTheaterRoot = false;
-
-    while (currentId !== null) {
-      if (currentId === theaterCommandId) {
-        reachedTheaterRoot = true;
-        break;
-      }
-      if (visitedIds.has(currentId)) {
-        return singleDetailError(
-          "SUBTREE_OWNERSHIP_VIOLATION",
-          "Command hierarchy contains a FieldHq parent cycle.",
-          "$.command_nodes",
-          "COMMAND_NODE_CYCLE",
-          "Encountered a cycle while traversing FieldHq parent references."
-        );
-      }
-      visitedIds.add(currentId);
-
-      const currentNode: CommandNodeState | undefined = getOwnProperty(
-        commandNodes,
-        currentId
-      );
-      if (
-        currentNode === undefined ||
-        !isPlainObject(currentNode) ||
-        !isPlainObject(currentNode.kind)
-      ) {
-        break;
-      }
-      const typedNode = currentNode as CommandNodeState;
-      if (typedNode.kind.kind !== "field_hq") {
-        break;
-      }
-      traversedFieldHqs.push(typedNode);
-      currentId = typeof typedNode.parent === "string" ? typedNode.parent : null;
+    const traceResult = traceFieldHqToTheaterRoot(
+      commandNodes,
+      startNodeId,
+      theaterCommandId,
+      targetMajorPowerId
+    );
+    if (!traceResult.ok) {
+      return traceResult;
     }
-
-    if (reachedTheaterRoot) {
-      for (
-        let fieldHqIndex = 0;
-        fieldHqIndex < traversedFieldHqs.length;
-        fieldHqIndex += 1
-      ) {
-        if (traversedFieldHqs[fieldHqIndex]!.major_power_id !== targetMajorPowerId) {
-          return singleDetailError(
-            "SUBTREE_OWNERSHIP_VIOLATION",
-            "FieldHq descendant under theater root belongs to another major power.",
-            "$.command_nodes",
-            "FOREIGN_SUBTREE_HQ",
-            "Every FieldHq descending from the theater root must belong to the target major power."
-          );
-        }
-      }
+    if (traceResult.value) {
       subtreeNodeIds.add(startNodeId);
       fieldHqNodeIds.push(startNodeId);
     }

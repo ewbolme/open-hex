@@ -1,24 +1,24 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 6 (`agent_prompts_and_memory`) Step 4 Green `100%` Pass (`88/88` Tests, `TEST_LOCK_VERIFIED`, `lint` PASS, `xtask check` PASS, `DEC-050`); Running Step 5 Code Critic Swarm Iteration 1
-- **Timestamp:** 2026-12-29T02:58:30-06:00 (`2026-12-29T08:58:30Z`)
-- **Branch:** `goal-mode` (Cut 6 starting revision `0dc0896`; Red baseline `95827a6`)
+- **Status:** ACTIVE — Cut 6 (`agent_prompts_and_memory`) Step 5 Green Repair Complete (`116/116` Tests PASS, `TEST_LOCK_VERIFIED`, AST `lint` PASS, `xtask check` PASS); Preparing Delta Code Critic Iteration 2
+- **Timestamp:** 2026-12-29T04:18:00-06:00 (`2026-12-29T10:18:00Z`)
+- **Branch:** `goal-mode` (Cut 6 starting revision `0dc0896`; additive Red `7888525`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 6 (`agent_prompts_and_memory`) Starting Revision:** `0dc0896`
 - **Last Completed Cut:** Cut 5 `tactical_executor` (`VERIFIED` @ `0dc0896`; `95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask`, Code Critic Iter 2 `APPROVED` + `CODE-019` `PASS`)
 - **Current Cut:** Cut 6 `agent_prompts_and_memory` (depends on `sim_core`, `fog_of_war`, `tactical_executor` — all `VERIFIED`)
-- **Current Phase:** `/sdd-egm-build agent_prompts_and_memory` Step 5 (Code Critic Swarm Iter 1)
-- **Test Lock State:** SEALED (`LOCK_DIGEST = 097b483aa5e895191b209e465fd7706d34555c3f350dc5e49c8c05cfe20c53c1`, `LOCK_COMMIT = 95827a68bf6f7e090cd2058e27ce8981414049b1`, 6 files under `packages/agent-prompts-and-memory/tests`)
+- **Current Phase:** `/sdd-egm-build agent_prompts_and_memory` Step 5 (Delta Code Critic Swarm Iter 2)
+- **Test Lock State:** SEALED (`LOCK_DIGEST = ea3d278735abb09fe9daec8eb78922524ecd9fdbbec2046b9838adf0959522eb`, `LOCK_COMMIT = 7888525c990bf6f10ae39cc6baf37442cdc4b7da`, 7 files under `packages/agent-prompts-and-memory/tests`)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-050`; next ID **`DEC-051`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-051`; next ID **`DEC-052`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T02:57:53-06:00` (`2026-12-29T08:57:53Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: **`83.7%` remaining** (`0.83651`), resets `2026-12-31T22:00:39Z`
-  - `gemini-5h`: **`38.7%` remaining** (`0.38691`), resets `2026-12-29T10:38:26Z`
+- **Checked At:** `2026-12-29T04:17:29-06:00` (`2026-12-29T10:17:29Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: **`78.4%` remaining** (`0.78430`), resets `2026-12-31T22:00:39Z`
+  - `gemini-5h`: **`14.1%` remaining** (`0.14143`), resets `2026-12-29T10:38:26Z`
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 

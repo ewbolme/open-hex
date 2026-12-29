@@ -84,7 +84,15 @@ export const LEGAL_STAGE2_ACTION_CATALOG = new Set<Stage2ActionKind>([
   ...DEFAULT_STAGE2_ACTION_PARTITION.high_command
 ]);
 
-/** Returns true when `(archetype, phase)` is a compatible v1 role/stage combination. */
+/**
+ * Reports whether `(archetype, phase)` is a compatible v1 role/stage combination
+ * (`report`/`operational` permit strictly `theater_branch_commander`; `strategic` permits
+ * strictly national archetypes).
+ *
+ * @param archetype - Role archetype to test.
+ * @param phase - Staff stage execution phase.
+ * @returns `true` if the archetype is permitted to execute in `phase`.
+ */
 export function isArchetypeCompatibleWithPhase(
   archetype: RoleArchetype,
   phase: StaffStagePhase
@@ -98,24 +106,10 @@ export function isArchetypeCompatibleWithPhase(
   return false;
 }
 
-/**
- * Validates a Stage 2 strategic action partition against the 14-kind Stage 2 catalog,
- * archetype completeness, pairwise disjointness, and empty non-strategic archetype rules.
- * Returns `INVALID_ACTION_PARTITION` on any catalog, duplicate, overlap, or archetype violation.
- */
-export function validateStage2ActionPartition(
-  partition: Stage2ActionPartition
-): PromptMemoryResult<ValidatedStage2ActionPartition> {
-  if (!isPlainObject(partition)) {
-    return singleDetailError(
-      "INVALID_ACTION_PARTITION",
-      "Stage 2 action partition must be an object.",
-      "$",
-      "INVALID_ACTION_PARTITION",
-      "Expected a plain object keyed by the four role archetypes."
-    );
-  }
-
+/** Verifies that `partition` declares strictly the four canonical role archetype keys. */
+function validatePartitionArchetypeKeys(
+  partition: Record<string, unknown>
+): PromptMemoryResult<void> {
   const ownKeys = Object.keys(partition);
   if (ownKeys.length !== ALL_ROLE_ARCHETYPES.length) {
     return singleDetailError(
@@ -141,6 +135,104 @@ export function validateStage2ActionPartition(
       );
     }
   }
+  return okResult(undefined);
+}
+
+/** Validates one archetype's Stage 2 action list and records ownership into `ownerByActionKind`. */
+function validateArchetypeActionList(
+  archetype: RoleArchetype,
+  rawActions: unknown,
+  ownerByActionKind: Record<string, "civilian_leadership" | "high_command">
+): PromptMemoryResult<readonly Stage2ActionKind[]> {
+  if (!Array.isArray(rawActions)) {
+    return singleDetailError(
+      "INVALID_ACTION_PARTITION",
+      "Stage 2 action partition entry must be an array.",
+      `$.${archetype}`,
+      "INVALID_ACTION_PARTITION",
+      "Expected an array of Stage 2 action identifiers."
+    );
+  }
+
+  if (
+    (archetype === "intelligence_office" || archetype === "theater_branch_commander") &&
+    rawActions.length > 0
+  ) {
+    return singleDetailError(
+      "INVALID_ACTION_PARTITION",
+      "Non-strategic role archetype must have an empty Stage 2 action partition.",
+      `$.${archetype}`,
+      "INVALID_ACTION_PARTITION",
+      "Only civilian_leadership and high_command may own Stage 2 actions."
+    );
+  }
+
+  const seenInArchetype = new Set<string>();
+  const copiedActions: Stage2ActionKind[] = [];
+  for (let index = 0; index < rawActions.length; index += 1) {
+    const actionKind = rawActions[index];
+    if (
+      typeof actionKind !== "string" ||
+      !LEGAL_STAGE2_ACTION_CATALOG.has(actionKind as Stage2ActionKind)
+    ) {
+      return singleDetailError(
+        "INVALID_ACTION_PARTITION",
+        "Stage 2 action partition includes an illegal or tactical action kind.",
+        `$.${archetype}[${index}]`,
+        "INVALID_ACTION_PARTITION",
+        "Action is outside the 14-kind legal Stage 2 strategic action catalog."
+      );
+    }
+    if (seenInArchetype.has(actionKind)) {
+      return singleDetailError(
+        "INVALID_ACTION_PARTITION",
+        "Stage 2 action partition contains a duplicate action kind within one role.",
+        `$.${archetype}[${index}]`,
+        "INVALID_ACTION_PARTITION",
+        "Duplicate Stage 2 action kind is not permitted."
+      );
+    }
+    if (Object.hasOwn(ownerByActionKind, actionKind)) {
+      return singleDetailError(
+        "INVALID_ACTION_PARTITION",
+        "Stage 2 action partition violates pairwise write-disjointness across strategic roles.",
+        `$.${archetype}[${index}]`,
+        "INVALID_ACTION_PARTITION",
+        "Stage 2 action kind is already assigned to another strategic archetype."
+      );
+    }
+    seenInArchetype.add(actionKind);
+    ownerByActionKind[actionKind] = archetype as "civilian_leadership" | "high_command";
+    copiedActions.push(actionKind as Stage2ActionKind);
+  }
+  return okResult(copiedActions);
+}
+
+/**
+ * Validates a Stage 2 strategic action partition against the 14-kind Stage 2 catalog,
+ * archetype completeness, pairwise write-disjointness, and empty non-strategic archetype rules.
+ *
+ * @param partition - Mapping from every `RoleArchetype` to its allowed Stage 2 action kinds.
+ * @returns Deep-frozen `ValidatedStage2ActionPartition` with reverse `ownerByActionKind` map,
+ * or `INVALID_ACTION_PARTITION` on missing/unknown keys, duplicates, overlaps, or illegal actions.
+ */
+export function validateStage2ActionPartition(
+  partition: Stage2ActionPartition
+): PromptMemoryResult<ValidatedStage2ActionPartition> {
+  if (!isPlainObject(partition)) {
+    return singleDetailError(
+      "INVALID_ACTION_PARTITION",
+      "Stage 2 action partition must be an object.",
+      "$",
+      "INVALID_ACTION_PARTITION",
+      "Expected a plain object keyed by the four role archetypes."
+    );
+  }
+
+  const keyCheck = validatePartitionArchetypeKeys(partition);
+  if (!keyCheck.ok) {
+    return keyCheck;
+  }
 
   const ownerByActionKind: Record<string, "civilian_leadership" | "high_command"> = {};
   const byArchetype: Record<RoleArchetype, readonly Stage2ActionKind[]> = {
@@ -152,69 +244,15 @@ export function validateStage2ActionPartition(
 
   for (let archetypeIndex = 0; archetypeIndex < ALL_ROLE_ARCHETYPES.length; archetypeIndex += 1) {
     const archetype = ALL_ROLE_ARCHETYPES[archetypeIndex]!;
-    const rawActions = partition[archetype];
-    if (!Array.isArray(rawActions)) {
-      return singleDetailError(
-        "INVALID_ACTION_PARTITION",
-        "Stage 2 action partition entry must be an array.",
-        `$.${archetype}`,
-        "INVALID_ACTION_PARTITION",
-        "Expected an array of Stage 2 action identifiers."
-      );
+    const listCheck = validateArchetypeActionList(
+      archetype,
+      partition[archetype],
+      ownerByActionKind
+    );
+    if (!listCheck.ok) {
+      return listCheck;
     }
-
-    if (
-      (archetype === "intelligence_office" || archetype === "theater_branch_commander") &&
-      rawActions.length > 0
-    ) {
-      return singleDetailError(
-        "INVALID_ACTION_PARTITION",
-        "Non-strategic role archetype must have an empty Stage 2 action partition.",
-        `$.${archetype}`,
-        "INVALID_ACTION_PARTITION",
-        "Only civilian_leadership and high_command may own Stage 2 actions."
-      );
-    }
-
-    const seenInArchetype = new Set<string>();
-    const copiedActions: Stage2ActionKind[] = [];
-    for (let index = 0; index < rawActions.length; index += 1) {
-      const actionKind = rawActions[index];
-      if (
-        typeof actionKind !== "string" ||
-        !LEGAL_STAGE2_ACTION_CATALOG.has(actionKind as Stage2ActionKind)
-      ) {
-        return singleDetailError(
-          "INVALID_ACTION_PARTITION",
-          "Stage 2 action partition includes an illegal or tactical action kind.",
-          `$.${archetype}[${index}]`,
-          "INVALID_ACTION_PARTITION",
-          "Action is outside the 14-kind legal Stage 2 strategic action catalog."
-        );
-      }
-      if (seenInArchetype.has(actionKind)) {
-        return singleDetailError(
-          "INVALID_ACTION_PARTITION",
-          "Stage 2 action partition contains a duplicate action kind within one role.",
-          `$.${archetype}[${index}]`,
-          "INVALID_ACTION_PARTITION",
-          "Duplicate Stage 2 action kind is not permitted."
-        );
-      }
-      if (Object.hasOwn(ownerByActionKind, actionKind)) {
-        return singleDetailError(
-          "INVALID_ACTION_PARTITION",
-          "Stage 2 action partition violates pairwise write-disjointness across strategic roles.",
-          `$.${archetype}[${index}]`,
-          "INVALID_ACTION_PARTITION",
-          "Stage 2 action kind is already assigned to another strategic archetype."
-        );
-      }
-      seenInArchetype.add(actionKind);
-      ownerByActionKind[actionKind] = archetype as "civilian_leadership" | "high_command";
-      copiedActions.push(actionKind as Stage2ActionKind);
-    }
-    byArchetype[archetype] = copiedActions;
+    byArchetype[archetype] = listCheck.value;
   }
 
   return okResult(
@@ -227,10 +265,137 @@ export function validateStage2ActionPartition(
   );
 }
 
-/** Validates `RoleTopology.staff_cycle` waves, ordering, uniqueness, and phase compatibility. */
-function validateStaffCycleStages(
-  staffCycle: unknown
+/** Validates one staff wave's non-empty, deduplicated, phase-compatible `roles` array. */
+function validateStaffStageRoleList(
+  roles: unknown,
+  phase: StaffStagePhase,
+  stageIndex: number,
+  seenPhaseArchetype: Set<string>
 ): PromptMemoryResult<void> {
+  if (!Array.isArray(roles) || roles.length === 0) {
+    return singleDetailError(
+      "INVALID_STAFF_STAGE",
+      "Staff stage must list at least one role archetype.",
+      `$.staff_cycle[${stageIndex}].roles`,
+      "INVALID_STAFF_STAGE",
+      "StaffStageDef.roles must be a non-empty array."
+    );
+  }
+
+  const seenInStage = new Set<string>();
+  for (let roleIndex = 0; roleIndex < roles.length; roleIndex += 1) {
+    const archetype = roles[roleIndex];
+    if (
+      typeof archetype !== "string" ||
+      !ALL_ROLE_ARCHETYPES.includes(archetype as RoleArchetype)
+    ) {
+      return singleDetailError(
+        "INVALID_STAFF_STAGE",
+        "Staff stage references an unknown role archetype.",
+        `$.staff_cycle[${stageIndex}].roles[${roleIndex}]`,
+        "INVALID_STAFF_STAGE",
+        "Role archetype is not one of the four v1 archetypes."
+      );
+    }
+    if (seenInStage.has(archetype)) {
+      return singleDetailError(
+        "INVALID_STAFF_STAGE",
+        "Staff stage lists a duplicate role archetype.",
+        `$.staff_cycle[${stageIndex}].roles[${roleIndex}]`,
+        "INVALID_STAFF_STAGE",
+        "Duplicate role archetype inside StaffStageDef.roles."
+      );
+    }
+    seenInStage.add(archetype);
+
+    if (!isArchetypeCompatibleWithPhase(archetype as RoleArchetype, phase)) {
+      return singleDetailError(
+        "INVALID_STAFF_STAGE",
+        "Role archetype is incompatible with the staff stage phase.",
+        `$.staff_cycle[${stageIndex}].roles[${roleIndex}]`,
+        "INVALID_STAFF_STAGE",
+        "Archetype is not permitted to execute during this staff stage phase."
+      );
+    }
+
+    const phaseArchetypeKey = `${phase}:${archetype}`;
+    if (seenPhaseArchetype.has(phaseArchetypeKey)) {
+      return singleDetailError(
+        "INVALID_STAFF_STAGE",
+        "Duplicate (phase, archetype) assignment across staff waves.",
+        `$.staff_cycle[${stageIndex}].roles[${roleIndex}]`,
+        "INVALID_STAFF_STAGE",
+        "Each (phase, archetype) pair may appear at most once in staff_cycle."
+      );
+    }
+    seenPhaseArchetype.add(phaseArchetypeKey);
+  }
+  return okResult(undefined);
+}
+
+/** Validates one `StaffStageDef` entry's identifier, phase monotonicity, and role list. */
+function validateSingleStaffStage(
+  stageDefinition: unknown,
+  stageIndex: number,
+  previousPhaseOrder: number,
+  seenStageIds: Set<string>,
+  seenPhaseArchetype: Set<string>
+): PromptMemoryResult<number> {
+  if (!isPlainObject(stageDefinition)) {
+    return singleDetailError(
+      "INVALID_STAFF_STAGE",
+      "Staff stage definition must be an object.",
+      `$.staff_cycle[${stageIndex}]`,
+      "INVALID_STAFF_STAGE",
+      "Expected a plain object for each staff stage wave."
+    );
+  }
+  const { stage_id: stageId, phase, roles } = stageDefinition;
+  if (!isValidIdentifier(stageId) || seenStageIds.has(stageId)) {
+    return singleDetailError(
+      "INVALID_STAFF_STAGE",
+      "Staff stage identifier is missing, malformed, or duplicated.",
+      `$.staff_cycle[${stageIndex}].stage_id`,
+      "INVALID_STAFF_STAGE",
+      "Each staff stage must declare a unique valid stage_id."
+    );
+  }
+  seenStageIds.add(stageId);
+
+  if (typeof phase !== "string" || !Object.hasOwn(PHASE_ORDER, phase)) {
+    return singleDetailError(
+      "INVALID_STAFF_STAGE",
+      "Staff stage phase is unrecognized.",
+      `$.staff_cycle[${stageIndex}].phase`,
+      "INVALID_STAFF_STAGE",
+      "Phase must be one of report, strategic, or operational."
+    );
+  }
+  const phaseRank = PHASE_ORDER[phase as StaffStagePhase];
+  if (phaseRank < previousPhaseOrder) {
+    return singleDetailError(
+      "INVALID_STAFF_STAGE",
+      "Staff cycle phases must be monotonically non-decreasing.",
+      `$.staff_cycle[${stageIndex}].phase`,
+      "INVALID_STAFF_STAGE",
+      "Phases must follow report <= strategic <= operational order."
+    );
+  }
+
+  const rolesCheck = validateStaffStageRoleList(
+    roles,
+    phase as StaffStagePhase,
+    stageIndex,
+    seenPhaseArchetype
+  );
+  if (!rolesCheck.ok) {
+    return rolesCheck;
+  }
+  return okResult(phaseRank);
+}
+
+/** Validates `RoleTopology.staff_cycle` waves, ordering, uniqueness, and phase compatibility. */
+function validateStaffCycleStages(staffCycle: unknown): PromptMemoryResult<void> {
   if (!Array.isArray(staffCycle) || staffCycle.length === 0 || staffCycle.length > MAX_STAFF_STAGES) {
     return singleDetailError(
       "INVALID_STAFF_STAGE",
@@ -246,142 +411,27 @@ function validateStaffCycleStages(
   let previousPhaseOrder = -1;
 
   for (let stageIndex = 0; stageIndex < staffCycle.length; stageIndex += 1) {
-    const stageDefinition = staffCycle[stageIndex];
-    if (!isPlainObject(stageDefinition)) {
-      return singleDetailError(
-        "INVALID_STAFF_STAGE",
-        "Staff stage definition must be an object.",
-        `$.staff_cycle[${stageIndex}]`,
-        "INVALID_STAFF_STAGE",
-        "Expected a plain object for each staff stage wave."
-      );
+    const stageResult = validateSingleStaffStage(
+      staffCycle[stageIndex],
+      stageIndex,
+      previousPhaseOrder,
+      seenStageIds,
+      seenPhaseArchetype
+    );
+    if (!stageResult.ok) {
+      return stageResult;
     }
-    const stageId = stageDefinition.stage_id;
-    const phase = stageDefinition.phase;
-    const roles = stageDefinition.roles;
-
-    if (!isValidIdentifier(stageId) || seenStageIds.has(stageId)) {
-      return singleDetailError(
-        "INVALID_STAFF_STAGE",
-        "Staff stage identifier is missing, malformed, or duplicated.",
-        `$.staff_cycle[${stageIndex}].stage_id`,
-        "INVALID_STAFF_STAGE",
-        "Each staff stage must declare a unique valid stage_id."
-      );
-    }
-    seenStageIds.add(stageId);
-
-    if (
-      typeof phase !== "string" ||
-      !Object.hasOwn(PHASE_ORDER, phase)
-    ) {
-      return singleDetailError(
-        "INVALID_STAFF_STAGE",
-        "Staff stage phase is unrecognized.",
-        `$.staff_cycle[${stageIndex}].phase`,
-        "INVALID_STAFF_STAGE",
-        "Phase must be one of report, strategic, or operational."
-      );
-    }
-    const phaseRank = PHASE_ORDER[phase as StaffStagePhase];
-    if (phaseRank < previousPhaseOrder) {
-      return singleDetailError(
-        "INVALID_STAFF_STAGE",
-        "Staff cycle phases must be monotonically non-decreasing.",
-        `$.staff_cycle[${stageIndex}].phase`,
-        "INVALID_STAFF_STAGE",
-        "Phases must follow report <= strategic <= operational order."
-      );
-    }
-    previousPhaseOrder = phaseRank;
-
-    if (!Array.isArray(roles) || roles.length === 0) {
-      return singleDetailError(
-        "INVALID_STAFF_STAGE",
-        "Staff stage must list at least one role archetype.",
-        `$.staff_cycle[${stageIndex}].roles`,
-        "INVALID_STAFF_STAGE",
-        "StaffStageDef.roles must be a non-empty array."
-      );
-    }
-
-    const seenInStage = new Set<string>();
-    for (let roleIndex = 0; roleIndex < roles.length; roleIndex += 1) {
-      const archetype = roles[roleIndex];
-      if (
-        typeof archetype !== "string" ||
-        !ALL_ROLE_ARCHETYPES.includes(archetype as RoleArchetype)
-      ) {
-        return singleDetailError(
-          "INVALID_STAFF_STAGE",
-          "Staff stage references an unknown role archetype.",
-          `$.staff_cycle[${stageIndex}].roles[${roleIndex}]`,
-          "INVALID_STAFF_STAGE",
-          "Role archetype is not one of the four v1 archetypes."
-        );
-      }
-      if (seenInStage.has(archetype)) {
-        return singleDetailError(
-          "INVALID_STAFF_STAGE",
-          "Staff stage lists a duplicate role archetype.",
-          `$.staff_cycle[${stageIndex}].roles[${roleIndex}]`,
-          "INVALID_STAFF_STAGE",
-          "Duplicate role archetype inside StaffStageDef.roles."
-        );
-      }
-      seenInStage.add(archetype);
-
-      if (!isArchetypeCompatibleWithPhase(archetype as RoleArchetype, phase as StaffStagePhase)) {
-        return singleDetailError(
-          "INVALID_STAFF_STAGE",
-          "Role archetype is incompatible with the staff stage phase.",
-          `$.staff_cycle[${stageIndex}].roles[${roleIndex}]`,
-          "INVALID_STAFF_STAGE",
-          "Archetype is not permitted to execute during this staff stage phase."
-        );
-      }
-
-      const phaseArchetypeKey = `${phase}:${archetype}`;
-      if (seenPhaseArchetype.has(phaseArchetypeKey)) {
-        return singleDetailError(
-          "INVALID_STAFF_STAGE",
-          "Duplicate (phase, archetype) assignment across staff waves.",
-          `$.staff_cycle[${stageIndex}].roles[${roleIndex}]`,
-          "INVALID_STAFF_STAGE",
-          "Each (phase, archetype) pair may appear at most once in staff_cycle."
-        );
-      }
-      seenPhaseArchetype.add(phaseArchetypeKey);
-    }
+    previousPhaseOrder = stageResult.value;
   }
 
   return okResult(undefined);
 }
 
-/** Validates one major power's `command_tree`, root integrity, bijection, and role bindings. */
-export function validatePowerRoleTopology(
-  powerTopology: PowerRoleTopology
-): PromptMemoryResult<{ readonly activeTheaterIds: readonly CommandNodeId[] }> {
-  if (
-    !isPlainObject(powerTopology) ||
-    !isValidIdentifier(powerTopology.side_id) ||
-    !isValidIdentifier(powerTopology.national_high_command) ||
-    !isPlainObject(powerTopology.command_tree) ||
-    !isPlainObject(powerTopology.roles)
-  ) {
-    return singleDetailError(
-      "UNKNOWN_ROLE_OR_POWER",
-      "Major power topology entry is structurally invalid.",
-      "$.major_powers",
-      "UNKNOWN_ROLE_OR_POWER",
-      "Power topology is missing required identifiers, command_tree, or roles."
-    );
-  }
-
-  const commandTree = powerTopology.command_tree;
-  const roles = powerTopology.roles;
-  const rootId = powerTopology.national_high_command;
-
+/** Validates a major power's strategic `command_tree` root, acyclicity, and active theater cap. */
+function validateCommandTreeNodes(
+  commandTree: Record<string, unknown>,
+  rootId: CommandNodeId
+): PromptMemoryResult<CommandNodeId[]> {
   const commandNodeIds = Object.keys(commandTree);
   for (let index = 0; index < commandNodeIds.length; index += 1) {
     if (isPrototypePollutingKey(commandNodeIds[index]!)) {
@@ -436,43 +486,9 @@ export function validatePowerRoleTopology(
       );
     }
 
-    const visited = new Set<string>([nodeId]);
-    let parentId: string | null = typeof node.parent === "string" ? node.parent : null;
-    while (parentId !== null) {
-      if (visited.has(parentId)) {
-        return singleDetailError(
-          "UNKNOWN_ROLE_OR_POWER",
-          "Power command_tree contains a parent cycle.",
-          "$.major_powers.command_tree",
-          "UNKNOWN_ROLE_OR_POWER",
-          "Strategic command_tree must be acyclic."
-        );
-      }
-      visited.add(parentId);
-      const parentNode = getOwnProperty(commandTree, parentId);
-      if (!isPlainObject(parentNode)) {
-        return singleDetailError(
-          "UNKNOWN_ROLE_OR_POWER",
-          "Power command_tree contains a dangling parent reference.",
-          "$.major_powers.command_tree",
-          "UNKNOWN_ROLE_OR_POWER",
-          "Every command_tree parent identifier must exist in command_tree."
-        );
-      }
-      if (parentId === rootId) {
-        break;
-      }
-      parentId = typeof parentNode.parent === "string" ? parentNode.parent : null;
-    }
-
-    if (parentId !== rootId) {
-      return singleDetailError(
-        "UNKNOWN_ROLE_OR_POWER",
-        "Strategic command node does not terminate at national_high_command.",
-        "$.major_powers.command_tree",
-        "UNKNOWN_ROLE_OR_POWER",
-        "Every theater command node must descend from national_high_command."
-      );
+    const ancestorCheck = verifyCommandNodeReachesRoot(commandTree, nodeId, rootId);
+    if (!ancestorCheck.ok) {
+      return ancestorCheck;
     }
     activeTheaterIds.push(nodeId);
   }
@@ -487,6 +503,142 @@ export function validatePowerRoleTopology(
     );
   }
 
+  activeTheaterIds.sort(compareCodePoints);
+  return okResult(activeTheaterIds);
+}
+
+/** Walks parent pointers from one non-root command node to verify acyclicity and root termination. */
+function verifyCommandNodeReachesRoot(
+  commandTree: Record<string, unknown>,
+  nodeId: CommandNodeId,
+  rootId: CommandNodeId
+): PromptMemoryResult<void> {
+  const startNode = commandTree[nodeId] as Record<string, unknown>;
+  const visited = new Set<string>([nodeId]);
+  let parentId: string | null = typeof startNode.parent === "string" ? startNode.parent : null;
+
+  while (parentId !== null) {
+    if (visited.has(parentId)) {
+      return singleDetailError(
+        "UNKNOWN_ROLE_OR_POWER",
+        "Power command_tree contains a parent cycle.",
+        "$.major_powers.command_tree",
+        "UNKNOWN_ROLE_OR_POWER",
+        "Strategic command_tree must be acyclic."
+      );
+    }
+    visited.add(parentId);
+    const parentNode = getOwnProperty(commandTree, parentId);
+    if (!isPlainObject(parentNode)) {
+      return singleDetailError(
+        "UNKNOWN_ROLE_OR_POWER",
+        "Power command_tree contains a dangling parent reference.",
+        "$.major_powers.command_tree",
+        "UNKNOWN_ROLE_OR_POWER",
+        "Every command_tree parent identifier must exist in command_tree."
+      );
+    }
+    if (parentId === rootId) {
+      return okResult(undefined);
+    }
+    parentId = typeof parentNode.parent === "string" ? parentNode.parent : null;
+  }
+
+  return singleDetailError(
+    "UNKNOWN_ROLE_OR_POWER",
+    "Strategic command node does not terminate at national_high_command.",
+    "$.major_powers.command_tree",
+    "UNKNOWN_ROLE_OR_POWER",
+    "Every theater command node must descend from national_high_command."
+  );
+}
+
+/** Creates an `UNKNOWN_ROLE_OR_POWER` diagnostic anchored at `$.major_powers.roles`. */
+function invalidRoleBinding(message: string, summary: string): PromptMemoryResult<never> {
+  return singleDetailError(
+    "UNKNOWN_ROLE_OR_POWER",
+    message,
+    "$.major_powers.roles",
+    "UNKNOWN_ROLE_OR_POWER",
+    summary
+  );
+}
+
+/** Validates a single role entry's structure, target command node, and cardinality constraints. */
+function validateSingleRoleBinding(
+  roleId: string,
+  binding: unknown,
+  commandTree: Record<string, unknown>,
+  rootId: CommandNodeId,
+  theaterSet: ReadonlySet<string>,
+  boundTheaters: Set<string>,
+  seenNationalArchetypes: Set<string>
+): PromptMemoryResult<void> {
+  if (isPrototypePollutingKey(roleId) || !isValidIdentifier(roleId)) {
+    return invalidRoleBinding(
+      "Role identifier is invalid.",
+      "Role keys must be valid protocol identifiers."
+    );
+  }
+  if (
+    !isPlainObject(binding) ||
+    typeof binding.archetype !== "string" ||
+    !ALL_ROLE_ARCHETYPES.includes(binding.archetype as RoleArchetype) ||
+    typeof binding.command_node_id !== "string"
+  ) {
+    return invalidRoleBinding(
+      "Role binding is structurally invalid.",
+      "Role binding must declare a valid archetype and command_node_id."
+    );
+  }
+  if (!isPlainObject(getOwnProperty(commandTree, binding.command_node_id))) {
+    return invalidRoleBinding(
+      "Role binding references a missing command node.",
+      "Role command_node_id must exist in powerTopology.command_tree."
+    );
+  }
+
+  const archetype = binding.archetype as RoleArchetype;
+  if (NATIONAL_ROLE_ARCHETYPES.has(archetype)) {
+    if (binding.command_node_id !== rootId) {
+      return invalidRoleBinding(
+        "National role must bind strictly to national_high_command.",
+        "National role archetypes cannot bind to theater command nodes."
+      );
+    }
+    if (seenNationalArchetypes.has(archetype)) {
+      return invalidRoleBinding(
+        "Duplicate national role archetype declared for major power.",
+        "Each national role archetype has cardinality 0..=1 per major power."
+      );
+    }
+    seenNationalArchetypes.add(archetype);
+    return okResult(undefined);
+  }
+
+  if (!theaterSet.has(binding.command_node_id)) {
+    return invalidRoleBinding(
+      "Theater commander must bind strictly to a theater_branch_command node.",
+      "Theater commander cannot bind to national_high_command."
+    );
+  }
+  if (boundTheaters.has(binding.command_node_id)) {
+    return invalidRoleBinding(
+      "Multiple theater commanders bound to the same theater node.",
+      "Theater branch commands require a 1:1 theater_branch_commander bijection."
+    );
+  }
+  boundTheaters.add(binding.command_node_id);
+  return okResult(undefined);
+}
+
+/** Validates national role cardinality (`0..=1`) and 1:1 `theater_branch_commander` bijection. */
+function validatePowerRoleBindings(
+  roles: Record<string, unknown>,
+  commandTree: Record<string, unknown>,
+  rootId: CommandNodeId,
+  activeTheaterIds: readonly CommandNodeId[]
+): PromptMemoryResult<void> {
   const theaterSet = new Set<string>(activeTheaterIds);
   const boundTheaters = new Set<string>();
   const seenNationalArchetypes = new Set<string>();
@@ -494,83 +646,17 @@ export function validatePowerRoleTopology(
 
   for (let index = 0; index < roleIds.length; index += 1) {
     const roleId = roleIds[index]!;
-    if (isPrototypePollutingKey(roleId) || !isValidIdentifier(roleId)) {
-      return singleDetailError(
-        "UNKNOWN_ROLE_OR_POWER",
-        "Role identifier is invalid.",
-        "$.major_powers.roles",
-        "UNKNOWN_ROLE_OR_POWER",
-        "Role keys must be valid protocol identifiers."
-      );
-    }
-    const binding = roles[roleId];
-    if (
-      !isPlainObject(binding) ||
-      typeof binding.archetype !== "string" ||
-      !ALL_ROLE_ARCHETYPES.includes(binding.archetype as RoleArchetype) ||
-      typeof binding.command_node_id !== "string"
-    ) {
-      return singleDetailError(
-        "UNKNOWN_ROLE_OR_POWER",
-        "Role binding is structurally invalid.",
-        "$.major_powers.roles",
-        "UNKNOWN_ROLE_OR_POWER",
-        "Role binding must declare a valid archetype and command_node_id."
-      );
-    }
-
-    const boundNode = getOwnProperty(commandTree, binding.command_node_id);
-    if (!isPlainObject(boundNode)) {
-      return singleDetailError(
-        "UNKNOWN_ROLE_OR_POWER",
-        "Role binding references a missing command node.",
-        "$.major_powers.roles",
-        "UNKNOWN_ROLE_OR_POWER",
-        "Role command_node_id must exist in powerTopology.command_tree."
-      );
-    }
-
-    const archetype = binding.archetype as RoleArchetype;
-    if (NATIONAL_ROLE_ARCHETYPES.has(archetype)) {
-      if (binding.command_node_id !== rootId) {
-        return singleDetailError(
-          "UNKNOWN_ROLE_OR_POWER",
-          "National role must bind strictly to national_high_command.",
-          "$.major_powers.roles",
-          "UNKNOWN_ROLE_OR_POWER",
-          "National role archetypes cannot bind to theater command nodes."
-        );
-      }
-      if (seenNationalArchetypes.has(archetype)) {
-        return singleDetailError(
-          "UNKNOWN_ROLE_OR_POWER",
-          "Duplicate national role archetype declared for major power.",
-          "$.major_powers.roles",
-          "UNKNOWN_ROLE_OR_POWER",
-          "Each national role archetype has cardinality 0..=1 per major power."
-        );
-      }
-      seenNationalArchetypes.add(archetype);
-    } else {
-      if (!theaterSet.has(binding.command_node_id)) {
-        return singleDetailError(
-          "UNKNOWN_ROLE_OR_POWER",
-          "Theater commander must bind strictly to a theater_branch_command node.",
-          "$.major_powers.roles",
-          "UNKNOWN_ROLE_OR_POWER",
-          "Theater commander cannot bind to national_high_command."
-        );
-      }
-      if (boundTheaters.has(binding.command_node_id)) {
-        return singleDetailError(
-          "UNKNOWN_ROLE_OR_POWER",
-          "Multiple theater commanders bound to the same theater node.",
-          "$.major_powers.roles",
-          "UNKNOWN_ROLE_OR_POWER",
-          "Theater branch commands require a 1:1 theater_branch_commander bijection."
-        );
-      }
-      boundTheaters.add(binding.command_node_id);
+    const bindingCheck = validateSingleRoleBinding(
+      roleId,
+      roles[roleId],
+      commandTree,
+      rootId,
+      theaterSet,
+      boundTheaters,
+      seenNationalArchetypes
+    );
+    if (!bindingCheck.ok) {
+      return bindingCheck;
     }
   }
 
@@ -584,14 +670,108 @@ export function validatePowerRoleTopology(
     );
   }
 
-  activeTheaterIds.sort(compareCodePoints);
-  return okResult({ activeTheaterIds });
+  return okResult(undefined);
+}
+
+/**
+ * Validates one major power's `command_tree`, root integrity, active theater ceiling,
+ * national role cardinality, and 1:1 `theater_branch_commander <-> TheaterBranchCommand` bijection.
+ *
+ * @param powerTopology - Single major power entry from `RoleTopology.major_powers`.
+ * @returns Code-point sorted active `CommandNodeId` list on success; `UNKNOWN_ROLE_OR_POWER`
+ * on structural, cycle, or binding errors; `INVALID_STAFF_STAGE` when theater count exceeds `MAX_THEATERS_PER_POWER`.
+ */
+export function validatePowerRoleTopology(
+  powerTopology: PowerRoleTopology
+): PromptMemoryResult<{ readonly activeTheaterIds: readonly CommandNodeId[] }> {
+  if (
+    !isPlainObject(powerTopology) ||
+    !isValidIdentifier(powerTopology.side_id) ||
+    !isValidIdentifier(powerTopology.national_high_command) ||
+    !isPlainObject(powerTopology.command_tree) ||
+    !isPlainObject(powerTopology.roles)
+  ) {
+    return singleDetailError(
+      "UNKNOWN_ROLE_OR_POWER",
+      "Major power topology entry is structurally invalid.",
+      "$.major_powers",
+      "UNKNOWN_ROLE_OR_POWER",
+      "Power topology is missing required identifiers, command_tree, or roles."
+    );
+  }
+
+  const treeCheck = validateCommandTreeNodes(
+    powerTopology.command_tree as Record<string, unknown>,
+    powerTopology.national_high_command
+  );
+  if (!treeCheck.ok) {
+    return treeCheck;
+  }
+
+  const bindingsCheck = validatePowerRoleBindings(
+    powerTopology.roles as Record<string, unknown>,
+    powerTopology.command_tree as Record<string, unknown>,
+    powerTopology.national_high_command,
+    treeCheck.value
+  );
+  if (!bindingsCheck.ok) {
+    return bindingsCheck;
+  }
+
+  return okResult({ activeTheaterIds: treeCheck.value });
+}
+
+/** Resolves each `staff_cycle` wave into code-point sorted active seats with Stage 2 action subsets. */
+function buildResolvedStaffStages(
+  staffCycle: RoleTopology["staff_cycle"],
+  powerTopology: PowerRoleTopology,
+  validatedPartition: ValidatedStage2ActionPartition
+): ResolvedStaffStage[] {
+  const sortedRoleIds = Object.keys(powerTopology.roles).sort(compareCodePoints);
+  const resolvedStages: ResolvedStaffStage[] = [];
+
+  for (let stageIndex = 0; stageIndex < staffCycle.length; stageIndex += 1) {
+    const stageDefinition = staffCycle[stageIndex]!;
+    const allowedArchetypes = new Set<RoleArchetype>(stageDefinition.roles);
+    const seats: ResolvedStaffSeat[] = [];
+
+    for (let roleIndex = 0; roleIndex < sortedRoleIds.length; roleIndex += 1) {
+      const roleId = sortedRoleIds[roleIndex]!;
+      const binding = powerTopology.roles[roleId]!;
+      if (!allowedArchetypes.has(binding.archetype)) {
+        continue;
+      }
+      seats.push({
+        roleId,
+        archetype: binding.archetype,
+        commandNodeId: binding.command_node_id,
+        allowedStage2Actions:
+          stageDefinition.phase === "strategic"
+            ? validatedPartition.byArchetype[binding.archetype]
+            : []
+      });
+    }
+
+    resolvedStages.push({
+      stageId: stageDefinition.stage_id,
+      phase: stageDefinition.phase,
+      seats
+    });
+  }
+
+  return resolvedStages;
 }
 
 /**
  * Resolves a major power's configured `RoleTopology.staff_cycle` into ordered waves and
- * active seats sorted ascending by `roleId` in UTF-16 code-point order.
- * Returns `UNKNOWN_ROLE_OR_POWER`, `INVALID_STAFF_STAGE`, or `INVALID_ACTION_PARTITION` on topology/partition faults.
+ * active seats sorted ascending by `roleId` in UTF-16 code-point order without hard-coding
+ * stage IDs or wave counts.
+ *
+ * @param roleTopology - Scenario role topology declaring `staff_cycle` and `major_powers`.
+ * @param majorPowerId - Target major power identifier to resolve.
+ * @param partition - Optional custom write-disjoint Stage 2 action partition.
+ * @returns Deep-frozen `ResolvedStaffCyclePlan` on success; `UNKNOWN_ROLE_OR_POWER`,
+ * `INVALID_STAFF_STAGE`, or `INVALID_ACTION_PARTITION` on validation failure.
  */
 export function resolveStaffCyclePlan(
   roleTopology: RoleTopology,
@@ -646,37 +826,11 @@ export function resolveStaffCyclePlan(
     return powerCheck;
   }
 
-  const sortedRoleIds = Object.keys(powerTopology.roles).sort(compareCodePoints);
-  const resolvedStages: ResolvedStaffStage[] = [];
-
-  for (let stageIndex = 0; stageIndex < roleTopology.staff_cycle.length; stageIndex += 1) {
-    const stageDefinition = roleTopology.staff_cycle[stageIndex]!;
-    const allowedArchetypes = new Set<RoleArchetype>(stageDefinition.roles);
-    const seats: ResolvedStaffSeat[] = [];
-
-    for (let roleIndex = 0; roleIndex < sortedRoleIds.length; roleIndex += 1) {
-      const roleId = sortedRoleIds[roleIndex]!;
-      const binding = powerTopology.roles[roleId]!;
-      if (!allowedArchetypes.has(binding.archetype)) {
-        continue;
-      }
-      seats.push({
-        roleId,
-        archetype: binding.archetype,
-        commandNodeId: binding.command_node_id,
-        allowedStage2Actions:
-          stageDefinition.phase === "strategic"
-            ? partitionResult.value.byArchetype[binding.archetype]
-            : []
-      });
-    }
-
-    resolvedStages.push({
-      stageId: stageDefinition.stage_id,
-      phase: stageDefinition.phase,
-      seats
-    });
-  }
+  const resolvedStages = buildResolvedStaffStages(
+    roleTopology.staff_cycle,
+    powerTopology,
+    partitionResult.value
+  );
 
   return okResult(
     deepFreeze({

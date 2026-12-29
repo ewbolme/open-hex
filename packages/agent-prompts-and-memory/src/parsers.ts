@@ -4,7 +4,7 @@
  * (`design.md` §2.3.4, `G-3`, `G-4`, `INV-2`, `INV-3`).
  */
 
-import type { RoleTopology, TurnAction } from "@open-hex/protocol-types";
+import type { CommandNodeId, RoleTopology, TurnAction } from "@open-hex/protocol-types";
 import {
   DEFAULT_MAX_STAGE1_REPORT_BYTES,
   MAX_JSON_DEPTH,
@@ -14,8 +14,10 @@ import {
 import { validateAgainstJsonSchema } from "./json_schema_validator.js";
 import {
   canonicalJsonStringify,
+  errorResult,
   exceedsJsonDepth,
   getOwnProperty,
+  hasWellFormedStringsDeep,
   isPlainObject,
   isSafeIntegerInRange,
   isValidIdentifier,
@@ -39,6 +41,7 @@ import type {
   HighCommandOutput,
   IntelligenceOfficeOutput,
   NationalRoleScope,
+  PromptMemoryErrorDetail,
   PromptMemoryResult,
   ReportLimitsConfig,
   Stage2ActionKind,
@@ -81,7 +84,7 @@ function checkPreParseRawPayload(rawJson: string): PromptMemoryResult<void> {
   return okResult(undefined);
 }
 
-/** Parses `rawJson` safely into a depth-bounded plain JSON object. */
+/** Parses `rawJson` safely into a depth-bounded plain JSON object with post-parse surrogate checks. */
 function parseRawLlmJsonObject(rawJson: string): PromptMemoryResult<Record<string, unknown>> {
   const preCheck = checkPreParseRawPayload(rawJson);
   if (!preCheck.ok) {
@@ -127,6 +130,17 @@ function parseRawLlmJsonObject(rawJson: string): PromptMemoryResult<Record<strin
       "$",
       "MAX_DEPTH_EXCEEDED",
       "JSON object nesting exceeds MAX_JSON_DEPTH."
+    );
+  }
+
+  // Reject JSON-escaped lone surrogates (e.g. "\ud800") decoded by JSON.parse.
+  if (!hasWellFormedStringsDeep(parsed, MAX_JSON_DEPTH)) {
+    return singleDetailError(
+      "INVALID_JSON",
+      "Parsed LLM output contains ill-formed UTF-16 strings.",
+      "$",
+      "ILL_FORMED_UTF16",
+      "Decoded JSON strings must not contain unpaired UTF-16 surrogates."
     );
   }
 
@@ -189,11 +203,219 @@ function verifyNationalScopeHeaders(
   return okResult(undefined);
 }
 
+/** Re-prefixes a schema validation detail path from root `$` onto `containerPrefix`. */
+function prefixErrorDetailPath(detailPath: string, containerPrefix: string): string {
+  if (detailPath === "$") {
+    return containerPrefix;
+  }
+  if (detailPath.startsWith("$.") || detailPath.startsWith("$[")) {
+    return `${containerPrefix}${detailPath.slice(1)}`;
+  }
+  return `${containerPrefix}.${detailPath}`;
+}
+
+/** Validates upfront `RoleTopology` RBAC for an `intelligence_office` national seat. */
+function verifyIntelligenceRoleBinding(
+  expectedScope: NationalRoleScope,
+  roleTopology: RoleTopology
+): PromptMemoryResult<readonly CommandNodeId[]> {
+  const planResult = resolveStaffCyclePlan(roleTopology, expectedScope.major_power_id);
+  if (!planResult.ok) {
+    return planResult;
+  }
+  const powerTopology = roleTopology.major_powers[expectedScope.major_power_id]!;
+  const powerCheck = validatePowerRoleTopology(powerTopology);
+  if (!powerCheck.ok) {
+    return powerCheck;
+  }
+  if (powerTopology.side_id !== expectedScope.side_id) {
+    return singleDetailError(
+      "CROSS_FACTION_ISOLATION_VIOLATION",
+      "Expected intelligence scope side_id disagrees with RoleTopology.",
+      "$.expectedScope.side_id",
+      "CROSS_FACTION_ISOLATION_VIOLATION",
+      "Target side_id does not match powerTopology.side_id."
+    );
+  }
+  const roleBinding = getOwnProperty(powerTopology.roles, expectedScope.role_id);
+  if (
+    roleBinding === undefined ||
+    roleBinding.archetype !== "intelligence_office" ||
+    roleBinding.command_node_id !== powerTopology.national_high_command
+  ) {
+    return singleDetailError(
+      "UNKNOWN_ROLE_OR_POWER",
+      "Expected role is not a valid intelligence_office seat bound to national_high_command.",
+      "$.expectedScope.role_id",
+      "UNKNOWN_ROLE_OR_POWER",
+      "role_id must bind as intelligence_office to national_high_command."
+    );
+  }
+  return okResult(powerCheck.value.activeTheaterIds);
+}
+
+/** Validates active-theater membership and uniqueness on an array of theater-keyed entries. */
+function validateUniqueActiveTheaterReferences(
+  entries: readonly { readonly theater_command_id: CommandNodeId }[],
+  activeTheaterIds: readonly CommandNodeId[],
+  arrayPath: string,
+  duplicateCode: string
+): PromptMemoryResult<void> {
+  const activeTheaterSet = new Set<string>(activeTheaterIds);
+  const seenTheaters = new Set<string>();
+  for (let index = 0; index < entries.length; index += 1) {
+    const theaterId = entries[index]!.theater_command_id;
+    if (!activeTheaterSet.has(theaterId)) {
+      return singleDetailError(
+        "UNKNOWN_ROLE_OR_POWER",
+        "Theater reference targets an unknown or foreign theater command node.",
+        `${arrayPath}[${index}].theater_command_id`,
+        "UNKNOWN_ROLE_OR_POWER",
+        "theater_command_id must be an active theater of this major power."
+      );
+    }
+    if (seenTheaters.has(theaterId)) {
+      return singleDetailError(
+        "SCHEMA_VALIDATION_FAILED",
+        "Duplicate theater_command_id entries are forbidden.",
+        `${arrayPath}[${index}].theater_command_id`,
+        duplicateCode,
+        "Each active theater may appear at most once."
+      );
+    }
+    seenTheaters.add(theaterId);
+  }
+  return okResult(undefined);
+}
+
+/** Validates upfront `RoleTopology` RBAC for a Stage 2 strategic (`civilian_leadership` / `high_command`) seat. */
+function verifyStrategicRoleBinding(
+  expectedScope: StrategicRoleScope,
+  roleTopology: RoleTopology,
+  partition?: Stage2ActionPartition
+): PromptMemoryResult<readonly CommandNodeId[]> {
+  const planResult = resolveStaffCyclePlan(roleTopology, expectedScope.major_power_id, partition);
+  if (!planResult.ok) {
+    return planResult;
+  }
+  const powerTopology = roleTopology.major_powers[expectedScope.major_power_id]!;
+  const powerCheck = validatePowerRoleTopology(powerTopology);
+  if (!powerCheck.ok) {
+    return powerCheck;
+  }
+  if (powerTopology.side_id !== expectedScope.side_id) {
+    return singleDetailError(
+      "CROSS_FACTION_ISOLATION_VIOLATION",
+      "Expected Stage 2 scope side_id disagrees with RoleTopology.",
+      "$.expectedScope.side_id",
+      "CROSS_FACTION_ISOLATION_VIOLATION",
+      "Target side_id does not match powerTopology.side_id."
+    );
+  }
+  const roleBinding = getOwnProperty(powerTopology.roles, expectedScope.role_id);
+  if (roleBinding === undefined) {
+    return singleDetailError(
+      "UNKNOWN_ROLE_OR_POWER",
+      "Expected Stage 2 role_id is absent from RoleTopology.",
+      "$.expectedScope.role_id",
+      "UNKNOWN_ROLE_OR_POWER",
+      "role_id was not found in powerTopology.roles."
+    );
+  }
+  if (roleBinding.archetype === "intelligence_office") {
+    return singleDetailError(
+      "INTELLIGENCE_ACTION_FORBIDDEN",
+      "Intelligence Office role cannot emit Stage 2 strategic actions.",
+      "$.expectedScope.role_id",
+      "INTELLIGENCE_ACTION_FORBIDDEN",
+      "intelligence_office seats are strictly read-only."
+    );
+  }
+  if (roleBinding.archetype === "theater_branch_commander") {
+    return singleDetailError(
+      "DISALLOWED_ACTION_FOR_ROLE",
+      "Theater commander role cannot emit Stage 2 strategic actions.",
+      "$.expectedScope.role_id",
+      "DISALLOWED_ACTION_FOR_ROLE",
+      "theater_branch_commander seats cannot execute Stage 2 strategic action outputs."
+    );
+  }
+  if (
+    roleBinding.archetype !== expectedScope.archetype ||
+    roleBinding.command_node_id !== powerTopology.national_high_command
+  ) {
+    return singleDetailError(
+      "UNKNOWN_ROLE_OR_POWER",
+      "Expected Stage 2 archetype disagrees with RoleTopology role binding.",
+      "$.expectedScope.role_id",
+      "UNKNOWN_ROLE_OR_POWER",
+      "Role binding archetype or command_node_id disagrees with expectedScope."
+    );
+  }
+  return okResult(powerCheck.value.activeTheaterIds);
+}
+
+/** Validates Stage 2 `strategic_actions` count, canonical `TurnAction` schema, and role partition membership. */
+function validateStage2StrategicActions(
+  rawActions: unknown,
+  allowedActions: readonly Stage2ActionKind[]
+): PromptMemoryResult<void> {
+  // Enforce MAX_STAGE2_ACTIONS_PER_ROLE BEFORE per-element TurnAction union/partition checks.
+  if (!Array.isArray(rawActions) || rawActions.length > MAX_STAGE2_ACTIONS_PER_ROLE) {
+    return singleDetailError(
+      "SCHEMA_VALIDATION_FAILED",
+      "strategic_actions must be an array within MAX_STAGE2_ACTIONS_PER_ROLE.",
+      "$.strategic_actions",
+      "MAX_ITEMS_VIOLATION",
+      "strategic_actions is missing, not an array, or exceeds MAX_STAGE2_ACTIONS_PER_ROLE."
+    );
+  }
+
+  // Check canonical TurnAction schema & partition membership BEFORE partition-filtered role schema.
+  const allowedActionSet = new Set<Stage2ActionKind>(allowedActions);
+  for (let index = 0; index < rawActions.length; index += 1) {
+    const candidateAction = rawActions[index];
+    const canonicalCheck = validateAgainstJsonSchema(TURN_ACTION_SCHEMA, candidateAction);
+    if (!canonicalCheck.ok) {
+      const actionPrefix = `$.strategic_actions[${index}]`;
+      const prefixedDetails: PromptMemoryErrorDetail[] = canonicalCheck.error.details.map(
+        (detail) => ({
+          ...detail,
+          path: prefixErrorDetailPath(detail.path, actionPrefix)
+        })
+      );
+      return errorResult(
+        canonicalCheck.error.code,
+        canonicalCheck.error.message,
+        prefixedDetails
+      );
+    }
+    const typedAction = candidateAction as TurnAction;
+    const actionKey = `${typedAction.domain}:${typedAction.action.kind}` as Stage2ActionKind;
+    if (!allowedActionSet.has(actionKey)) {
+      return singleDetailError(
+        "DISALLOWED_ACTION_FOR_ROLE",
+        "Stage 2 strategic action is outside this role's write-disjoint action partition.",
+        `$.strategic_actions[${index}]`,
+        "DISALLOWED_ACTION_FOR_ROLE",
+        "Action is tactical or owned by another strategic role archetype."
+      );
+    }
+  }
+  return okResult(undefined);
+}
+
 /**
- * Parses and validates a raw Stage 1 theater staff report JSON string against size ceilings,
- * Draft 2020-12 schema constraints, and `expectedScope`.
- * Returns `INVALID_JSON`, `PAYLOAD_TOO_LARGE`, `STAGE1_REPORT_TOO_LARGE`, `SCHEMA_VALIDATION_FAILED`,
- * `CROSS_FACTION_ISOLATION_VIOLATION`, `UNKNOWN_ROLE_OR_POWER`, or `INVALID_CONFIGURATION` on failure.
+ * Parses and validates a raw Stage 1 theater staff report JSON string against pre-parse size
+ * ceilings, UTF-16 well-formedness (including decoded JSON escapes), post-parse canonical
+ * minified byte caps, Draft 2020-12 schema constraints, and `expectedScope`.
+ *
+ * @param rawJson - Raw JSON text emitted by a Stage 1 `theater_branch_commander`.
+ * @param expectedScope - Expected `(side_id, major_power_id, theater_command_id, role_id, turn)`.
+ * @param config - Optional `maxStage1ReportBytes` ceiling override.
+ * @returns Validated `TheaterStaffReportOutput` on success, or `INVALID_CONFIGURATION`,
+ * `INVALID_JSON`, `PAYLOAD_TOO_LARGE`, `STAGE1_REPORT_TOO_LARGE`, `SCHEMA_VALIDATION_FAILED`,
+ * `CROSS_FACTION_ISOLATION_VIOLATION`, or `UNKNOWN_ROLE_OR_POWER` on failure.
  */
 export function parseTheaterStaffReport(
   rawJson: string,
@@ -276,9 +498,16 @@ export function parseTheaterStaffReport(
 }
 
 /**
- * Parses and validates a Stage 2 `intelligence_office` output while enforcing upfront
- * `roleTopology` RBAC, strict zero-action isolation (`INTELLIGENCE_ACTION_FORBIDDEN`),
- * and active-theater validation on `sector_briefs`.
+ * Parses and validates a Stage 2 `intelligence_office` output while enforcing pre-parse limits,
+ * upfront `roleTopology` RBAC, strict zero-action isolation (`INTELLIGENCE_ACTION_FORBIDDEN`),
+ * Draft 2020-12 schema conformance, and active-theater uniqueness on `sector_briefs`.
+ *
+ * @param rawJson - Raw JSON text emitted by the read-only `intelligence_office` role.
+ * @param expectedScope - Expected `(side_id, major_power_id, role_id, turn)` scope.
+ * @param roleTopology - Scenario role topology verifying seat binding and active theaters.
+ * @returns Validated `IntelligenceOfficeOutput` on success, or `INVALID_JSON`, `PAYLOAD_TOO_LARGE`,
+ * `INTELLIGENCE_ACTION_FORBIDDEN`, `CROSS_FACTION_ISOLATION_VIOLATION`, `UNKNOWN_ROLE_OR_POWER`,
+ * `INVALID_STAFF_STAGE`, or `SCHEMA_VALIDATION_FAILED` on failure.
  */
 export function parseIntelligenceOfficeOutput(
   rawJson: string,
@@ -290,38 +519,9 @@ export function parseIntelligenceOfficeOutput(
     return preCheck;
   }
 
-  const planResult = resolveStaffCyclePlan(roleTopology, expectedScope.major_power_id);
-  if (!planResult.ok) {
-    return planResult;
-  }
-  const powerTopology = roleTopology.major_powers[expectedScope.major_power_id]!;
-  const powerCheck = validatePowerRoleTopology(powerTopology);
-  if (!powerCheck.ok) {
-    return powerCheck;
-  }
-
-  if (powerTopology.side_id !== expectedScope.side_id) {
-    return singleDetailError(
-      "CROSS_FACTION_ISOLATION_VIOLATION",
-      "Expected intelligence scope side_id disagrees with RoleTopology.",
-      "$.expectedScope.side_id",
-      "CROSS_FACTION_ISOLATION_VIOLATION",
-      "Target side_id does not match powerTopology.side_id."
-    );
-  }
-  const roleBinding = getOwnProperty(powerTopology.roles, expectedScope.role_id);
-  if (
-    roleBinding === undefined ||
-    roleBinding.archetype !== "intelligence_office" ||
-    roleBinding.command_node_id !== powerTopology.national_high_command
-  ) {
-    return singleDetailError(
-      "UNKNOWN_ROLE_OR_POWER",
-      "Expected role is not a valid intelligence_office seat bound to national_high_command.",
-      "$.expectedScope.role_id",
-      "UNKNOWN_ROLE_OR_POWER",
-      "role_id must bind as intelligence_office to national_high_command."
-    );
+  const activeTheatersResult = verifyIntelligenceRoleBinding(expectedScope, roleTopology);
+  if (!activeTheatersResult.ok) {
+    return activeTheatersResult;
   }
 
   const parsedResult = parseRawLlmJsonObject(rawJson);
@@ -357,37 +557,70 @@ export function parseIntelligenceOfficeOutput(
   }
 
   const output = parsed as unknown as IntelligenceOfficeOutput;
-  const activeTheaterSet = new Set<string>(powerCheck.value.activeTheaterIds);
-  const seenBriefTheaters = new Set<string>();
-  for (let index = 0; index < output.sector_briefs.length; index += 1) {
-    const theaterId = output.sector_briefs[index]!.theater_command_id;
-    if (!activeTheaterSet.has(theaterId)) {
-      return singleDetailError(
-        "UNKNOWN_ROLE_OR_POWER",
-        "sector_briefs references an unknown or foreign theater command node.",
-        `$.sector_briefs[${index}].theater_command_id`,
-        "UNKNOWN_ROLE_OR_POWER",
-        "sector_briefs theater_command_id must be an active theater of this major power."
-      );
-    }
-    if (seenBriefTheaters.has(theaterId)) {
-      return singleDetailError(
-        "SCHEMA_VALIDATION_FAILED",
-        "sector_briefs contains duplicate theater_command_id entries.",
-        `$.sector_briefs[${index}].theater_command_id`,
-        "DUPLICATE_THEATER_BRIEF",
-        "Each active theater may appear at most once in sector_briefs."
-      );
-    }
-    seenBriefTheaters.add(theaterId);
+  const briefsCheck = validateUniqueActiveTheaterReferences(
+    output.sector_briefs,
+    activeTheatersResult.value,
+    "$.sector_briefs",
+    "DUPLICATE_THEATER_BRIEF"
+  );
+  if (!briefsCheck.ok) {
+    return briefsCheck;
   }
 
   return okResult(output);
 }
 
+/** Translates a schema-validated `CivilianLeadershipOutput` or `HighCommandOutput` into `TranslatedStage2Output`. */
+function translateValidatedStage2Output(
+  parsed: Record<string, unknown>,
+  archetype: StrategicRoleScope["archetype"],
+  activeTheaterIds: readonly CommandNodeId[]
+): PromptMemoryResult<TranslatedStage2Output> {
+  if (archetype === "civilian_leadership") {
+    const output = parsed as unknown as CivilianLeadershipOutput;
+    return okResult({
+      archetype: "civilian_leadership",
+      actions: output.strategic_actions,
+      summary: output.policy_summary,
+      industrialOutlook: output.industrial_outlook,
+      strategicNotes: output.strategic_notes
+    });
+  }
+
+  const output = parsed as unknown as HighCommandOutput;
+  const directivesCheck = validateUniqueActiveTheaterReferences(
+    output.standing_directives.theater_directives,
+    activeTheaterIds,
+    "$.standing_directives.theater_directives",
+    "DUPLICATE_THEATER_DIRECTIVE"
+  );
+  if (!directivesCheck.ok) {
+    return directivesCheck;
+  }
+
+  return okResult({
+    archetype: "high_command",
+    actions: output.strategic_actions,
+    summary: output.standing_directives.national_intent,
+    standingDirectives: output.standing_directives,
+    strategicNotes: output.strategic_notes
+  });
+}
+
 /**
  * Parses, validates, and translates a Stage 2 `civilian_leadership` or `high_command` output,
- * enforcing upfront RBAC, pre-union action count limits, and write-disjoint Stage 2 action partitioning.
+ * enforcing upfront RBAC, `MAX_STAGE2_ACTIONS_PER_ROLE`, canonical `TurnAction` validation with
+ * `$.strategic_actions[index]` error paths, write-disjoint action partitioning, and High Command
+ * active-theater directive checks.
+ *
+ * @param rawJson - Raw JSON text emitted by `civilian_leadership` or `high_command`.
+ * @param expectedScope - Expected `(side_id, major_power_id, role_id, turn, archetype)` scope.
+ * @param roleTopology - Scenario role topology verifying seat binding and active theaters.
+ * @param partition - Optional custom write-disjoint Stage 2 action partition.
+ * @returns `TranslatedStage2Output` on success, or `INVALID_JSON`, `PAYLOAD_TOO_LARGE`,
+ * `INVALID_ACTION_PARTITION`, `INTELLIGENCE_ACTION_FORBIDDEN`, `DISALLOWED_ACTION_FOR_ROLE`,
+ * `CROSS_FACTION_ISOLATION_VIOLATION`, `UNKNOWN_ROLE_OR_POWER`, `INVALID_STAFF_STAGE`, or
+ * `SCHEMA_VALIDATION_FAILED` on failure.
  */
 export function parseAndTranslateStage2Output(
   rawJson: string,
@@ -407,69 +640,9 @@ export function parseAndTranslateStage2Output(
     return partitionResult;
   }
 
-  const planResult = resolveStaffCyclePlan(
-    roleTopology,
-    expectedScope.major_power_id,
-    partition
-  );
-  if (!planResult.ok) {
-    return planResult;
-  }
-  const powerTopology = roleTopology.major_powers[expectedScope.major_power_id]!;
-  const powerCheck = validatePowerRoleTopology(powerTopology);
-  if (!powerCheck.ok) {
-    return powerCheck;
-  }
-
-  if (powerTopology.side_id !== expectedScope.side_id) {
-    return singleDetailError(
-      "CROSS_FACTION_ISOLATION_VIOLATION",
-      "Expected Stage 2 scope side_id disagrees with RoleTopology.",
-      "$.expectedScope.side_id",
-      "CROSS_FACTION_ISOLATION_VIOLATION",
-      "Target side_id does not match powerTopology.side_id."
-    );
-  }
-
-  const roleBinding = getOwnProperty(powerTopology.roles, expectedScope.role_id);
-  if (roleBinding === undefined) {
-    return singleDetailError(
-      "UNKNOWN_ROLE_OR_POWER",
-      "Expected Stage 2 role_id is absent from RoleTopology.",
-      "$.expectedScope.role_id",
-      "UNKNOWN_ROLE_OR_POWER",
-      "role_id was not found in powerTopology.roles."
-    );
-  }
-  if (roleBinding.archetype === "intelligence_office") {
-    return singleDetailError(
-      "INTELLIGENCE_ACTION_FORBIDDEN",
-      "Intelligence Office role cannot emit Stage 2 strategic actions.",
-      "$.expectedScope.role_id",
-      "INTELLIGENCE_ACTION_FORBIDDEN",
-      "intelligence_office seats are strictly read-only."
-    );
-  }
-  if (roleBinding.archetype === "theater_branch_commander") {
-    return singleDetailError(
-      "DISALLOWED_ACTION_FOR_ROLE",
-      "Theater commander role cannot emit Stage 2 strategic actions.",
-      "$.expectedScope.role_id",
-      "DISALLOWED_ACTION_FOR_ROLE",
-      "theater_branch_commander seats cannot execute Stage 2 strategic action outputs."
-    );
-  }
-  if (
-    roleBinding.archetype !== expectedScope.archetype ||
-    roleBinding.command_node_id !== powerTopology.national_high_command
-  ) {
-    return singleDetailError(
-      "UNKNOWN_ROLE_OR_POWER",
-      "Expected Stage 2 archetype disagrees with RoleTopology role binding.",
-      "$.expectedScope.role_id",
-      "UNKNOWN_ROLE_OR_POWER",
-      "Role binding archetype or command_node_id disagrees with expectedScope."
-    );
+  const activeTheatersResult = verifyStrategicRoleBinding(expectedScope, roleTopology, partition);
+  if (!activeTheatersResult.ok) {
+    return activeTheatersResult;
   }
 
   const parsedResult = parseRawLlmJsonObject(rawJson);
@@ -483,39 +656,12 @@ export function parseAndTranslateStage2Output(
     return scopePreCheck;
   }
 
-  // Enforce MAX_STAGE2_ACTIONS_PER_ROLE BEFORE per-element TurnAction union/partition checks.
-  const rawActions = parsed.strategic_actions;
-  if (!Array.isArray(rawActions) || rawActions.length > MAX_STAGE2_ACTIONS_PER_ROLE) {
-    return singleDetailError(
-      "SCHEMA_VALIDATION_FAILED",
-      "strategic_actions must be an array within MAX_STAGE2_ACTIONS_PER_ROLE.",
-      "$.strategic_actions",
-      "MAX_ITEMS_VIOLATION",
-      "strategic_actions is missing, not an array, or exceeds MAX_STAGE2_ACTIONS_PER_ROLE."
-    );
-  }
-
-  // Check canonical TurnAction schema & partition membership BEFORE partition-filtered role schema.
-  const allowedActionSet = new Set<Stage2ActionKind>(
+  const actionsCheck = validateStage2StrategicActions(
+    parsed.strategic_actions,
     partitionResult.value.byArchetype[expectedScope.archetype]
   );
-  for (let index = 0; index < rawActions.length; index += 1) {
-    const candidateAction = rawActions[index];
-    const canonicalCheck = validateAgainstJsonSchema(TURN_ACTION_SCHEMA, candidateAction);
-    if (!canonicalCheck.ok) {
-      return canonicalCheck;
-    }
-    const typedAction = candidateAction as TurnAction;
-    const actionKey = `${typedAction.domain}:${typedAction.action.kind}` as Stage2ActionKind;
-    if (!allowedActionSet.has(actionKey)) {
-      return singleDetailError(
-        "DISALLOWED_ACTION_FOR_ROLE",
-        "Stage 2 strategic action is outside this role's write-disjoint action partition.",
-        `$.strategic_actions[${index}]`,
-        "DISALLOWED_ACTION_FOR_ROLE",
-        "Action is tactical or owned by another strategic role archetype."
-      );
-    }
+  if (!actionsCheck.ok) {
+    return actionsCheck;
   }
 
   const roleSchemaResult = buildRoleOutputSchema(expectedScope.archetype, "strategic", partition);
@@ -527,57 +673,24 @@ export function parseAndTranslateStage2Output(
     return roleValidation;
   }
 
-  if (expectedScope.archetype === "civilian_leadership") {
-    const output = parsed as unknown as CivilianLeadershipOutput;
-    return okResult({
-      archetype: "civilian_leadership",
-      actions: output.strategic_actions,
-      summary: output.policy_summary,
-      industrialOutlook: output.industrial_outlook,
-      strategicNotes: output.strategic_notes
-    });
-  }
-
-  const output = parsed as unknown as HighCommandOutput;
-  const activeTheaterSet = new Set<string>(powerCheck.value.activeTheaterIds);
-  const seenDirectiveTheaters = new Set<string>();
-  const directives = output.standing_directives.theater_directives;
-  for (let index = 0; index < directives.length; index += 1) {
-    const theaterId = directives[index]!.theater_command_id;
-    if (!activeTheaterSet.has(theaterId)) {
-      return singleDetailError(
-        "UNKNOWN_ROLE_OR_POWER",
-        "standing_directives references an unknown or foreign theater command node.",
-        `$.standing_directives.theater_directives[${index}].theater_command_id`,
-        "UNKNOWN_ROLE_OR_POWER",
-        "theater_directives theater_command_id must be an active theater of this major power."
-      );
-    }
-    if (seenDirectiveTheaters.has(theaterId)) {
-      return singleDetailError(
-        "SCHEMA_VALIDATION_FAILED",
-        "standing_directives contains duplicate theater_command_id entries.",
-        `$.standing_directives.theater_directives[${index}].theater_command_id`,
-        "DUPLICATE_THEATER_DIRECTIVE",
-        "Each active theater may appear at most once in theater_directives."
-      );
-    }
-    seenDirectiveTheaters.add(theaterId);
-  }
-
-  return okResult({
-    archetype: "high_command",
-    actions: output.strategic_actions,
-    summary: output.standing_directives.national_intent,
-    standingDirectives: output.standing_directives,
-    strategicNotes: output.strategic_notes
-  });
+  return translateValidatedStage2Output(
+    parsed,
+    expectedScope.archetype,
+    activeTheatersResult.value
+  );
 }
 
 /**
- * Parses a Stage 3 `TheaterOperationalOutput`, normalizes optional nullable fields,
- * and validates root preconditions, header parity, cycle-guarded subtree ownership,
- * all sub-plan domain rules, and `MAX_PLAN_*` caps against `context`.
+ * Parses a Stage 3 `TheaterOperationalOutput`, normalizes omitted nullable fields to `null`,
+ * audits supplied views, and verifies root preconditions, outer/inner header parity, cycle-guarded
+ * subtree ownership, all 8 `NavalObjective` custody rules, map bounds, and `MAX_PLAN_*` caps.
+ *
+ * @param rawJson - Raw JSON text emitted by a Stage 3 `theater_branch_commander`.
+ * @param context - Validation context providing `roleTopology`, `expectedScope`, views, and optional `mapBounds`.
+ * @returns Normalized, verified `TheaterOperationalOutput` on success, or structured non-reflecting
+ * `PromptMemoryError` (`INVALID_JSON`, `PAYLOAD_TOO_LARGE`, `INVALID_CONFIGURATION`,
+ * `TAINTED_GROUND_TRUTH_FIELD`, `CROSS_FACTION_ISOLATION_VIOLATION`, `UNKNOWN_ROLE_OR_POWER`,
+ * `SCHEMA_VALIDATION_FAILED`, or `SUBTREE_OWNERSHIP_VIOLATION`) on failure.
  */
 export function parseAndValidateTheaterOperationalOutput(
   rawJson: string,

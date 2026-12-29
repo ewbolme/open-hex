@@ -701,6 +701,21 @@
 - **Affected Contracts / Cuts:** `agent_prompts_and_memory` (Step 5 Code Critic starting now).
 - **How to Revisit:** Any finding surfaced by Code Critic Iteration 1 will be triaged under the Code Review Policy and repaired via additive Red + fresh Green before Confirmation 3.
 
+### DEC-051 — Cut 6 (`agent_prompts_and_memory`) Step 5 Code Critic Iteration 1 Triage (`CODE-001`–`CODE-030`)
+- **Authority:** Elephant decision (delegated upfront by user — Step 5 Executive Triage under Code Review Policy)
+- **Cut:** `agent_prompts_and_memory` (`packages/agent-prompts-and-memory`)
+- **Impact:** High (accepts all 30 Code Critic Iteration 1 findings — `3` 🔴 Blockers, `22` 🟡 Majors, `5` 🟢 Nits — closing real security/crash/correctness defects across `CINV-2` hex visibility validation, cyclic JS schema / `__proto__` cloning safety, non-nullable allowlist container validation, `0..=100` supply distribution scale, post-`JSON.parse` lone-surrogate checking, Stage 3 `fowView` map-bounds & active-minor parity with Cut 5, `synthesizeFallbackStandingDirectives` integrity, provider projection nullability/container handling, strict JSON `const`/`enum` equality, strategic sealing/compaction caps & sorting, retry-feedback newline/combined-ceiling capping, empty bucket shell bloat, missing `secondary_sightings` & `own_diplomacy_summary`, Stage 2 error index pathing, TypeScript AST-based `scripts/lint.mjs` + `tests/lint_and_hygiene.test.js`, and `AGENTS.md` JSDoc/decomposition/deduplication hygiene)
+- **Related Findings:** `agent_prompts_and_memory` `code_critic_report.md` Iteration 1 (`CHANGES_REQUESTED`: `3` 🔴 Blockers `CODE-001`–`CODE-003`, `22` 🟡 Majors `CODE-004`–`CODE-025`, `5` 🟢 Nits `CODE-026`–`CODE-030`; all 23/23 files clean full-audited across 14 sharded critic tasks with `0` compactions)
+- **Decision:**
+  1. **Accept All 30 Findings (`CODE-001`–`CODE-030`):** Every finding identifies either a real security/correctness/crash defect (`CODE-001`–`CODE-020`, `CODE-026`–`CODE-027`) or genuine `AGENTS.md` maintainability/doc/layout debt (`CODE-021`–`CODE-025`, `CODE-028`–`CODE-030`).
+  2. **Focused Additive Red Coverage (`CODE-001`–`CODE-020`, `CODE-026`, `CODE-027`):** Append compact, table-driven regression tests (failure case + valid neighbor, strictly zero edits to existing 88 passing tests) plus new `packages/agent-prompts-and-memory/tests/lint_and_hygiene.test.js` covering `scripts/lint.mjs` and `INV-7`.
+  3. **Preserve Locked Allowlist Parity Shape (`CODE-003`):** Keep `ProtocolAllowlistNode` objects returned by `getProtocolInputAllowlistTables()` strictly unchanged so the locked §4.3.1 CI allowlist parity test stays intact, while enforcing non-nullable container/element semantics internally in `allowlist_tables.ts` and `audit.ts`.
+  4. **Sequential Dependency-Grouped Fresh Green Repair Batches:** Split the 30-finding repair cleanly into 2 sequential fresh `sdd_egm_green_implementer` batches per `procedural.md` Step 5.4 (Batch 1: `scripts/lint.mjs` + core schema/validator/audit/subtree/parser/memory modules; Batch 2: `src/prompt_packing.ts` + `src/prompts.ts` carrying Batch 1's cumulative diff) to avoid compaction and keep every single function single-screen compliant before delta Code Critic Iteration 2.
+- **Rationale:** Closing all 30 findings cleanly in one structured repair round prevents real downstream bugs in Cut 7 (`llm_orchestrator`) and Cut 16 (`web_client`) (especially `CODE-004`'s `0..=100` supply scale, `CODE-001`–`CODE-003` security/crash hardening, `CODE-007` Cut 5 parity, and `CODE-016`–`CODE-020` AST linter reliability) and maximizes the chance of an immediate `APPROVED` on Code Critic Iteration 2.
+- **Main Alternative & Trade-off:** Defer `CODE-021`–`CODE-030` maintainability/Nit fixes to avoid touching 10 modules. Declined under Code Review Policy ("accept all code-review requests except demands for excessive additional tests") and `AGENTS.md`.
+- **Affected Contracts / Cuts:** `agent_prompts_and_memory` (Step 5 repair round + delta Code Critic Iteration 2).
+- **How to Revisit:** Independently re-audited by fresh delta `sdd_egm_synthesizer_code_critic` Iteration 2.
+
 
 
 
