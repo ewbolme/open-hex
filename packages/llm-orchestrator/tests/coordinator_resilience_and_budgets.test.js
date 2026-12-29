@@ -758,6 +758,10 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
     let inBackoffSleep = false;
     let backoffGateTimedOut = false;
     let siblingRanDuringBackoff = false;
+    let resolveBackoffStarted;
+    const backoffStarted = new Promise((resolve) => {
+      resolveBackoffStarted = resolve;
+    });
     let releaseBackoffGate;
     const backoffGate = new Promise((resolve) => {
       releaseBackoffGate = resolve;
@@ -769,6 +773,7 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
       }
       sleepCalls += 1;
       inBackoffSleep = true;
+      resolveBackoffStarted();
       let guardTimer;
       try {
         await Promise.race([
@@ -787,7 +792,7 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
     };
 
     const { adapter } = createHappyPathMockProvider({
-      onRequest(request) {
+      async onRequest(request) {
         if (request.correlation.stage_id === "stage_1_report") {
           stage1CallOrder.push(request.correlation.role_id);
           if (failedRoleId === null) {
@@ -798,9 +803,22 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
             if (failedRoleCalls === 1) {
               return { ok: false, error: { code: "PROVIDER_TRANSIENT_ERROR", message: "503", retryable: true } };
             }
-          } else if (inBackoffSleep && failedRoleCalls === 1) {
-            siblingRanDuringBackoff = true;
-            releaseBackoffGate();
+          } else if (failedRoleCalls === 1) {
+            let waitTimer;
+            try {
+              await Promise.race([
+                backoffStarted,
+                new Promise((resolve) => {
+                  waitTimer = setTimeout(resolve, 2_000);
+                })
+              ]);
+            } finally {
+              clearTimeout(waitTimer);
+            }
+            if (inBackoffSleep && failedRoleCalls === 1) {
+              siblingRanDuringBackoff = true;
+              releaseBackoffGate();
+            }
           }
         }
         return { ok: true, value: createLlmResponse(createRoleJsonPayload(request), { usage: smallUsage }) };
@@ -834,7 +852,8 @@ describe("Atomic token budgeting and Stage 3 reserve clamping (G-2, INV-7)", () 
     assert.equal(backoffGateTimedOut, false);
     assert.equal(siblingRanDuringBackoff, true);
     assert.equal(failedRoleCalls, 2);
-    assert.equal(stage1CallOrder[1] !== failedRoleId && stage1CallOrder[2] === failedRoleId, true);
+    assert.notEqual(stage1CallOrder[1], failedRoleId);
+    assert.equal(stage1CallOrder[2], failedRoleId);
     assert.equal(outcome.value.fallbackSummary.byCause.budget_exceeded, 0);
   });
 

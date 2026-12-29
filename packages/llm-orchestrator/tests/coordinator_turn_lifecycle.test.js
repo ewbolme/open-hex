@@ -254,6 +254,7 @@ describe("Topology-generic turn lifecycle and Stage 2/3 invariants (G-2, INV-1, 
       const methods = transport.calls.map((entry) => entry.method);
       assert.equal(methods.filter((name) => name === "beginStage2").length, 1, topologyCase.label);
       assert.equal(methods.filter((name) => name === "finishStage2").length, 1, topologyCase.label);
+      assert.equal(outcome.value.fallbackSummary.fallbackRoleSeats, 0, topologyCase.label);
       assert.equal(outcome.value.fallbackSummary.fallbackRate, 0, topologyCase.label);
       assert.equal(outcome.value.fallbackSummary.benchmarkInvalidated, false, topologyCase.label);
       if (topologyCase.variant === "multi_wave_strategic") {

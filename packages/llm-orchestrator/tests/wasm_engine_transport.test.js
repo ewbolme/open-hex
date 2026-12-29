@@ -16,6 +16,11 @@ import {
 } from "./coordinator_fixtures.js";
 import { DEFAULT_MATCH_SEED } from "./scenario_fixtures.js";
 
+/** Returns true when a value is a non-null plain JSON object. */
+function isPlainObject(candidate) {
+  return candidate !== null && typeof candidate === "object" && !Array.isArray(candidate);
+}
+
 /** Creates a controllable mock Cut 14 `WasmBridgeModule` tracking instances and `.free()` calls. */
 function createMockWasmBridgeModule(options = {}) {
   const initCalls = [];
@@ -60,6 +65,31 @@ function createMockWasmBridgeModule(options = {}) {
               });
             }
           }
+          if (
+            (parsedRequest.op === "validate_action" || parsedRequest.op === "apply_action") &&
+            !isPlainObject(parsedRequest.action)
+          ) {
+            return JSON.stringify({
+              kind: "error",
+              error: {
+                code: "INVALID_REQUEST",
+                validation_error: null,
+                fow_error_code: null,
+                message: `Missing action payload for op: ${String(parsedRequest.op)}`
+              }
+            });
+          }
+          if (parsedRequest.op === "execute_theater_plan" && !isPlainObject(parsedRequest.request)) {
+            return JSON.stringify({
+              kind: "error",
+              error: {
+                code: "INVALID_REQUEST",
+                validation_error: null,
+                fow_error_code: null,
+                message: "Missing request payload for op: execute_theater_plan"
+              }
+            });
+          }
           const responses = {
             abi_version: { kind: "abi_version", abi_version: instanceRecord.abiVersion() },
             init_match: { kind: "state_summary", summary: createEngineStateSummaryFixture() },
@@ -90,7 +120,17 @@ function createMockWasmBridgeModule(options = {}) {
             },
             shutdown: { kind: "shutdown_ack" }
           };
-          return JSON.stringify(responses[parsedRequest.op] ?? { kind: "shutdown_ack" });
+          return JSON.stringify(
+            responses[parsedRequest.op] ?? {
+              kind: "error",
+              error: {
+                code: "INVALID_REQUEST",
+                validation_error: null,
+                fow_error_code: null,
+                message: `Unknown op: ${String(parsedRequest.op)}`
+              }
+            }
+          );
         },
         free() {
           instanceRecord.freeCount += 1;
@@ -310,6 +350,19 @@ describe("createWasmEngineTransport WebAssembly.RuntimeError recovery (G-5, INV-
         assert.equal(mock.initCalls.length, 2, failureCase.label);
         assert.equal(mock.createdInstances[1].freeCount, failureCase.expectedFreshFrees, failureCase.label);
       }
+
+      const initCountAfterPoison = mock.initCalls.length;
+      const freshFreeCountAfterPoison =
+        mock.createdInstances.length === 2 ? mock.createdInstances[1].freeCount : null;
+      const postPoisonResult = await transportResult.value.getStateSummary();
+      assert.equal(postPoisonResult.ok, false, failureCase.label);
+      assert.equal(postPoisonResult.error.code, "WASM_RUNTIME_RECOVERY_FAILED", failureCase.label);
+      assert.equal(mock.initCalls.length, initCountAfterPoison, failureCase.label);
+      assert.equal((await transportResult.value.shutdown()).ok, true, failureCase.label);
+      assert.equal(mock.createdInstances[0].freeCount, 0, failureCase.label);
+      if (freshFreeCountAfterPoison !== null) {
+        assert.equal(mock.createdInstances[1].freeCount, freshFreeCountAfterPoison, failureCase.label);
+      }
     }
   });
 
@@ -344,10 +397,20 @@ describe("createWasmEngineTransport WebAssembly.RuntimeError recovery (G-5, INV-
 
     const trapPromise = transportResult.value.getStateSummary();
     await restoreStarted;
-    const shutdownPromise = transportResult.value.shutdown();
+    let shutdownSettled = false;
+    const shutdownPromise = transportResult.value.shutdown().then((shutdownResult) => {
+      shutdownSettled = true;
+      return shutdownResult;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(shutdownSettled, false);
+
     allowRestoreFinish();
-    await Promise.all([trapPromise, shutdownPromise]);
+    const shutdownResult = await shutdownPromise;
+    assert.equal(shutdownResult.ok, true);
     assert.equal(mock.createdInstances[0].freeCount, 0);
     assert.equal(mock.createdInstances[1].freeCount, 1);
+    const trapOutcome = await trapPromise;
+    assert.equal(trapOutcome.ok, false);
   });
 });
