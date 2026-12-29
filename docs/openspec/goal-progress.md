@@ -1,24 +1,26 @@
 # Open-Hex Goal Progress
 
-- **Status:** PAUSED BY USER REQUEST — Cut 5 (`tactical_executor`) **COMPLETED & VERIFIED (`VERIFIED`)** (`5 / 17` cuts complete); waiting for explicit user instruction to resume at Cut 6 (`agent_prompts_and_memory`)
-- **Timestamp:** 2026-12-27T18:45:00-06:00 (`2026-12-28T00:45:00Z`)
-- **Branch:** `goal-mode` (synced with `origin/goal-mode`; clean working tree; zero active background tasks or timers)
+- **Status:** ACTIVE — Cut 6 (`agent_prompts_and_memory`) Design Promoted (`DEC-044`); Starting `/sdd-egm-review agent_prompts_and_memory` Iteration 1
+- **Timestamp:** 2026-12-28T23:44:00-06:00 (`2026-12-29T05:44:00Z`)
+- **Branch:** `goal-mode` (Cut 6 starting revision `0dc0896`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Last Completed Cut:** Cut 5 `tactical_executor` (`VERIFIED`; starting revision `4d970a5`, completed with `95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask` including `5/5` Windows NTFS junction tests, `xtask check`, Node ESM check, `open-hex-stdio-host --abi-version`, Code Critic Iter 2 `APPROVED` `0/0/1` + narrow `CODE-019` re-check `PASS`)
-- **Next Cut On Resume:** Cut 6 `agent_prompts_and_memory` (depends on `sim_core`, `fog_of_war`, `tactical_executor` — all `VERIFIED`), followed immediately by Cut 7 `llm_orchestrator` (**first playable CLI land-only vertical slice**)
-- **Test Lock State:** UNLOCKED & CLEAN (`.test_lock.json` cleanly unlocked at Cut 5 Step 6 Finalization)
+- **Cut 6 (`agent_prompts_and_memory`) Starting Revision:** `0dc0896`
+- **Last Completed Cut:** Cut 5 `tactical_executor` (`VERIFIED` @ `0dc0896`; `95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask`, Code Critic Iter 2 `APPROVED` + `CODE-019` `PASS`)
+- **Current Cut:** Cut 6 `agent_prompts_and_memory` (depends on `sim_core`, `fog_of_war`, `tactical_executor` — all `VERIFIED`)
+- **Current Phase:** `/sdd-egm-review agent_prompts_and_memory` Iteration 1 (design promoted at `docs/openspec/specs/agent_prompts_and_memory/design.md`, concordance lint `0`, workspace health `PASS`)
+- **Test Lock State:** UNLOCKED & CLEAN
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-043`; next ID **`DEC-044`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-044`; next ID **`DEC-045`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-27T18:44:11-06:00` (`2026-12-28T00:44:11Z`) — **PAUSED ON USER REQUEST** (automatic wake-up timer cancelled; recheck all pools on manual resume)
-  - `gemini-weekly`: **`9.69%` remaining (`0.09692`)**, resets **`2026-12-31T22:00:39Z`** (`2026-12-31 16:00:39 -06:00`)
-  - `gemini-5h`: `88.06%` remaining (`0.88060`), resets `2026-12-28T05:01:06Z`
-  - `3p-weekly`: `100.0%` remaining, resets `2027-01-04T00:44:08Z`
-  - `3p-5h`: `100.0%` remaining, resets `2026-12-28T05:44:08Z`
+- **Checked At:** `2026-12-28T23:38:53-06:00` (`2026-12-29T05:38:53Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: **`99.0%` remaining** (`0.99000`), resets `2026-12-31T22:00:39Z`
+  - `gemini-5h`: **`99.0%` remaining** (`0.98999`), resets `2026-12-29T10:38:26Z`
+  - `3p-weekly`: `100.0%` remaining
+  - `3p-5h`: `100.0%` remaining
 
 ---
 
@@ -31,7 +33,7 @@
 | 3 | `fog_of_war` | `sim_core` | **Completed & Verified (`VERIFIED`)** | `crates/fog_of_war`, `crates/xtask`, `packages/protocol-types` (`a835662`; native + `wasm32` parity + `testkit` `ReferenceEngine` PASS) |
 | 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/ground_and_supply` (`4d970a5`; `93/93` native + `4/4` `wasm32`, Code Critic Iter 2 `APPROVED` `0/0/0`) |
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | **Completed & Verified (`VERIFIED`)** | `crates/tactical_executor`, `crates/xtask`, `packages/protocol-types` (`95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask` [+ `5/5` NTFS junction], Code Critic Iter 2 `APPROVED` `0/0/1` + `CODE-019` narrow re-check `PASS`) |
-| 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | **Unblocked — Next Up** | TypeScript package (`packages/agent-prompts-and-memory` / `docs/openspec/specs/agent_prompts_and_memory/`); consumes `packages/protocol-types` (`PROTOCOL_ABI_VERSION = 5fabccb...`) |
+| 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | **In Progress — `/sdd-egm-review` (Iter 1)** | `docs/openspec/specs/agent_prompts_and_memory/design.md`, `packages/agent-prompts-and-memory` |
 | 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | Pending *(first playable CLI land-only vertical slice)* | TypeScript package + `127.0.0.1` launcher/proxy + headless CLI spawning `open-hex-stdio-host`; `docs/openspec/specs/llm_orchestrator/` |
 | 8 | `economy_and_production` | `sim_core`, `fog_of_war` | Pending *(also unblocked in Rust DAG)* | `crates/economy_and_supply` / `docs/openspec/specs/economy_and_production/` |
 | 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | Pending *(also unblocked in Rust DAG)* | `docs/openspec/specs/campaign_and_events/` |
