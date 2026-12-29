@@ -854,6 +854,21 @@
 - **Affected Contracts / Cuts:** Cut 7 `llm_orchestrator` only (`G-5`, `INV-7`); zero cross-cut or `architecture_brief.md` changes.
 - **How to Revisit:** Re-verified by `sdd_egm_synthesizer_test_audit` Iteration 2 (`--amended-requirement G-5 --amended-requirement INV-7`, `DesignAmended: true`) before Confirmation 1 & `.test_lock.json` snapshot.
 
+### DEC-062 — Cut 7 (`llm_orchestrator`) Mid-Build Cut-Local Amendment (`TEST-016` `inspect --json`) & Test Audit Iter 2 Delta Triage (`TEST-001`–`TEST-024`)
+- **Authority:** Elephant decision (delegated upfront by user — Mid-Build Cut-Local Design Amendment gate + Test Review Policy triage)
+- **Cut:** `llm_orchestrator` (`docs/openspec/specs/llm_orchestrator/design.md` §2.3.5 + 8 modified test files under `packages/llm-orchestrator/tests/`)
+- **Impact:** Low (pins the exact `open-hex-cli inspect --json` output envelope `{ state_hash: DigestHex, view: FowView }` in Cut 7 §2.3.5 with zero cross-cut impact; remediates all 7 Blockers + 9 Majors across strictly 8 touched files while leaving 12 untouched clean-audited files byte-identical to prevent Nit churn)
+- **Related Findings:** `llm_orchestrator` `test_audit_report.md` Iteration 2 (`CHANGES_REQUESTED`: `7` 🔴 Blockers `TEST-001`–`TEST-007`, `9` 🟡 Majors `TEST-008`–`TEST-016`, `8` 🟢 Nits `TEST-017`–`TEST-024`; all 20/20 split test/helper files cleanly full-audited with `0` compactions)
+- **Decision:**
+  1. **Cut-Local Amendment (`TEST-016` -> `G-6`, `INV-1`):** Pinned `open-hex-cli inspect --json` output format in `docs/openspec/specs/llm_orchestrator/design.md` §2.3.5 to `{ "state_hash": DigestHex, "view": FowView }`. Preserved `sdd_impl_status: NOT_STARTED` and all unchecked `[ ]` §4.1 deliverables; verified `sdd_egm_concordance_lint.py --structure` exit `0`.
+  2. **Test Audit Iter 2 Triage (`TEST-001`–`TEST-016` ALL ACCEPTED; In-File Nits `TEST-019`–`TEST-021`, `TEST-022a`, `TEST-024` ACCEPTED; Untouched-File Nits `TEST-017`, `TEST-018`, `TEST-022b`, `TEST-023` DEFERRED):**
+     - Delegated strictly the 8 files with Blocker/Major findings (`coordinator_turn_lifecycle.test.js`, `coordinator_resilience_and_budgets.test.js`, `coordinator_guards_and_match_loop.test.js`, `wasm_engine_transport.test.js`, `transport_security.test.js`, `stdio_engine_transport.test.js`, `launcher_proxy.test.js`, `cli_inspect_and_step.test.js`) to existing `red_worker_id` (`e76f1941-c364-4e43-a84c-55d0cd7937ec`).
+     - Left the 12 clean sibling files completely untouched (`"unchanged"`) per `procedural.md` Step 3.2 (*"Do NOT dispatch `🟢 Nit` findings on untouched sibling test files—leave untouched sibling files byte-identical to prevent Nit churn"*), deferring `TEST-017`, `TEST-018`, `TEST-022` (`provider_adapters.test.js` portion), and `TEST-023` (`coordinator_fixtures.js`).
+- **Rationale:** Every Blocker and Major (`TEST-001`–`TEST-016`) identified a genuine fidelity bug (e.g., `CINV2_ISOLATION_VIOLATION` vs. `MEMORY_ENVELOPE_ERROR`, Stage 3 token math, Stage 2 prompt routing, synthetic `ABORTED` probe, `DOMException` rejection, `absent restoreSession`, async pipe flush, `60 ms` disconnect race, `inspect --json` key aliases) or coverage mask; keeping 12 clean files untouched preserves delta-only Iteration 3 scoping and 5h quota.
+- **Main Alternative & Trade-off:** Also edit the 3 untouched files for Nits `TEST-017`, `TEST-018`, `TEST-022b`, `TEST-023`. Declined per SDD-EGM Step 3.2 no-Nit-churn rule and Test Review Policy.
+- **Affected Contracts / Cuts:** Cut 7 `llm_orchestrator` only (`G-6`, `INV-1`); zero cross-cut or `architecture_brief.md` changes.
+- **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 3 (`--amended-requirement G-6 --amended-requirement INV-1`, `DesignAmended: true`) before Confirmation 1 & `.test_lock.json` snapshot.
+
 
 
 
