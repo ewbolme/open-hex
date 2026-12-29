@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-economy_and_production
 sdd_level: COMPONENT
 sdd_implements: economy_and_production
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # `economy_and_production` Technical Design Specification
@@ -385,15 +385,15 @@ Enforces the §2.2.3 guard table (`PHASE_PRODUCTION_QUEUE_TICK`; `turn_engine` o
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `crates/economy_and_production/Cargo.toml` | linter |
-| [ ] | Workspace `Cargo.toml` registration (`members` and `default-members`) | linter |
-| [ ] | Ruleset Constants, Reserved `SimPhaseId`s, Error Taxonomy & Pure Cost Helpers (`economy_and_production`) | unit, linter |
-| [ ] | Resource Extraction, Manpower Replenishment & Pure National-Aggregate Factory Scaling (`start_power_economy_turn`) | unit |
-| [ ] | Sea Convoy Route Resolution (`resolve_convoy_routes`) | unit |
-| [ ] | Monotonic Hardware Tech R&D Engine (`start_power_economy_turn` R&D tick) | unit |
-| [ ] | Read-Only `EconomyActionValidator` & Atomic Two-Phase `execute_economy_action` (All 10 `EconomyAction` Variants) | unit |
-| [ ] | Unified FIFO Production Queue Advancement, Capitulated-Order Pruning & `CINV-6` Deployment (`advance_power_production_queue`, `prune_capitulated_production_orders`) | unit |
-| [ ] | `wasm32-unknown-unknown` Canonical Hash-Parity Verification | unit |
+| [x] | `crates/economy_and_production/Cargo.toml` | linter |
+| [x] | Workspace `Cargo.toml` registration (`members` and `default-members`) | linter |
+| [x] | Ruleset Constants, Reserved `SimPhaseId`s, Error Taxonomy & Pure Cost Helpers (`economy_and_production`) | unit, linter |
+| [x] | Resource Extraction, Manpower Replenishment & Pure National-Aggregate Factory Scaling (`start_power_economy_turn`) | unit |
+| [x] | Sea Convoy Route Resolution (`resolve_convoy_routes`) | unit |
+| [x] | Monotonic Hardware Tech R&D Engine (`start_power_economy_turn` R&D tick) | unit |
+| [x] | Read-Only `EconomyActionValidator` & Atomic Two-Phase `execute_economy_action` (All 10 `EconomyAction` Variants) | unit |
+| [x] | Unified FIFO Production Queue Advancement, Capitulated-Order Pruning & `CINV-6` Deployment (`advance_power_production_queue`, `prune_capitulated_production_orders`) | unit |
+| [x] | `wasm32-unknown-unknown` Canonical Hash-Parity Verification | unit |
 
 ### 4.2 Invariant & Requirement Coverage Table
 

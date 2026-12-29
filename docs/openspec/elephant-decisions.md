@@ -1106,6 +1106,20 @@
 - **Affected Contracts / Cuts:** `economy_and_production` (Step 5 Repair Round 1 + delta Code Critic Iteration 2).
 - **How to Revisit:** Independently re-audited by fresh delta `sdd_egm_synthesizer_code_critic` Iteration 2.
 
+### DEC-078 — Cut 8 (`economy_and_production`) Code Critic Iteration 2 (`APPROVED` `0/0/1`), Confirmation 3 Approval & Step 6 Finalization (`VERIFIED`)
+- **Authority:** Elephant decision (delegated upfront by user — Confirmation 3 gate & optional Nit deferral)
+- **Cut:** `economy_and_production` (`crates/economy_and_production`, `docs/openspec/specs/economy_and_production/design.md`, `docs/openspec/architecture_brief.md`)
+- **Impact:** Medium (closes Cut 8 at `sdd_impl_status: VERIFIED` with all 9 §4.1 deliverables `[x]`, `87/87` native tests [`5` crate-internal defensive sanitization unit tests + `82` locked integration tests], `2/2` `wasm32-unknown-unknown` bit-parity tests, `0` clippy warnings across native & `wasm32`, full workspace crate regression & `xtask check` PASS, and `15/15` production/config files cleanly full-audited across 2 Code Critic iterations with `0` Blockers, `0` Majors, `16/16` Iter 1 findings `RESOLVED`, and `0` compactions, advancing the roadmap to Cut 9 `campaign_and_events`)
+- **Related Findings:** `economy_and_production` `code_critic_report.md` Iteration 2 (`APPROVED`, `0` 🔴 Blockers, `0` 🟡 Majors, `1` 🟢 Nit `CODE-017`; `16/16` Iteration 1 findings verified `RESOLVED`; `security`, `runtime_resilience`, `general`, `agentic_security`, and `prompt_governance` all `PASS` `0/0/0`; `0` compactions; all `15/15` Cut 8 production/config files cleanly full-audited across Iterations 1–2)
+- **Decision:**
+  1. **Defer 1 Optional Cosmetic Nit (`CODE-017`) With Zero Post-Audit Code Edits:** `CODE-017` notes a 15-line private `MaintenanceTargetRef<'a>` enum + `From<&'a RefitEntityRef>` impl copied between `actions.rs` and `validation.rs` (zero behavioral, security, or determinism impact). Finalizing with zero edits after Iteration 2 ensures every shipped line in `crates/economy_and_production` is 100% independently audited and conserves weekly quota (`21.33%` remaining) for Cuts 9–17.
+  2. **Confirmation 3 Approval & Step 6 Finalization:** Approved Confirmation 3 (`1. Proceed to Finalization (Recommended)`), promoted `docs/openspec/specs/economy_and_production/design.md` to `sdd_impl_status: VERIFIED` with all 9 §4.1 deliverables `[x]`, marked Cut 8 `Completed` in `docs/openspec/architecture_brief.md` Section 5, retained `test_audit_report.md` and Iteration 2 `code_critic_report.md` intact on disk, unlocked `.test_lock.json`, and verified concordance lint (`0`) + workspace health (`PASS`).
+- **Rationale:** Two Code Critic iterations achieved `0` Blockers, `0` Majors, `16/16` Iteration 1 closure, zero regressions, zero compactions, and full `15/15` clean coverage across native and `wasm32`.
+- **Main Alternative & Trade-off:** Run a 3rd Code Critic cycle solely to share `MaintenanceTargetRef<'a>`. Declined to preserve quota and avoid un-audited post-critic edits for a purely cosmetic 15-line Nit.
+- **Affected Contracts / Cuts:** Completes Cut 8 (`economy_and_production`); unblocks Cut 11 (`turn_engine`) once Cuts 9–10 land; advances goal execution immediately to Cut 9 (`campaign_and_events`).
+- **How to Revisit:** Deduplicate `MaintenanceTargetRef<'a>` opportunistically if `crates/economy_and_production` is touched during Cut 11 `turn_engine` integration.
+
+
 
 
 
