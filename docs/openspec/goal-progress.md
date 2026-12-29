@@ -1,16 +1,16 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 7 (`llm_orchestrator`) Goldfish Review Iteration 2 Remediated (`REV-043`–`REV-082`, `DEC-058`, `82` total triaged decisions); Starting Goldfish Review Iteration 3
-- **Timestamp:** 2026-12-29T07:26:30-06:00 (`2026-12-29T13:26:30Z`)
+- **Status:** ACTIVE — Cut 7 (`llm_orchestrator`) Goldfish Design Review COMPLETE (Iterations 1–3, `REV-001`–`REV-115` triaged, `0` unresolved blockers, `DEC-056`–`DEC-059`, human native Gemini support retained); Starting `/sdd-egm-build llm_orchestrator` Step 1–2 (Red Phase)
+- **Timestamp:** 2026-12-29T07:49:00-06:00 (`2026-12-29T13:49:00Z`)
 - **Branch:** `goal-mode` (Cut 7 starting revision `c87bc85`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 7 (`llm_orchestrator`) Starting Revision:** `c87bc85`
 - **Last Completed Cut:** Cut 6 `agent_prompts_and_memory` (`VERIFIED` @ `c87bc85`; `138/138` unit tests + `12/12` Windows NTFS junction tests, `lint` PASS, `pnpm -r build` PASS, `xtask check` PASS, Code Critic Iter 4 `APPROVED` `0/3/0`)
 - **Current Cut:** Cut 7 `llm_orchestrator` (depends on `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` — all `VERIFIED`)
-- **Current Phase:** `/sdd-egm-review llm_orchestrator` (Goldfish Design Review Iteration 3, `InitialFindingIdSeed: 83`)
-- **Test Lock State:** UNLOCKED (Cut 6 `.test_lock.json` removed cleanly in Step 6)
+- **Current Phase:** `/sdd-egm-build llm_orchestrator` Step 1–2 (Pre-Flight + Red Phase Test Compilation)
+- **Test Lock State:** UNLOCKED (no active `.test_lock.json`)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-058`; next ID **`DEC-059`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-059`; next ID **`DEC-060`**)
 
 ---
 
@@ -34,7 +34,7 @@
 | 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/ground_and_supply` (`4d970a5`; `93/93` native + `4/4` `wasm32`, Code Critic Iter 2 `APPROVED` `0/0/0`) |
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | **Completed & Verified (`VERIFIED`)** | `crates/tactical_executor`, `crates/xtask`, `packages/protocol-types` (`95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask` [+ `5/5` NTFS junction], Code Critic Iter 2 `APPROVED` `0/0/1` + `CODE-019` narrow re-check `PASS`) |
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | **Completed & Verified (`VERIFIED`)** | `packages/agent-prompts-and-memory` (`138/138` unit tests + `12/12` Windows NTFS junction tests, AST `lint` PASS, `xtask check` PASS, Code Critic Iter 4 `APPROVED` `0/3/0`) |
-| 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | **In Progress — `/sdd-egm-review` (Iter 3)** *(first playable CLI land-only vertical slice)* | `docs/openspec/specs/llm_orchestrator/design.md` (Iter 1–2 `REV-001`–`REV-082` remediated, `DEC-056`–`DEC-058`); TypeScript package + `127.0.0.1` launcher/proxy + `open-hex-cli` |
+| 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | **In Progress — `/sdd-egm-build` (Step 1–2 Red Phase)** *(first playable CLI land-only vertical slice)* | `docs/openspec/specs/llm_orchestrator/design.md` (3 Goldfish reviews `REV-001`–`REV-115` complete, `DEC-056`–`DEC-059`); `packages/llm-orchestrator` |
 | 8 | `economy_and_production` | `sim_core`, `fog_of_war` | Pending *(also unblocked in Rust DAG)* | `crates/economy_and_supply` / `docs/openspec/specs/economy_and_production/` |
 | 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | Pending *(also unblocked in Rust DAG)* | `docs/openspec/specs/campaign_and_events/` |
 | 10 | `naval_and_air_ops` | `sim_core`, `fog_of_war`, `ground_and_supply` | Pending *(also unblocked in Rust DAG)* | `docs/openspec/specs/naval_and_air_ops/` |
