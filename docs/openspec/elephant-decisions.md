@@ -887,6 +887,22 @@
 - **Affected Contracts / Cuts:** Cut 7 `llm_orchestrator` tests only (`packages/llm-orchestrator/tests/`).
 - **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 4 across strictly those 4 files.
 
+### DEC-064 — Cut 7 (`llm_orchestrator`) Cut-Local Amendment (`TEST-002` `fallbackRoleSeats`) & Test Audit Iter 4 Delta Triage (`TEST-001`–`TEST-005`)
+- **Authority:** Elephant decision (delegated upfront by user — Mid-Build Cut-Local Design Amendment gate + Test Review Policy triage)
+- **Cut:** `llm_orchestrator` (`docs/openspec/specs/llm_orchestrator/design.md` §§2.2.4 & 2.3.1 + strictly 3 test files under `packages/llm-orchestrator/tests/`)
+- **Impact:** Low (pins `FallbackTelemetrySummary.fallbackRoleSeats` to count unplanned fallback seats only, excluding intentional `fallback_only_mode` seats tallied in `byCause.fallback_only_mode`, keeping `fallbackRate = fallbackRoleSeats / (totalRoleSeats - byCause.fallback_only_mode)` self-consistent; closes all remaining `2` Blockers + `3` Majors across strictly 3 test files with `0` Nits)
+- **Related Findings:** `llm_orchestrator` `test_audit_report.md` Iteration 4 (`ESCALATE_SPEC_CONFLICT` `TEST-002`; `2` 🔴 Blockers `TEST-001`–`TEST-002`, `3` 🟡 Majors `TEST-003`–`TEST-005`, `0` 🟢 Nits; `test_maintainability: PASS`; `0` compactions)
+- **Decision:**
+  1. **Cut-Local Amendment (`TEST-002` -> `G-2`):** Clarified `docs/openspec/specs/llm_orchestrator/design.md` §§2.2.4 & 2.3.1 so `FallbackTelemetrySummary.fallbackRoleSeats` excludes intentional `fallback_only_mode` seats (matching `fallbackRate` and `benchmarkInvalidated`, while `byCause.fallback_only_mode` still records exact intentional fallback-only seat counts). Preserved `sdd_impl_status: NOT_STARTED` and all unchecked `[ ]` §4.1 deliverables; verified `sdd_egm_concordance_lint.py --structure` exit `0`.
+  2. **Test Audit Iter 4 Delta Triage (`TEST-001`, `TEST-003`–`TEST-005` ALL ACCEPTED across 3 files):** Delegated strictly the 3 affected files (`coordinator_resilience_and_budgets.test.js`, `coordinator_guards_and_match_loop.test.js`, `wasm_engine_transport.test.js`) to existing `red_worker_id` (`e76f1941-c364-4e43-a84c-55d0cd7937ec`) while leaving the other 17 clean-audited files byte-identical:
+     - `TEST-001`: Track `sleepCalls`, `inBackoffSleep`, `backoffGateTimedOut`, and `stage1CallOrder` in `match_retry_release` so holding permit/tokens across backoff or skipping sleep fails deterministically.
+     - `TEST-003`: Add positive `britain` LLM execution assertions (`includes("britain") === true`, `turnOutcomes[0].fallbackSummary.byCause.fallback_only_mode === 0`, `turnOutcomes[1].fallbackSummary.byCause.fallback_only_mode > 0`) to both mixed-match `runMatchLoop` tests.
+     - `TEST-004` & `TEST-005`: Replace non-protocol `"SCENARIO_ARCHIVE_ERROR"` in `createMockWasmBridgeModule` with real wire `EngineTransportErrorCode` `"UNSUPPORTED_OPERATION"`, assert zero `init_match` calls on `noPackerMock`, and return `undefined` on non-trapping paths in all 3 trap-recovery `onRequest` hooks so `abi_version`/`init_match`/`shutdown` route through the canonical mock handler.
+- **Rationale:** Keeping `fallbackRoleSeats` aligned with `fallbackRate` prevents false degradation counts in CLI and Cut 16 UI telemetry whenever a player assigns a power to `fallbackOnly`, and fixing `TEST-001`/`TEST-003`–`TEST-005` across just 3 files removes every remaining Blocker and Major (`0` Nits) so Iteration 5 converges cleanly to `APPROVED`.
+- **Main Alternative & Trade-off:** Include `fallback_only_mode` in `fallbackRoleSeats` and relax assertions in `coordinator_guards_and_match_loop.test.js` (`TEST-002` Option B). Declined because counting intentional non-LLM powers as "fallback seats" confuses operator/UI health indicators and decouples `fallbackRoleSeats` from `fallbackRate`.
+- **Affected Contracts / Cuts:** Cut 7 `llm_orchestrator` only (`G-2`); zero cross-cut or `architecture_brief.md` changes.
+- **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 5 (`--amended-requirement G-2`, `DesignAmended: true`) over strictly those 3 files.
+
 
 
 

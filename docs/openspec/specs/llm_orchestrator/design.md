@@ -448,9 +448,9 @@ export type StaffDispatchEntry =
 
 export interface FallbackTelemetrySummary {
   readonly totalRoleSeats: number;
-  readonly fallbackRoleSeats: number;
+  readonly fallbackRoleSeats: number; // unplanned fallback seats only; excludes intentional `fallback_only_mode` seats
   readonly fallbackRate: number;
-  readonly byCause: Readonly<Record<FallbackCause, number>>; // intentional `fallback_only_mode` seats tallied here, excluded from `fallbackRate` & `benchmarkInvalidated`
+  readonly byCause: Readonly<Record<FallbackCause, number>>; // intentional `fallback_only_mode` seats tallied here, excluded from `fallbackRoleSeats`, `fallbackRate`, & `benchmarkInvalidated`
   readonly benchmarkInvalidated: boolean;
 }
 
@@ -705,7 +705,7 @@ For each active `MajorPower` turn managed by `runMajorPowerTurn` (with `Fallback
    * Fetch committed `FowView` via `transport.getFowView(sideId)` **before** calling `transport.endTurn()` (capturing transient reveals before Side-end clearing).
    * Unconditionally run `syncIntelSightingsFromFowView(intelBank, postStage3Fow, memoryCompaction)` and seal both banks via `sealMemoryEnvelope` (all parsed LLM strings and `StaffDispatchEntry` nested strings already scrubbed via `scrubSecrets`).
    * If mid-turn victory occurred (per Turn-Wide Transition Rules), return `PowerTurnOutcome` with `matchEnded: true`, `finalStateHash: lastKnownStateHash`, and `endTurnResult: null`; otherwise call `endTurnResult = await transport.endTurn()`, fetch `postEndSummary = await transport.getStateSummary()`, and return `PowerTurnOutcome` (`matchEnded: postEndSummary.victor !== null`, `finalStateHash: endTurnResult.state_hash`, `roleTelemetry`, `staffDispatches`, `fallbackSummary`, `updatedMemory`, `endTurnResult`).
-* **Match Loop Semantics (`runMatchLoop`):** Executes up to `input.maxPowerTurns` sequential active `MajorPower` turns across rounds, detecting round boundaries via `stateSummary.turn` increments (resetting `roundRemainingMs = roundTimeoutMs` and `roundRemainingTokens = roundTokenBudget`), terminating cleanly on `stateSummary.victor !== null` (or `matchEnded: true`), respecting Rust skipping of capitulated powers, and routing active powers absent from `config.powerProviderMap` (or flagged in `fallbackOnlyPowers`) through `runMajorPowerTurn(..., { fallbackOnly: true })` so they advance via non-LLM `hold`/`endTurn`, emit `PowerTurnOutcome`, invoke `onTurnComplete`, and remain excluded from `fallbackRate`/`benchmarkInvalidated` (`fallback_only_mode`). Any error thrown/rejected by `onTurnComplete` halts fail-closed returning `{ ok: false, error }`. If `input.signal?.aborted` fired during a Case 3 externally canceled turn, `runMatchLoop` checks `input.signal.aborted` after `onTurnComplete` persists that turn and halts cleanly without starting another turn, returning `{ ok: false, error: { code: "ABORTED", ... } }`.
+* **Match Loop Semantics (`runMatchLoop`):** Executes up to `input.maxPowerTurns` sequential active `MajorPower` turns across rounds, detecting round boundaries via `stateSummary.turn` increments (resetting `roundRemainingMs = roundTimeoutMs` and `roundRemainingTokens = roundTokenBudget`), terminating cleanly on `stateSummary.victor !== null` (or `matchEnded: true`), respecting Rust skipping of capitulated powers, and routing active powers absent from `config.powerProviderMap` (or flagged in `fallbackOnlyPowers`) through `runMajorPowerTurn(..., { fallbackOnly: true })` so they advance via non-LLM `hold`/`endTurn`, emit `PowerTurnOutcome`, invoke `onTurnComplete`, and remain excluded from `fallbackRoleSeats`/`fallbackRate`/`benchmarkInvalidated` (`fallback_only_mode`). Any error thrown/rejected by `onTurnComplete` halts fail-closed returning `{ ok: false, error }`. If `input.signal?.aborted` fired during a Case 3 externally canceled turn, `runMatchLoop` checks `input.signal.aborted` after `onTurnComplete` persists that turn and halts cleanly without starting another turn, returning `{ ok: false, error: { code: "ABORTED", ... } }`.
 
 #### 2.3.2 Shared Provider Transport, Loopback GPU Rules, Retries & Secret Scrubbing
 
