@@ -9,7 +9,6 @@ import http from "node:http";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { PROTOCOL_ABI_VERSION } from "../../protocol-types/dist/index.js";
-import { allocateLoopbackPort } from "./test_env_helpers.js";
 import {
   ILLEGAL_UK_GROUND_MOVE_ACTION,
   LEGAL_UK_GROUND_MOVE_ACTION,
@@ -222,7 +221,7 @@ describe("open-hex-cli step mutations, zero-write guards, and --run-llm-turn (G-
 
 /** Code Critic regressions: step abort exit codes, completed-match checkpointing, bad action JSON, and fallback prose. */
 describe("open-hex-cli step Code Critic regressions (CODE-041, CODE-042, CODE-043, CODE-063)", () => {
-  /** Builds a Cut-6-valid Stage 1–3 JSON payload for UK in the minimal land scenario. */
+  /** Builds a Cut-6-valid Stage 1–2 JSON payload for UK in the minimal land scenario. */
   function buildMinimalUkSeatPayload(bucketHeader) {
     const turn = bucketHeader.turn;
     const roleId = bucketHeader.role_id;
@@ -254,10 +253,8 @@ describe("open-hex-cli step Code Critic regressions (CODE-041, CODE-042, CODE-04
         major_power_id: "uk",
         role_id: roleId,
         turn,
-        strategic_actions: [
-          { domain: "economy", action: { kind: "invest_research", tech_track_id: "armor", ic_spend: 10 } }
-        ],
-        policy_summary: "Fund armor research.",
+        strategic_actions: [],
+        policy_summary: "Conserve industrial capacity.",
         industrial_outlook: "Steady.",
         strategic_notes: []
       };
@@ -268,7 +265,16 @@ describe("open-hex-cli step Code Critic regressions (CODE-041, CODE-042, CODE-04
         major_power_id: "uk",
         role_id: roleId,
         turn,
-        strategic_actions: [],
+        strategic_actions: [
+          {
+            domain: "ground",
+            action: {
+              kind: "reassign_command",
+              target: { kind: "ground_unit", id: "uk_inf_1" },
+              new_command_node_id: "uk_theater_west"
+            }
+          }
+        ],
         standing_directives: {
           national_intent: "Hold western flank.",
           theater_directives: [
@@ -320,33 +326,31 @@ describe("open-hex-cli step Code Critic regressions (CODE-041, CODE-042, CODE-04
       assert.equal(fs.existsSync(preAbortedSessionPath), false);
 
       const neighborSessionPath = path.join(temporary.directoryPath, "neighbor.session.json");
-      const neighborRun = await invokeCapturedCli([
-        "step", "--scenario", scenarioDirectory, "--session", neighborSessionPath,
-        "--end-turn", "--engine-bin", engineBin
-      ]);
+      const neighborRun = await invokeCapturedCli(
+        [
+          "step", "--scenario", scenarioDirectory, "--session", neighborSessionPath,
+          "--end-turn", "--engine-bin", engineBin
+        ],
+        { signal: new AbortController().signal }
+      );
       assert.equal(neighborRun.exitCode, 0);
     } finally {
       temporary.cleanup();
     }
   });
 
-  /** CODE-041: Verifies Case 3 post-mutation aborted step --run-llm-turn persists atomically and exits 1. */
-  test("persists session atomically and returns Exit Code 1 on Case 3 mid-turn aborted step --run-llm-turn", async () => {
-    const temporary = createTemporaryDirectory("cli-step-code041-case3");
-    const engineBin = resolveBuiltStdioHostBinary();
-    const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
-    const case3AbortController = new AbortController();
-    const mockPort = await allocateLoopbackPort();
-    const case3Server = http.createServer((request, response) => {
+  /** Starts a local mock provider HTTP server that aborts `abortController` on Stage 3 operational dispatch. */
+  async function startCase3AbortServer(abortController) {
+    const server = http.createServer((request, response) => {
       const chunks = [];
       request.on("data", (chunk) => chunks.push(chunk));
       request.on("end", () => {
         const parsedBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         const bucketHeader = JSON.parse(parsedBody.messages[1].content.split("\n")[1]).header;
-        if (bucketHeader.archetype === "high_command") {
-          case3AbortController.abort();
+        if (bucketHeader.phase === "operational") {
+          abortController.abort();
           response.writeHead(500, { "content-type": "application/json", connection: "close" });
-          response.end(JSON.stringify({ error: "aborted during high_command" }));
+          response.end(JSON.stringify({ error: "aborted during operational stage" }));
           return;
         }
         const payload = buildMinimalUkSeatPayload(bucketHeader);
@@ -360,9 +364,29 @@ describe("open-hex-cli step Code Critic regressions (CODE-041, CODE-042, CODE-04
         );
       });
     });
-    await new Promise((resolve) => case3Server.listen(mockPort, "127.0.0.1", resolve));
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    return { server, port: address.port };
+  }
 
+  /** CODE-041: Verifies Case 3 post-mutation aborted step --run-llm-turn persists atomically and exits 1. */
+  test("persists session atomically and returns Exit Code 1 on Case 3 mid-turn aborted step --run-llm-turn", async () => {
+    const temporary = createTemporaryDirectory("cli-step-code041-case3");
+    let case3Server = null;
     try {
+      const engineBin = resolveBuiltStdioHostBinary();
+      const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
+      const case3AbortController = new AbortController();
+      const started = await startCase3AbortServer(case3AbortController);
+      case3Server = started.server;
+
       const configPath = path.join(temporary.directoryPath, "case3.config.json");
       const case3SessionPath = path.join(temporary.directoryPath, "case3.session.json");
       fs.writeFileSync(
@@ -373,7 +397,7 @@ describe("open-hex-cli step Code Critic regressions (CODE-041, CODE-042, CODE-04
             local_mock: {
               providerId: "local_mock",
               kind: "openai_compatible",
-              baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+              baseUrl: `http://127.0.0.1:${started.port}/v1`,
               defaultModel: "mock-model"
             }
           },
@@ -389,13 +413,61 @@ describe("open-hex-cli step Code Critic regressions (CODE-041, CODE-042, CODE-04
         ],
         { signal: case3AbortController.signal }
       );
+      assert.equal(case3AbortController.signal.aborted, true);
       assert.equal(case3Run.exitCode, 1);
       assert.equal(fs.existsSync(case3SessionPath), true);
+
       const savedCase3Session = JSON.parse(fs.readFileSync(case3SessionPath, "utf8"));
+      assert.equal(savedCase3Session.hasUncommittedHumanActions, false);
       assert.ok(savedCase3Session.replayStream.length >= 2);
+      assert.equal(
+        savedCase3Session.replayStream.some(
+          (entry) => entry.kind === "action" && entry.action?.action?.kind === "reassign_command"
+        ),
+        true
+      );
+      assert.equal(savedCase3Session.replayStream.at(-1)?.kind, "end_turn");
+      assert.equal(savedCase3Session.checkpoints.length, 1);
+
+      const stage3Record = savedCase3Session.roleTelemetry.find(
+        (record) => record.correlation.stage_id === "stage_ops" && record.correlation.role_id === "theater_west"
+      );
+      assert.ok(stage3Record, "Expected Stage 3 operational telemetry record");
+      assert.equal(stage3Record.status, "fallback");
+      assert.equal(stage3Record.fallbackCause, "aborted");
+      for (const [stageId, roleId] of [
+        ["stage_report", "theater_west"],
+        ["stage_strat_intel", "intel"],
+        ["stage_strat_intel", "civilian"],
+        ["stage_strat_hc", "high_cmd"]
+      ]) {
+        const seatRecord = savedCase3Session.roleTelemetry.find(
+          (record) => record.correlation.stage_id === stageId && record.correlation.role_id === roleId
+        );
+        assert.ok(seatRecord, `Expected telemetry record for ${stageId}:${roleId}`);
+        assert.equal(seatRecord.status, "succeeded", `${stageId}:${roleId}`);
+      }
+
+      const replayRun = await invokeCapturedCli([
+        "replay", "--session", case3SessionPath, "--engine-bin", engineBin
+      ]);
+      assert.equal(replayRun.exitCode, 0);
+
+      const unabortedMockSessionPath = path.join(temporary.directoryPath, "unaborted_mock.session.json");
+      const unabortedMockRun = await invokeCapturedCli(
+        [
+          "step", "--scenario", scenarioDirectory, "--session", unabortedMockSessionPath,
+          "--run-llm-turn", "--mode", "mock", "--engine-bin", engineBin
+        ],
+        { signal: new AbortController().signal }
+      );
+      assert.equal(unabortedMockRun.exitCode, 0);
+      assert.equal(fs.existsSync(unabortedMockSessionPath), true);
     } finally {
-      case3Server.closeAllConnections();
-      await new Promise((resolve) => case3Server.close(resolve));
+      if (case3Server && case3Server.listening) {
+        case3Server.closeAllConnections();
+        await new Promise((resolve) => case3Server.close(resolve));
+      }
       temporary.cleanup();
     }
   });
@@ -487,7 +559,7 @@ describe("open-hex-cli step Code Critic regressions (CODE-041, CODE-042, CODE-04
       const scenarioDirectory = writeMinimalLandScenarioDirectory(path.join(temporary.directoryPath, "scenario"));
       const victorHostPath = writeVictorStdioHostScript(temporary.directoryPath);
       const completedSessionPath = path.join(temporary.directoryPath, "completed.session.json");
-      const requireFlag = `--require=${victorHostPath.replace(/\\/g, "/")}`;
+      const requireFlag = `--require ${JSON.stringify(victorHostPath.replace(/\\/g, "/"))}`;
       process.env.NODE_OPTIONS = previousNodeOptions ? `${previousNodeOptions} ${requireFlag}` : requireFlag;
 
       const seedVictoryTurn = await invokeCapturedCli([
