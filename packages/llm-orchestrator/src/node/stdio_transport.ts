@@ -24,6 +24,7 @@ import {
   type StdioTransportOptions,
   scrubSecrets
 } from "@open-hex/llm-orchestrator";
+import { MAX_INT32_TIMEOUT_MS } from "../../dist/browser/constants.js";
 import {
   buildEngineTransportRpcMethods,
   validateWireResponseEnvelope
@@ -53,8 +54,28 @@ interface QueuedStdioRequest {
   readonly resolve: (result: OrchestratorResult<EngineTransportResponse>) => void;
 }
 
-/** Checks whether `candidatePath` exists and is a regular file (or symlink to regular file). */
-function isExistingExecutableFile(candidatePath: string): boolean {
+/** Mutable runtime state shared across stdio transport framing, queue, and shutdown helpers. */
+interface StdioTransportState {
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly requestTimeoutMs: number;
+  readonly unregisterProcessListeners: () => void;
+  poisonedReason: OrchestratorError | null;
+  shuttingDown: boolean;
+  shutdownPromise: Promise<OrchestratorResult<void>> | null;
+  childExited: boolean;
+  stderrTail: Buffer;
+  stdoutChunks: Buffer[];
+  stdoutBufferedBytes: number;
+  inFlight: {
+    readonly request: QueuedStdioRequest;
+    readonly timerHandle: ReturnType<typeof setTimeout>;
+  } | null;
+  readonly pendingQueue: QueuedStdioRequest[];
+  cleanupActiveDrainListeners: (() => void) | null;
+}
+
+/** Reports whether `candidatePath` exists and resolves to a regular file. */
+function isExistingRegularFile(candidatePath: string): boolean {
   try {
     return fs.statSync(candidatePath).isFile();
   } catch {
@@ -78,7 +99,7 @@ export function resolveStdioHostBinary(options?: {
   const environment = options?.env ?? process.env;
   if (options?.engineBin !== undefined && options.engineBin.trim().length > 0) {
     const explicitPath = options.engineBin.trim();
-    if (isExistingExecutableFile(explicitPath)) {
+    if (isExistingRegularFile(explicitPath)) {
       return okResult(explicitPath);
     }
     return errorResult(
@@ -90,13 +111,13 @@ export function resolveStdioHostBinary(options?: {
 
   const environmentBinary = environment.OPEN_HEX_ENGINE_BIN;
   if (typeof environmentBinary === "string" && environmentBinary.trim().length > 0) {
-    const trimmedEnvPath = environmentBinary.trim();
-    if (isExistingExecutableFile(trimmedEnvPath)) {
-      return okResult(trimmedEnvPath);
+    const trimmedEnvironmentPath = environmentBinary.trim();
+    if (isExistingRegularFile(trimmedEnvironmentPath)) {
+      return okResult(trimmedEnvironmentPath);
     }
     return errorResult(
       "ENGINE_TRANSPORT_ERROR",
-      `OPEN_HEX_ENGINE_BIN target not found at "${trimmedEnvPath}".`,
+      `OPEN_HEX_ENGINE_BIN target not found at "${trimmedEnvironmentPath}".`,
       false
     );
   }
@@ -105,11 +126,11 @@ export function resolveStdioHostBinary(options?: {
   const binaryFilename =
     process.platform === "win32" ? "open-hex-stdio-host.exe" : "open-hex-stdio-host";
   const releaseCandidate = path.join(workspaceRoot, "target", "release", binaryFilename);
-  if (isExistingExecutableFile(releaseCandidate)) {
+  if (isExistingRegularFile(releaseCandidate)) {
     return okResult(releaseCandidate);
   }
   const debugCandidate = path.join(workspaceRoot, "target", "debug", binaryFilename);
-  if (isExistingExecutableFile(debugCandidate)) {
+  if (isExistingRegularFile(debugCandidate)) {
     return okResult(debugCandidate);
   }
 
@@ -174,354 +195,330 @@ function forceKillChild(child: ChildProcessWithoutNullStreams): void {
   }
 }
 
-/**
- * Spawns `open-hex-stdio-host` with `{ shell: false }`, performs the startup
- * `abi_version` handshake against `PROTOCOL_ABI_VERSION`, and returns a serialized,
- * fail-closed `EngineTransport` (`design.md` §2.3.4).
- *
- * `options.env` governs binary lookup exclusively and is never forwarded into
- * `child_process.spawn` (`REV-034`).
- *
- * @param options - Binary path, verbatim `engineArgs`, timeouts, and signal handler opt-in.
- * @returns Connected `EngineTransport` on success, or structured configuration/startup error.
- */
-export async function createStdioEngineTransport(
-  options: StdioTransportOptions = {}
-): Promise<OrchestratorResult<EngineTransport>> {
-  const argsCheck = validateEngineArgs(options.engineArgs);
-  if (!argsCheck.ok) {
-    return argsCheck;
+/** Formats scrubbed bounded `stderr` tail diagnostics for crash messages. */
+function formatStderrDiagnostic(state: StdioTransportState): string {
+  if (state.stderrTail.length === 0) {
+    return "";
   }
-  const startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STDIO_STARTUP_TIMEOUT_MS;
-  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_STDIO_REQUEST_TIMEOUT_MS;
-  if (!isSafeIntegerInRange(startupTimeoutMs, 1, Number.MAX_SAFE_INTEGER)) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "startupTimeoutMs must be a positive integer.",
-      false
-    );
+  const rawTail = state.stderrTail.toString("utf8").trim();
+  if (rawTail.length === 0) {
+    return "";
   }
-  if (!isSafeIntegerInRange(requestTimeoutMs, 1, Number.MAX_SAFE_INTEGER)) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "requestTimeoutMs must be a positive integer.",
-      false
+  return ` (stderr: ${scrubSecrets(rawTail, {})})`;
+}
+
+/** Detaches active backpressure drain listeners and rejects all in-flight and queued requests. */
+function rejectAllPendingRequests(
+  state: StdioTransportState,
+  error: OrchestratorError
+): void {
+  if (state.cleanupActiveDrainListeners !== null) {
+    const cleanup = state.cleanupActiveDrainListeners;
+    state.cleanupActiveDrainListeners = null;
+    cleanup();
+  }
+  if (state.inFlight !== null) {
+    const current = state.inFlight;
+    state.inFlight = null;
+    clearTimeout(current.timerHandle);
+    current.request.resolve({ ok: false, error });
+  }
+  const drained = state.pendingQueue.splice(0, state.pendingQueue.length);
+  for (const waiter of drained) {
+    waiter.resolve({ ok: false, error });
+  }
+}
+
+/** Permanently poisons transport, kills child subprocess, and rejects all queued callers. */
+function poisonAndKillTransport(state: StdioTransportState, reason: OrchestratorError): void {
+  if (state.poisonedReason === null) {
+    state.poisonedReason = reason;
+  }
+  forceKillChild(state.child);
+  rejectAllPendingRequests(state, state.poisonedReason);
+}
+
+/** Registers guarded backpressure drain listeners on `child.stdin` for a non-flushed write. */
+function attachStdinDrainListeners(state: StdioTransportState): void {
+  const cleanupDrainListeners = (): void => {
+    state.child.stdin.off("drain", onDrain);
+    state.child.stdin.off("error", onStdinFailure);
+    state.child.stdin.off("close", onStdinFailure);
+    state.child.off("exit", onStdinFailure);
+    if (state.cleanupActiveDrainListeners === cleanupDrainListeners) {
+      state.cleanupActiveDrainListeners = null;
+    }
+  };
+  const onDrain = (): void => {
+    cleanupDrainListeners();
+  };
+  const onStdinFailure = (): void => {
+    cleanupDrainListeners();
+    if (state.shuttingDown || state.poisonedReason !== null) {
+      return;
+    }
+    poisonAndKillTransport(
+      state,
+      createOrchestratorError(
+        "ENGINE_PROCESS_CRASHED",
+        `Engine subprocess stdin closed while writing request.${formatStderrDiagnostic(state)}`,
+        false
+      )
     );
+  };
+
+  state.cleanupActiveDrainListeners = cleanupDrainListeners;
+  state.child.stdin.once("drain", onDrain);
+  state.child.stdin.once("error", onStdinFailure);
+  state.child.stdin.once("close", onStdinFailure);
+  state.child.once("exit", onStdinFailure);
+}
+
+/** Pumps the next queued request onto `child.stdin` with drain/timeout/exit racing. */
+function pumpTransportQueue(state: StdioTransportState): void {
+  if (state.inFlight !== null || state.pendingQueue.length === 0 || state.shuttingDown) {
+    return;
+  }
+  if (state.poisonedReason !== null) {
+    rejectAllPendingRequests(state, state.poisonedReason);
+    return;
   }
 
-  const binaryResult = resolveStdioHostBinary({
-    engineBin: options.engineBin,
-    env: options.env,
-    workspaceRoot: options.workspaceRoot
-  });
-  if (!binaryResult.ok) {
-    return binaryResult;
-  }
+  const nextRequest = state.pendingQueue.shift()!;
+  const timerHandle = setTimeout(() => {
+    poisonAndKillTransport(
+      state,
+      createOrchestratorError(
+        "ENGINE_TIMEOUT",
+        `Engine subprocess request timed out after ${nextRequest.timeoutMs} ms.`,
+        false
+      )
+    );
+  }, nextRequest.timeoutMs);
 
-  let child: ChildProcessWithoutNullStreams;
+  state.inFlight = { request: nextRequest, timerHandle };
+
   try {
-    // REV-034: inherit ambient process.env (never forward options.env) and pass shell: false.
-    child = spawn(binaryResult.value, [...argsCheck.value], {
-      stdio: ["pipe", "pipe", "pipe"],
-      shell: false
-    });
+    const flushedImmediately = state.child.stdin.write(nextRequest.linePayload, "utf8");
+    if (!flushedImmediately) {
+      attachStdinDrainListeners(state);
+    }
   } catch {
-    return errorResult(
-      "ENGINE_TRANSPORT_ERROR",
-      "Failed to spawn open-hex-stdio-host subprocess.",
-      false
+    poisonAndKillTransport(
+      state,
+      createOrchestratorError(
+        "ENGINE_PROCESS_CRASHED",
+        `Failed writing request to engine subprocess stdin.${formatStderrDiagnostic(state)}`,
+        false
+      )
     );
   }
+}
 
-  let poisonedReason: OrchestratorError | null = null;
-  let shuttingDown = false;
-  let shutdownPromise: Promise<OrchestratorResult<void>> | null = null;
-  let childExited = false;
+/** Delivers one complete raw newline-terminated stdout frame to the in-flight caller without pumping yet. */
+function handleCompletedStdoutFrame(state: StdioTransportState, frameBytes: Buffer): void {
+  if (state.shuttingDown) {
+    return;
+  }
+  if (state.inFlight === null) {
+    poisonAndKillTransport(
+      state,
+      createOrchestratorError(
+        "ENGINE_TRANSPORT_ERROR",
+        "Received unsolicited stdout frame from engine subprocess while idle.",
+        false
+      )
+    );
+    return;
+  }
 
-  let stderrTail = Buffer.alloc(0);
-  let stdoutChunks: Buffer[] = [];
-  let stdoutBufferedBytes = 0;
+  let decodedLine: string;
+  try {
+    decodedLine = STRICT_UTF8_DECODER.decode(frameBytes);
+  } catch {
+    poisonAndKillTransport(
+      state,
+      createOrchestratorError(
+        "ENGINE_TRANSPORT_ERROR",
+        "Engine subprocess emitted invalid UTF-8 bytes on stdout.",
+        false
+      )
+    );
+    return;
+  }
 
-  let inFlight: {
-    readonly request: QueuedStdioRequest;
-    readonly timerHandle: ReturnType<typeof setTimeout>;
-  } | null = null;
-  const pendingQueue: QueuedStdioRequest[] = [];
+  const parsed = parseJsonSafely(decodedLine);
+  if (!parsed.ok) {
+    poisonAndKillTransport(
+      state,
+      createOrchestratorError(
+        "ENGINE_TRANSPORT_ERROR",
+        "Engine subprocess emitted malformed JSON on stdout.",
+        false
+      )
+    );
+    return;
+  }
 
-  /** Returns scrubbed bounded `stderr` tail diagnostics for crash messages. */
-  const formatStderrDiagnostic = (): string => {
-    if (stderrTail.length === 0) {
-      return "";
-    }
-    const rawTail = stderrTail.toString("utf8").trim();
-    if (rawTail.length === 0) {
-      return "";
-    }
-    return ` (stderr: ${scrubSecrets(rawTail, {})})`;
-  };
+  const envelope = validateWireResponseEnvelope(parsed.value);
+  if (!envelope.ok) {
+    poisonAndKillTransport(state, envelope.error);
+    return;
+  }
 
-  /** Permanently poisons transport, kills child subprocess, and rejects all queued callers. */
-  const poisonAndKill = (reason: OrchestratorError): void => {
-    if (poisonedReason === null) {
-      poisonedReason = reason;
-    }
-    forceKillChild(child);
+  if (state.cleanupActiveDrainListeners !== null) {
+    const cleanup = state.cleanupActiveDrainListeners;
+    state.cleanupActiveDrainListeners = null;
+    cleanup();
+  }
+  const completed = state.inFlight;
+  state.inFlight = null;
+  clearTimeout(completed.timerHandle);
+  completed.request.resolve(envelope);
+}
 
-    if (inFlight !== null) {
-      const current = inFlight;
-      inFlight = null;
-      clearTimeout(current.timerHandle);
-      current.request.resolve({ ok: false, error: poisonedReason });
-    }
-    const drained = pendingQueue.splice(0, pendingQueue.length);
-    for (const waiter of drained) {
-      waiter.resolve({ ok: false, error: poisonedReason });
-    }
-  };
+/** Frames raw stdout chunks, rejecting oversized frames and unsolicited trailing bytes before pumping. */
+function handleStdoutDataChunk(state: StdioTransportState, chunk: Buffer): void {
+  if (chunk.length === 0 || state.shuttingDown || state.poisonedReason !== null) {
+    return;
+  }
+  if (state.inFlight === null) {
+    poisonAndKillTransport(
+      state,
+      createOrchestratorError(
+        "ENGINE_TRANSPORT_ERROR",
+        "Received unsolicited stdout bytes from engine subprocess while idle.",
+        false
+      )
+    );
+    return;
+  }
 
-  /** Pumps the next queued request onto `child.stdin` with drain/timeout/exit racing. */
-  const pumpQueue = (): void => {
-    if (inFlight !== null || pendingQueue.length === 0) {
-      return;
-    }
-    if (poisonedReason !== null) {
-      const drained = pendingQueue.splice(0, pendingQueue.length);
-      for (const waiter of drained) {
-        waiter.resolve({ ok: false, error: poisonedReason });
-      }
-      return;
-    }
-
-    const nextRequest = pendingQueue.shift()!;
-    const timerHandle = setTimeout(() => {
-      poisonAndKill(
-        createOrchestratorError(
-          "ENGINE_TIMEOUT",
-          `Engine subprocess request timed out after ${nextRequest.timeoutMs} ms.`,
-          false
-        )
-      );
-    }, nextRequest.timeoutMs);
-
-    inFlight = { request: nextRequest, timerHandle };
-
-    try {
-      const flushedImmediately = child.stdin.write(nextRequest.linePayload, "utf8");
-      if (!flushedImmediately) {
-        const onDrain = (): void => {
-          cleanupDrainListeners();
-        };
-        const onStdinFailure = (): void => {
-          cleanupDrainListeners();
-          poisonAndKill(
-            createOrchestratorError(
-              "ENGINE_PROCESS_CRASHED",
-              `Engine subprocess stdin closed while writing request.${formatStderrDiagnostic()}`,
-              false
-            )
-          );
-        };
-        const cleanupDrainListeners = (): void => {
-          child.stdin.off("drain", onDrain);
-          child.stdin.off("error", onStdinFailure);
-          child.stdin.off("close", onStdinFailure);
-          child.off("exit", onStdinFailure);
-        };
-        child.stdin.once("drain", onDrain);
-        child.stdin.once("error", onStdinFailure);
-        child.stdin.once("close", onStdinFailure);
-        child.once("exit", onStdinFailure);
-      }
-    } catch {
-      poisonAndKill(
-        createOrchestratorError(
-          "ENGINE_PROCESS_CRASHED",
-          `Failed writing request to engine subprocess stdin.${formatStderrDiagnostic()}`,
-          false
-        )
-      );
-    }
-  };
-
-  /** Delivers one complete raw newline-terminated stdout frame to the in-flight caller. */
-  const handleCompletedStdoutFrame = (frameBytes: Buffer): void => {
-    if (shuttingDown) {
-      return;
-    }
-    if (inFlight === null) {
-      poisonAndKill(
+  const newlineIndex = chunk.indexOf(0x0a);
+  if (newlineIndex < 0) {
+    state.stdoutBufferedBytes += chunk.length;
+    if (state.stdoutBufferedBytes > MAX_STDIO_LINE_BYTES) {
+      poisonAndKillTransport(
+        state,
         createOrchestratorError(
           "ENGINE_TRANSPORT_ERROR",
-          "Received unsolicited stdout frame from engine subprocess while idle.",
+          `Engine stdout frame exceeded MAX_STDIO_LINE_BYTES (${MAX_STDIO_LINE_BYTES}).`,
           false
         )
       );
       return;
     }
+    state.stdoutChunks.push(chunk);
+    return;
+  }
 
-    let decodedLine: string;
-    try {
-      decodedLine = STRICT_UTF8_DECODER.decode(frameBytes);
-    } catch {
-      poisonAndKill(
-        createOrchestratorError(
-          "ENGINE_TRANSPORT_ERROR",
-          "Engine subprocess emitted invalid UTF-8 bytes on stdout.",
-          false
-        )
-      );
-      return;
-    }
+  const lineSlice = chunk.subarray(0, newlineIndex);
+  const totalLineBytes = state.stdoutBufferedBytes + lineSlice.length;
+  if (totalLineBytes > MAX_STDIO_LINE_BYTES) {
+    poisonAndKillTransport(
+      state,
+      createOrchestratorError(
+        "ENGINE_TRANSPORT_ERROR",
+        `Engine stdout frame exceeded MAX_STDIO_LINE_BYTES (${MAX_STDIO_LINE_BYTES}).`,
+        false
+      )
+    );
+    return;
+  }
 
-    const parsed = parseJsonSafely(decodedLine);
-    if (!parsed.ok) {
-      poisonAndKill(
-        createOrchestratorError(
-          "ENGINE_TRANSPORT_ERROR",
-          "Engine subprocess emitted malformed JSON on stdout.",
-          false
-        )
-      );
-      return;
-    }
+  const fullFrame =
+    state.stdoutChunks.length === 0
+      ? lineSlice
+      : Buffer.concat([...state.stdoutChunks, lineSlice], totalLineBytes);
+  state.stdoutChunks = [];
+  state.stdoutBufferedBytes = 0;
 
-    const envelope = validateWireResponseEnvelope(parsed.value);
-    if (!envelope.ok) {
-      poisonAndKill(envelope.error);
-      return;
-    }
+  handleCompletedStdoutFrame(state, fullFrame);
+  if (state.poisonedReason !== null || state.shuttingDown) {
+    return;
+  }
+  // Because RPC dispatch is strictly serialized one-request-in-flight, any trailing bytes
+  // in the same chunk after the response newline arrived before Request 2 was ever written.
+  if (newlineIndex + 1 < chunk.length) {
+    poisonAndKillTransport(
+      state,
+      createOrchestratorError(
+        "ENGINE_TRANSPORT_ERROR",
+        "Received unsolicited trailing stdout bytes from engine subprocess.",
+        false
+      )
+    );
+    return;
+  }
 
-    const completed = inFlight;
-    inFlight = null;
-    clearTimeout(completed.timerHandle);
-    completed.request.resolve(envelope);
-    pumpQueue();
-  };
+  pumpTransportQueue(state);
+}
 
-  child.stderr.on("data", (chunk: Buffer) => {
-    const combined = Buffer.concat([stderrTail, chunk]);
-    stderrTail =
+/** Attaches `stdout`, `stderr`, `stdin`, `error`, and `exit` listeners onto `state.child`. */
+function attachChildProcessListeners(state: StdioTransportState): void {
+  state.child.stderr.on("data", (chunk: Buffer) => {
+    const combined = Buffer.concat([state.stderrTail, chunk]);
+    state.stderrTail =
       combined.length > MAX_STDERR_TAIL_BYTES
-        ? combined.subarray(combined.length - MAX_STDERR_TAIL_BYTES)
+        ? Buffer.from(combined.subarray(combined.length - MAX_STDERR_TAIL_BYTES))
         : combined;
   });
 
-  child.stdin.on("error", () => {
-    if (!shuttingDown && poisonedReason === null) {
-      poisonAndKill(
+  state.child.stdin.on("error", () => {
+    if (!state.shuttingDown && state.poisonedReason === null) {
+      poisonAndKillTransport(
+        state,
         createOrchestratorError(
           "ENGINE_PROCESS_CRASHED",
-          `Engine subprocess stdin pipe error.${formatStderrDiagnostic()}`,
+          `Engine subprocess stdin pipe error.${formatStderrDiagnostic(state)}`,
           false
         )
       );
     }
   });
 
-  child.stdout.on("data", (chunk: Buffer) => {
-    if (shuttingDown || poisonedReason !== null) {
-      return;
-    }
-    if (inFlight === null && chunk.length > 0) {
-      poisonAndKill(
-        createOrchestratorError(
-          "ENGINE_TRANSPORT_ERROR",
-          "Received unsolicited stdout bytes from engine subprocess while idle.",
-          false
-        )
-      );
-      return;
-    }
-
-    let offset = 0;
-    while (offset < chunk.length) {
-      const newlineIndex = chunk.indexOf(0x0a, offset);
-      if (newlineIndex < 0) {
-        const remainingSlice = chunk.subarray(offset);
-        stdoutBufferedBytes += remainingSlice.length;
-        if (stdoutBufferedBytes > MAX_STDIO_LINE_BYTES) {
-          poisonAndKill(
-            createOrchestratorError(
-              "ENGINE_TRANSPORT_ERROR",
-              `Engine stdout frame exceeded MAX_STDIO_LINE_BYTES (${MAX_STDIO_LINE_BYTES}).`,
-              false
-            )
-          );
-          return;
-        }
-        stdoutChunks.push(remainingSlice);
-        break;
-      }
-
-      const lineSlice = chunk.subarray(offset, newlineIndex);
-      const totalLineBytes = stdoutBufferedBytes + lineSlice.length;
-      if (totalLineBytes > MAX_STDIO_LINE_BYTES) {
-        poisonAndKill(
-          createOrchestratorError(
-            "ENGINE_TRANSPORT_ERROR",
-            `Engine stdout frame exceeded MAX_STDIO_LINE_BYTES (${MAX_STDIO_LINE_BYTES}).`,
-            false
-          )
-        );
-        return;
-      }
-
-      const fullFrame =
-        stdoutChunks.length === 0
-          ? lineSlice
-          : Buffer.concat([...stdoutChunks, lineSlice], totalLineBytes);
-      stdoutChunks = [];
-      stdoutBufferedBytes = 0;
-      offset = newlineIndex + 1;
-
-      handleCompletedStdoutFrame(fullFrame);
-      if (poisonedReason !== null || shuttingDown) {
-        return;
-      }
-      if (offset < chunk.length && inFlight === null) {
-        poisonAndKill(
-          createOrchestratorError(
-            "ENGINE_TRANSPORT_ERROR",
-            "Received unsolicited trailing stdout bytes from engine subprocess.",
-            false
-          )
-        );
-        return;
-      }
-    }
+  state.child.stdout.on("data", (chunk: Buffer) => {
+    handleStdoutDataChunk(state, chunk);
   });
 
-  child.on("error", () => {
-    childExited = true;
-    if (!shuttingDown) {
-      poisonAndKill(
+  state.child.on("error", () => {
+    state.childExited = true;
+    if (!state.shuttingDown) {
+      poisonAndKillTransport(
+        state,
         createOrchestratorError(
           "ENGINE_PROCESS_CRASHED",
-          `Engine subprocess failed to run.${formatStderrDiagnostic()}`,
+          `Engine subprocess failed to run.${formatStderrDiagnostic(state)}`,
           false
         )
       );
     }
   });
 
-  child.on("exit", (exitCode, signalCode) => {
-    childExited = true;
-    if (!shuttingDown && poisonedReason === null) {
-      const detail =
+  state.child.on("exit", (exitCode, signalCode) => {
+    state.childExited = true;
+    if (!state.shuttingDown && state.poisonedReason === null) {
+      const exitDetail =
         signalCode !== null
           ? `terminated by signal ${signalCode}`
           : `exited unexpectedly with code ${exitCode ?? "unknown"}`;
-      poisonAndKill(
+      poisonAndKillTransport(
+        state,
         createOrchestratorError(
           "ENGINE_PROCESS_CRASHED",
-          `open-hex-stdio-host ${detail}${formatStderrDiagnostic()}`,
+          `open-hex-stdio-host ${exitDetail}${formatStderrDiagnostic(state)}`,
           false
         )
       );
     }
   });
+}
 
-  // Process lifecycle listener registration (strictly synchronous kill on exit; opt-in signals).
+/** Registers synchronous `process.on("exit")` kill cleanup plus optional `SIGINT`/`SIGTERM` hooks. */
+function registerProcessSignalCleanup(
+  child: ChildProcessWithoutNullStreams,
+  installSignalHandlers: boolean
+): () => void {
   const onProcessExit = (): void => {
     forceKillChild(child);
   };
@@ -529,7 +526,8 @@ export async function createStdioEngineTransport(
 
   let onSigint: (() => void) | null = null;
   let onSigterm: (() => void) | null = null;
-  const unregisterProcessListeners = (): void => {
+
+  const unregister = (): void => {
     process.off("exit", onProcessExit);
     if (onSigint !== null) {
       process.off("SIGINT", onSigint);
@@ -541,74 +539,178 @@ export async function createStdioEngineTransport(
     }
   };
 
-  if (options.installSignalHandlers === true) {
+  if (installSignalHandlers) {
     onSigint = (): void => {
       forceKillChild(child);
-      unregisterProcessListeners();
+      unregister();
       process.kill(process.pid, "SIGINT");
     };
     onSigterm = (): void => {
       forceKillChild(child);
-      unregisterProcessListeners();
+      unregister();
       process.kill(process.pid, "SIGTERM");
     };
     process.on("SIGINT", onSigint);
     process.on("SIGTERM", onSigterm);
   }
 
-  /** Pre-validates framing ceilings and enqueues one serialized JSON-line request. */
-  const sendRequest = async (
-    request: EngineTransportRequest,
-    timeoutOverrideMs?: number
-  ): Promise<OrchestratorResult<EngineTransportResponse>> => {
-    if (shuttingDown) {
+  return unregister;
+}
+
+/** Pre-validates outbound framing ceilings and enqueues one serialized JSON-line request. */
+async function sendStdioTransportRequest(
+  state: StdioTransportState,
+  request: EngineTransportRequest,
+  timeoutOverrideMs?: number
+): Promise<OrchestratorResult<EngineTransportResponse>> {
+  if (state.shuttingDown) {
+    return errorResult("ENGINE_TRANSPORT_ERROR", "Stdio engine transport has been shut down.", false);
+  }
+  if (state.poisonedReason !== null) {
+    return { ok: false, error: state.poisonedReason };
+  }
+
+  // Pre-send framing checks fail closed without poisoning the live child subprocess.
+  if (request.op === "init_match" && request.source.kind === "open_hex_archive_base64") {
+    const decodedSize = computeBase64DecodedByteLength(request.source.openhex_base64);
+    if (decodedSize > MAX_OPENHEX_BASE64_DECODED_BYTES) {
       return errorResult(
-        "ENGINE_TRANSPORT_ERROR",
-        "Stdio engine transport has been shut down.",
+        "SCENARIO_ARCHIVE_ERROR",
+        `open_hex_archive_base64 payload exceeds MAX_OPENHEX_BASE64_DECODED_BYTES (${MAX_OPENHEX_BASE64_DECODED_BYTES}).`,
         false
       );
     }
-    if (poisonedReason !== null) {
-      return { ok: false, error: poisonedReason };
-    }
+  }
 
-    // Pre-send framing checks fail closed without poisoning the live child subprocess.
-    if (request.op === "init_match" && request.source.kind === "open_hex_archive_base64") {
-      const decodedSize = computeBase64DecodedByteLength(request.source.openhex_base64);
-      if (decodedSize > MAX_OPENHEX_BASE64_DECODED_BYTES) {
-        return errorResult(
-          "SCENARIO_ARCHIVE_ERROR",
-          `open_hex_archive_base64 payload exceeds MAX_OPENHEX_BASE64_DECODED_BYTES (${MAX_OPENHEX_BASE64_DECODED_BYTES}).`,
-          false
-        );
-      }
-    }
+  const linePayload = `${JSON.stringify(request)}\n`;
+  if (Buffer.byteLength(linePayload, "utf8") > MAX_STDIO_LINE_BYTES) {
+    return errorResult(
+      "ENGINE_TRANSPORT_ERROR",
+      `Outbound stdio JSON-line frame exceeds MAX_STDIO_LINE_BYTES (${MAX_STDIO_LINE_BYTES}).`,
+      false
+    );
+  }
 
-    const linePayload = `${JSON.stringify(request)}\n`;
-    if (Buffer.byteLength(linePayload, "utf8") > MAX_STDIO_LINE_BYTES) {
-      return errorResult(
-        "ENGINE_TRANSPORT_ERROR",
-        `Outbound stdio JSON-line frame exceeds MAX_STDIO_LINE_BYTES (${MAX_STDIO_LINE_BYTES}).`,
-        false
-      );
-    }
-
-    return await new Promise<OrchestratorResult<EngineTransportResponse>>((resolve) => {
-      pendingQueue.push({
-        linePayload,
-        timeoutMs: timeoutOverrideMs ?? requestTimeoutMs,
-        resolve
-      });
-      pumpQueue();
+  return await new Promise<OrchestratorResult<EngineTransportResponse>>((resolve) => {
+    state.pendingQueue.push({
+      linePayload,
+      timeoutMs: timeoutOverrideMs ?? state.requestTimeoutMs,
+      resolve
     });
-  };
+    pumpTransportQueue(state);
+  });
+}
 
-  // Startup ABI handshake with startupTimeoutMs.
-  const startupResponse = await sendRequest({ op: "abi_version" }, startupTimeoutMs);
+/** Gracefully shuts down the child subprocess, detaching drain/process/exit listeners cleanly. */
+function shutdownStdioTransport(state: StdioTransportState): Promise<OrchestratorResult<void>> {
+  if (state.shutdownPromise !== null) {
+    return state.shutdownPromise;
+  }
+  state.shutdownPromise = (async () => {
+    state.shuttingDown = true;
+    state.unregisterProcessListeners();
+
+    const shutdownError = createOrchestratorError(
+      "ENGINE_TRANSPORT_ERROR",
+      "Stdio engine transport is shutting down.",
+      false
+    );
+    rejectAllPendingRequests(state, shutdownError);
+
+    if (state.childExited || state.poisonedReason !== null) {
+      forceKillChild(state.child);
+      return okResult(undefined);
+    }
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(killTimer);
+        state.child.off("exit", finish);
+        resolve();
+      };
+      const killTimer = setTimeout(() => {
+        forceKillChild(state.child);
+        finish();
+      }, SHUTDOWN_GRACE_MS);
+
+      state.child.once("exit", finish);
+      try {
+        state.child.stdin.write(`${JSON.stringify({ op: "shutdown" })}\n`, "utf8");
+        state.child.stdin.end();
+      } catch {
+        forceKillChild(state.child);
+        finish();
+      }
+    });
+
+    return okResult(undefined);
+  })();
+
+  return state.shutdownPromise;
+}
+
+/** Validates startup options, timeouts, and binary location prior to spawning `open-hex-stdio-host`. */
+function validateStdioLaunchConfig(options: StdioTransportOptions): OrchestratorResult<{
+  readonly binaryPath: string;
+  readonly engineArgs: readonly string[];
+  readonly startupTimeoutMs: number;
+  readonly requestTimeoutMs: number;
+}> {
+  const argsCheck = validateEngineArgs(options.engineArgs);
+  if (!argsCheck.ok) {
+    return argsCheck;
+  }
+  const startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STDIO_STARTUP_TIMEOUT_MS;
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_STDIO_REQUEST_TIMEOUT_MS;
+  if (!isSafeIntegerInRange(startupTimeoutMs, 1, MAX_INT32_TIMEOUT_MS)) {
+    return errorResult(
+      "INVALID_CONFIGURATION",
+      `startupTimeoutMs must be an integer in 1..=${MAX_INT32_TIMEOUT_MS}.`,
+      false
+    );
+  }
+  if (!isSafeIntegerInRange(requestTimeoutMs, 1, MAX_INT32_TIMEOUT_MS)) {
+    return errorResult(
+      "INVALID_CONFIGURATION",
+      `requestTimeoutMs must be an integer in 1..=${MAX_INT32_TIMEOUT_MS}.`,
+      false
+    );
+  }
+  const binaryResult = resolveStdioHostBinary({
+    engineBin: options.engineBin,
+    env: options.env,
+    workspaceRoot: options.workspaceRoot
+  });
+  if (!binaryResult.ok) {
+    return binaryResult;
+  }
+  return okResult({
+    binaryPath: binaryResult.value,
+    engineArgs: argsCheck.value,
+    startupTimeoutMs,
+    requestTimeoutMs
+  });
+}
+
+/** Performs the startup `abi_version` handshake and tears down the child immediately on failure. */
+async function performStartupAbiHandshake(
+  state: StdioTransportState,
+  startupTimeoutMs: number
+): Promise<OrchestratorResult<void>> {
+  const startupResponse = await sendStdioTransportRequest(
+    state,
+    { op: "abi_version" },
+    startupTimeoutMs
+  );
   if (!startupResponse.ok) {
-    shuttingDown = true;
-    unregisterProcessListeners();
-    forceKillChild(child);
+    state.shuttingDown = true;
+    state.unregisterProcessListeners();
+    forceKillChild(state.child);
     return startupResponse;
   }
   if (
@@ -617,88 +719,93 @@ export async function createStdioEngineTransport(
   ) {
     const receivedAbi =
       startupResponse.value.kind === "abi_version" ? startupResponse.value.abi_version : "unknown";
-    shuttingDown = true;
-    unregisterProcessListeners();
-    forceKillChild(child);
+    state.shuttingDown = true;
+    state.unregisterProcessListeners();
+    forceKillChild(state.child);
     return errorResult(
       "ABI_VERSION_MISMATCH",
       `open-hex-stdio-host ABI "${receivedAbi}" does not match expected "${PROTOCOL_ABI_VERSION}".`,
       false
     );
   }
+  return okResult(undefined);
+}
 
-  const rpcMethods = buildEngineTransportRpcMethods((request) => sendRequest(request));
+/**
+ * Spawns `open-hex-stdio-host` with `{ shell: false }`, performs the startup
+ * `abi_version` handshake against `PROTOCOL_ABI_VERSION`, and returns a serialized,
+ * fail-closed `EngineTransport` (`design.md` §2.3.4).
+ *
+ * `options.env` governs binary lookup exclusively and is never forwarded into
+ * `child_process.spawn` (`REV-034`). Both `startupTimeoutMs` and `requestTimeoutMs`
+ * are bounded to `1..=2_147_483_647` ms to prevent 32-bit timer wraparound.
+ *
+ * @param options - Binary path, verbatim `engineArgs`, timeouts, and signal handler opt-in.
+ * @returns Connected `EngineTransport` on success, or structured configuration/startup error.
+ */
+export async function createStdioEngineTransport(
+  options: StdioTransportOptions = {}
+): Promise<OrchestratorResult<EngineTransport>> {
+  const launchConfigResult = validateStdioLaunchConfig(options);
+  if (!launchConfigResult.ok) {
+    return launchConfigResult;
+  }
+  const launchConfig = launchConfigResult.value;
 
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    // REV-034: inherit ambient process.env (never forward options.env) and pass shell: false.
+    child = spawn(launchConfig.binaryPath, [...launchConfig.engineArgs], {
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: false
+    });
+  } catch {
+    return errorResult(
+      "ENGINE_TRANSPORT_ERROR",
+      "Failed to spawn open-hex-stdio-host subprocess.",
+      false
+    );
+  }
+
+  const state: StdioTransportState = {
+    child,
+    requestTimeoutMs: launchConfig.requestTimeoutMs,
+    unregisterProcessListeners: registerProcessSignalCleanup(
+      child,
+      options.installSignalHandlers === true
+    ),
+    poisonedReason: null,
+    shuttingDown: false,
+    shutdownPromise: null,
+    childExited: false,
+    stderrTail: Buffer.alloc(0),
+    stdoutChunks: [],
+    stdoutBufferedBytes: 0,
+    inFlight: null,
+    pendingQueue: [],
+    cleanupActiveDrainListeners: null
+  };
+  attachChildProcessListeners(state);
+
+  const handshakeResult = await performStartupAbiHandshake(state, launchConfig.startupTimeoutMs);
+  if (!handshakeResult.ok) {
+    return handshakeResult;
+  }
+
+  const rpcMethods = buildEngineTransportRpcMethods((request) =>
+    sendStdioTransportRequest(state, request)
+  );
   const transport: EngineTransport = {
     runtimeKind: "stdio",
     get isPoisoned(): boolean {
-      return poisonedReason !== null;
+      return state.poisonedReason !== null;
     },
+    /** Permanently poisons this transport and terminates the child subprocess. */
     poison(reason: OrchestratorError): void {
-      poisonAndKill(reason);
+      poisonAndKillTransport(state, reason);
     },
     ...rpcMethods,
-
-    shutdown(): Promise<OrchestratorResult<void>> {
-      if (shutdownPromise !== null) {
-        return shutdownPromise;
-      }
-      shutdownPromise = (async () => {
-        shuttingDown = true;
-        unregisterProcessListeners();
-
-        const shutdownError = createOrchestratorError(
-          "ENGINE_TRANSPORT_ERROR",
-          "Stdio engine transport is shutting down.",
-          false
-        );
-        if (inFlight !== null) {
-          const current = inFlight;
-          inFlight = null;
-          clearTimeout(current.timerHandle);
-          current.request.resolve({ ok: false, error: shutdownError });
-        }
-        const drained = pendingQueue.splice(0, pendingQueue.length);
-        for (const waiter of drained) {
-          waiter.resolve({ ok: false, error: shutdownError });
-        }
-
-        if (childExited || poisonedReason !== null) {
-          forceKillChild(child);
-          return okResult(undefined);
-        }
-
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const finish = (): void => {
-            if (settled) {
-              return;
-            }
-            settled = true;
-            clearTimeout(killTimer);
-            resolve();
-          };
-          const killTimer = setTimeout(() => {
-            forceKillChild(child);
-            finish();
-          }, SHUTDOWN_GRACE_MS);
-
-          child.once("exit", finish);
-          try {
-            child.stdin.write(`${JSON.stringify({ op: "shutdown" })}\n`, "utf8");
-            child.stdin.end();
-          } catch {
-            forceKillChild(child);
-            finish();
-          }
-        });
-
-        return okResult(undefined);
-      })();
-
-      return shutdownPromise;
-    }
+    shutdown: () => shutdownStdioTransport(state)
   };
-
   return okResult(transport);
 }

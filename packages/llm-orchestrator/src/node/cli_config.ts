@@ -1,34 +1,32 @@
 /**
- * Node CLI configuration loaders (`RuntimeOrchestratorConfig` with in-memory
- * `apiKeyEnv` resolution and `LocalLauncherConfig` non-secret validation) plus
- * the built-in CLI `--mode mock` deterministic schema-valid responder
+ * Node CLI configuration file loaders (`RuntimeOrchestratorConfig` with in-memory
+ * `apiKeyEnv` resolution and non-secret `LocalLauncherConfig` validation)
  * (`design.md` §2.2.3, §2.3.5).
  */
 
-import fs from "node:fs";
-import type { RoleTopology } from "@open-hex/protocol-types";
 import {
   CONFIG_VERSION,
   CREDENTIAL_CONFIG_KEYS,
-  type LlmCallRequest,
-  type LlmProviderAdapter,
   type LocalLauncherConfig,
   MAX_CALL_TIMEOUT_MS,
   type OrchestratorResult,
   type RuntimeOrchestratorConfig,
-  createMockProviderAdapter,
   validateRuntimeConfig
 } from "@open-hex/llm-orchestrator";
 import { API_KEY_ENV_PATTERN } from "../../dist/browser/config.js";
 import {
-  compareCodePoints,
   errorResult,
   findUnknownObjectKey,
+  formatUntrustedPrimitiveSafely,
   isPlainObject,
   isSafeIntegerInRange,
   okResult,
   parseJsonSafely
 } from "../../dist/browser/shared_helpers.js";
+import { readBoundedRegularUtf8File } from "./node_utils.js";
+
+/** Maximum permitted size in bytes for operator JSON configuration files (1 MiB). */
+const MAX_CONFIG_FILE_BYTES = 1_048_576;
 
 /** Allowed keys on `LocalLauncherConfig` (`open-hex-cli serve --config`). */
 const LOCAL_LAUNCHER_CONFIG_ALLOWED_KEYS: ReadonlySet<string> = new Set([
@@ -42,19 +40,18 @@ const LOCAL_LAUNCHER_CONFIG_ALLOWED_KEYS: ReadonlySet<string> = new Set([
 /** Set of credential/endpoint keys explicitly forbidden in launcher configs. */
 const CREDENTIAL_KEY_SET: ReadonlySet<string> = new Set(CREDENTIAL_CONFIG_KEYS);
 
-/** Reads and parses a JSON configuration file without reflecting raw syntax excerpts. */
+/** Reads and parses a bounded regular JSON configuration file without reflecting syntax excerpts. */
 function readJsonConfigFile(filePath: string): OrchestratorResult<Record<string, unknown>> {
-  let rawText: string;
-  try {
-    rawText = fs.readFileSync(filePath, "utf8");
-  } catch {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      `Configuration file could not be read: "${filePath}".`,
-      false
-    );
+  const fileTextResult = readBoundedRegularUtf8File(
+    filePath,
+    MAX_CONFIG_FILE_BYTES,
+    "INVALID_CONFIGURATION",
+    "Configuration file"
+  );
+  if (!fileTextResult.ok) {
+    return fileTextResult;
   }
-  const parsed = parseJsonSafely(rawText);
+  const parsed = parseJsonSafely(fileTextResult.value);
   if (!parsed.ok || !isPlainObject(parsed.value)) {
     return errorResult(
       "INVALID_CONFIGURATION",
@@ -65,49 +62,13 @@ function readJsonConfigFile(filePath: string): OrchestratorResult<Record<string,
   return okResult(parsed.value);
 }
 
-/**
- * Loads a Node CLI `RuntimeOrchestratorConfig` file, rejects `proxyUrl`, resolves
- * and strips `apiKeyEnv` strictly in memory against `environment` (failing closed
- * on unset, empty, or syntactically invalid `apiKeyEnv` even on loopback profiles),
- * and delegates to browser-safe `validateRuntimeConfig`.
- *
- * @param configPath - Filesystem path to the runtime configuration JSON file.
- * @param environment - Environment variable map supplying `apiKeyEnv` values.
- * @returns Validated `RuntimeOrchestratorConfig` with resolved `apiKey`s, or structured error.
- */
-export function loadNodeRuntimeConfigFile(
-  configPath: string,
+/** Resolves and strips `apiKeyEnv` strictly in memory for every declared provider profile. */
+function resolveProviderApiKeyEnvEntries(
+  rawProviders: Record<string, unknown>,
   environment: Readonly<Record<string, string | undefined>>
-): OrchestratorResult<RuntimeOrchestratorConfig> {
-  const fileResult = readJsonConfigFile(configPath);
-  if (!fileResult.ok) {
-    return fileResult;
-  }
-  const rawConfig = fileResult.value;
-  if (rawConfig.config_version !== CONFIG_VERSION) {
-    return errorResult(
-      "INCOMPATIBLE_CONFIG_VERSION",
-      `Unsupported config_version "${String(rawConfig.config_version)}" in "${configPath}"; expected "${CONFIG_VERSION}".`,
-      false
-    );
-  }
-  if (rawConfig.proxyUrl !== undefined) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "Node CLI runtime configuration forbids browser-only proxyUrl.",
-      false
-    );
-  }
-  if (!isPlainObject(rawConfig.providers)) {
-    return errorResult(
-      "INVALID_CONFIGURATION",
-      "Runtime configuration requires a providers object.",
-      false
-    );
-  }
-
+): OrchestratorResult<Record<string, Record<string, unknown>>> {
   const resolvedProviders: Record<string, Record<string, unknown>> = {};
-  for (const [providerKey, rawProfile] of Object.entries(rawConfig.providers)) {
+  for (const [providerKey, rawProfile] of Object.entries(rawProviders)) {
     if (!isPlainObject(rawProfile)) {
       return errorResult(
         "INVALID_CONFIGURATION",
@@ -141,25 +102,24 @@ export function loadNodeRuntimeConfigFile(
     }
     resolvedProviders[providerKey] = nextProfile;
   }
-
-  return validateRuntimeConfig({
-    ...rawConfig,
-    providers: resolvedProviders
-  });
+  return okResult(resolvedProviders);
 }
 
 /**
- * Loads and validates a fail-closed non-secret `LocalLauncherConfig` for `open-hex-cli serve --config`.
+ * Loads a Node CLI `RuntimeOrchestratorConfig` file, rejects `proxyUrl`, resolves
+ * and strips `apiKeyEnv` strictly in memory against `environment` (failing closed
+ * on unset, empty, or syntactically invalid `apiKeyEnv` even on loopback profiles),
+ * and delegates to browser-safe `validateRuntimeConfig`.
  *
- * Rejects `"providers"`, all `CREDENTIAL_CONFIG_KEYS`, unknown keys, incompatible
- * `config_version`, and out-of-range numeric bounds.
- *
- * @param configPath - Filesystem path to the launcher config JSON file.
- * @returns Validated `LocalLauncherConfig` on success, or `INCOMPATIBLE_CONFIG_VERSION` / `INVALID_CONFIGURATION`.
+ * @param configPath - Filesystem path to the runtime configuration JSON file.
+ * @param environment - Environment variable map supplying `apiKeyEnv` values.
+ * @returns Validated `RuntimeOrchestratorConfig` with resolved `apiKey`s, or
+ * `INCOMPATIBLE_CONFIG_VERSION` / `INVALID_CONFIGURATION` / `TRANSPORT_SECURITY_VIOLATION`.
  */
-export function loadLocalLauncherConfigFile(
-  configPath: string
-): OrchestratorResult<LocalLauncherConfig> {
+export function loadNodeRuntimeConfigFile(
+  configPath: string,
+  environment: Readonly<Record<string, string | undefined>>
+): OrchestratorResult<RuntimeOrchestratorConfig> {
   const fileResult = readJsonConfigFile(configPath);
   if (!fileResult.ok) {
     return fileResult;
@@ -168,34 +128,38 @@ export function loadLocalLauncherConfigFile(
   if (rawConfig.config_version !== CONFIG_VERSION) {
     return errorResult(
       "INCOMPATIBLE_CONFIG_VERSION",
-      `Unsupported launcher config_version "${String(rawConfig.config_version)}"; expected "${CONFIG_VERSION}".`,
+      `Unsupported config_version "${formatUntrustedPrimitiveSafely(rawConfig.config_version)}" in "${configPath}"; expected "${CONFIG_VERSION}".`,
       false
     );
   }
-  if (Object.hasOwn(rawConfig, "providers")) {
+  if (rawConfig.proxyUrl !== undefined) {
     return errorResult(
       "INVALID_CONFIGURATION",
-      "Launcher config forbids provider definitions; supply credentials only in browser or run --config.",
+      "Node CLI runtime configuration forbids browser-only proxyUrl.",
       false
     );
   }
-  for (const key of Object.keys(rawConfig)) {
-    if (CREDENTIAL_KEY_SET.has(key)) {
-      return errorResult(
-        "INVALID_CONFIGURATION",
-        `Launcher config forbids credential key "${key}".`,
-        false
-      );
-    }
-  }
-  const unknownKey = findUnknownObjectKey(rawConfig, LOCAL_LAUNCHER_CONFIG_ALLOWED_KEYS);
-  if (unknownKey !== null) {
+  if (!isPlainObject(rawConfig.providers)) {
     return errorResult(
       "INVALID_CONFIGURATION",
-      `Unknown key "${unknownKey}" in launcher config.`,
+      "Runtime configuration requires a providers object.",
       false
     );
   }
+
+  const resolvedProvidersResult = resolveProviderApiKeyEnvEntries(rawConfig.providers, environment);
+  if (!resolvedProvidersResult.ok) {
+    return resolvedProvidersResult;
+  }
+
+  return validateRuntimeConfig({
+    ...rawConfig,
+    providers: resolvedProvidersResult.value
+  });
+}
+
+/** Validates numeric field bounds on a parsed `LocalLauncherConfig` record. */
+function validateLauncherConfigBounds(rawConfig: Record<string, unknown>): OrchestratorResult<void> {
   if (rawConfig.port !== undefined && !isSafeIntegerInRange(rawConfig.port, 1024, 65535)) {
     return errorResult(
       "INVALID_CONFIGURATION",
@@ -233,163 +197,61 @@ export function loadLocalLauncherConfigFile(
       false
     );
   }
-
-  return okResult(rawConfig as unknown as LocalLauncherConfig);
-}
-
-/** Extracts Bucket 1 `header` fields from an assembled Cut 6 `dynamicContext` string. */
-function extractBucketOneHeader(dynamicContext: string): Record<string, unknown> {
-  const lines = dynamicContext.split("\n");
-  if (lines.length >= 2) {
-    const parsed = parseJsonSafely(lines[1]!);
-    if (parsed.ok && isPlainObject(parsed.value) && isPlainObject(parsed.value.header)) {
-      return parsed.value.header;
-    }
-  }
-  return {};
-}
-
-/** Lists sorted active `theater_branch_command` IDs for `majorPowerId` from `roleTopology`. */
-function listActiveTheaterIds(roleTopology: RoleTopology, majorPowerId: string): string[] {
-  const powerTopology = roleTopology.major_powers[majorPowerId];
-  if (!powerTopology) {
-    return [];
-  }
-  return Object.entries(powerTopology.command_tree)
-    .filter(([, node]) => node.kind === "theater_branch_command")
-    .map(([nodeId]) => nodeId)
-    .sort(compareCodePoints);
+  return okResult(undefined);
 }
 
 /**
- * Creates the built-in deterministic schema-valid no-op/hold mock provider used by
- * `open-hex-cli run --mode mock` and `open-hex-cli step --run-llm-turn --mode mock`.
+ * Loads and validates a fail-closed non-secret `LocalLauncherConfig` for `open-hex-cli serve --config`.
  *
- * @param getRoleTopology - Accessor returning the live scenario's `RoleTopology`.
- * @param providerId - Provider identifier bound in the synthetic runtime config.
- * @returns Zero-network `LlmProviderAdapter` producing Cut-6-valid Stage 1–3 outputs.
+ * Rejects `"providers"`, all `CREDENTIAL_CONFIG_KEYS`, unknown keys, incompatible
+ * `config_version`, and out-of-range numeric bounds.
+ *
+ * @param configPath - Filesystem path to the launcher config JSON file.
+ * @returns Validated `LocalLauncherConfig` on success, or `INCOMPATIBLE_CONFIG_VERSION` / `INVALID_CONFIGURATION`.
  */
-export function createBuiltInCliMockProvider(
-  getRoleTopology: () => RoleTopology,
-  providerId = "cli_mock"
-): LlmProviderAdapter {
-  return createMockProviderAdapter(
-    (request: LlmCallRequest) => {
-      const header = extractBucketOneHeader(request.dynamicContext);
-      const roleTopology = getRoleTopology();
-      const majorPowerId = request.correlation.major_power_id;
-      const roleId = request.correlation.role_id;
-      const turn = request.correlation.turn_seq;
-      const powerTopology = roleTopology.major_powers[majorPowerId];
-      const sideId =
-        typeof header.side_id === "string"
-          ? header.side_id
-          : powerTopology?.side_id ?? "allies";
-      const phase = typeof header.phase === "string" ? header.phase : "report";
-      const theaterCommandId =
-        typeof header.theater_command_id === "string"
-          ? header.theater_command_id
-          : powerTopology?.roles[roleId]?.command_node_id ?? "";
-      const activeTheaters = listActiveTheaterIds(roleTopology, majorPowerId);
+export function loadLocalLauncherConfigFile(
+  configPath: string
+): OrchestratorResult<LocalLauncherConfig> {
+  const fileResult = readJsonConfigFile(configPath);
+  if (!fileResult.ok) {
+    return fileResult;
+  }
+  const rawConfig = fileResult.value;
+  if (rawConfig.config_version !== CONFIG_VERSION) {
+    return errorResult(
+      "INCOMPATIBLE_CONFIG_VERSION",
+      `Unsupported launcher config_version "${formatUntrustedPrimitiveSafely(rawConfig.config_version)}"; expected "${CONFIG_VERSION}".`,
+      false
+    );
+  }
+  if (Object.hasOwn(rawConfig, "providers")) {
+    return errorResult(
+      "INVALID_CONFIGURATION",
+      "Launcher config forbids provider definitions; supply credentials only in browser or run --config.",
+      false
+    );
+  }
+  for (const key of Object.keys(rawConfig)) {
+    if (CREDENTIAL_KEY_SET.has(key)) {
+      return errorResult(
+        "INVALID_CONFIGURATION",
+        `Launcher config forbids credential key "${key}".`,
+        false
+      );
+    }
+  }
+  const unknownKey = findUnknownObjectKey(rawConfig, LOCAL_LAUNCHER_CONFIG_ALLOWED_KEYS);
+  if (unknownKey !== null) {
+    return errorResult(
+      "INVALID_CONFIGURATION",
+      `Unknown key "${unknownKey}" in launcher config.`,
+      false
+    );
+  }
+  const boundsCheck = validateLauncherConfigBounds(rawConfig);
+  if (!boundsCheck.ok) {
+    return boundsCheck;
+  }
 
-      let payload: Record<string, unknown>;
-      if (request.archetype === "intelligence_office") {
-        payload = {
-          side_id: sideId,
-          major_power_id: majorPowerId,
-          role_id: roleId,
-          turn,
-          strategic_intel_summary: "Mock intelligence summary: maintaining baseline observation.",
-          estimated_enemy_spare_resources: "Unknown reserves.",
-          inferred_enemy_priorities: ["Maintain defensive posture"],
-          estimated_whereabouts: [],
-          sector_assessments: [],
-          sector_briefs: activeTheaters.map((theaterId) => ({
-            theater_command_id: theaterId,
-            threat_summary: "No immediate confirmed assault detected.",
-            priority_targets: [],
-            suspected_enemy_intent: "Holding current lines."
-          }))
-        };
-      } else if (request.archetype === "civilian_leadership") {
-        payload = {
-          side_id: sideId,
-          major_power_id: majorPowerId,
-          role_id: roleId,
-          turn,
-          strategic_actions: [],
-          policy_summary: "Conserving industrial capacity.",
-          industrial_outlook: "Production steady.",
-          strategic_notes: []
-        };
-      } else if (request.archetype === "high_command") {
-        payload = {
-          side_id: sideId,
-          major_power_id: majorPowerId,
-          role_id: roleId,
-          turn,
-          strategic_actions: [],
-          standing_directives: {
-            national_intent: "Maintain defensive cohesion across all active theaters.",
-            theater_directives: activeTheaters.map((theaterId) => ({
-              theater_command_id: theaterId,
-              posture_guidance: "defensive",
-              priority: 5,
-              objectives_summary: "Hold assigned positions.",
-              constraints: []
-            }))
-          },
-          strategic_notes: []
-        };
-      } else if (phase === "operational") {
-        payload = {
-          side_id: sideId,
-          major_power_id: majorPowerId,
-          theater_command_id: theaterCommandId,
-          role_id: roleId,
-          turn,
-          plan_bundle: {
-            operational: {
-              major_power_id: majorPowerId,
-              theater_command_id: theaterCommandId,
-              role_id: roleId,
-              turn,
-              posture: "defensive",
-              objectives: [],
-              notes: "Mock hold plan."
-            },
-            air: null,
-            naval: null
-          },
-          commander_summary: "Holding assigned defensive positions."
-        };
-      } else {
-        payload = {
-          side_id: sideId,
-          major_power_id: majorPowerId,
-          theater_command_id: theaterCommandId,
-          role_id: roleId,
-          turn,
-          sector_status: "holding",
-          frontline_assessment: "Mock report: defensive positions steady.",
-          logistics_and_supply_summary: "Supply lines intact.",
-          enemy_activity_summary: "No major hostile movement observed.",
-          recommended_priorities: ["Hold sector lines"],
-          resource_requests: []
-        };
-      }
-
-      return {
-        ok: true,
-        value: {
-          rawText: JSON.stringify(payload),
-          finishReason: "stop",
-          usage: { inputTokens: 120, outputTokens: 80, cachedInputTokens: 0 },
-          latencyMs: 1,
-          modelUsed: "cli-mock-model"
-        }
-      };
-    },
-    { providerId, kind: "mock" }
-  );
+  return okResult(rawConfig as unknown as LocalLauncherConfig);
 }

@@ -42,6 +42,14 @@ interface DiscoveredArchiveFile {
   readonly expectedSize: number;
 }
 
+/** Mutable walk accumulators shared across recursive scenario directory traversal. */
+interface ArchiveWalkState {
+  readonly discoveredFiles: DiscoveredArchiveFile[];
+  readonly lowerPathKinds: Map<string, "file" | "dir">;
+  totalWalkedEntries: number;
+  totalDecompressedBytes: number;
+}
+
 /** Compressed or stored archive entry ready for canonical ZIP serialization. */
 interface PreparedZipEntry {
   readonly nameBytes: Buffer;
@@ -94,13 +102,10 @@ function isForbiddenPathCodePoint(codePoint: number): boolean {
   ) {
     return true;
   }
-  if (
+  return (
     (codePoint >= 0x202a && codePoint <= 0x202e) ||
     (codePoint >= 0x2066 && codePoint <= 0x2069)
-  ) {
-    return true;
-  }
-  return false;
+  );
 }
 
 /** Validates one archive entry segment name and combined POSIX relative path against Cut 1 rules. */
@@ -125,8 +130,7 @@ function validateArchiveRelativePath(
     );
   }
   for (const character of entryName) {
-    const codePoint = character.codePointAt(0)!;
-    if (isForbiddenPathCodePoint(codePoint)) {
+    if (isForbiddenPathCodePoint(character.codePointAt(0)!)) {
       return errorResult(
         "SCENARIO_ARCHIVE_ERROR",
         "Scenario entry name contains forbidden control, Unicode Bidi, zero-width, or BOM character.",
@@ -156,13 +160,133 @@ function toAsciiLowerCase(input: string): string {
   return input.replace(/[A-Z]/g, (character) => character.toLowerCase());
 }
 
-/** Walks `scenarioDirectory` enforcing pre-read `lstat`, entry count, depth, and collision limits (`REV-108`). */
+/** Validates one filesystem entry via `lstat`, enforces Cut 1 size/collision ceilings, and recurses on subdirs. */
+async function inspectArchiveEntry(
+  currentDirectory: string,
+  entryName: string,
+  relativePrefix: string,
+  depth: number,
+  walkState: ArchiveWalkState
+): Promise<OrchestratorResult<void>> {
+  walkState.totalWalkedEntries += 1;
+  if (walkState.totalWalkedEntries > MAX_ARCHIVE_ENTRIES) {
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      `Scenario directory exceeds MAX_ARCHIVE_ENTRIES (${MAX_ARCHIVE_ENTRIES}) combined files and subdirectories.`,
+      false
+    );
+  }
+
+  const nextDepth = depth + 1;
+  const relativePath = relativePrefix.length > 0 ? `${relativePrefix}/${entryName}` : entryName;
+  const pathValidation = validateArchiveRelativePath(entryName, relativePath, nextDepth);
+  if (!pathValidation.ok) {
+    return pathValidation;
+  }
+
+  const absolutePath = path.join(currentDirectory, entryName);
+  let entryStat: fs.Stats;
+  try {
+    entryStat = await fs.promises.lstat(absolutePath);
+  } catch {
+    return errorResult("SCENARIO_ARCHIVE_ERROR", "Failed to inspect scenario entry metadata.", false);
+  }
+  if (entryStat.isSymbolicLink()) {
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      "Symbolic links and junctions are forbidden inside scenario packs.",
+      false
+    );
+  }
+
+  const loweredPath = toAsciiLowerCase(relativePath);
+  if (walkState.lowerPathKinds.has(loweredPath)) {
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      "ASCII case-insensitive path collision detected inside scenario pack.",
+      false
+    );
+  }
+
+  if (entryStat.isDirectory()) {
+    walkState.lowerPathKinds.set(loweredPath, "dir");
+    return await walkArchiveDirectory(absolutePath, relativePath, nextDepth, walkState);
+  }
+  if (!entryStat.isFile()) {
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      "Scenario directory contains unsupported non-file, non-directory filesystem entry.",
+      false
+    );
+  }
+
+  // REV-108: enforce per-file and total size ceilings BEFORE reading file bytes into RAM.
+  if (entryStat.size > MAX_SINGLE_FILE_BYTES) {
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      `Scenario file exceeds MAX_SINGLE_FILE_BYTES (${MAX_SINGLE_FILE_BYTES}).`,
+      false
+    );
+  }
+  walkState.totalDecompressedBytes += entryStat.size;
+  if (walkState.totalDecompressedBytes > MAX_TOTAL_DECOMPRESSED_BYTES) {
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      `Scenario files exceed MAX_TOTAL_DECOMPRESSED_BYTES (${MAX_TOTAL_DECOMPRESSED_BYTES}).`,
+      false
+    );
+  }
+
+  walkState.lowerPathKinds.set(loweredPath, "file");
+  walkState.discoveredFiles.push({
+    relativePath,
+    absolutePath,
+    expectedSize: entryStat.size
+  });
+  return okResult(undefined);
+}
+
+/** Walks one scenario directory level in deterministic code-point order enforcing Cut 1 limits. */
+async function walkArchiveDirectory(
+  currentDirectory: string,
+  relativePrefix: string,
+  depth: number,
+  walkState: ArchiveWalkState
+): Promise<OrchestratorResult<void>> {
+  let entryNames: string[];
+  try {
+    entryNames = (await fs.promises.readdir(currentDirectory)).sort(compareCodePoints);
+  } catch {
+    return errorResult(
+      "SCENARIO_ARCHIVE_ERROR",
+      "Failed to read directory entries while packing scenario.",
+      false
+    );
+  }
+
+  for (const entryName of entryNames) {
+    const entryResult = await inspectArchiveEntry(
+      currentDirectory,
+      entryName,
+      relativePrefix,
+      depth,
+      walkState
+    );
+    if (!entryResult.ok) {
+      return entryResult;
+    }
+  }
+  return okResult(undefined);
+}
+
+/** Normalizes `scenarioDirectory`, rejects root symlinks, and returns sorted regular files (`REV-108`). */
 async function collectArchiveFiles(
   scenarioDirectory: string
 ): Promise<OrchestratorResult<DiscoveredArchiveFile[]>> {
+  const normalizedRoot = path.resolve(scenarioDirectory);
   let rootStat: fs.Stats;
   try {
-    rootStat = await fs.promises.lstat(scenarioDirectory);
+    rootStat = await fs.promises.lstat(normalizedRoot);
   } catch {
     return errorResult(
       "SCENARIO_ARCHIVE_ERROR",
@@ -178,122 +302,61 @@ async function collectArchiveFiles(
     );
   }
 
-  const discoveredFiles: DiscoveredArchiveFile[] = [];
-  const lowerPathKinds = new Map<string, "file" | "dir">();
-  let totalWalkedEntries = 0;
-  let totalDecompressedBytes = 0;
-
-  const walkDirectory = async (
-    currentDirectory: string,
-    relativePrefix: string,
-    depth: number
-  ): Promise<OrchestratorResult<void>> => {
-    let entryNames: string[];
-    try {
-      entryNames = (await fs.promises.readdir(currentDirectory)).sort(compareCodePoints);
-    } catch {
-      return errorResult(
-        "SCENARIO_ARCHIVE_ERROR",
-        "Failed to read directory entries while packing scenario.",
-        false
-      );
-    }
-
-    for (const entryName of entryNames) {
-      totalWalkedEntries += 1;
-      if (totalWalkedEntries > MAX_ARCHIVE_ENTRIES) {
-        return errorResult(
-          "SCENARIO_ARCHIVE_ERROR",
-          `Scenario directory exceeds MAX_ARCHIVE_ENTRIES (${MAX_ARCHIVE_ENTRIES}) combined files and subdirectories.`,
-          false
-        );
-      }
-
-      const nextDepth = depth + 1;
-      const relativePath =
-        relativePrefix.length > 0 ? `${relativePrefix}/${entryName}` : entryName;
-      const pathValidation = validateArchiveRelativePath(entryName, relativePath, nextDepth);
-      if (!pathValidation.ok) {
-        return pathValidation;
-      }
-
-      const absolutePath = path.join(currentDirectory, entryName);
-      let entryStat: fs.Stats;
-      try {
-        entryStat = await fs.promises.lstat(absolutePath);
-      } catch {
-        return errorResult(
-          "SCENARIO_ARCHIVE_ERROR",
-          "Failed to inspect scenario entry metadata.",
-          false
-        );
-      }
-
-      if (entryStat.isSymbolicLink()) {
-        return errorResult(
-          "SCENARIO_ARCHIVE_ERROR",
-          "Symbolic links and junctions are forbidden inside scenario packs.",
-          false
-        );
-      }
-
-      const loweredPath = toAsciiLowerCase(relativePath);
-      if (lowerPathKinds.has(loweredPath)) {
-        return errorResult(
-          "SCENARIO_ARCHIVE_ERROR",
-          "ASCII case-insensitive path collision detected inside scenario pack.",
-          false
-        );
-      }
-
-      if (entryStat.isDirectory()) {
-        lowerPathKinds.set(loweredPath, "dir");
-        const nestedResult = await walkDirectory(absolutePath, relativePath, nextDepth);
-        if (!nestedResult.ok) {
-          return nestedResult;
-        }
-      } else if (entryStat.isFile()) {
-        // REV-108: enforce per-file and total size ceilings BEFORE reading file bytes into RAM.
-        if (entryStat.size > MAX_SINGLE_FILE_BYTES) {
-          return errorResult(
-            "SCENARIO_ARCHIVE_ERROR",
-            `Scenario file exceeds MAX_SINGLE_FILE_BYTES (${MAX_SINGLE_FILE_BYTES}).`,
-            false
-          );
-        }
-        totalDecompressedBytes += entryStat.size;
-        if (totalDecompressedBytes > MAX_TOTAL_DECOMPRESSED_BYTES) {
-          return errorResult(
-            "SCENARIO_ARCHIVE_ERROR",
-            `Scenario files exceed MAX_TOTAL_DECOMPRESSED_BYTES (${MAX_TOTAL_DECOMPRESSED_BYTES}).`,
-            false
-          );
-        }
-        lowerPathKinds.set(loweredPath, "file");
-        discoveredFiles.push({
-          relativePath,
-          absolutePath,
-          expectedSize: entryStat.size
-        });
-      } else {
-        return errorResult(
-          "SCENARIO_ARCHIVE_ERROR",
-          "Scenario directory contains unsupported non-file, non-directory filesystem entry.",
-          false
-        );
-      }
-    }
-
-    return okResult(undefined);
+  const walkState: ArchiveWalkState = {
+    discoveredFiles: [],
+    lowerPathKinds: new Map(),
+    totalWalkedEntries: 0,
+    totalDecompressedBytes: 0
   };
-
-  const walkResult = await walkDirectory(scenarioDirectory, "", 0);
+  const walkResult = await walkArchiveDirectory(normalizedRoot, "", 0, walkState);
   if (!walkResult.ok) {
     return walkResult;
   }
 
-  discoveredFiles.sort((left, right) => compareCodePoints(left.relativePath, right.relativePath));
-  return okResult(discoveredFiles);
+  walkState.discoveredFiles.sort((left, right) =>
+    compareCodePoints(left.relativePath, right.relativePath)
+  );
+  return okResult(walkState.discoveredFiles);
+}
+
+/** Builds one 30-byte ZIP Local File Header for `entry`. */
+function buildLocalFileHeader(entry: PreparedZipEntry): Buffer {
+  const localHeader = Buffer.alloc(30);
+  localHeader.writeUInt32LE(ZIP_LOCAL_HEADER_SIGNATURE, 0);
+  localHeader.writeUInt16LE(20, 4);
+  localHeader.writeUInt16LE(ZIP_UTF8_EFS_FLAG, 6);
+  localHeader.writeUInt16LE(entry.compressionMethod, 8);
+  localHeader.writeUInt16LE(0, 10);
+  localHeader.writeUInt16LE(0, 12);
+  localHeader.writeUInt32LE(entry.crc32, 14);
+  localHeader.writeUInt32LE(entry.compressedBytes.length, 18);
+  localHeader.writeUInt32LE(entry.uncompressedSize, 22);
+  localHeader.writeUInt16LE(entry.nameBytes.length, 26);
+  localHeader.writeUInt16LE(0, 28);
+  return localHeader;
+}
+
+/** Builds one 46-byte ZIP Central Directory File Header for `entry` at `localOffset`. */
+function buildCentralDirectoryHeader(entry: PreparedZipEntry, localOffset: number): Buffer {
+  const centralHeader = Buffer.alloc(46);
+  centralHeader.writeUInt32LE(ZIP_CENTRAL_HEADER_SIGNATURE, 0);
+  centralHeader.writeUInt16LE(20, 4);
+  centralHeader.writeUInt16LE(20, 6);
+  centralHeader.writeUInt16LE(ZIP_UTF8_EFS_FLAG, 8);
+  centralHeader.writeUInt16LE(entry.compressionMethod, 10);
+  centralHeader.writeUInt16LE(0, 12);
+  centralHeader.writeUInt16LE(0, 14);
+  centralHeader.writeUInt32LE(entry.crc32, 16);
+  centralHeader.writeUInt32LE(entry.compressedBytes.length, 20);
+  centralHeader.writeUInt32LE(entry.uncompressedSize, 24);
+  centralHeader.writeUInt16LE(entry.nameBytes.length, 28);
+  centralHeader.writeUInt16LE(0, 30);
+  centralHeader.writeUInt16LE(0, 32);
+  centralHeader.writeUInt16LE(0, 34);
+  centralHeader.writeUInt16LE(0, 36);
+  centralHeader.writeUInt32LE(0, 38);
+  centralHeader.writeUInt32LE(localOffset, 42);
+  return centralHeader;
 }
 
 /** Serializes prepared ZIP entries into a single canonical ZIP buffer with UTF-8 EFS flags. */
@@ -303,40 +366,9 @@ function serializeZipArchive(entries: readonly PreparedZipEntry[]): Orchestrator
   let localOffset = 0;
 
   for (const entry of entries) {
-    const localHeader = Buffer.alloc(30);
-    localHeader.writeUInt32LE(ZIP_LOCAL_HEADER_SIGNATURE, 0);
-    localHeader.writeUInt16LE(20, 4); // version needed to extract (2.0)
-    localHeader.writeUInt16LE(ZIP_UTF8_EFS_FLAG, 6);
-    localHeader.writeUInt16LE(entry.compressionMethod, 8);
-    localHeader.writeUInt16LE(0, 10); // canonical DOS mod time
-    localHeader.writeUInt16LE(0, 12); // canonical DOS mod date
-    localHeader.writeUInt32LE(entry.crc32, 14);
-    localHeader.writeUInt32LE(entry.compressedBytes.length, 18);
-    localHeader.writeUInt32LE(entry.uncompressedSize, 22);
-    localHeader.writeUInt16LE(entry.nameBytes.length, 26);
-    localHeader.writeUInt16LE(0, 28); // extra field length
-
+    const localHeader = buildLocalFileHeader(entry);
+    const centralHeader = buildCentralDirectoryHeader(entry, localOffset);
     localParts.push(localHeader, entry.nameBytes, entry.compressedBytes);
-
-    const centralHeader = Buffer.alloc(46);
-    centralHeader.writeUInt32LE(ZIP_CENTRAL_HEADER_SIGNATURE, 0);
-    centralHeader.writeUInt16LE(20, 4); // version made by
-    centralHeader.writeUInt16LE(20, 6); // version needed
-    centralHeader.writeUInt16LE(ZIP_UTF8_EFS_FLAG, 8);
-    centralHeader.writeUInt16LE(entry.compressionMethod, 10);
-    centralHeader.writeUInt16LE(0, 12); // mod time
-    centralHeader.writeUInt16LE(0, 14); // mod date
-    centralHeader.writeUInt32LE(entry.crc32, 16);
-    centralHeader.writeUInt32LE(entry.compressedBytes.length, 20);
-    centralHeader.writeUInt32LE(entry.uncompressedSize, 24);
-    centralHeader.writeUInt16LE(entry.nameBytes.length, 28);
-    centralHeader.writeUInt16LE(0, 30); // extra length
-    centralHeader.writeUInt16LE(0, 32); // comment length
-    centralHeader.writeUInt16LE(0, 34); // disk number start
-    centralHeader.writeUInt16LE(0, 36); // internal file attrs
-    centralHeader.writeUInt32LE(0, 38); // external file attrs
-    centralHeader.writeUInt32LE(localOffset, 42);
-
     centralParts.push(centralHeader, entry.nameBytes);
     localOffset += localHeader.length + entry.nameBytes.length + entry.compressedBytes.length;
   }
@@ -373,6 +405,9 @@ function serializeZipArchive(entries: readonly PreparedZipEntry[]): Orchestrator
  * Packs an unpacked Cut 1 scenario directory into canonical in-memory `.openhex` ZIP bytes
  * sorted strictly by UTF-16 code-point order with UTF-8 EFS flags and zero directory entries.
  *
+ * Normalizes `scenarioDirectory` prior to `lstat`, rejects symlinks and Cut 1 limit violations,
+ * and fails closed if any file changes size between discovery and read.
+ *
  * @param scenarioDirectory - Local filesystem path to the unpacked scenario pack root.
  * @returns `.openhex` archive bytes on success, or `SCENARIO_ARCHIVE_ERROR` on limit/hygiene failure.
  */
@@ -403,6 +438,13 @@ export async function packScenarioDirToOpenHexBytes(
       return errorResult(
         "SCENARIO_ARCHIVE_ERROR",
         `Failed to read scenario file "${file.relativePath}".`,
+        false
+      );
+    }
+    if (rawBytes.length !== file.expectedSize) {
+      return errorResult(
+        "SCENARIO_ARCHIVE_ERROR",
+        `Scenario file "${file.relativePath}" changed size while packing.`,
         false
       );
     }
