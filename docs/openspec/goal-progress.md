@@ -1,24 +1,24 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 6 (`agent_prompts_and_memory`) Iter 2 Goldfish Remediations Applied (`DEC-046`); Starting `/sdd-egm-review agent_prompts_and_memory` Iteration 3 (`InitialFindingIdSeed: 63`)
-- **Timestamp:** 2026-12-29T00:36:00-06:00 (`2026-12-29T06:36:00Z`)
+- **Status:** ACTIVE — Cut 6 (`agent_prompts_and_memory`) `/sdd-egm-review` Complete (3 Full 7-Lens Reviews, `REV-001`–`REV-079` Resolved, `DEC-047`); Starting `/sdd-egm-build agent_prompts_and_memory`
+- **Timestamp:** 2026-12-29T00:58:00-06:00 (`2026-12-29T06:58:00Z`)
 - **Branch:** `goal-mode` (Cut 6 starting revision `0dc0896`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 6 (`agent_prompts_and_memory`) Starting Revision:** `0dc0896`
 - **Last Completed Cut:** Cut 5 `tactical_executor` (`VERIFIED` @ `0dc0896`; `95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask`, Code Critic Iter 2 `APPROVED` + `CODE-019` `PASS`)
 - **Current Cut:** Cut 6 `agent_prompts_and_memory` (depends on `sim_core`, `fog_of_war`, `tactical_executor` — all `VERIFIED`)
-- **Current Phase:** `/sdd-egm-review agent_prompts_and_memory` Iteration 3 (Iter 1–2 `REV-001`–`REV-062` remediated, `DEC-045`–`DEC-046`)
+- **Current Phase:** `/sdd-egm-build agent_prompts_and_memory` Step 1–2 (Red Phase)
 - **Test Lock State:** UNLOCKED & CLEAN
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-046`; next ID **`DEC-047`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-047`; next ID **`DEC-048`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T00:30:35-06:00` (`2026-12-29T06:30:35Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: **`93.6%` remaining** (`0.93615`), resets `2026-12-31T22:00:39Z`
-  - `gemini-5h`: **`77.0%` remaining** (`0.77031`), resets `2026-12-29T10:38:26Z`
+- **Checked At:** `2026-12-29T00:51:53-06:00` (`2026-12-29T06:51:53Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: **`89.8%` remaining** (`0.89810`), resets `2026-12-31T22:00:39Z`
+  - `gemini-5h`: **`67.1%` remaining** (`0.67104`), resets `2026-12-29T10:38:26Z`
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 
@@ -33,7 +33,7 @@
 | 3 | `fog_of_war` | `sim_core` | **Completed & Verified (`VERIFIED`)** | `crates/fog_of_war`, `crates/xtask`, `packages/protocol-types` (`a835662`; native + `wasm32` parity + `testkit` `ReferenceEngine` PASS) |
 | 4 | `ground_and_supply` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/ground_and_supply` (`4d970a5`; `93/93` native + `4/4` `wasm32`, Code Critic Iter 2 `APPROVED` `0/0/0`) |
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | **Completed & Verified (`VERIFIED`)** | `crates/tactical_executor`, `crates/xtask`, `packages/protocol-types` (`95/95` native+stdio, `3/3` `wasm32`, `28/28` `xtask` [+ `5/5` NTFS junction], Code Critic Iter 2 `APPROVED` `0/0/1` + `CODE-019` narrow re-check `PASS`) |
-| 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | **In Progress — `/sdd-egm-review` (Iter 1)** | `docs/openspec/specs/agent_prompts_and_memory/design.md`, `packages/agent-prompts-and-memory` |
+| 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | **In Progress — `/sdd-egm-build` (Red Phase)** | `docs/openspec/specs/agent_prompts_and_memory/design.md` (3 full Goldfish reviews `REV-001`–`REV-079` complete), `packages/agent-prompts-and-memory` |
 | 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | Pending *(first playable CLI land-only vertical slice)* | TypeScript package + `127.0.0.1` launcher/proxy + headless CLI spawning `open-hex-stdio-host`; `docs/openspec/specs/llm_orchestrator/` |
 | 8 | `economy_and_production` | `sim_core`, `fog_of_war` | Pending *(also unblocked in Rust DAG)* | `crates/economy_and_supply` / `docs/openspec/specs/economy_and_production/` |
 | 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | Pending *(also unblocked in Rust DAG)* | `docs/openspec/specs/campaign_and_events/` |
@@ -76,12 +76,8 @@
 
 ---
 
-## Exact Next Action (When User Tells Us to Resume)
+## Exact Next Action
 
-1. Run **Quota Guard** first (`C:\Users\ericw\.gemini\bin\agy usage --json`, `BypassSandbox: true`). Confirm every pool is `> 10%` (note: `gemini-weekly` resets `2026-12-31T22:00:39Z`).
-2. Re-read `docs/openspec/goal-progress.md`, `docs/openspec/elephant-decisions.md` (tail — next ID is `DEC-044`), and `docs/openspec/architecture_brief.md` Section 5 Cut 6 (`agent_prompts_and_memory`).
-3. Start **Cut 6 (`agent_prompts_and_memory`)** following the installed SDD-EGM workflow in order:
-   - `/sdd-egm-draft-and-discuss agent_prompts_and_memory`
-   - `/sdd-egm-review agent_prompts_and_memory`
-   - `/sdd-egm-build agent_prompts_and_memory`
-4. Proceed directly into **Cut 7 (`llm_orchestrator`)** to deliver the **first interactive/playable CLI land-only vertical slice** (driving `open-hex-stdio-host` over `EngineTransport`), and then continue through Cuts 8–17 and final end-to-end playable MVP verification.
+1. Run **Quota Guard** before `/sdd-egm-build agent_prompts_and_memory` Step 2 (`C:\Users\ericw\.gemini\bin\agy usage --json`, `BypassSandbox: true`).
+2. Execute `/sdd-egm-build agent_prompts_and_memory` Steps 1–6 (Red Phase -> Step 3 Test Rigor Audit -> Confirmation 1 & `.test_lock.json` snapshot -> Step 4 Green Implementation & offline verification -> Confirmation 2 -> Step 5 Code Critic Swarm & repairs -> Confirmation 3 -> Step 6 `VERIFIED` finalization). Carry forward all 8 `[DEFERRED_TO_IMPLEMENTATION]` engineering notes (`REV-025`–`REV-029`, `REV-056`–`REV-058`) into Red/Green prompts.
+3. Proceed directly into **Cut 7 (`llm_orchestrator`)** to deliver the **first interactive/playable CLI land-only vertical slice** (driving `open-hex-stdio-host` over `EngineTransport`), and then continue through Cuts 8–17 and final end-to-end playable MVP verification.
