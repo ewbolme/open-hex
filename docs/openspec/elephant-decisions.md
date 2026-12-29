@@ -914,6 +914,17 @@
 - **Affected Contracts / Cuts:** `llm_orchestrator` (Step 4 Green starting now).
 - **How to Revisit:** If Step 5 Code Critic flags any defect or coverage gap around `WasmEngineTransport`, Stage 2 victory, or Case 3a cancellation, add focused additive Red regression tests in Step 5.3.
 
+### DEC-066 — Cut 7 (`llm_orchestrator`) Confirmation 2 Approval & Step 5 Code Critic Swarm Handoff
+- **Authority:** Elephant decision (delegated upfront by user — `/sdd-egm-build` Step 4 Confirmation 2 gate)
+- **Cut:** `llm_orchestrator` (`packages/llm-orchestrator`, `pnpm-lock.yaml`)
+- **Impact:** Medium (commits and pushes verified first-pass Green implementation of `@open-hex/llm-orchestrator`, `@open-hex/llm-orchestrator/node`, `open-hex-cli`, native Google Gemini REST adapter, AST `scripts/lint.mjs`, and locked 113-test suite passing all offline & real-Windows-junction checks plus live offline playable CLI probe against `open-hex-stdio-host.exe`, and advances Cut 7 to Step 5 7-lens Code Critic Swarm)
+- **Related Findings:** `TEST_LOCK_VERIFIED` (`20` files intact, `LOCK_DIGEST = 6d097ebb5e9014bde32bed545389a4b93013ac99e8513f5918c50763eebf4eb3`); `113/113` tests across `35` suites (`0` fail, `0` skipped); `16/16` real Windows NTFS junction/symlink tests (`BypassSandbox: true`); AST `lint` pass; `pnpm install --offline` & `pnpm -r build` pass; Cut 6 `138/138` regression pass; `xtask check` (`-j 8`) pass (`151` generated files + `protocol_abi.rs` up to date); live offline `open-hex-cli` probe (`inspect`, `step` legal move, `step --end-turn`, `run --mode mock --turns 2 --replay-verify --log-jsonl`, `replay`) pass against real `open-hex-stdio-host.exe`; `eval_status: NOT_APPLICABLE` (manual opt-in live-LLM playtest items in §4.3.3 #2 explicitly remain pending for human acceptance)
+- **Decision:** Approved Confirmation 2 (`1. Proceed to Code Critic Swarm (Recommended)`), committed and pushed the verified Cut 7 Green implementation + locked test suite + `DEC-065`–`DEC-066` to `origin/goal-mode`, and dispatched Step 5 `sdd_egm_synthesizer_code_critic` Iteration 1 over all Cut 7 production/config files.
+- **Rationale:** Every Step 4a check, static AST browser-hygiene check, SHA-256 test lock verification, real Windows NTFS junction test, Cut 6 regression test, `xtask check`, and live offline playable CLI probe passed 100% on the first Green pass with zero upstream crate or package edits; independent 7-lens Code Critic review is the mandatory next gate.
+- **Main Alternative & Trade-off:** Refine Green manually before Code Critic. Unnecessary when all 113 locked tests, AST lint, and live offline CLI probes pass cleanly.
+- **Affected Contracts / Cuts:** `llm_orchestrator` (Step 5 Code Critic starting now).
+- **How to Revisit:** Any finding surfaced by Code Critic Iteration 1 will be triaged under Code Review Policy and repaired via additive Red + fresh Green before Confirmation 3.
+
 
 
 

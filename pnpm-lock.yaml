@@ -178,7 +178,7 @@ snapshots:
 lockfileVersion: '9.0'
 
 settings:
-  autoInstallPeers: true
+  autoInstallPeers: false
   excludeLinksFromLockfile: false
 
 importers:
@@ -195,15 +195,40 @@ importers:
         specifier: workspace:*
         version: link:../protocol-types
 
+  packages/llm-orchestrator:
+    dependencies:
+      '@open-hex/agent-prompts-and-memory':
+        specifier: workspace:*
+        version: link:../agent-prompts-and-memory
+      '@open-hex/protocol-types':
+        specifier: workspace:*
+        version: link:../protocol-types
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
+
   packages/protocol-types: {}
 
 packages:
+
+  '@types/node@22.20.8':
+    resolution: {integrity: sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==}
 
   typescript@6.0.3:
     resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
     engines: {node: '>=14.17'}
     hasBin: true
 
+  undici-types@6.21.0:
+    resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
+
 snapshots:
 
+  '@types/node@22.20.8':
+    dependencies:
+      undici-types: 6.21.0
+
   typescript@6.0.3: {}
+
+  undici-types@6.21.0: {}

@@ -1,0 +1,39 @@
+{
+  "name": "@open-hex/llm-orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/browser/index.d.ts",
+      "import": "./dist/browser/index.js"
+    },
+    "./node": {
+      "types": "./dist/node/index.d.ts",
+      "import": "./dist/node/index.js"
+    }
+  },
+  "bin": {
+    "open-hex-cli": "./dist/node/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.browser.json && tsc -p tsconfig.node.json",
+    "test": "node --test tests/*.test.js",
+    "lint": "node scripts/lint.mjs"
+  },
+  "dependencies": {
+    "@open-hex/protocol-types": "workspace:*",
+    "@open-hex/agent-prompts-and-memory": "workspace:*"
+  },
+  "peerDependencies": {
+    "@open-hex/wasm-bridge": ">=0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@open-hex/wasm-bridge": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}
