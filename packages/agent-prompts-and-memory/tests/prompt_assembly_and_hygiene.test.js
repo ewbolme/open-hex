@@ -2015,3 +2015,46 @@ describe("Step 5.3 Iteration 2 regressions: Side inversion, null slice power, bu
     );
   });
 });
+
+/** Tests Step 5.3 Iteration 3 regressions for non-JSON JavaScript primitive rejection during CINV-2 allowlist auditing (G-6, INV-1; CODE-007). */
+describe("Step 5.3 Iteration 3 regressions: Non-JSON primitive rejection in allowlist audit (CODE-007)", () => {
+  /** Verifies BigInt, NaN, Infinity, Symbol, and Function values on a primitive FowView field fail with TAINTED_GROUND_TRUTH_FIELD and INVALID_PRIMITIVE while finite numbers pass. */
+  it("rejects non-JSON JavaScript primitives on FowView.turn with TAINTED_GROUND_TRUTH_FIELD and INVALID_PRIMITIVE without throwing while accepting finite turns (CODE-007)", () => {
+    const topology = createRoleTopology();
+    const invalidPrimitiveCases = [
+      { label: "BigInt primitive", turnValue: 1n },
+      { label: "NaN primitive", turnValue: Number.NaN },
+      { label: "positive Infinity primitive", turnValue: Number.POSITIVE_INFINITY },
+      { label: "Symbol primitive", turnValue: Symbol("invalid") },
+      { label: "Function primitive", turnValue: () => "bad" }
+    ];
+
+    for (const primitiveCase of invalidPrimitiveCases) {
+      const mutatedFowView = createMutatedFowView((fowView) => {
+        fowView.turn = primitiveCase.turnValue;
+      });
+      const promptResult = buildCivilianLeadershipPrompt({
+        roleTopology: topology,
+        majorPowerId: "britain",
+        roleId: "uk_civilian",
+        stageId: "stage_2b_command",
+        fowView: mutatedFowView
+      });
+      assertNonReflectingError(promptResult, "TAINTED_GROUND_TRUTH_FIELD");
+      assert.equal(
+        promptResult.error.details.some((detail) => detail.code === "INVALID_PRIMITIVE"),
+        true,
+        `Expected INVALID_PRIMITIVE detail for ${primitiveCase.label}`
+      );
+    }
+
+    const validNeighborResult = buildCivilianLeadershipPrompt({
+      roleTopology: topology,
+      majorPowerId: "britain",
+      roleId: "uk_civilian",
+      stageId: "stage_2b_command",
+      fowView: createFowView()
+    });
+    assert.equal(validNeighborResult.ok, true);
+  });
+});

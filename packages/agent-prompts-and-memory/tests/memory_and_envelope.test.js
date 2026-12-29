@@ -1543,3 +1543,32 @@ describe("Step 5.3 Iteration 2 regressions: Malformed memory primitives and empt
     assert.deepEqual(withoutNotesField.value.strategic_notes, threeNotesBank.strategic_notes);
   });
 });
+
+/** Tests Step 5.3 Iteration 3 regressions for non-object analytical payload validation guards (G-5, INV-5; CODE-006). */
+describe("Step 5.3 Iteration 3 regressions: Non-object analytical payload structure validation (CODE-006)", () => {
+  /** Verifies validateAnalyticalPayloadStructure rejects non-object candidates without throwing TypeError while accepting a valid IntelligenceOfficeOutput. */
+  it("returns SCHEMA_VALIDATION_FAILED without throwing TypeError on non-object analytical candidates while accepting a valid IntelligenceOfficeOutput (CODE-006)", async () => {
+    const { validateAnalyticalPayloadStructure } = await import("../dist/memory_validation.js");
+    const nonObjectCandidates = [
+      { label: "null candidate", candidate: null },
+      { label: "undefined candidate", candidate: undefined },
+      { label: "string candidate", candidate: "plain-string" },
+      { label: "array candidate", candidate: [] },
+      { label: "number candidate", candidate: 123 }
+    ];
+
+    for (const candidateCase of nonObjectCandidates) {
+      const validationResult = validateAnalyticalPayloadStructure(
+        candidateCase.candidate,
+        "$.output"
+      );
+      assertNonReflectingError(validationResult, "SCHEMA_VALIDATION_FAILED");
+    }
+
+    const validNeighborResult = validateAnalyticalPayloadStructure(
+      createIntelligenceOutput(),
+      "$.output"
+    );
+    assert.equal(validNeighborResult.ok, true);
+  });
+});

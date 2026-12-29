@@ -557,3 +557,145 @@ describe("Step 5.3 Iteration 2 regressions: Import traversal, runtime evasions, 
     }
   });
 });
+
+/** Tests Step 5.3 Iteration 3 regressions for AST destructuring/string-folding/reference evasions and URL-smuggled specifiers (INV-7; CODE-001, CODE-002). */
+describe("Step 5.3 Iteration 3 regressions: AST evasion patterns and URL-smuggled module specifiers (CODE-001–CODE-002)", () => {
+  /** Verifies assignment/loop constructor and getBuiltinModule destructuring, folded bracket keys, and triple-slash path references fail while clean neighbors pass. */
+  it("rejects assignment or loop constructor and getBuiltinModule destructuring, folded string keys, and outside triple-slash references while allowing clean neighbors (CODE-001)", async () => {
+    const lintModule = await loadLintModule();
+    const evasionCases = [
+      {
+        label: "assignment destructuring of constructor",
+        sourceCode: "let fn; ({ constructor: fn } = () => {});",
+        expectViolation: true
+      },
+      {
+        label: "computed assignment destructuring of constructor",
+        sourceCode: 'let fn; ({ ["constructor"]: fn } = () => {});',
+        expectViolation: true
+      },
+      {
+        label: "shorthand assignment destructuring of constructor",
+        sourceCode: "let constructor; ({ constructor } = () => {});",
+        expectViolation: true
+      },
+      {
+        label: "array-nested assignment destructuring of constructor",
+        sourceCode: "let fn; ([{ constructor: fn }] = [() => {}]);",
+        expectViolation: true
+      },
+      {
+        label: "for-of loop destructuring of constructor",
+        sourceCode: "let fn; for ({ constructor: fn } of [() => {}]) {}",
+        expectViolation: true
+      },
+      {
+        label: "assignment destructuring of getBuiltinModule",
+        sourceCode: "let fn; ({ getBuiltinModule: fn } = sourceValue);",
+        expectViolation: true
+      },
+      {
+        label: "variable binding destructuring of getBuiltinModule",
+        sourceCode: "const { getBuiltinModule: loader } = sourceValue;",
+        expectViolation: true
+      },
+      {
+        label: "concatenated string bracket access to constructor",
+        sourceCode: 'const ctor = (() => {})["con" + "structor"];',
+        expectViolation: true
+      },
+      {
+        label: "template-folded bracket access to constructor",
+        sourceCode: 'const ctor = (() => {})[`con${"structor"}`];',
+        expectViolation: true
+      },
+      {
+        label: "variable binding destructuring of constructor",
+        sourceCode: "const { constructor: FunctionCtor } = () => {};",
+        expectViolation: true
+      },
+      {
+        label: "triple-slash path reference escaping src directory",
+        sourceCode: '/// <reference path="../outside.ts" />\nexport const value = 1;',
+        expectViolation: true
+      },
+      {
+        label: "clean assignment destructuring and string concatenation neighbor",
+        sourceCode:
+          'let label; ({ title: label } = { title: "ok" }); const combined = "con" + "cat"; export const summary = `${label}-${combined}`;',
+        expectViolation: false
+      }
+    ];
+
+    for (const evasionCase of evasionCases) {
+      const violations = lintModule.scanSourceForForbiddenUsage(
+        evasionCase.sourceCode,
+        "src/evasion.ts"
+      );
+      assert.ok(Array.isArray(violations), `Expected array of violations for ${evasionCase.label}`);
+      assert.equal(
+        violations.length > 0,
+        evasionCase.expectViolation,
+        `Unexpected violation count (${violations.length}) for ${evasionCase.label}`
+      );
+    }
+  });
+
+  /** Verifies percent-encoded traversal, query strings, and fragments in module specifiers fail while clean imports pass. */
+  it("rejects percent-encoded traversal, query parameters, and fragments in import specifiers while allowing clean imports (CODE-002)", async () => {
+    const lintModule = await loadLintModule();
+    const specifierCases = [
+      {
+        label: "lowercase percent-encoded parent escape",
+        sourceCode: 'import "./%2e%2e/scripts/lint.mjs";',
+        expectViolation: true
+      },
+      {
+        label: "uppercase percent-encoded parent escape",
+        sourceCode: 'import "./%2E%2E/package.json";',
+        expectViolation: true
+      },
+      {
+        label: "nested percent-encoded double parent escape",
+        sourceCode: 'import "./sub/%2e%2e/%2e%2e/scripts/lint.mjs";',
+        expectViolation: true
+      },
+      {
+        label: "percent-encoded protocol-types parent escape",
+        sourceCode: 'import "@open-hex/protocol-types/%2e%2e/other";',
+        expectViolation: true
+      },
+      {
+        label: "relative import with query string",
+        sourceCode: 'import "./results.js?query=1";',
+        expectViolation: true
+      },
+      {
+        label: "relative import with fragment identifier",
+        sourceCode: 'import "./results.js#fragment";',
+        expectViolation: true
+      },
+      {
+        label: "clean relative and protocol-types imports neighbor",
+        sourceCode: 'import "./results.js"; import "@open-hex/protocol-types";',
+        expectViolation: false
+      }
+    ];
+
+    for (const specifierCase of specifierCases) {
+      const violations = lintModule.scanSourceForForbiddenUsage(
+        specifierCase.sourceCode,
+        "src/specifier.ts"
+      );
+      assert.ok(
+        Array.isArray(violations),
+        `Expected array of violations for ${specifierCase.label}`
+      );
+      assert.equal(
+        violations.length > 0,
+        specifierCase.expectViolation,
+        `Unexpected violation count (${violations.length}) for ${specifierCase.label}`
+      );
+    }
+  });
+});

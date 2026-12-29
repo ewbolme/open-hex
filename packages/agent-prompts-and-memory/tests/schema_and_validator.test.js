@@ -1156,3 +1156,51 @@ describe("Step 5.3 Iteration 2 regressions: Deep schema projection depth and non
     assert.equal(validateAgainstJsonSchema({ minimum: 0, maximum: 10 }, 5).ok, true);
   });
 });
+
+/** Tests Step 5.3 Iteration 3 regressions for non-finite nested numbers under open and unconstrained schemas (G-3, INV-2; CODE-003). */
+describe("Step 5.3 Iteration 3 regressions: Nested non-finite numbers in open and unconstrained schemas (CODE-003)", () => {
+  /** Verifies nested NaN and Infinity fail with SCHEMA_VALIDATION_FAILED and INVALID_NUMBER on open/unconstrained schemas while finite numbers pass. */
+  it("rejects nested NaN and Infinity under open, untyped, array, and extra-property schemas with INVALID_NUMBER while accepting finite numbers (CODE-003)", () => {
+    const nonFiniteCases = [
+      {
+        label: "open schema containing nested NaN",
+        schema: {},
+        candidate: { nested: Number.NaN }
+      },
+      {
+        label: "unconstrained object schema containing nested positive Infinity",
+        schema: { type: "object" },
+        candidate: { nested: Number.POSITIVE_INFINITY }
+      },
+      {
+        label: "unconstrained array schema containing NaN element",
+        schema: { type: "array" },
+        candidate: [Number.NaN]
+      },
+      {
+        label: "open object schema containing negative Infinity in undeclared extra property",
+        schema: { type: "object", properties: { known: { type: "string" } } },
+        candidate: { known: "ok", extra: Number.NEGATIVE_INFINITY }
+      }
+    ];
+
+    for (const nonFiniteCase of nonFiniteCases) {
+      const validationResult = validateAgainstJsonSchema(
+        nonFiniteCase.schema,
+        nonFiniteCase.candidate
+      );
+      assertNonReflectingError(validationResult, "SCHEMA_VALIDATION_FAILED");
+      assert.equal(
+        validationResult.error.details.some((detail) => detail.code === "INVALID_NUMBER"),
+        true,
+        `Expected INVALID_NUMBER detail for ${nonFiniteCase.label}`
+      );
+    }
+
+    const validNeighborResult = validateAgainstJsonSchema(
+      { type: "object", properties: { known: { type: "string" } } },
+      { known: "ok", extra: 42 }
+    );
+    assert.equal(validNeighborResult.ok, true);
+  });
+});
