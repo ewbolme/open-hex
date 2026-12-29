@@ -869,6 +869,24 @@
 - **Affected Contracts / Cuts:** Cut 7 `llm_orchestrator` only (`G-6`, `INV-1`); zero cross-cut or `architecture_brief.md` changes.
 - **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 3 (`--amended-requirement G-6 --amended-requirement INV-1`, `DesignAmended: true`) before Confirmation 1 & `.test_lock.json` snapshot.
 
+### DEC-063 — Cut 7 (`llm_orchestrator`) Test Audit Iteration 3 Delta Triage (`TEST-001`–`TEST-010`)
+- **Authority:** Elephant decision (delegated upfront by user — Test Review Policy triage)
+- **Cut:** `llm_orchestrator` (strictly 4 modified test files under `packages/llm-orchestrator/tests/`)
+- **Impact:** Low (closes the final 1 Blocker + 6 Majors + 3 in-file Nits across strictly 4 files while leaving 16 clean-audited files byte-identical, converging cleanly to Test Audit Iteration 4 `APPROVED` before `.test_lock.json` snapshot)
+- **Related Findings:** `llm_orchestrator` `test_audit_report.md` Iteration 3 (`CHANGES_REQUESTED`: `1` 🔴 Blocker `TEST-001`, `6` 🟡 Majors `TEST-002`–`TEST-007`, `3` 🟢 Nits `TEST-008`–`TEST-010`; `0` compactions; 13/16 Iter 2 Blocker/Majors `RESOLVED`, 3 `PARTIAL`, all 4 deferred Nits `HONORED`)
+- **Decision:** Accepted all 10 Iteration 3 findings (`TEST-001`–`TEST-010`) strictly across the 4 touched files (`coordinator_resilience_and_budgets.test.js`, `coordinator_turn_lifecycle.test.js`, `coordinator_guards_and_match_loop.test.js`, `wasm_engine_transport.test.js`), leaving all 16 other test/helper files untouched:
+  - `TEST-001`: Switch zero-usage `utf8Bytes/4` test to `zero_strategic` + schema-valid `<= 4_096`-byte padded Stage 1 reports (`maxLength <= 1_024`/field) + `powerTokenBudget: 3000` with positive low-usage control.
+  - `TEST-002`: Assert `peakStage1Concurrency === 1` in `match_wait_reconcile` and add a sibling-gating `sleepFn` barrier in `match_retry_release`.
+  - `TEST-003`: Add `finishStage2()` override to `createThreeTheaterZeroStrategicTransport()`.
+  - `TEST-004`: Reuse `matchId: "match_ho_fifo"` with per-turn adapter wrappers and `getTheaterFowSlice` deferred gates in the `HALF_OPEN` FIFO abort test.
+  - `TEST-005` & `TEST-006`: Add positive Stage 2 analytical/strategic memory persistence assertions, scrubbed `"[REDACTED]"` note/dispatch checks, and `aggregateFallbackSummary` exclusion checks for mixed LLM + `fallback_only_mode` loops.
+  - `TEST-007`: Validate `source.kind === "open_hex_archive_base64"` in `createMockWasmBridgeModule`'s default `handleRequest` and verify `packScenarioDir` + `"UEsDBA=="` forwarding.
+  - `TEST-008`–`TEST-010`: Clean up `_payload`/helper extraction and split the two paired `runMatchLoop` tests inside the already-modified files.
+- **Rationale:** Every finding closes a real test-fidelity defect or coverage mask across just 4 files, maximizing confidence that Iteration 4 passes `APPROVED` with `0` Blockers and `0` Majors before locking tests and entering Step 4 Green.
+- **Main Alternative & Trade-off:** Defer `TEST-008`–`TEST-010` Nits. Declined because all 3 are tiny cleanups inside files already being edited for `TEST-001`–`TEST-006`.
+- **Affected Contracts / Cuts:** Cut 7 `llm_orchestrator` tests only (`packages/llm-orchestrator/tests/`).
+- **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 4 across strictly those 4 files.
+
 
 
 
