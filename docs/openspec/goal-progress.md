@@ -1,26 +1,25 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 7 (`llm_orchestrator`) `/sdd-egm-build` Step 4 Green Implementation **100% PASS** (`113/113` tests + `16/16` real Windows NTFS junction tests + AST `lint` + `pnpm -r build` + `xtask check` + live offline `open-hex-cli` playable probe against `open-hex-stdio-host.exe`); Confirmation 2 approved (`DEC-066`), starting Step 5 7-lens Code Critic Swarm Iteration 1
-- **Timestamp:** 2026-12-29T10:42:00-06:00 (`2026-12-29T16:42:00Z`)
+- **Status:** ACTIVE — Cut 7 (`llm_orchestrator`) `/sdd-egm-build` Step 5 Code Critic Iteration 1 Complete (`CHANGES_REQUESTED`: `8` Blockers, `61` Majors, `25` Nits; `31/31` files cleanly full-audited, `0` compactions); all 94 findings accepted (`DEC-067`), running Additive Red Regression Tests -> 2-Batch Fresh Green Repair -> Code Critic Iteration 2
+- **Timestamp:** 2026-12-29T11:10:00-06:00 (`2026-12-29T17:10:00Z`)
 - **Branch:** `goal-mode` (Cut 7 starting revision `c87bc85`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 7 (`llm_orchestrator`) Starting Revision:** `c87bc85`
 - **Last Completed Cut:** Cut 6 `agent_prompts_and_memory` (`VERIFIED` @ `c87bc85`; `138/138` unit tests + `12/12` Windows NTFS junction tests, `lint` PASS, `pnpm -r build` PASS, `xtask check` PASS, Code Critic Iter 4 `APPROVED` `0/3/0`)
 - **Current Cut:** Cut 7 `llm_orchestrator` (depends on `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` — all `VERIFIED`)
-- **Current Phase:** `/sdd-egm-build llm_orchestrator` Step 4 Confirmation 2 (`DEC-066`) -> Step 5 Code Critic Swarm Iteration 1
-- **Active Subagent for Reuse:** `red_worker_id = e76f1941-c364-4e43-a84c-55d0cd7937ec`; `green_worker_id = 96e2dc51-941f-4fcb-95fd-3b0e530f8f1a` *(Step 5 repairs spawn fresh `sdd_egm_green_implementer`)*
-- **Test Lock State:** LOCKED (`--test-dir packages/llm-orchestrator/tests`, `20` files; `LOCK_DIGEST = 6d097ebb5e9014bde32bed545389a4b93013ac99e8513f5918c50763eebf4eb3`, `LOCK_COMMIT = 8ba6fe23`, `TEST_LOCK_VERIFIED`)
-- **Last Local Commit:** `8ba6fe2` *(committing verified Green implementation & pushing to `origin/goal-mode` now)*
+- **Current Phase:** `/sdd-egm-build llm_orchestrator` Step 5.3 Repair Round 1 (Additive Red -> Batch 1 Browser/Lint Green -> Batch 2 Node/CLI Green -> Code Critic Iter 2)
+- **Test Lock State:** UNLOCKING FOR STRICTLY ADDITIVE STEP 5.3 REGRESSION TESTS
+- **Last Local Commit:** `977d978` (synced to `origin/goal-mode`)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-066`; next ID **`DEC-067`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-067`; next ID **`DEC-068`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T10:37:02-06:00` (`2026-12-29T16:37:02Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: **`52.5%` remaining** (`0.52509`), resets `2026-12-31T22:00:39Z`
-  - `gemini-5h`: **`85.8%` remaining** (`0.85790`), resets `2026-12-29T20:38:26Z`
+- **Checked At:** `2026-12-29T11:03:09-06:00` (`2026-12-29T17:03:09Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: **`47.8%` remaining** (`0.47831`), resets `2026-12-31T22:00:39Z`
+  - `gemini-5h`: **`72.6%` remaining** (`0.72551`), resets `2026-12-29T20:38:26Z`
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 

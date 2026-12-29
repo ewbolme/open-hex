@@ -925,6 +925,22 @@
 - **Affected Contracts / Cuts:** `llm_orchestrator` (Step 5 Code Critic starting now).
 - **How to Revisit:** Any finding surfaced by Code Critic Iteration 1 will be triaged under Code Review Policy and repaired via additive Red + fresh Green before Confirmation 3.
 
+### DEC-067 — Cut 7 (`llm_orchestrator`) Step 5 Code Critic Iteration 1 Triage (`CODE-001`–`CODE-094`)
+- **Authority:** Elephant decision (delegated upfront by user — Step 5 Executive Triage under Code Review Policy)
+- **Cut:** `llm_orchestrator` (`packages/llm-orchestrator`)
+- **Impact:** High (accepts all 94 Iteration 1 Code Critic findings — `8` 🔴 Blockers, `61` 🟡 Majors, `25` 🟢 Nits — closing real `CINV-3`/credential-truncation, fail-open session depth, Stage 3 hallucination poisoning, stale Turn-2 brief `TURN_MISMATCH`, post-mutation intelligence abort poisoning, symlinked CLI bin invocation, `--mode mock --config` kind mismatch, trailing stdio frame misattribution, Case 3 telemetry/token accounting, security/resilience/storage/proxy edge cases, and all `AGENTS.md` modular layout/readability findings)
+- **Related Findings:** `llm_orchestrator` `code_critic_report.md` Iteration 1 (`CHANGES_REQUESTED`: `8` 🔴 Blockers `CODE-001`–`CODE-008`, `61` 🟡 Majors `CODE-009`–`CODE-069`, `25` 🟢 Nits `CODE-070`–`CODE-094`; all `31/31` production files cleanly full-audited across 14 sharded critic tasks with `0` compactions)
+- **Decision:**
+  1. **Accept All 94 Findings (`CODE-001`–`CODE-094`):** Every Blocker (`CODE-001`–`CODE-008`), behavioral/security/resilience Major (`CODE-009`–`CODE-020`, `CODE-022`–`CODE-026`, `CODE-039`–`CODE-045`, `CODE-047`–`CODE-054`, `CODE-056`–`CODE-057`), compact missing-coverage Major (`CODE-021`, `CODE-046`, `CODE-055`), `AGENTS.md` readability/layout Major (`CODE-027`–`CODE-038`, `CODE-058`–`CODE-069`), and Nit (`CODE-070`–`CODE-094`) is accepted cleanly with locked-test-compatible wording (`CODE-027`, `CODE-063`, `CODE-071` omitting duplicate auth header rather than rejecting dual-auth config, `CODE-086` retaining `"visible hexes"`/`"state_hash"`).
+  2. **Strictly Additive Red Regression Coverage (Zero Edits to Existing 113 Tests):** Unlock `.test_lock.json`, spawn a fresh `sdd_egm_red_implementer` to append compact, table-driven regression tests (failure case + valid neighbor, zero edits to any existing test/helper) across the affected test files, verify True Red on the new tests while keeping all 113 baseline tests passing, commit, and re-seal `.test_lock.json`.
+  3. **Two Sequential Dependency-Grouped Fresh Green Batches (`procedural.md` Step 5.4):**
+     - **Batch 1 (Browser + Linter — `src/browser/**`, `scripts/lint.mjs`):** Resolves `CODE-001`, `CODE-003`–`CODE-005`, `CODE-009`–`CODE-038`, `CODE-070`–`CODE-082`, including splitting `coordinator.ts` (`turn_memory.ts`, `stage1_report.ts`, `stage2_strategic.ts`, `stage3_operational.ts`, `match_loop.ts`) and exporting `readResponseBodyWithByteCap` for Batch 2 reuse (`CODE-088`).
+     - **Batch 2 (Node + CLI + Launcher — `src/node/**`, carrying Batch 1's cumulative diff):** Resolves `CODE-002`, `CODE-006`–`CODE-008`, `CODE-039`–`CODE-069`, `CODE-083`–`CODE-094`, including splitting `cli_commands.ts` (`cli_formatters.ts`, `cli_runtime.ts`, `cli_inspect_replay.ts`, `cli_step.ts`, `cli_run.ts`, `cli_serve.ts`) and `cli_mock_provider.ts` and extracting shared `node_utils.ts`.
+- **Rationale:** Every Blocker and behavioral Major fixes a real security, poisoning, framing, or CLI defect, and decomposing `coordinator.ts`, `cli_commands.ts`, and `stdio_transport.ts` cleanly along the browser/Node boundary eliminates compaction risk and brings all Cut 7 modules into full `AGENTS.md` compliance for Code Critic Iteration 2.
+- **Main Alternative & Trade-off:** Defer `AGENTS.md` layout Majors (`CODE-029`, `CODE-059`, `CODE-069`) or single-pass all 94 findings in one Green worker. Declined both: single-pass risks compaction across 14k+ lines, and deferring layout Majors violates Code Review Policy and `AGENTS.md`.
+- **Affected Contracts / Cuts:** `llm_orchestrator` (Step 5 Iter 1 repair round + delta Code Critic Iteration 2).
+- **How to Revisit:** Independently re-audited by fresh delta `sdd_egm_synthesizer_code_critic` Iteration 2.
+
 
 
 
