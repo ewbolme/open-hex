@@ -1,3 +1,4 @@
 target/
 node_modules/
 packages/protocol-types/dist/
+packages/agent-prompts-and-memory/dist/

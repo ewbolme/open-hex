@@ -189,6 +189,12 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  packages/agent-prompts-and-memory:
+    dependencies:
+      '@open-hex/protocol-types':
+        specifier: workspace:*
+        version: link:../protocol-types
+
   packages/protocol-types: {}
 
 packages:
