@@ -903,6 +903,17 @@
 - **Affected Contracts / Cuts:** Cut 7 `llm_orchestrator` only (`G-2`); zero cross-cut or `architecture_brief.md` changes.
 - **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 5 (`--amended-requirement G-2`, `DesignAmended: true`) over strictly those 3 files.
 
+### DEC-065 — Cut 7 (`llm_orchestrator`) Confirmation 1 Approval & SHA-256 Test Lock Snapshot
+- **Authority:** Elephant decision (delegated upfront by user — `/sdd-egm-build` Step 3 Confirmation 1 gate)
+- **Cut:** `llm_orchestrator` (`packages/llm-orchestrator/tests/*` — 20 test/helper files, `113` tests across `35` suites)
+- **Impact:** Medium (freezes all 20 Cut 7 test/helper files under `.test_lock.json` and transitions Cut 7 to Step 4 Green Implementation of the first playable CLI land-only vertical slice)
+- **Related Findings:** `llm_orchestrator` `test_audit_report.md` Iteration 6 `APPROVED` (`0` 🔴 Blockers, `3` non-blocking `[EARLIER-ROUND MISS]` 🟡 Majors `TEST-001`–`TEST-003`, `1` 🟢 Nit `TEST-004`; `sdd_egm_code_auditor_test_fidelity: PASS`, `sdd_egm_code_auditor_test_maintainability: 0/0/1`, all 6 Iteration 5 findings `RESOLVED`, `CompactedAgents: []`, all 20/20 files cleanly full-audited across Iterations 2–6)
+- **Decision:** Approved Confirmation 1 (`1. Proceed to Green Phase (Recommended)`), snapshotted `.test_lock.json` over `--test-dir packages/llm-orchestrator/tests`, and dispatched `sdd_egm_green_implementer` (`Model: "Gemini Neon (XHigh)"`). Explicitly carried the 9 design-review `[DEFERRED_TO_IMPLEMENTATION]` items (`REV-034`–`REV-038`, `REV-073`–`REV-075`, `REV-108`) AND the 3 non-blocking Iteration 6 `[EARLIER-ROUND MISS]` coverage points (`WasmEngineTransport` full 12-RPC + `VALIDATION_FAILED` + `poison()` contract, Stage 2 `victory_triggered` immediate halt before `getStage2DeltaSummary`/`uk_hc`/Stage 3, and Case 3a post-abort zero-LLM / uncommitted-delta discard) into Green's implementation brief (to be independently audited by Step 5 7-lens Code Critic).
+- **Rationale:** After 6 rigorous Test Audit iterations (`0` Blockers, `test_fidelity: PASS`, `113` True-Red behavioral tests across 20 cleanly factored files), locking the suite and advancing to Step 4 Green delivers maximum value while avoiding a 7th pre-Green audit round; Step 5 Code Critic will independently verify all production behavior and request targeted additive regression tests for any real remaining coverage gap.
+- **Main Alternative & Trade-off:** Run Test Audit Iteration 7 to add assertions for `TEST-001`–`TEST-003` before locking. Declined to conserve weekly quota and momentum after `APPROVED` with `0` Blockers and `test_fidelity: PASS`.
+- **Affected Contracts / Cuts:** `llm_orchestrator` (Step 4 Green starting now).
+- **How to Revisit:** If Step 5 Code Critic flags any defect or coverage gap around `WasmEngineTransport`, Stage 2 victory, or Case 3a cancellation, add focused additive Red regression tests in Step 5.3.
+
 
 
 
