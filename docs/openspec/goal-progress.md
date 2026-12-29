@@ -1,23 +1,23 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 8 (`economy_and_production`) canonical `design.md` promoted (`DEC-070`, concordance lint `0`, health `PASS`); dispatching `/sdd-egm-review economy_and_production` Goldfish Review Swarm Iteration 1.
-- **Timestamp:** 2026-12-29T13:38:00-06:00 (`2026-12-29T19:38:00Z`)
+- **Status:** ACTIVE — Cut 8 (`economy_and_production`) Goldfish Review Iteration 1 remediated (`41/41` findings triaged under `DEC-071`, concordance lint `0`, `review_triage_log.md` `41` decisions, workspace health `PASS`); dispatching Goldfish Review Iteration 2 (`InitialFindingIdSeed: 42`).
+- **Timestamp:** 2026-12-29T14:01:00-06:00 (`2026-12-29T20:01:00Z`)
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Last Completed Cut:** Cut 7 `llm_orchestrator` (`VERIFIED` @ `e8896e6`; `185/185` unit tests + `46/46` Windows NTFS junction/symlink tests + live offline playable CLI probe against `open-hex-stdio-host.exe` + AST `lint` PASS + `pnpm -r build` PASS + `xtask check` PASS, Code Critic Iter 3 `APPROVED` `0/0/3`, all `45/45` files clean full-audited)
 - **Current Cut:** Cut 8 `economy_and_production` (starting revision `e8896e6`; depends on `sim_core`, `fog_of_war` — both `VERIFIED`)
-- **Current Phase:** `/sdd-egm-review economy_and_production` — Goldfish Review Swarm Iteration 1
+- **Current Phase:** `/sdd-egm-review economy_and_production` — Goldfish Review Swarm Iteration 2 (`InitialFindingIdSeed: 42`)
 - **Test Lock State:** UNLOCKED (Cut 7 `.test_lock.json` unlocked cleanly on Step 6 Finalization)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-070`; next ID **`DEC-071`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-071`; next ID **`DEC-072`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T13:27:03-06:00` (`2026-12-29T19:27:03Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
-  - `gemini-weekly`: **`36.1%` remaining** (`0.36127`), resets `2026-12-31T22:00:39Z`
-  - `gemini-5h`: **`25.1%` remaining** (`0.25052`), resets `2026-12-29T20:38:26Z`
+- **Checked At:** `2026-12-29T14:00:44-06:00` (`2026-12-29T20:00:44Z`) — **ALL POOLS > 10% (CLEAR TO PROCEED)**
+  - `gemini-weekly`: **`33.6%` remaining** (`0.33561`), resets `2026-12-31T22:00:39Z`
+  - `gemini-5h`: **`12.3%` remaining** (`0.12312`), resets `2026-12-29T20:38:26Z`
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 
