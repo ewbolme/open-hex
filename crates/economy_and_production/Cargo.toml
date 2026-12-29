@@ -1,0 +1,17 @@
+[package]
+name = "economy_and_production"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sim_core = { path = "../sim_core" }
+fog_of_war = { path = "../fog_of_war" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+scenario_schema = { path = "../scenario_schema" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-test = { workspace = true }

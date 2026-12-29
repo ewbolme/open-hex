@@ -1,25 +1,25 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — Cut 8 (`economy_and_production`) Goldfish Design Review completed across 3 full 7-lens iterations (`105` total decisions `REV-001`–`REV-105`, `0` unresolved blockers, `DEC-073`; concordance lint `0`, workspace health `PASS`). Entering `/sdd-egm-build economy_and_production` Step 2 Red Phase.
-- **Timestamp:** 2026-12-29T15:03:15-06:00 (`2026-12-29T21:03:15Z`)
+- **Status:** ACTIVE — Cut 8 (`economy_and_production`) Step 4 Green verified (`87/87` native tests [`5` unit + `82` locked integration], `2/2` `wasm32-unknown-unknown` parity tests, `0` warnings on native & `wasm32` clippy, `TEST_LOCK_VERIFIED`, workspace crates + `xtask check` PASS). Confirmation 2 approved (`DEC-076`), dispatching Step 5 7-lens Code Critic Swarm Iteration 1.
+- **Timestamp:** 2026-12-29T16:26:00-06:00 (`2026-12-29T22:26:00Z`)
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Last Completed Cut:** Cut 7 `llm_orchestrator` (`VERIFIED` @ `e8896e6`; `185/185` unit tests + `46/46` Windows NTFS junction/symlink tests + live offline playable CLI probe against `open-hex-stdio-host.exe` + AST `lint` PASS + `pnpm -r build` PASS + `xtask check` PASS, Code Critic Iter 3 `APPROVED` `0/0/3`, all `45/45` files clean full-audited)
 - **Current Cut:** Cut 8 `economy_and_production` (starting revision `e8896e6`; depends on `sim_core`, `fog_of_war` — both `VERIFIED`)
-- **Current Phase:** `/sdd-egm-build economy_and_production` — Step 2 Red Phase (after committing Iter 3 remediation)
-- **Active Workers:** None
-- **Test Lock State:** UNLOCKED (no active test lock)
-- **Last Local Commit:** Pending Cut 8 Iter 3 remediation commit (prior `07a89e2` synced to `origin/goal-mode`)
+- **Current Phase:** `/sdd-egm-build economy_and_production` — Step 5 Code Critic Swarm Iteration 1
+- **Active Workers:** `sdd_egm_synthesizer_code_critic` (Cut 8 Iter 1)
+- **Test Lock State:** LOCKED (`13` files under `crates/economy_and_production/tests`, `LOCK_DIGEST = c987c91ceedcb16fe828bd3904e7cbcdabdda743ecd629b9069abb80e52cd055`, `LOCK_COMMIT = 3ec8fe2`)
+- **Last Local Commit:** Pending Cut 8 Green commit (after `3ec8fe2` Red baseline; will push both to `origin/goal-mode`)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-073`; next ID **`DEC-074`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-076`; next ID **`DEC-077`**)
 
 ---
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T15:03:05-06:00` (`2026-12-29T21:03:05Z`) — **OK (ALL POOLS > 10%)**
-  - `gemini-5h`: **`89.66%` remaining** (`0.89656`), resets `2026-12-30T01:38:26Z`
-  - `gemini-weekly`: **`28.26%` remaining** (`0.28257`), resets `2026-12-31T22:00:39Z`
+- **Checked At:** `2026-12-29T16:24:30-06:00` (`2026-12-29T22:24:30Z`) — **OK (ALL POOLS > 10%)**
+  - `gemini-5h`: **`69.60%` remaining** (`0.69601`), resets `2026-12-30T01:38:26Z`
+  - `gemini-weekly`: **`24.06%` remaining** (`0.24064`), resets `2026-12-31T22:00:39Z`
   - `3p-weekly`: `100.0%` remaining
   - `3p-5h`: `100.0%` remaining
 
@@ -36,7 +36,7 @@
 | 5 | `tactical_executor` | `sim_core`, `fog_of_war`, `ground_and_supply` | **Completed & Verified (`VERIFIED`)** | `crates/tactical_executor`, `crates/xtask`, `packages/protocol-types` (`0dc0896`) |
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | **Completed & Verified (`VERIFIED`)** | `packages/agent-prompts-and-memory` (`c87bc85`; `138/138` unit + `12/12` junction tests) |
 | 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | **Completed & Verified (`VERIFIED`)** *(first playable CLI land-only vertical slice)* | `packages/llm-orchestrator` (`e8896e6`; `185/185` unit + `46/46` Windows NTFS junction tests + live offline CLI probe PASS, Code Critic Iter 3 `APPROVED` `0/0/3`, native Gemini `DEC-057`) |
-| 8 | `economy_and_production` | `sim_core`, `fog_of_war` | **In Progress — `/sdd-egm-build` Step 2 Red Phase** | `docs/openspec/specs/economy_and_production/{design.md,goldfish_review_report.md,review_triage_log.md}` (`DEC-070`–`DEC-073`; 105 review decisions, 0 blockers, lint `0`, health `PASS`) |
+| 8 | `economy_and_production` | `sim_core`, `fog_of_war` | **In Progress — `/sdd-egm-build` Step 5 Code Critic Iter 1** | `crates/economy_and_production` (`DEC-070`–`DEC-076`; `87/87` native + `2/2` `wasm32` PASS, `0` clippy warnings, `xtask check` PASS) |
 | 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | Pending | `docs/openspec/specs/campaign_and_events/` |
 | 10 | `naval_and_air_ops` | `sim_core`, `fog_of_war`, `ground_and_supply` | Pending | `docs/openspec/specs/naval_and_air_ops/` |
 | 11 | `turn_engine` | `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops` | Pending | `docs/openspec/specs/turn_engine/` |
@@ -64,6 +64,6 @@
 
 ## Exact Next Action
 
-1. Commit & push Cut 8 (`economy_and_production`) Goldfish Review Iteration 3 remediation (`design.md`, `goldfish_review_report.md`, `review_triage_log.md`, `elephant-decisions.md`, `goal-progress.md`).
-2. Execute `/sdd-egm-build economy_and_production`: Red (`Model: "Gemini Neon (XHigh)"`, `--test-dir crates/economy_and_production/tests`) -> True Red proof (`CARGO_BUILD_JOBS=8` / `-j 8` with `vcvars64.bat`) -> local Red commit -> Step 3 Test Rigor Audit (`Model: "Gemini Helium (XHigh)"`) -> Confirmation 1 & `.test_lock.json` snapshot -> Step 4 Green (`Model: "Gemini Neon (XHigh)"`, carrying all 8 Table 2 deferrals `REV-031`–`REV-033`, `REV-065`–`REV-067`, `REV-096`–`REV-097`) -> `Step 4a` native + `wasm32` tests & clippy + `xtask check` -> Confirmation 2 -> Step 5 Code Critic Swarm -> Step 6 Finalization (`VERIFIED`).
-3. Continue sequentially through Cuts 9–17 and final end-to-end MVP verification.
+1. Review Step 5 7-lens Code Critic Iteration 1 report for Cut 8 (`economy_and_production`), triage under Code Review Policy, repair any accepted findings via additive Red + fresh Green, and re-audit until `APPROVED`.
+2. Approve Confirmation 3 -> Step 6 Finalization (`sdd_impl_status: VERIFIED`, all 9 §4.1 deliverables `[x]`, mark Cut 8 `Completed` in `architecture_brief.md` §5, unlock `.test_lock.json`, concordance lint `0`, workspace health `PASS`, commit & push).
+3. Proceed immediately to Cut 9 (`campaign_and_events`) and continue sequentially through Cuts 9–17 and final end-to-end MVP verification.
