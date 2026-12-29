@@ -1011,6 +1011,30 @@
 - **Affected Contracts / Cuts:** `economy_and_production` (Cut 8), `turn_engine` (Cut 11), `standard_ai` (Cut 13).
 - **How to Revisit:** Re-verified by Goldfish Design Review Iteration 2 (`InitialFindingIdSeed: 42`) once quota permits.
 
+### DEC-072 — Cut 8 (`economy_and_production`) Iteration 2 Goldfish Triage Dispositions (`REV-042`–`REV-081`)
+- **Authority:** Elephant decision (delegated upfront by user — batched triage over all 40 Iteration 2 findings)
+- **Cut:** `economy_and_production` (`docs/openspec/specs/economy_and_production/design.md`; zero edits to Cuts 1–7 crates or `packages/**`)
+- **Impact:** High (closes all 4 remaining frozen-`sim_core` / two-phase atomicity Blockers [`REV-042`–`REV-045`], all 10 Table 1 Majors [`REV-046`–`REV-055`], and all 23 Table 1/4 Nits [`REV-056`–`REV-064`, `REV-068`–`REV-081`] while carrying 3 Table 2 deferrals [`REV-065`–`REV-067`] cleanly to Cut 8 Build)
+- **Related Findings:** `economy_and_production` `REV-042`–`REV-081` (`37` ACCEPTED, `3` DEFERRED_TO_IMPLEMENTATION [`REV-065`–`REV-067`], `0` REJECTED; `0` relitigations; 7/7 lenses completed)
+- **Decision:**
+  1. **Close All 4 Blockers (`REV-042`–`REV-045`):**
+     - `REV-042`: Enforce whole-queue consistency in `prune_capitulated_production_orders(world, nation)` — if `nation` is `Major` or the enclosing controlling major power is already capitulated, clear the entire queue (`Vec::new()`); otherwise drop all orders whose `owner_nation == *nation` or whose `owner_nation` is already capitulated, committing `set_production_queue` only if `>= 1` item was removed, and add multi-capitulation tests in §4.3.1.
+     - `REV-043`: Apply command-node validation & reparenting (a)–(c) to every surviving non-capitulated queue item (not just deployed items), failing closed pre-mutation with `EconomyErrorCode::PreconditionFailed` (zero `WorldState` mutation) if zero active operational nodes exist for `power`.
+     - `REV-044`: Pre-validate every retained queue item in Step 3 of `advance_power_production_queue` and commit `set_production_queue` strictly **before** `set_power_economy` in Step 4.
+     - `REV-045`: Dry-run exact collision-skipping `probe_next_entity_id` probing in Step 3 across all planned FIFO deployments (including `port_ships` + `task_forces[*].ships`, `ground_units`, `air_wings`, earlier batch allocations, and `cursor.checked_add(1)` `u64::MAX` overflow checks) and precompute every entity's `deployed_tier` and `effective_ground_stats` before committing any `WorldState` write, plus add a near-`u64::MAX` collision regression test in §4.3.1.
+  2. **Settle All 10 Table 1 Majors (`REV-046`–`REV-055`) & 9 Table 1 Nits (`REV-056`–`REV-064`):**
+     - `REV-046`–`REV-047`: Require spawned `capitulated == true` on `prune_capitulated_production_orders` (failing closed with `PreconditionFailed` otherwise); document unaligned-minor `Ok(0)` no-op, enclosing major-power scan scope, forfeited upfront manpower/material costs, deduplicated removed count, and untouched unrelated queues/stockpiles.
+     - `REV-048`–`REV-049`: Include all `can_share_friendly_access` land hexes in Tier 3 deployment fallback with 3-tier ownership rank (`0 = owner_nation`, `1 = other active power-controlled`, `2 = belligerent ally`) sorted lexicographically by **`(owner_tier, hex_distance(target_coord, candidate_coord), candidate_hex_id)`**.
+     - `REV-050`: Clamp passive `PowerEconomyTickReport` totals (`extracted_materials`, `extracted_fuel`, `manpower_gained`, `nominal_ic`) to `0..=sim_core::MAX_JS_SAFE_INT` via checked/saturating `i128` arithmetic.
+     - `REV-051`–`REV-055`: Document the 3 data-dependency placements in §2.3.5 validation precedence; pre-index `BTreeMap<SeaZoneId, u16>` via `sea_zone_for_slot` / `weather_zone_for_slot` in §2.3.3; wrap `compute_infra_repair_points` args in `InfraRepairQuoteInput { ic_spend, cost_per_step }`; state `0..=100` `hex.supply_level` scale on `MIN_SUPPLY_LEVEL_FOR_REFIT`; and lock **no same-tick convoy relay chaining** (staging inbound deliveries separately and crediting receivers only after all outbound route caps evaluate in ascending `ConvoyRouteId` order).
+     - `REV-056`–`REV-064`: Drop unreachable `EconomyErrorCode::Fow`; replace unused `210`/`220` constants with `PHASE_POWER_ECONOMY_START = SimPhaseId(210)`; default zero-hex intermediate sea zones to `CONVOY_WEATHER_CLEAR_BPS`; add non-test `wasm32` `cargo clippy --lib -- -D warnings` to §4.3.1; tighten `last_ic_headroom_bps` gloss; pin pre-clamp `ConvoyRouteOutcome.delivered_*` (preserving `delivered + lost == actual_shipped`); add `pruned_capitulated_count: usize` to `PowerEconomyTickReport`; state `PreconditionFailed` default in `execute_economy_action`; and align controlled-land-hex `victory_points` wording in §1.2/`G-2`/§2.2.2.
+  3. **Carry 3 Table 2 Deferrals (`REV-065`–`REV-067`) & Apply All 14 Table 4 Nits (`REV-068`–`REV-081`):** Record `REV-065`–`REV-067` as `DEFERRED_TO_IMPLEMENTATION` (single-pass Tier 3 hex index, `scenario.effective_ground_stats`, `diplomacy_weather()` lookup) and apply all 14 clarity/conciseness edits cleanly.
+- **Rationale:** Closing the four frozen-`sim_core` queue/atomicity blockers and pinning Tier 3 lexicographic sorting plus non-chaining convoy staging removes every remaining source of `WorldStateHash` drift or mid-tick failure prior to Iteration 3 verification and TDD build.
+- **Main Alternative & Trade-off:** Allow same-tick convoy relay chaining (`REV-055` alt) or restrict Tier 3 fallback strictly to `power`-controlled hexes (`REV-048` alt). Non-chaining staging makes transfers independent of route-ID alphabetical ordering, and a 3-tier `can_share_friendly_access` fallback prevents exiled/allied naval/air orders from stranding when allied ports/airfields remain open.
+- **Affected Contracts / Cuts:** `economy_and_production` (Cut 8), `turn_engine` (Cut 11), `standard_ai` (Cut 13).
+- **How to Revisit:** Re-verified by Goldfish Design Review Iteration 3 (`InitialFindingIdSeed: 82`) before `/sdd-egm-build economy_and_production`.
+
+
 
 
 
