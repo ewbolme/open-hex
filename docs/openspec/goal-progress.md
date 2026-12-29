@@ -1,15 +1,15 @@
 # Open-Hex Goal Progress
 
-- **Status:** ACTIVE — **Cut 7 (`llm_orchestrator`) COMPLETE & `VERIFIED`** (`7 / 17` cuts complete; first playable CLI land-only vertical slice verified!); advancing to **Cut 8 (`economy_and_production`)** `/sdd-egm-draft-and-discuss economy_and_production`.
-- **Timestamp:** 2026-12-29T13:30:00-06:00 (`2026-12-29T19:30:00Z`)
+- **Status:** ACTIVE — Cut 8 (`economy_and_production`) canonical `design.md` promoted (`DEC-070`, concordance lint `0`, health `PASS`); dispatching `/sdd-egm-review economy_and_production` Goldfish Review Swarm Iteration 1.
+- **Timestamp:** 2026-12-29T13:38:00-06:00 (`2026-12-29T19:38:00Z`)
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Last Completed Cut:** Cut 7 `llm_orchestrator` (`VERIFIED`; `185/185` unit tests + `46/46` Windows NTFS junction/symlink tests + live offline playable CLI probe against `open-hex-stdio-host.exe` + AST `lint` PASS + `pnpm -r build` PASS + `xtask check` PASS, Code Critic Iter 3 `APPROVED` `0/0/3`, all `45/45` files clean full-audited)
-- **Next Cut:** Cut 8 `economy_and_production` (depends on `sim_core`, `fog_of_war` — both `VERIFIED`)
-- **Current Phase:** Finalizing Cut 7 commit -> starting `/sdd-egm-draft-and-discuss economy_and_production`
+- **Last Completed Cut:** Cut 7 `llm_orchestrator` (`VERIFIED` @ `e8896e6`; `185/185` unit tests + `46/46` Windows NTFS junction/symlink tests + live offline playable CLI probe against `open-hex-stdio-host.exe` + AST `lint` PASS + `pnpm -r build` PASS + `xtask check` PASS, Code Critic Iter 3 `APPROVED` `0/0/3`, all `45/45` files clean full-audited)
+- **Current Cut:** Cut 8 `economy_and_production` (starting revision `e8896e6`; depends on `sim_core`, `fog_of_war` — both `VERIFIED`)
+- **Current Phase:** `/sdd-egm-review economy_and_production` — Goldfish Review Swarm Iteration 1
 - **Test Lock State:** UNLOCKED (Cut 7 `.test_lock.json` unlocked cleanly on Step 6 Finalization)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-069`; next ID **`DEC-070`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-070`; next ID **`DEC-071`**)
 
 ---
 
