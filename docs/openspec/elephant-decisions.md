@@ -830,6 +830,17 @@
 - **Affected Contracts / Cuts:** `llm_orchestrator` (Cut 7 build starting next), `wasm_bridge` (Cut 14), `web_client` (Cut 16).
 - **How to Revisit:** Any real contract edge case surfaced during Cut 7 Red/Test Audit/Green/Code Critic is handled via SDD-EGM's Mid-Build Design Amendment protocol.
 
+### DEC-060 — Workspace `autoInstallPeers: false` in `pnpm-workspace.yaml` for Unpublished Optional Workspace Peers
+- **Authority:** Elephant decision (delegated engineering/packaging fix discovered during Cut 7 Red setup)
+- **Cut:** `llm_orchestrator` (`pnpm-workspace.yaml`, `pnpm-lock.yaml`, `.gitignore`)
+- **Impact:** Low-Medium (prevents `pnpm@12.25.1` from querying `registry.npmjs.org` and failing with `ERR_PNPM_FETCH_404` for unpublished optional workspace `peerDependencies` such as `@open-hex/wasm-bridge` prior to Cut 14 while cleanly pinning `@types/node@22.x` in `pnpm-lock.yaml` so `pnpm install --offline` succeeds deterministically)
+- **Related Findings:** `llm_orchestrator` `REV-006`, `REV-007`, `REV-067`
+- **Decision:** Set `autoInstallPeers: false` in root `pnpm-workspace.yaml`, add `packages/llm-orchestrator/dist/` to `.gitignore`, and resolve `@types/node@^22.0.0` into `pnpm-lock.yaml` (`+2` dev-only packages: `@types/node` + `undici-types`, zero runtime npm packages).
+- **Rationale:** `pnpm@12.25.1` defaults to `autoInstallPeers: true`, which tries to fetch even `optional: true` `peerDependencies` from the public npm registry when no matching workspace package exists yet. Disabling `autoInstallPeers` at the workspace root keeps `@open-hex/wasm-bridge` strictly optional until Cut 14 lands and preserves hermetic `pnpm install --offline` builds across Cuts 7–17.
+- **Main Alternative & Trade-off:** Create an empty stub `packages/wasm-bridge` package during Cut 7. Rejected to avoid polluting the repo with premature Cut 14 scaffolding before `/sdd-egm-draft-and-discuss wasm_bridge`.
+- **Affected Contracts / Cuts:** Workspace pnpm linking across Cuts 7–17 (`llm_orchestrator`, `wasm_bridge`, `map_renderer`, `web_client`).
+- **How to Revisit:** Re-verify linking when Cut 14 (`packages/wasm-bridge`) joins `packages/*`.
+
 
 
 
