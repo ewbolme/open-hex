@@ -53,8 +53,9 @@
 
 1. **Workspace `serde_json` Pin (`DEC-016`, `DEC-033`, `DEC-037`, `CODE-003`):** Root `Cargo.toml:13` pins `serde_json = "1.0.154"`. Upgrade to `>= 1.0.157` in a dedicated cross-cut dependency maintenance commit when ready.
 2. **Cut 14 Prerequisite (`wasm-pack`):** Verify/install `wasm-pack` on `PATH` before `/sdd-egm-build wasm_bridge`.
-3. **Cut 7 Human Playtest Checklist Pending:** Manual opt-in live cloud/local LLM playtests in `docs/openspec/specs/llm_orchestrator/design.md` §4.3.3 #2 remain pending human acceptance (no unapproved paid calls).
-4. **User Session Directives & Windows Tooling:**
+3. **SDD-EGM Plugin Upgraded to v1.4.0 (`2026-12-29`, user-requested):** Installed plugin at `~/.gemini/config/plugins/sdd-egm` replaced v1.3.1 -> v1.4.0 (`google/sdd-egm` `01e8a8f`; v1.3.1 backup kept in the conversation scratch dir). `/sdd-egm-draft-and-discuss` is renamed **`/sdd-egm-design`** — use `/sdd-egm-design <cut>` -> `/sdd-egm-review <cut>` -> `/sdd-egm-build <cut>` for Cuts 10–17. v1.4.0 also adds a reviewer-capacity preflight (`skills/sdd-egm-guide/references/review-capacity.md`, `ReviewSlots`), batched `batch_id` remediation ACKs in `/sdd-egm-review`, and `skills/sdd-egm-build/references/checkpoints.md`; re-read each SKILL.md before use on resume.
+4. **Cut 7 Human Playtest Checklist Pending:** Manual opt-in live cloud/local LLM playtests in `docs/openspec/specs/llm_orchestrator/design.md` §4.3.3 #2 remain pending human acceptance (no unapproved paid calls).
+5. **User Session Directives & Windows Tooling:**
    - **Rust Build Parallelism Cap (`-j 8`):** Always set `CARGO_BUILD_JOBS=8` and pass `-j 8` on every `cargo` command (wrapped with VS BuildTools `vcvars64.bat` in sandboxed native calls).
    - **Clean Single Commands for `BypassSandbox: true`:** `git add`, `git commit`, `git push`, `C:\Users\ericw\.gemini\bin\agy usage --json`, `pnpm install`/`add`/`remove`/`update`, and Windows NTFS junction/symlink tests must each run as separate single clean literal commands.
    - **Repository Rules:** Always pass `RepoRulesFiles: ["AGENTS.md"]` + verbatim `DefaultRules` to SDD-EGM workers and auditors.
