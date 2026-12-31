@@ -177,3 +177,18 @@
 - **Main Alternative & Trade-off:** Deferring them would leave the amended rule guarded on one side only.
 - **Affected Contracts / Cuts:** None.
 - **How to Revisit:** `test_audit_report.md`, Iteration 3.
+
+### DEC-M2-015 — Code critic repairs verified; Confirmation 3 and finalization (`naval_and_air_ops`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium
+- **Related Findings:** `CODE-001`–`CODE-012`, `CODE-014`–`CODE-017` (repaired in `a940c39`); `CODE-013` rejected
+- **Decision:** Proceed to finalization. The code critic round had 0 Blockers, so the Elephant checked the repair diff itself and did not re-run the swarm. Set `sdd_impl_status: VERIFIED`.
+- **Evidence:** test lock verified (24 files); 171/171 native tests; 2/2 `wasm32` parity tests against the unchanged native recording; 652/652 workspace tests; format, native and `wasm32` lint clean; `xtask check` up to date; no file outside the crate changed. A scratch session check of three neighbouring cases passed (blocked first step beside a neutral fleet gives no contact event; a stopped disembarkation and a stopped assault spend the unit and leave nothing in either side's view or log).
+- **Not run:** the multi-turn practical trial of Step 4c was not repeated in full after the repairs; the wasm parity scenario and the locked tests cover the changed paths.
+- **Affected Contracts / Cuts:** None beyond `DEC-M2-013`.
+- **How to Revisit:** `code_critic_report.md`, Iteration 1.
+
+### NOTE-M2-001 — User instructions received on 2026-12-31 (not Elephant decisions)
+- Peer-review Machine 1's Cut 9 before starting Cut 17. Done: `origin/peer-notes-m2`, `docs/openspec/peer-notes/m2-review-of-campaign_and_events.md`.
+- After each cut, wait for Machine 1's review of it before starting any cut that depends on it in the roadmap graph. Machine 1 is expected to commit its notes on the cut's own branch; wait with successive ten-minute waits. For Machine 2's cuts this gates Cut 14 (on Cut 13's review), Cut 15 (on Cut 14's) and Cut 16 (on Cut 15's).

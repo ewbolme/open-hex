@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-naval_and_air_ops
 sdd_level: COMPONENT
 sdd_implements: naval_and_air_ops
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # `naval_and_air_ops` Technical Design Specification
@@ -416,15 +416,15 @@ The ten `NavalAirAction` variants, the functions in §2.2.2, and their tests.
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `Cargo.toml` workspace membership for `crates/naval_and_air_ops` | unit, linter |
-| [ ] | `NavalAirActionValidator` | unit, linter |
-| [ ] | `execute_naval_air_action` | unit, linter |
-| [ ] | `resolve_ground_attack_support` and `clear_ground_attack_support` | unit, linter |
-| [ ] | `resolve_convoy_operations` | unit, linter |
-| [ ] | `expire_power_missions` and `expire_air_interdiction` | unit, linter |
-| [ ] | `reconcile_captured_facility` | unit, linter |
-| [ ] | `NavalAirError` and `NavalAirOutcome` | unit, linter |
-| [ ] | Public constants (§2.2.4) | unit, linter |
+| [x] | `Cargo.toml` workspace membership for `crates/naval_and_air_ops` | unit, linter |
+| [x] | `NavalAirActionValidator` | unit, linter |
+| [x] | `execute_naval_air_action` | unit, linter |
+| [x] | `resolve_ground_attack_support` and `clear_ground_attack_support` | unit, linter |
+| [x] | `resolve_convoy_operations` | unit, linter |
+| [x] | `expire_power_missions` and `expire_air_interdiction` | unit, linter |
+| [x] | `reconcile_captured_facility` | unit, linter |
+| [x] | `NavalAirError` and `NavalAirOutcome` | unit, linter |
+| [x] | Public constants (§2.2.4) | unit, linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 
