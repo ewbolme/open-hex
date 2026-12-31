@@ -1,0 +1,201 @@
+//! Close air support and shore bombardment for ground attacks (design section 2.7.4; G-5, INV-5,
+//! INV-8).
+
+mod common;
+
+use common::exchange::{AIR_DEFENSE_FIRE, exchange, wing_loss};
+use common::forces::{
+    fuel, only_report, place_battery, place_task_force, place_wing_on_mission, readiness, set_ship,
+    set_weather, wing_state,
+};
+use common::scenario::{
+    DANZIG, DOVER, EMDEN, GERMAN_BEACH, at, hex, slug, uk_turn, usa_enters_war,
+};
+use fog_of_war::CombatDomain;
+use naval_and_air_ops::{
+    NavalAirOutcome, clear_ground_attack_support, resolve_ground_attack_support,
+};
+use sim_core::{
+    ActiveAirDirectiveKind, CombatSupportInput, HexCoord, PlayableSide, WeatherState, WorldState,
+};
+
+/// Places a UK bomber wing in Dover that supports attacks around `target`.
+fn place_support_wing(world: &mut WorldState, wing: &str, target: HexCoord) {
+    let mission = ActiveAirDirectiveKind::CloseAirSupport;
+    place_wing_on_mission(world, (wing, "bomber", "uk", DOVER), mission, (target, 0));
+}
+
+/// Places a battleship Task Force next to the German beach.
+fn place_battleship(world: &mut WorldState, task_force: &str, owner: &str, sea_hex: HexCoord) {
+    let ship = format!("{task_force}_ship");
+    place_task_force(world, task_force, owner, sea_hex, &[(&ship, "battleship")]);
+}
+
+/// Resolves support against the German beach.
+fn support_beach_attack(world: &mut WorldState) -> NavalAirOutcome {
+    resolve_ground_attack_support(world, hex(GERMAN_BEACH)).expect("support resolves")
+}
+
+/// Returns `(CAS bonus, CAS penalty, bombardment bonus, bombardment penalty)`, if support is set.
+fn support_bonuses(world: &WorldState) -> Option<(i32, i32, i32, i32)> {
+    let support = world.turn_meta().combat_support.as_ref()?;
+    Some((
+        support.cas_attack_bonus_bps,
+        support.cas_defense_penalty_bps,
+        support.shore_bombardment_attack_bonus_bps,
+        support.shore_bombardment_defense_penalty_bps,
+    ))
+}
+
+/// Checks both contributions and that a bombarding fleet spends nothing.
+#[test]
+fn support_combines_air_and_naval_bonuses() {
+    let mut world = uk_turn();
+    place_support_wing(&mut world, "bomber_1", GERMAN_BEACH);
+    place_battleship(&mut world, "gunline", "uk", at(26, 3));
+    let outcome = support_beach_attack(&mut world);
+    let expected = CombatSupportInput {
+        target_hex: hex(GERMAN_BEACH),
+        attacker_side: PlayableSide::Allies,
+        // Yield 40 x 100, and half of it.
+        cas_attack_bonus_bps: 4_000,
+        cas_defense_penalty_bps: 2_000,
+        // Surface attack 60 x 50, and half of it.
+        shore_bombardment_attack_bonus_bps: 3_000,
+        shore_bombardment_defense_penalty_bps: 1_500,
+        supporting_air_wings: [slug("bomber_1")].into(),
+        supporting_task_forces: [slug("gunline")].into(),
+    };
+    assert_eq!(world.turn_meta().combat_support, Some(expected));
+    assert_eq!(
+        (fuel(&world, "uk"), readiness(&world, "gunline")),
+        (100, (4, false))
+    );
+    assert_eq!(outcome, NavalAirOutcome::default());
+}
+
+/// Checks both limits, with an ally at war adding the second battleship.
+#[test]
+fn support_bonuses_are_limited() {
+    let mut world = uk_turn();
+    usa_enters_war(&mut world);
+    for wing in ["bomber_1", "bomber_2"] {
+        place_support_wing(&mut world, wing, GERMAN_BEACH);
+    }
+    place_battleship(&mut world, "gunline", "uk", at(26, 3));
+    place_battleship(&mut world, "american_gunline", "usa", at(26, 4));
+    support_beach_attack(&mut world);
+    // 80 x 100 = 8_000 is limited to 5_000, and 120 x 50 = 6_000 to 4_000.
+    assert_eq!(support_bonuses(&world), Some((5_000, 2_500, 4_000, 2_000)));
+}
+
+/// Checks that coastal guns and lost hit points weaken a bombardment, and that halving floors.
+#[test]
+fn coastal_guns_and_damage_weaken_bombardment() {
+    let mut world = uk_turn();
+    place_battleship(&mut world, "gunline", "uk", at(26, 3));
+    place_battery(&mut world, "germany", GERMAN_BEACH, 0, 20);
+    // (60 x 0.735 - 20) x 50 = (44.1 - 20) x 50 = 1_205, and half of it is 602.5.
+    set_ship(&mut world, "gunline", "gunline_ship", 7_350, 0);
+    support_beach_attack(&mut world);
+    assert_eq!(support_bonuses(&world), Some((0, 0, 1_205, 602)));
+}
+
+/// Checks the forces that contribute nothing, which also clears support left from earlier.
+#[test]
+fn support_is_cleared_when_nothing_contributes() {
+    let sea_hex = at(26, 3);
+    let mut submarine = uk_turn();
+    place_task_force(
+        &mut submarine,
+        "pack",
+        "uk",
+        sea_hex,
+        &[("sub_1", "submarine")],
+    );
+    let mut outgunned = uk_turn();
+    place_battleship(&mut outgunned, "gunline", "uk", sea_hex);
+    place_battery(&mut outgunned, "germany", GERMAN_BEACH, 0, 60);
+    let mut neutral = uk_turn();
+    place_battleship(&mut neutral, "gunline", "usa", sea_hex);
+    let mut wing_elsewhere = uk_turn();
+    place_support_wing(&mut wing_elsewhere, "bomber_1", EMDEN);
+    for (label, mut world) in [
+        ("submarines do not bombard", submarine),
+        ("coastal guns match the fleet", outgunned),
+        ("neutral fleet", neutral),
+        ("wing covers another hex", wing_elsewhere),
+    ] {
+        let stale_support = CombatSupportInput {
+            target_hex: hex(EMDEN),
+            attacker_side: PlayableSide::Allies,
+            cas_attack_bonus_bps: 1_000,
+            cas_defense_penalty_bps: 0,
+            shore_bombardment_attack_bonus_bps: 0,
+            shore_bombardment_defense_penalty_bps: 0,
+            supporting_air_wings: [].into(),
+            supporting_task_forces: [].into(),
+        };
+        world
+            .set_combat_support(stale_support)
+            .expect("stale support");
+        support_beach_attack(&mut world);
+        assert_eq!(world.turn_meta().combat_support, None, "{label}");
+    }
+}
+
+/// Checks that a storm at the fleet or at the target stops bombardment. The fleet lies in the
+/// eastern weather zone and Danzig in the inland one.
+#[test]
+fn storm_at_either_hex_stops_bombardment() {
+    let mut clear = uk_turn();
+    place_battleship(&mut clear, "gunline", "uk", at(27, 0));
+    for zone in ["east", "inland"] {
+        let mut stormy = clear.clone();
+        set_weather(&mut stormy, zone, WeatherState::RoughSeasStorm);
+        resolve_ground_attack_support(&mut stormy, hex(DANZIG)).expect("support resolves");
+        assert_eq!(support_bonuses(&stormy), None, "{zone}");
+    }
+    resolve_ground_attack_support(&mut clear, hex(DANZIG)).expect("support resolves");
+    assert_eq!(support_bonuses(&clear), Some((0, 0, 3_000, 1_500)));
+}
+
+/// Checks that supporting two attacks exposes the wing to anti-aircraft fire twice.
+#[test]
+fn close_air_support_takes_fire_at_each_attack() {
+    let mut world = uk_turn();
+    place_support_wing(&mut world, "bomber_1", GERMAN_BEACH);
+    place_battery(&mut world, "germany", GERMAN_BEACH, 10, 0);
+    let mut strength = 10_000;
+    for attack in ["first", "second"] {
+        // Battery 10 at full strength on the bomber's 20 at its current strength.
+        let fire = exchange(10 * 10_000, 20 * u128::from(strength));
+        strength -= wing_loss(&world, AIR_DEFENSE_FIRE, "bomber_1", fire);
+        let outcome = support_beach_attack(&mut world);
+        assert_eq!(
+            wing_state(&world, "bomber_1").strength_bps,
+            strength,
+            "{attack}"
+        );
+        // Yield 40 x strength, floored, x 100.
+        let bonus = 40 * i32::from(strength) / 10_000 * 100;
+        assert_eq!(
+            support_bonuses(&world),
+            Some((bonus, bonus / 2, 0, 0)),
+            "{attack}"
+        );
+        only_report(&outcome.combat_reports, CombatDomain::Air, GERMAN_BEACH);
+        clear_ground_attack_support(&mut world);
+        world.advance_action_seq().expect("the attack is over");
+    }
+}
+
+/// Checks that clearing removes support after an attack (INV-8).
+#[test]
+fn cleared_support_is_gone() {
+    let mut world = uk_turn();
+    place_battleship(&mut world, "gunline", "uk", at(26, 3));
+    support_beach_attack(&mut world);
+    clear_ground_attack_support(&mut world);
+    assert_eq!(world.turn_meta().combat_support, None);
+}
