@@ -1,11 +1,12 @@
 //! Shared target-agnostic (`native` and `wasm32`) test utilities, validation/execution parity
-//! assertions, entity-spawning helpers, and re-exported sandbox fixtures for
-//! `campaign_and_events` integration tests.
+//! assertions, multi-option decision builders, entity-spawning helpers, and re-exported sandbox
+//! fixtures for `campaign_and_events` integration tests.
 
 #![allow(dead_code)]
 
 mod sandbox_fixture;
 
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::str::FromStr;
 
@@ -16,22 +17,23 @@ use fog_of_war::{
     CompositeActionValidator, FowSession, ValidationErrorCode, validate_live_action,
     validate_stage2_action,
 };
+use scenario_schema::{DecisionOptionDef, DecisionSpec, DeclarativeEventDef, EventEffect};
 use sim_core::{
-    AirWingState, CampaignAction, FixedAttachmentState, GroundUnitLocation, GroundUnitState,
-    HexCoord, HexId, MaterialMap, NationId, PortShipState, PowerEconomyState, SafeI64, TurnAction,
-    VeterancyXp, WorldDynamicState, WorldState,
+    AirWingState, CampaignAction, ConditionExpr, FixedAttachmentState, GroundUnitLocation,
+    GroundUnitState, HexCoord, HexId, MaterialMap, NationId, PortShipState, PowerEconomyState,
+    SafeI64, TurnAction, VeterancyXp, WorldDynamicState, WorldState,
 };
 
 #[allow(unused_imports)]
 pub use sandbox_fixture::{
-    SANDBOX_HEIGHT, SANDBOX_WIDTH, add_allied_france, add_axis_italy, add_axis_minor_hungary,
-    add_italy_minor_albania, add_spawnable_czech, add_usa_minor_philippines,
-    campaign_sandbox_bundle, campaign_sandbox_world, power_roles, world_with_active_power,
-    world_with_uk_active,
+    AlignedMinorParameters, MajorPowerParameters, SANDBOX_HEIGHT, SANDBOX_WIDTH, add_aligned_minor,
+    add_allied_france, add_axis_italy, add_axis_minor_hungary, add_italy_minor_albania,
+    add_major_power, add_spawnable_czech, add_usa_minor_philippines, campaign_sandbox_bundle,
+    campaign_sandbox_world, world_with_active_power, world_with_uk_active,
 };
 
 /// Plain parameters for spawning a land-deployed ground unit in integration tests.
-pub struct LandUnitSpawnParams<'a> {
+pub struct LandUnitSpawnParameters<'a> {
     /// Unique identifier slug for the spawned ground unit.
     pub unit_slug: &'a str,
     /// Unit template slug in `unit_types.ground`.
@@ -83,6 +85,55 @@ pub fn safe_i64(amount: i64) -> SafeI64 {
 /// Computes row-major [`HexId`] on the standard `12x6` Cut 9 sandbox map.
 pub const fn sandbox_hex_id(column: u16, row: u16) -> HexId {
     HexId((row as u32) * (SANDBOX_WIDTH as u32) + (column as u32))
+}
+
+/// Builds a multi-option [`DeclarativeEventDef`] decision prompt targeting `target_power_slug`
+/// with explicit `default_option_slug` and `options` list `(option_slug, effects)`.
+pub fn make_multi_option_decision_event(
+    target_power_slug: &str,
+    default_option_slug: &str,
+    options: Vec<(&str, Vec<EventEffect>)>,
+    condition_turn: u32,
+) -> DeclarativeEventDef {
+    let option_map = options
+        .into_iter()
+        .map(|(option_slug, effects)| {
+            (
+                slug(option_slug),
+                DecisionOptionDef {
+                    label_key: format!("label_{option_slug}"),
+                    effects,
+                },
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    DeclarativeEventDef {
+        one_shot: true,
+        condition: ConditionExpr::TurnAtLeast {
+            turn: condition_turn,
+        },
+        decision_prompt: Some(DecisionSpec {
+            target_major_power: slug(target_power_slug),
+            prompt_key: format!("prompt_{target_power_slug}"),
+            default_option_id: slug(default_option_slug),
+            options: option_map,
+        }),
+        effects: Vec::new(),
+    }
+}
+
+/// Builds a single-option [`DeclarativeEventDef`] decision prompt targeting `target_power_slug`.
+pub fn make_decision_event(
+    target_power_slug: &str,
+    option_slug: &str,
+    effects: Vec<EventEffect>,
+) -> DeclarativeEventDef {
+    make_multi_option_decision_event(
+        target_power_slug,
+        option_slug,
+        vec![(option_slug, effects)],
+        99,
+    )
 }
 
 /// Sets `power_slug`'s `available_ic` while preserving all other stockpile fields.
@@ -152,21 +203,21 @@ pub fn live_entity_count(world: &WorldState) -> u64 {
 }
 
 /// Spawns a full-strength land-deployed ground unit on `world`.
-pub fn spawn_land_unit(world: &mut WorldState, params: LandUnitSpawnParams<'_>) {
+pub fn spawn_land_unit(world: &mut WorldState, parameters: LandUnitSpawnParameters<'_>) {
     let target_hex = world
-        .hex_id(params.coordinate)
+        .hex_id(parameters.coordinate)
         .expect("valid land coordinate");
     let ground_stats = world
         .static_scenario()
-        .effective_ground_stats(&slug(params.unit_type_slug), 0)
+        .effective_ground_stats(&slug(parameters.unit_type_slug), 0)
         .expect("valid ground unit type");
     world
         .spawn_ground_unit(
-            slug(params.unit_slug),
+            slug(parameters.unit_slug),
             GroundUnitState {
-                unit_type_id: slug(params.unit_type_slug),
-                owner_nation: params.owner_nation,
-                command_node_id: slug(params.command_node_slug),
+                unit_type_id: slug(parameters.unit_type_slug),
+                owner_nation: parameters.owner_nation,
+                command_node_id: slug(parameters.command_node_slug),
                 location: GroundUnitLocation::LandHex { hex: target_hex },
                 strength_bps: sim_core::BPS_SCALE,
                 veterancy: VeterancyXp::ZERO,
@@ -259,6 +310,47 @@ pub fn composite_with_campaign() -> CompositeActionValidator {
     CompositeActionValidator::new().with_campaign(CampaignActionValidator)
 }
 
+/// Asserts that `action` fails read-only validation across `FowSession::validate_action`,
+/// `validate_live_action`, and (when pre-victory) `validate_stage2_action` with
+/// `expected_validation_code`.
+pub fn assert_validation_rejected_across_views(
+    world: &WorldState,
+    action: &CampaignAction,
+    expected_validation_code: ValidationErrorCode,
+    label: &str,
+) {
+    let validator = composite_with_campaign();
+    let turn_action = TurnAction::Campaign {
+        action: action.clone(),
+    };
+    let mut session = FowSession::new(world.clone());
+
+    let live_error = session
+        .validate_action(&validator, &turn_action)
+        .expect_err(label);
+    assert_eq!(live_error.code(), expected_validation_code, "{label}");
+
+    let fow_view = session
+        .fow_view(session.active_side_id())
+        .expect("project active fow_view");
+    let fow_error =
+        validate_live_action(&validator, &fow_view, world.static_scenario(), &turn_action)
+            .expect_err(label);
+    assert_eq!(fow_error.code(), expected_validation_code, "{label}");
+
+    if world.turn_meta().victor.is_none() {
+        session.begin_stage2().expect("enter Stage 2");
+        let stage2_error = validate_stage2_action(
+            &validator,
+            session.stage2_validation_view().expect("Stage 2 view"),
+            session.static_scenario(),
+            &turn_action,
+        )
+        .expect_err(label);
+        assert_eq!(stage2_error.code(), expected_validation_code, "{label}");
+    }
+}
+
 /// Validates `action` across live `FowSession::validate_action`, `validate_live_action`, and
 /// `validate_stage2_action`, executes `execute_campaign_action`, and asserts `action_seq`
 /// invariance and `verify_cinv6()`.
@@ -302,10 +394,9 @@ pub fn assert_campaign_action_accepted_and_execute(
     outcome
 }
 
-/// Asserts that `action` fails read-only `FowSession::validate_action`, `validate_live_action`,
-/// and (when pre-victory) `validate_stage2_action` with `expected_validation_code`, and fails
-/// `execute_campaign_action` with `expected_campaign_code`, leaving `WorldStateHash` and
-/// `action_seq` strictly unchanged.
+/// Asserts that `action` fails all three read-only validation views with `expected_validation_code`
+/// and fails `execute_campaign_action` with `expected_campaign_code`, leaving `WorldStateHash`
+/// and `action_seq` strictly unchanged.
 pub fn assert_campaign_action_rejected_atomically(
     world: &mut WorldState,
     action: &CampaignAction,
@@ -315,36 +406,7 @@ pub fn assert_campaign_action_rejected_atomically(
 ) {
     let hash_before = world.compute_hash();
     let action_seq_before = world.turn_meta().action_seq;
-    let validator = composite_with_campaign();
-    let turn_action = TurnAction::Campaign {
-        action: action.clone(),
-    };
-    let mut session = FowSession::new(world.clone());
-
-    let live_error = session
-        .validate_action(&validator, &turn_action)
-        .expect_err(label);
-    assert_eq!(live_error.code(), expected_validation_code, "{label}");
-
-    let fow_view = session
-        .fow_view(session.active_side_id())
-        .expect("project active fow_view");
-    let fow_error =
-        validate_live_action(&validator, &fow_view, world.static_scenario(), &turn_action)
-            .expect_err(label);
-    assert_eq!(fow_error.code(), expected_validation_code, "{label}");
-
-    if world.turn_meta().victor.is_none() {
-        session.begin_stage2().expect("enter Stage 2");
-        let stage2_error = validate_stage2_action(
-            &validator,
-            session.stage2_validation_view().expect("Stage 2 view"),
-            session.static_scenario(),
-            &turn_action,
-        )
-        .expect_err(label);
-        assert_eq!(stage2_error.code(), expected_validation_code, "{label}");
-    }
+    assert_validation_rejected_across_views(world, action, expected_validation_code, label);
 
     let executor_error = execute_campaign_action(world, action).expect_err(label);
     assert_eq!(executor_error.code, expected_campaign_code, "{label}");

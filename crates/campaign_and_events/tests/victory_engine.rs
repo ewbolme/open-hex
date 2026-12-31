@@ -1,14 +1,15 @@
-//! Integration tests for `evaluate_victory` covering total opposing major-power capitulation,
-//! double-extinction awarding Allies directly, end-of-round `turn >= max_rounds` victory-point
-//! comparison (Allies win, Axis win, exact tie -> Allies), non-end-of-round non-triggering,
-//! idempotency once `victor` is set, and `DomainEvent::VictoryTriggered` emission (`G-6`, `INV-6`).
+//! Integration tests for `evaluate_victory` covering active VP counting, partial vs total
+//! opposing major-power capitulation, double-extinction awarding Allies directly, end-of-round
+//! `turn >= max_rounds` (including `max_rounds + 1`) victory-point comparison (Allies win, Axis
+//! win, exact tie -> Allies), non-end-of-round non-triggering, idempotency once `victor` is set,
+//! and `DomainEvent::VictoryTriggered` emission (`G-6`, `INV-6`).
 
 mod common;
 
 use campaign_and_events::evaluate_victory;
 use common::{
-    campaign_sandbox_bundle, campaign_sandbox_world, major_nation, minor_nation, sandbox_hex_id,
-    slug, world_with_uk_active,
+    add_axis_italy, campaign_sandbox_bundle, campaign_sandbox_world, major_nation, minor_nation,
+    sandbox_hex_id, slug, world_with_uk_active,
 };
 use sim_core::{DomainEvent, PlayableSide};
 
@@ -17,8 +18,6 @@ use sim_core::{DomainEvent, PlayableSide};
 #[test]
 fn evaluate_victory_returns_none_mid_campaign_with_exact_active_vp_and_zero_mutation() {
     let mut world = campaign_sandbox_world(601);
-    // Baseline active VPs: Allies = London(10) + Washington(10) + Ottawa(2) + Brussels(3) = 25;
-    // Axis = Berlin(12); Neutral Norway Oslo(2) and unowned Warsaw(4) excluded.
     world
         .capitulate_nation(&minor_nation("belgium"))
         .expect("capitulate Belgium so Brussels(3) is excluded");
@@ -31,6 +30,36 @@ fn evaluate_victory_returns_none_mid_campaign_with_exact_active_vp_and_zero_muta
     assert!(outcome.events.is_empty());
     assert_eq!(world.turn_meta().victor, None);
     assert_eq!(world.compute_hash(), hash_before);
+}
+
+/// Verifies partial major-power capitulation on either side does NOT declare victory while at
+/// least one major power remains active on both sides (`G-6`, `INV-6`).
+#[test]
+fn evaluate_victory_returns_none_on_partial_side_capitulation() {
+    // 1. Allies UK capitulated while USA remains active.
+    let mut allies_partial = campaign_sandbox_world(602);
+    allies_partial
+        .capitulate_nation(&major_nation("uk"))
+        .expect("capitulate UK while USA remains active");
+    let allies_hash = allies_partial.compute_hash();
+    let allies_outcome =
+        evaluate_victory(&mut allies_partial, false).expect("partial Allies check");
+    assert_eq!(allies_outcome.winner, None);
+    assert!(allies_outcome.events.is_empty());
+    assert_eq!(allies_partial.compute_hash(), allies_hash);
+
+    // 2. Axis Germany capitulated while Italy remains active.
+    let mut axis_bundle = campaign_sandbox_bundle();
+    add_axis_italy(&mut axis_bundle, true);
+    let mut axis_partial = world_with_uk_active(axis_bundle, 603);
+    axis_partial
+        .capitulate_nation(&major_nation("germany"))
+        .expect("capitulate Germany while Italy remains active");
+    let axis_hash = axis_partial.compute_hash();
+    let axis_outcome = evaluate_victory(&mut axis_partial, false).expect("partial Axis check");
+    assert_eq!(axis_outcome.winner, None);
+    assert!(axis_outcome.events.is_empty());
+    assert_eq!(axis_partial.compute_hash(), axis_hash);
 }
 
 /// Verifies Rule 1 (total opposing major-power capitulation) and double-extinction awarding
@@ -63,7 +92,7 @@ fn evaluate_victory_declares_winner_on_total_side_capitulation_and_double_extinc
 
     for (label, capitulated_majors, expected_winner, expected_allies_vp, expected_axis_vp) in cases
     {
-        let mut world = campaign_sandbox_world(602);
+        let mut world = campaign_sandbox_world(604);
         if capitulated_majors.len() == 3 {
             world
                 .capitulate_nation(&minor_nation("canada"))
@@ -100,7 +129,7 @@ fn evaluate_victory_does_not_trigger_before_max_rounds_or_outside_end_of_round()
     let mut bundle = campaign_sandbox_bundle();
     bundle.meta.calendar.max_rounds = 2;
 
-    let mut round_one_world = world_with_uk_active(bundle.clone(), 603);
+    let mut round_one_world = world_with_uk_active(bundle.clone(), 605);
     let round_one_hash = round_one_world.compute_hash();
     let round_one_outcome =
         evaluate_victory(&mut round_one_world, true).expect("round 1 end-of-round");
@@ -108,7 +137,7 @@ fn evaluate_victory_does_not_trigger_before_max_rounds_or_outside_end_of_round()
     assert!(round_one_outcome.events.is_empty());
     assert_eq!(round_one_world.compute_hash(), round_one_hash);
 
-    let mut mid_round_two_world = world_with_uk_active(bundle, 604);
+    let mut mid_round_two_world = world_with_uk_active(bundle, 606);
     mid_round_two_world
         .advance_turn(2, PlayableSide::Allies, slug("uk"))
         .expect("advance to Turn 2");
@@ -120,15 +149,16 @@ fn evaluate_victory_does_not_trigger_before_max_rounds_or_outside_end_of_round()
     assert_eq!(mid_round_two_world.compute_hash(), mid_round_hash);
 }
 
-/// Verifies Rule 2 at end-of-round `turn >= max_rounds` awards Allies on Allies lead or exact VP
-/// tie, and Axis strictly when `axis_vp > allies_vp`, emitting `VictoryTriggered` (`G-6`, `INV-6`).
+/// Verifies Rule 2 at end-of-round `turn >= max_rounds` (both `==` and `max_rounds + 1`) awards
+/// Allies on Allies lead or exact VP tie, and Axis strictly when `axis_vp > allies_vp` (`G-6`,
+/// `INV-6`).
 #[test]
 fn evaluate_victory_resolves_max_rounds_end_of_round_vp_and_allies_tiebreak() {
     let mut bundle = campaign_sandbox_bundle();
     bundle.meta.calendar.max_rounds = 2;
 
-    // 1. Allies lead (25 vs 12) -> Allies.
-    let mut allies_lead_world = world_with_uk_active(bundle.clone(), 605);
+    // 1. Exact turn == max_rounds: Allies lead (25 vs 12) -> Allies.
+    let mut allies_lead_world = world_with_uk_active(bundle.clone(), 607);
     allies_lead_world
         .advance_turn(2, PlayableSide::Allies, slug("uk"))
         .expect("advance to Turn 2");
@@ -143,8 +173,26 @@ fn evaluate_victory_resolves_max_rounds_end_of_round_vp_and_allies_tiebreak() {
         }]
     );
 
-    // 2. Axis lead (London 10 + Berlin 12 = 22 vs Allies 15) -> Axis.
-    let mut axis_lead_world = world_with_uk_active(bundle.clone(), 606);
+    // 2. Strictly greater turn == max_rounds + 1 (3 > 2): Allies lead -> Allies.
+    let mut beyond_max_world = world_with_uk_active(bundle.clone(), 608);
+    beyond_max_world
+        .advance_turn(2, PlayableSide::Allies, slug("uk"))
+        .expect("advance to Turn 2");
+    beyond_max_world
+        .advance_turn(3, PlayableSide::Allies, slug("uk"))
+        .expect("advance to Turn 3 (max_rounds + 1)");
+    let beyond_outcome =
+        evaluate_victory(&mut beyond_max_world, true).expect("turn > max_rounds triggers victory");
+    assert_eq!(beyond_outcome.winner, Some(PlayableSide::Allies));
+    assert_eq!(
+        beyond_outcome.events,
+        vec![DomainEvent::VictoryTriggered {
+            winner: PlayableSide::Allies,
+        }]
+    );
+
+    // 3. Axis lead (London 10 + Berlin 12 = 22 vs Allies 15) -> Axis.
+    let mut axis_lead_world = world_with_uk_active(bundle.clone(), 609);
     axis_lead_world
         .set_hex_owner(sandbox_hex_id(0, 0), Some(major_nation("germany")))
         .expect("Germany holds London");
@@ -162,8 +210,8 @@ fn evaluate_victory_resolves_max_rounds_end_of_round_vp_and_allies_tiebreak() {
         }]
     );
 
-    // 3. Exact VP tie (London 10 + Ottawa 2 = 12 vs Berlin 12) -> Allies defending-coalition tiebreak.
-    let mut tie_world = world_with_uk_active(bundle, 607);
+    // 4. Exact VP tie (London 10 + Ottawa 2 = 12 vs Berlin 12) -> Allies defending-coalition tiebreak.
+    let mut tie_world = world_with_uk_active(bundle, 610);
     tie_world
         .set_hex_owner(sandbox_hex_id(0, 5), Some(minor_nation("norway")))
         .expect("transfer Washington(10) to neutral Norway");
@@ -189,7 +237,7 @@ fn evaluate_victory_resolves_max_rounds_end_of_round_vp_and_allies_tiebreak() {
 /// `Some(existing)` with empty `events` and zero mutation (`G-6`, `INV-6`).
 #[test]
 fn evaluate_victory_is_idempotent_once_victor_is_declared() {
-    let mut world = campaign_sandbox_world(608);
+    let mut world = campaign_sandbox_world(611);
     world
         .set_victor(PlayableSide::Axis)
         .expect("pre-set Axis victor");

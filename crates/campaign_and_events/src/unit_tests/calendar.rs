@@ -1,6 +1,7 @@
 //! Unit tests for crate-internal proleptic Gregorian [`crate::campaign_date_for_turn`]
-//! covering leap years, century boundaries, invalid turn/calendar rejection, and `i32` year
-//! narrowing overflow (`G-4`, `INV-1`).
+//! covering leap years, century boundaries, astronomical year `0` and negative years, large-span
+//! checked arithmetic, invalid turn/calendar rejection, and `i32` year narrowing overflow
+//! (`G-4`, `INV-1`).
 
 use sim_core::CalendarSpec;
 
@@ -22,10 +23,10 @@ const fn make_calendar(
     }
 }
 
-/// Verifies proleptic Gregorian mapping across turn 1, leap years, non-leap centuries, 400-year
-/// leap centuries, and multi-day round rollovers (`G-4`, `INV-1`).
+/// Verifies proleptic Gregorian mapping across turn 1, leap years, century boundaries, year `0`
+/// and negative astronomical years, `i32::MIN`, and multi-millennium checked spans (`G-4`, `INV-1`).
 #[test]
-fn campaign_date_for_turn_maps_leap_years_centuries_and_rollovers() {
+fn campaign_date_for_turn_maps_leap_years_centuries_and_astronomical_bounds() {
     let cases = [
         (
             "turn 1 returns exact start date",
@@ -107,6 +108,77 @@ fn campaign_date_for_turn_maps_leap_years_centuries_and_rollovers() {
                 day: 1,
             },
         ),
+        (
+            "astronomical year 0 is a leap year (0000-02-28 -> 02-29)",
+            make_calendar(0, 2, 28, 1),
+            2,
+            CampaignCalendarDate {
+                year: 0,
+                month: 2,
+                day: 29,
+            },
+        ),
+        (
+            "astronomical year 0 advances Feb 29 to Mar 1",
+            make_calendar(0, 2, 28, 1),
+            3,
+            CampaignCalendarDate {
+                year: 0,
+                month: 3,
+                day: 1,
+            },
+        ),
+        (
+            "negative year -1 rolls over to year 0",
+            make_calendar(-1, 12, 31, 1),
+            2,
+            CampaignCalendarDate {
+                year: 0,
+                month: 1,
+                day: 1,
+            },
+        ),
+        (
+            "negative non-leap century -100 skips Feb 29",
+            make_calendar(-100, 2, 28, 1),
+            2,
+            CampaignCalendarDate {
+                year: -100,
+                month: 3,
+                day: 1,
+            },
+        ),
+        (
+            "negative 400-year leap century -400 includes Feb 29",
+            make_calendar(-400, 2, 28, 1),
+            2,
+            CampaignCalendarDate {
+                year: -400,
+                month: 2,
+                day: 29,
+            },
+        ),
+        (
+            "minimum astronomical i32::MIN year succeeds on turn 1",
+            make_calendar(i32::MIN, 1, 1, 1),
+            1,
+            CampaignCalendarDate {
+                year: i32::MIN,
+                month: 1,
+                day: 1,
+            },
+        ),
+        // (100_000 - 1) * 50_000 = 4_999_950_000 days from 1939-09-01 (ordinal 708_388 -> 5_000_658_388).
+        (
+            "large turn and days_per_round span stays exact without u32 overflow",
+            make_calendar(1939, 9, 1, 50_000),
+            100_000,
+            CampaignCalendarDate {
+                year: 13_691_337,
+                month: 10,
+                day: 21,
+            },
+        ),
     ];
 
     for (label, calendar, turn, expected_date) in cases {
@@ -131,6 +203,12 @@ fn campaign_date_for_turn_rejects_invalid_turns_and_calendars() {
             make_calendar(1900, 2, 29, 14),
             1,
         ),
+        (
+            "Feb 30 in leap year 1940",
+            make_calendar(1940, 2, 30, 14),
+            1,
+        ),
+        ("Jan 32 in 1939", make_calendar(1939, 1, 32, 14), 1),
         ("Apr 31", make_calendar(1939, 4, 31, 14), 1),
     ];
 

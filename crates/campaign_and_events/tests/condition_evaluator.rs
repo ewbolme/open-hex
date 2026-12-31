@@ -1,25 +1,13 @@
-//! Integration tests for `From<CampaignError> for FowError`, `annotate_campaign_events` across
-//! `FowSession::{execute_action, mutate_world, complete_turn}`, and `evaluate_condition` across
-//! all 10 `ConditionExpr` variants, full-AST pre-validation, invalid dates, and `MAX_CONDITION_DEPTH`
-//! (`G-1`, `G-4`, `INV-1`, `INV-2`).
+//! Integration tests for `evaluate_condition` across all 10 `ConditionExpr` variants, boolean
+//! combinator truth tables, full-AST pre-validation, invalid IDs/bounds/keys/dates, sea-hex
+//! ownership, and 1-based `MAX_CONDITION_DEPTH` enforcement across `Not`, `All`, and `Any`
+//! (`G-4`, `INV-1`).
 
 mod common;
 
-use campaign_and_events::{
-    CampaignActionValidator, CampaignError, CampaignErrorCode, MAX_CONDITION_DEPTH,
-    annotate_campaign_events, evaluate_campaign_events, evaluate_condition, evaluate_victory,
-    execute_campaign_action,
-};
-use common::{
-    campaign_sandbox_bundle, campaign_sandbox_world, composite_with_campaign, major_nation,
-    minor_nation, sandbox_hex_id, slug, world_with_uk_active,
-};
-use fog_of_war::{FilteredDomainEvent, FowError, FowErrorCode, FowSession};
-use scenario_schema::{DeclarativeEventDef, EventEffect};
-use sim_core::{
-    CampaignAction, ConditionExpr, DomainEvent, HexCoord, InitialAlignment, PlayableSide,
-    TurnAction,
-};
+use campaign_and_events::{CampaignErrorCode, MAX_CONDITION_DEPTH, evaluate_condition};
+use common::{campaign_sandbox_world, major_nation, minor_nation, sandbox_hex_id, slug};
+use sim_core::{ConditionExpr, HexCoord, PlayableSide};
 
 /// Wraps `leaf` in `wrapper_count` nested `ConditionExpr::Not` layers.
 fn wrap_with_not(leaf: ConditionExpr, wrapper_count: usize) -> ConditionExpr {
@@ -32,215 +20,35 @@ fn wrap_with_not(leaf: ConditionExpr, wrapper_count: usize) -> ConditionExpr {
     current
 }
 
-/// Verifies `From<CampaignError> for FowError` maps every `CampaignErrorCode` to its normative
-/// `FowErrorCode` and preserves the static message template (`G-1`, `INV-2`).
-#[test]
-fn from_campaign_error_maps_all_codes_and_preserves_static_messages() {
-    let cases = [
-        (
-            CampaignErrorCode::MatchEnded,
-            "match ended message",
-            FowErrorCode::MatchEnded,
-        ),
-        (
-            CampaignErrorCode::InactivePower,
-            "inactive power message",
-            FowErrorCode::InactiveSide,
-        ),
-        (
-            CampaignErrorCode::PreconditionFailed,
-            "precondition failed message",
-            FowErrorCode::SimCoreError,
-        ),
-        (
-            CampaignErrorCode::InvalidCalendar,
-            "invalid calendar message",
-            FowErrorCode::SimCoreError,
-        ),
-        (
-            CampaignErrorCode::IntegerOverflow,
-            "integer overflow message",
-            FowErrorCode::IntegerOverflow,
-        ),
-        (
-            CampaignErrorCode::SimCoreError,
-            "sim core error message",
-            FowErrorCode::SimCoreError,
-        ),
-    ];
-
-    for (campaign_code, expected_message, expected_fow_code) in cases {
-        let converted: FowError = CampaignError::new(campaign_code, expected_message).into();
-        assert_eq!(converted.code, expected_fow_code, "{campaign_code:?}");
-        assert_eq!(converted.message, expected_message, "{campaign_code:?}");
+/// Wraps `leaf` in `wrapper_count` nested single-child `ConditionExpr::All` layers.
+fn wrap_with_all(leaf: ConditionExpr, wrapper_count: usize) -> ConditionExpr {
+    let mut current = leaf;
+    for _ in 0..wrapper_count {
+        current = ConditionExpr::All {
+            conditions: vec![current],
+        };
     }
+    current
 }
 
-/// Verifies `annotate_campaign_events` produces empty `EventAttribution` across all 6 Cut 9
-/// `DomainEvent` variants and integrates cleanly with `FowSession::{execute_action, mutate_world,
-/// complete_turn}`, eagerly redacting `MinorAligned`/`MinorSpawned.command_node_id` for non-owning
-/// sides (`G-1`, `INV-2`).
-#[test]
-fn annotate_campaign_events_redacts_minor_command_nodes_across_fow_session_lifecycle() {
-    let sample_events = vec![
-        DomainEvent::WarEntered {
-            nation: major_nation("usa"),
-            side_id: slug("allies"),
-        },
-        DomainEvent::MinorAligned {
-            minor_nation_id: slug("norway"),
-            controlling_major_power: slug("germany"),
-            command_node_id: slug("minor_theater_norway"),
-        },
-        DomainEvent::MinorSpawned {
-            minor_nation_id: slug("poland"),
-            controlling_major_power: slug("uk"),
-            command_node_id: slug("minor_theater_poland"),
-        },
-        DomainEvent::HexCaptured {
-            hex: HexCoord::new(11, 5),
-            old_owner: None,
-            new_owner: minor_nation("poland"),
-            has_port: false,
-            has_airfield: false,
-        },
-        DomainEvent::NationCapitulated {
-            nation: minor_nation("belgium"),
-            victor_side: PlayableSide::Axis,
-        },
-        DomainEvent::VictoryTriggered {
-            winner: PlayableSide::Allies,
-        },
-    ];
-    let annotated = annotate_campaign_events(&sample_events);
-    assert_eq!(annotated.len(), sample_events.len());
-    for (entry, expected_event) in annotated.iter().zip(&sample_events) {
-        assert_eq!(&entry.event, expected_event);
-        assert_eq!(entry.attribution.former_facility_owner_side, None);
-        assert_eq!(entry.attribution.moving_entity_side, None);
-        assert_eq!(entry.attribution.contacted_entity_side, None);
+/// Wraps `leaf` in `wrapper_count` nested single-child `ConditionExpr::Any` layers.
+fn wrap_with_any(leaf: ConditionExpr, wrapper_count: usize) -> ConditionExpr {
+    let mut current = leaf;
+    for _ in 0..wrapper_count {
+        current = ConditionExpr::Any {
+            conditions: vec![current],
+        };
     }
-
-    let mut bundle = campaign_sandbox_bundle();
-    bundle.events.events.insert(
-        slug("ev_spawn_poland"),
-        DeclarativeEventDef {
-            one_shot: true,
-            condition: ConditionExpr::TurnAtLeast { turn: 1 },
-            decision_prompt: None,
-            effects: vec![EventEffect::SpawnMinorNation {
-                minor_nation: slug("poland"),
-                controlling_major_power: slug("uk"),
-            }],
-        },
-    );
-    let world = world_with_uk_active(bundle, 101);
-    let mut session = FowSession::new(world);
-    let validator = composite_with_campaign();
-
-    // 1. `execute_action`: UK declares war on neutral Norway -> Norway aligns under Axis Germany.
-    let declare_action = CampaignAction::DeclareWar {
-        target: minor_nation("norway"),
-    };
-    let apply_result = session
-        .execute_action(
-            &validator,
-            &TurnAction::Campaign {
-                action: declare_action.clone(),
-            },
-            |authoritative_world| {
-                let outcome = execute_campaign_action(authoritative_world, &declare_action)?;
-                Ok((annotate_campaign_events(&outcome.events), Vec::new()))
-            },
-        )
-        .expect("FowSession::execute_action must accept DeclareWar on neutral Norway");
-
-    assert!(apply_result.events.iter().any(|filtered| matches!(
-        filtered,
-        FilteredDomainEvent::MinorAligned {
-            minor_nation_id,
-            controlling_major_power,
-            command_node_id: None,
-        } if minor_nation_id == &slug("norway") && controlling_major_power == &slug("germany")
-    )));
-    let axis_log_after_war = session
-        .turn_event_log(&slug("axis"))
-        .expect("axis turn event log");
-    assert!(axis_log_after_war.entries.iter().any(|entry| matches!(
-        &entry.event,
-        FilteredDomainEvent::MinorAligned {
-            minor_nation_id,
-            controlling_major_power,
-            command_node_id: Some(node_id),
-        } if minor_nation_id == &slug("norway")
-            && controlling_major_power == &slug("germany")
-            && node_id == &slug("minor_theater_norway")
-    )));
-
-    // 2. `mutate_world`: evaluate_campaign_events spawns Poland under Allies UK.
-    let events_report = session
-        .mutate_world(|authoritative_world| {
-            let report = evaluate_campaign_events(authoritative_world)?;
-            let annotated_events = annotate_campaign_events(&report.events);
-            Ok((report, annotated_events, Vec::new()))
-        })
-        .expect("FowSession::mutate_world must evaluate campaign events");
-    assert_eq!(
-        events_report.triggered_events,
-        vec![slug("ev_spawn_poland")]
-    );
-
-    let allies_log = session
-        .turn_event_log(&slug("allies"))
-        .expect("allies turn event log");
-    assert!(allies_log.entries.iter().any(|entry| matches!(
-        &entry.event,
-        FilteredDomainEvent::MinorSpawned {
-            minor_nation_id,
-            controlling_major_power,
-            command_node_id: Some(node_id),
-        } if minor_nation_id == &slug("poland")
-            && controlling_major_power == &slug("uk")
-            && node_id == &slug("minor_theater_poland")
-    )));
-    let axis_log = session
-        .turn_event_log(&slug("axis"))
-        .expect("axis turn event log");
-    assert!(axis_log.entries.iter().any(|entry| matches!(
-        &entry.event,
-        FilteredDomainEvent::MinorSpawned {
-            minor_nation_id,
-            controlling_major_power,
-            command_node_id: None,
-        } if minor_nation_id == &slug("poland") && controlling_major_power == &slug("uk")
-    )));
-
-    // 3. `complete_turn`: advance turn and emit annotated VictoryTriggered event into snapshot.
-    let end_turn_result = session
-        .complete_turn(|authoritative_world| {
-            authoritative_world
-                .advance_turn(1, PlayableSide::Allies, slug("usa"))
-                .expect("advance from uk to usa");
-            let victory_outcome = evaluate_victory(authoritative_world, false)?;
-            Ok((
-                annotate_campaign_events(&victory_outcome.events),
-                Vec::new(),
-            ))
-        })
-        .expect("FowSession::complete_turn must succeed");
-    assert_eq!(end_turn_result.completed_power, slug("uk"));
-    assert!(!end_turn_result.turn_event_log.entries.is_empty());
-
-    // Sanity check: CampaignActionValidator type is directly usable without CompositeActionValidator.
-    let _direct_validator = CampaignActionValidator;
+    current
 }
 
 /// Verifies [`evaluate_condition`] across all 10 `ConditionExpr` variants for both true and false
-/// outcomes, including `DateAtLeast`, sea-hex `HexControlledBy == Ok(false)`, capitulated hex
-/// owners, and `AlignmentAtLeast` edge cases (`G-4`, `INV-1`).
+/// outcomes, including boolean combinators, `TurnAtLeast`/`DateAtLeast` below/equal/above bounds,
+/// sea-hex `HexControlledBy == Ok(false)`, capitulated hex owners, and `AlignmentAtLeast` edge
+/// cases (`G-4`, `INV-1`).
 #[test]
 fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() {
-    let mut world = campaign_sandbox_world(102);
+    let mut world = campaign_sandbox_world(104);
     world
         .set_decision_flag("lend_lease_active", true)
         .expect("set lend_lease_active flag");
@@ -253,6 +61,11 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
 
     let cases = [
         (
+            "TurnAtLeast strictly below current turn",
+            ConditionExpr::TurnAtLeast { turn: 1 },
+            true,
+        ),
+        (
             "TurnAtLeast equal to current turn",
             ConditionExpr::TurnAtLeast { turn: 2 },
             true,
@@ -261,6 +74,15 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
             "TurnAtLeast above current turn",
             ConditionExpr::TurnAtLeast { turn: 3 },
             false,
+        ),
+        (
+            "DateAtLeast one day before Turn 2 date (1939-09-14)",
+            ConditionExpr::DateAtLeast {
+                year: 1939,
+                month: 9,
+                day: 14,
+            },
+            true,
         ),
         (
             "DateAtLeast exact Turn 2 date (1939-09-15)",
@@ -395,6 +217,15 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
             false,
         ),
         (
+            "AlignmentAtLeast unaligned Norway strictly below Allies 2_500",
+            ConditionExpr::AlignmentAtLeast {
+                minor_nation: slug("norway"),
+                side: PlayableSide::Allies,
+                threshold_bps: 2_499,
+            },
+            true,
+        ),
+        (
             "AlignmentAtLeast unaligned Norway at exact Allies 2_500",
             ConditionExpr::AlignmentAtLeast {
                 minor_nation: slug("norway"),
@@ -404,7 +235,7 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
             true,
         ),
         (
-            "AlignmentAtLeast unaligned Norway below 2_501",
+            "AlignmentAtLeast unaligned Norway above Allies 2_500",
             ConditionExpr::AlignmentAtLeast {
                 minor_nation: slug("norway"),
                 side: PlayableSide::Allies,
@@ -420,6 +251,15 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
                 threshold_bps: 0,
             },
             true,
+        ),
+        (
+            "AlignmentAtLeast unaligned Norway at threshold 1 toward Axis is false",
+            ConditionExpr::AlignmentAtLeast {
+                minor_nation: slug("norway"),
+                side: PlayableSide::Axis,
+                threshold_bps: 1,
+            },
+            false,
         ),
         (
             "AlignmentAtLeast unspawned Poland is false even at threshold 0",
@@ -452,6 +292,26 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
             true,
         ),
         (
+            "All conjunction false when second child fails",
+            ConditionExpr::All {
+                conditions: vec![
+                    ConditionExpr::TurnAtLeast { turn: 2 },
+                    ConditionExpr::TurnAtLeast { turn: 99 },
+                ],
+            },
+            false,
+        ),
+        (
+            "Any disjunction true when first child holds",
+            ConditionExpr::Any {
+                conditions: vec![
+                    ConditionExpr::TurnAtLeast { turn: 2 },
+                    ConditionExpr::TurnAtLeast { turn: 99 },
+                ],
+            },
+            true,
+        ),
+        (
             "Any disjunction true when second child holds",
             ConditionExpr::Any {
                 conditions: vec![
@@ -464,6 +324,16 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
             true,
         ),
         (
+            "Any disjunction false when all children fail",
+            ConditionExpr::Any {
+                conditions: vec![
+                    ConditionExpr::TurnAtLeast { turn: 10 },
+                    ConditionExpr::TurnAtLeast { turn: 20 },
+                ],
+            },
+            false,
+        ),
+        (
             "Not negation inverts false child to true",
             ConditionExpr::Not {
                 condition: Box::new(ConditionExpr::NationBelligerent {
@@ -472,6 +342,13 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
             },
             true,
         ),
+        (
+            "Not negation inverts true child to false",
+            ConditionExpr::Not {
+                condition: Box::new(ConditionExpr::TurnAtLeast { turn: 2 }),
+            },
+            false,
+        ),
     ];
 
     for (label, condition, expected_result) in cases {
@@ -479,16 +356,15 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
         assert_eq!(actual_result, expected_result, "{label}");
     }
 
-    // Verify neutral minor with `alignment: None` still satisfies threshold_bps == 0 and fails >= 1.
+    // Verify neutral minor with `alignment: None` satisfies threshold_bps == 0 and fails >= 1.
     world
-        .set_minor_alignment(
-            &slug("norway"),
-            Some(InitialAlignment {
-                side: PlayableSide::Allies,
-                bps: 0,
-            }),
-        )
-        .expect("normalize Norway alignment to None");
+        .set_minor_alignment(&slug("norway"), None)
+        .expect("clear Norway alignment to None");
+    assert!(
+        world.diplomacy_weather().minor_nations["norway"]
+            .alignment
+            .is_none()
+    );
     assert!(
         evaluate_condition(
             &world,
@@ -521,9 +397,8 @@ fn evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states() 
 /// malformed trailing branches under `All`, `Any`, and `Not` fail closed (`G-4`, `INV-1`).
 #[test]
 fn evaluate_condition_prevalidates_malformed_trailing_branches_before_short_circuit() {
-    let world = campaign_sandbox_world(103);
+    let world = campaign_sandbox_world(105);
 
-    // Confirm valid baseline conjunctions succeed before testing malformed trailing branches.
     assert!(
         !evaluate_condition(
             &world,
@@ -594,9 +469,8 @@ fn evaluate_condition_prevalidates_malformed_trailing_branches_before_short_circ
 /// dates (`G-4`, `INV-1`).
 #[test]
 fn evaluate_condition_rejects_malformed_ast_ids_bounds_keys_and_dates() {
-    let world = campaign_sandbox_world(104);
+    let world = campaign_sandbox_world(106);
 
-    // Confirm valid leap-year target date evaluates cleanly.
     let leap_day_reached = evaluate_condition(
         &world,
         &ConditionExpr::DateAtLeast {
@@ -758,24 +632,50 @@ fn evaluate_condition_rejects_malformed_ast_ids_bounds_keys_and_dates() {
 }
 
 /// Verifies [`evaluate_condition`] accepts exact 1-based depth `MAX_CONDITION_DEPTH` (`8`) and
-/// fails closed at depth `MAX_CONDITION_DEPTH + 1` (`9`) (`G-4`, `INV-1`).
+/// fails closed at depth `9` across `Not`, `All`, and `Any` nesting (`G-4`, `INV-1`).
 #[test]
-fn evaluate_condition_enforces_one_based_max_condition_depth_ceiling() {
-    let world = campaign_sandbox_world(105);
-    assert_eq!(MAX_CONDITION_DEPTH, 8);
+fn evaluate_condition_enforces_one_based_max_condition_depth_ceiling_across_combinators() {
+    let world = campaign_sandbox_world(107);
+    let leaf = ConditionExpr::TurnAtLeast { turn: 1 };
 
-    // 7 `Not` wrappers + 1 leaf = 1-based depth 8 (odd number of Nots inverts `true` -> `false`).
-    let exact_depth_eight = wrap_with_not(
-        ConditionExpr::TurnAtLeast { turn: 1 },
-        MAX_CONDITION_DEPTH - 1,
-    );
-    let evaluated = evaluate_condition(&world, &exact_depth_eight)
-        .expect("depth equal to MAX_CONDITION_DEPTH (8) must succeed");
-    assert!(!evaluated);
+    let depth_eight_cases = [
+        (
+            "Not nesting depth 8 (odd count inverts true -> false)",
+            wrap_with_not(leaf.clone(), MAX_CONDITION_DEPTH - 1),
+            false,
+        ),
+        (
+            "All nesting depth 8 evaluates Ok(true)",
+            wrap_with_all(leaf.clone(), MAX_CONDITION_DEPTH - 1),
+            true,
+        ),
+        (
+            "Any nesting depth 8 evaluates Ok(true)",
+            wrap_with_any(leaf.clone(), MAX_CONDITION_DEPTH - 1),
+            true,
+        ),
+    ];
+    for (label, condition, expected) in depth_eight_cases {
+        let evaluated = evaluate_condition(&world, &condition).expect(label);
+        assert_eq!(evaluated, expected, "{label}");
+    }
 
-    // 8 `Not` wrappers + 1 leaf = 1-based depth 9 -> fails closed.
-    let depth_nine = wrap_with_not(ConditionExpr::TurnAtLeast { turn: 1 }, MAX_CONDITION_DEPTH);
-    let overflow_error = evaluate_condition(&world, &depth_nine)
-        .expect_err("depth MAX_CONDITION_DEPTH + 1 (9) must fail closed");
-    assert_eq!(overflow_error.code, CampaignErrorCode::PreconditionFailed);
+    let depth_nine_cases = [
+        (
+            "Not nesting depth 9 rejected",
+            wrap_with_not(leaf.clone(), MAX_CONDITION_DEPTH),
+        ),
+        (
+            "All nesting depth 9 rejected",
+            wrap_with_all(leaf.clone(), MAX_CONDITION_DEPTH),
+        ),
+        (
+            "Any nesting depth 9 rejected",
+            wrap_with_any(leaf, MAX_CONDITION_DEPTH),
+        ),
+    ];
+    for (label, condition) in depth_nine_cases {
+        let error = evaluate_condition(&world, &condition).expect_err(label);
+        assert_eq!(error.code, CampaignErrorCode::PreconditionFailed, "{label}");
+    }
 }

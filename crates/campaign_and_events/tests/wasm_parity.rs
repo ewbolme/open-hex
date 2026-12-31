@@ -1,7 +1,8 @@
 //! Native and `wasm32-unknown-unknown` cross-architecture determinism and fail-closed parity
 //! suite verifying bit-identical multi-phase diplomacy, minor alignment/spawning, declarative
-//! event execution, timeout resolution, capitulation cleanup, and victory outcomes against an
-//! independent `sim_core` reference `WorldStateHash` (`G-1`, `G-6`, `INV-1`, `INV-4`, `INV-6`).
+//! event execution, timeout resolution, capitulation cleanup, and victory outcomes against both
+//! a pinned SHA-256 digest and an independent `sim_core` reference `WorldStateHash` (`G-1`,
+//! `G-6`, `INV-1`, `INV-4`, `INV-6`).
 
 mod common;
 
@@ -13,17 +14,20 @@ use campaign_and_events::{
     resolve_expired_pending_decisions,
 };
 use common::{
-    campaign_sandbox_bundle, campaign_sandbox_world, major_nation, minor_nation, safe_i64,
-    sandbox_hex_id, set_power_available_ic, slug, world_with_uk_active,
+    campaign_sandbox_bundle, campaign_sandbox_world, major_nation, make_decision_event,
+    minor_nation, safe_i64, sandbox_hex_id, set_power_available_ic, slug, world_with_uk_active,
 };
 use fog_of_war::{FowSession, ValidationErrorCode};
-use scenario_schema::{
-    DecisionOptionDef, DecisionSpec, DeclarativeEventDef, EventEffect, MobilizationUnitDef,
-};
+use scenario_schema::{EventEffect, MobilizationUnitDef};
 use sim_core::{
     CampaignAction, ConditionExpr, GroundUnitLocation, GroundUnitState, HexCoord, InitialAlignment,
-    PlayableSide, TurnAction, VeterancyXp, WorldState, WorldStateHash,
+    PlayableSide, TurnAction, UnitId, VeterancyXp, WorldState, WorldStateHash,
 };
+
+/// Pinned canonical SHA-256 hex digest of the independent `sim_core` reference world for seed
+/// `901`, verified identically on native `x86_64` and `wasm32-unknown-unknown` (`INV-1`).
+const EXPECTED_FINAL_WORLD_HASH_HEX: &str =
+    "3415210be4ebc11fbbb081035ebc900b7fcc81cb740f87d22fdb401f4c5abcd0";
 
 /// Initializes the canonical 2-turn campaign playthrough starting world for `match_seed`.
 fn setup_campaign_playthrough_world(match_seed: u64) -> WorldState {
@@ -42,52 +46,43 @@ fn setup_campaign_playthrough_world(match_seed: u64) -> WorldState {
             hex: HexCoord::new(11, 5),
         }],
     );
-    bundle.events.events.insert(
-        slug("ev_breakaway_poland"),
-        DeclarativeEventDef {
-            one_shot: true,
-            condition: ConditionExpr::DateAtLeast {
-                year: 1939,
-                month: 9,
-                day: 15,
-            },
-            decision_prompt: Some(DecisionSpec {
-                target_major_power: slug("uk"),
-                prompt_key: "poland_uprising".to_owned(),
-                default_option_id: slug("opt_support_poland"),
-                options: BTreeMap::from([(
-                    slug("opt_support_poland"),
-                    DecisionOptionDef {
-                        label_key: "support".to_owned(),
-                        effects: vec![EventEffect::AdjustMorale {
-                            nation: major_nation("uk"),
-                            delta_bps: 500,
-                        }],
-                    },
-                )]),
-            }),
-            effects: vec![
-                EventEffect::SpawnMinorNation {
-                    minor_nation: slug("poland"),
-                    controlling_major_power: slug("uk"),
-                },
-                EventEffect::TransferHexes {
-                    hexes: vec![HexCoord::new(11, 5)],
-                    new_owner: minor_nation("poland"),
-                },
-                EventEffect::GrantResources {
-                    major_power: slug("uk"),
-                    materials: BTreeMap::new(),
-                    fuel: 50,
-                    manpower: 500,
-                },
-                EventEffect::SetDecisionFlag {
-                    flag: "poland_risen".to_owned(),
-                    value: true,
-                },
-            ],
-        },
+    let mut poland_event = make_decision_event(
+        "uk",
+        "opt_support_poland",
+        vec![EventEffect::AdjustMorale {
+            nation: major_nation("uk"),
+            delta_bps: 500,
+        }],
     );
+    poland_event.condition = ConditionExpr::DateAtLeast {
+        year: 1939,
+        month: 9,
+        day: 15,
+    };
+    poland_event.effects = vec![
+        EventEffect::SpawnMinorNation {
+            minor_nation: slug("poland"),
+            controlling_major_power: slug("uk"),
+        },
+        EventEffect::TransferHexes {
+            hexes: vec![HexCoord::new(11, 5)],
+            new_owner: minor_nation("poland"),
+        },
+        EventEffect::GrantResources {
+            major_power: slug("uk"),
+            materials: BTreeMap::new(),
+            fuel: 50,
+            manpower: 500,
+        },
+        EventEffect::SetDecisionFlag {
+            flag: "poland_risen".to_owned(),
+            value: true,
+        },
+    ];
+    bundle
+        .events
+        .events
+        .insert(slug("ev_breakaway_poland"), poland_event);
 
     let mut world = world_with_uk_active(bundle, match_seed);
     set_power_available_ic(&mut world, "uk", 100);
@@ -161,13 +156,31 @@ fn run_campaign_playthrough(match_seed: u64) -> (WorldState, Vec<WorldStateHash>
     (world, hashes)
 }
 
-/// Independently constructs the exact expected post-playthrough `WorldState` using solely
-/// `sim_core` mutators as an analytical cross-architecture hash oracle.
-fn build_expected_campaign_world(match_seed: u64) -> WorldState {
-    let mut expected = setup_campaign_playthrough_world(match_seed);
+/// Constructs a freshly mobilized full-strength minor infantry unit at `coord`.
+fn mobilized_minor_infantry(
+    minor_slug: &str,
+    command_node_id: sim_core::CommandNodeId,
+    coord: HexCoord,
+) -> GroundUnitState {
+    GroundUnitState {
+        unit_type_id: slug("infantry_div"),
+        owner_nation: minor_nation(minor_slug),
+        command_node_id,
+        location: GroundUnitLocation::LandHex {
+            hex: sandbox_hex_id(coord.x, coord.y),
+        },
+        strength_bps: sim_core::BPS_SCALE,
+        veterancy: VeterancyXp::ZERO,
+        entrenchment: 0,
+        movement_points_remaining: 4,
+        has_acted: false,
+        refit_tier: 0,
+    }
+}
 
-    // 1. InfluenceMinor: UK spends 20 IC, Norway shifts Allies 2_500 -> 3_500.
-    set_power_available_ic(&mut expected, "uk", 80);
+/// Applies the Turn-1 `InfluenceMinor` and `DeclareWar` oracle transitions onto `expected`.
+fn apply_expected_turn1_diplomacy(expected: &mut WorldState) -> UnitId {
+    set_power_available_ic(expected, "uk", 80);
     expected
         .set_minor_alignment(
             &slug("norway"),
@@ -177,8 +190,6 @@ fn build_expected_campaign_world(match_seed: u64) -> WorldState {
             }),
         )
         .expect("shift Norway alignment");
-
-    // 2. DeclareWar on Norway: aligns under Germany and mobilizes dyn_u_1 at (0, 4).
     let norway_node = expected
         .align_or_spawn_minor_nation(&slug("norway"), &slug("germany"), None)
         .expect("align Norway under Germany");
@@ -186,25 +197,14 @@ fn build_expected_campaign_world(match_seed: u64) -> WorldState {
     expected
         .spawn_ground_unit(
             norway_unit_id.clone(),
-            GroundUnitState {
-                unit_type_id: slug("infantry_div"),
-                owner_nation: minor_nation("norway"),
-                command_node_id: norway_node,
-                location: GroundUnitLocation::LandHex {
-                    hex: sandbox_hex_id(0, 4),
-                },
-                strength_bps: sim_core::BPS_SCALE,
-                veterancy: VeterancyXp::ZERO,
-                entrenchment: 0,
-                movement_points_remaining: 4,
-                has_acted: false,
-                refit_tier: 0,
-            },
+            mobilized_minor_infantry("norway", norway_node, HexCoord::new(0, 4)),
         )
         .expect("mobilize Norway unit");
+    norway_unit_id
+}
 
-    // 3. Turn 2 event: spawns Poland under UK, transfers (11, 5), grants resources, sets flag,
-    //    defers mobilization of dyn_u_2 at (11, 5), registers & resolves pending decision (+500 morale).
+/// Applies the Turn-2 `ev_breakaway_poland` event and default-decision timeout oracle transitions.
+fn apply_expected_turn2_poland_event(expected: &mut WorldState) {
     expected
         .advance_turn(2, PlayableSide::Allies, slug("uk"))
         .expect("advance expected world to Turn 2");
@@ -233,32 +233,24 @@ fn build_expected_campaign_world(match_seed: u64) -> WorldState {
     expected
         .spawn_ground_unit(
             poland_unit_id,
-            GroundUnitState {
-                unit_type_id: slug("infantry_div"),
-                owner_nation: minor_nation("poland"),
-                command_node_id: poland_node,
-                location: GroundUnitLocation::LandHex {
-                    hex: sandbox_hex_id(11, 5),
-                },
-                strength_bps: sim_core::BPS_SCALE,
-                veterancy: VeterancyXp::ZERO,
-                entrenchment: 0,
-                movement_points_remaining: 4,
-                has_acted: false,
-                refit_tier: 0,
-            },
+            mobilized_minor_infantry("poland", poland_node, HexCoord::new(11, 5)),
         )
         .expect("mobilize Poland unit");
     expected
         .set_nation_morale_bps(&major_nation("uk"), 8_500)
         .expect("apply default decision +500 UK morale");
+}
 
-    // 4. Capitulation of Germany + cascaded Norway -> conquered by belligerent Allies UK.
+/// Applies the Germany+Norway capitulation cleanup and Allies victory oracle transitions.
+fn apply_expected_germany_capitulation_and_victory(
+    expected: &mut WorldState,
+    norway_unit_id: &UnitId,
+) {
     expected
         .set_nation_morale_bps(&major_nation("germany"), 0)
         .expect("drop Germany morale");
     expected
-        .destroy_ground_unit(&norway_unit_id)
+        .destroy_ground_unit(norway_unit_id)
         .expect("destroy Norway dyn_u_1");
     expected
         .destroy_ground_unit(&slug("germany_infantry_1"))
@@ -294,24 +286,39 @@ fn build_expected_campaign_world(match_seed: u64) -> WorldState {
     expected
         .capitulate_nation(&major_nation("germany"))
         .expect("capitulate Germany");
-
-    // 5. Victory triggered for Allies.
     expected
         .set_victor(PlayableSide::Allies)
         .expect("set Allies victor");
     expected
         .verify_cinv6()
         .expect("expected reference world satisfies CINV-6");
+}
+
+/// Independently constructs the exact expected post-playthrough `WorldState` using solely
+/// `sim_core` mutators as an analytical cross-architecture hash oracle.
+fn build_expected_campaign_world(match_seed: u64) -> WorldState {
+    let mut expected = setup_campaign_playthrough_world(match_seed);
+    let norway_unit_id = apply_expected_turn1_diplomacy(&mut expected);
+    apply_expected_turn2_poland_event(&mut expected);
+    apply_expected_germany_capitulation_and_victory(&mut expected, &norway_unit_id);
     expected
 }
 
-/// Verifies multi-phase campaign diplomacy, events, timeouts, capitulations, and victory match an
-/// independent analytical `sim_core` reference `WorldStateHash` bit-for-bit across native `x86_64`
-/// and `wasm32-unknown-unknown` (`G-1`, `G-6`, `INV-1`, `INV-4`, `INV-6`).
+/// Verifies multi-phase campaign diplomacy, events, timeouts, capitulations, and victory match
+/// both the pinned cross-architecture SHA-256 hex constant and an independent `sim_core`
+/// reference `WorldStateHash` bit-for-bit across native `x86_64` and `wasm32-unknown-unknown`
+/// (`G-1`, `G-6`, `INV-1`, `INV-4`, `INV-6`).
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn wasm_multi_phase_campaign_playthrough_matches_independent_reference_hash() {
     let expected_reference = build_expected_campaign_world(901);
+    let expected_hash = expected_reference.compute_hash();
+    assert_eq!(
+        expected_hash.to_hex(),
+        EXPECTED_FINAL_WORLD_HASH_HEX,
+        "independent sim_core reference digest must match pinned cross-architecture literal"
+    );
+
     let (first_world, first_hashes) = run_campaign_playthrough(901);
     let (_, second_hashes) = run_campaign_playthrough(901);
 
@@ -322,8 +329,13 @@ fn wasm_multi_phase_campaign_playthrough_matches_independent_reference_hash() {
     assert_eq!(first_hashes, second_hashes);
     assert_eq!(
         first_world.compute_hash(),
-        expected_reference.compute_hash(),
+        expected_hash,
         "playthrough must match independent sim_core reference WorldStateHash bit-for-bit"
+    );
+    assert_eq!(
+        first_world.compute_hash().to_hex(),
+        EXPECTED_FINAL_WORLD_HASH_HEX,
+        "playthrough digest must match pinned cross-architecture SHA-256 literal"
     );
 }
 

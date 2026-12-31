@@ -23,6 +23,56 @@ pub const SANDBOX_WIDTH: u16 = 12;
 /// Map height of the canonical `12x6` Cut 9 campaign sandbox scenario.
 pub const SANDBOX_HEIGHT: u16 = 6;
 
+/// Parameter struct for adding an extra major power to a sandbox [`ScenarioBundle`].
+pub struct MajorPowerParameters<'a> {
+    /// Unique major power slug.
+    pub power_slug: &'a str,
+    /// Playable side slug (`"allies"` or `"axis"`).
+    pub side_slug: &'a str,
+    /// Initial belligerency state.
+    pub initial_belligerent: bool,
+    /// Starting morale in basis points.
+    pub initial_morale_bps: u16,
+    /// Starting mobilization in basis points.
+    pub initial_mobilization_bps: u16,
+    /// Capitulation morale threshold in basis points.
+    pub capitulation_threshold_bps: u16,
+    /// Capital coordinate and display name.
+    pub capital_coord: HexCoord,
+    /// Capital city display name.
+    pub capital_name: &'a str,
+    /// Capital victory points.
+    pub capital_victory_points: u16,
+    /// Optional secondary land hex `(coord, port_level)`.
+    pub secondary_hex: Option<(HexCoord, u8)>,
+    /// Optional weather zone override for owned hexes.
+    pub weather_zone_slug: Option<&'a str>,
+    /// Theater command node slug under `<power>_high_command`.
+    pub theater_slug: &'a str,
+}
+
+/// Parameter struct for adding a pre-aligned minor nation to a sandbox [`ScenarioBundle`].
+pub struct AlignedMinorParameters<'a> {
+    /// Unique minor nation slug.
+    pub minor_slug: &'a str,
+    /// Playable side slug matching controlling power.
+    pub side_slug: &'a str,
+    /// Controlling major power slug.
+    pub controller_slug: &'a str,
+    /// Default operational command node slug.
+    pub default_command_node_slug: &'a str,
+    /// Initial belligerency matching controlling power.
+    pub initial_belligerent: bool,
+    /// Capital hex coordinate.
+    pub capital_coord: HexCoord,
+    /// Capital city display name.
+    pub city_name: &'a str,
+    /// Capital victory points.
+    pub victory_points: u16,
+    /// Optional weather zone override for the capital hex.
+    pub weather_zone_slug: Option<&'a str>,
+}
+
 /// Builds three weather zones (`temperate`, `atlantic`, `continental`) with valid seasonal tables.
 fn sandbox_weather() -> WeatherSpec {
     let transitions = BTreeMap::from([
@@ -77,7 +127,7 @@ fn sandbox_staff_cycle() -> Vec<StaffStageDef> {
 }
 
 /// Builds canonical high-command and theater role bindings for one major power.
-pub fn power_roles(
+fn build_power_roles(
     prefix: &str,
     high_command_node: &str,
     theater_nodes: &[(&str, &str)],
@@ -120,23 +170,22 @@ pub fn power_roles(
 
 /// Builds the three contiguous sandbox sea zones (`sz_west`, `sz_mid`, `sz_east`).
 fn sandbox_sea_zones() -> BTreeMap<sim_core::SeaZoneId, SeaZoneDef> {
-    let definitions = [
+    [
         ("sz_west", "West Approaches", &["sz_mid"][..]),
         ("sz_mid", "Mid Atlantic", &["sz_west", "sz_east"][..]),
         ("sz_east", "East Channel", &["sz_mid"][..]),
-    ];
-    definitions
-        .into_iter()
-        .map(|(zone_slug, display_name, neighbors)| {
-            (
-                slug(zone_slug),
-                SeaZoneDef {
-                    name: display_name.to_owned(),
-                    adjacent_sea_zones: neighbors.iter().map(|neighbor| slug(neighbor)).collect(),
-                },
-            )
-        })
-        .collect()
+    ]
+    .into_iter()
+    .map(|(zone_slug, display_name, neighbors)| {
+        (
+            slug(zone_slug),
+            SeaZoneDef {
+                name: display_name.to_owned(),
+                adjacent_sea_zones: neighbors.iter().map(|neighbor| slug(neighbor)).collect(),
+            },
+        )
+    })
+    .collect()
 }
 
 /// Populates baseline west/east territory and continental weather overrides across the `12x6` grid.
@@ -189,8 +238,8 @@ fn urban_capital_override(
     }
 }
 
-/// Inserts named minor capitals, coastal ports, sea-lane cells, and row-5 ownership into `overrides`.
-fn apply_named_hex_overrides(overrides: &mut BTreeMap<HexId, CanonicalHexOverride>) {
+/// Inserts named major and minor capitals into `overrides`.
+fn apply_capital_overrides(overrides: &mut BTreeMap<HexId, CanonicalHexOverride>) {
     overrides.insert(
         sandbox_hex_id(0, 0),
         urban_capital_override(major_nation("uk"), "London", 10, 3, 2, None),
@@ -246,22 +295,25 @@ fn apply_named_hex_overrides(overrides: &mut BTreeMap<HexId, CanonicalHexOverrid
             ..CanonicalHexOverride::default()
         },
     );
-    overrides.insert(
-        sandbox_hex_id(1, 5),
-        CanonicalHexOverride {
-            initial_owner: Some(major_nation("usa")),
-            port_level: 2,
-            ..CanonicalHexOverride::default()
-        },
-    );
-    overrides.insert(
-        sandbox_hex_id(5, 5),
-        CanonicalHexOverride {
-            initial_owner: Some(major_nation("uk")),
-            port_level: 2,
-            ..CanonicalHexOverride::default()
-        },
-    );
+}
+
+/// Inserts row-5 ports, sea lanes, German southern land hexes, and unowned Warsaw into `overrides`.
+fn apply_maritime_and_row5_overrides(overrides: &mut BTreeMap<HexId, CanonicalHexOverride>) {
+    for (column, owner, weather_slug) in [
+        (1, major_nation("usa"), None),
+        (5, major_nation("uk"), None),
+        (7, major_nation("germany"), Some("continental")),
+    ] {
+        overrides.insert(
+            sandbox_hex_id(column, 5),
+            CanonicalHexOverride {
+                weather_zone_id: weather_slug.map(slug),
+                initial_owner: Some(owner),
+                port_level: 2,
+                ..CanonicalHexOverride::default()
+            },
+        );
+    }
     for (column, terrain, weather_slug, sea_slug) in [
         (2, TerrainType::Coastal, "atlantic", "sz_west"),
         (3, TerrainType::Ocean, "atlantic", "sz_mid"),
@@ -278,15 +330,6 @@ fn apply_named_hex_overrides(overrides: &mut BTreeMap<HexId, CanonicalHexOverrid
             },
         );
     }
-    overrides.insert(
-        sandbox_hex_id(7, 5),
-        CanonicalHexOverride {
-            weather_zone_id: Some(slug("continental")),
-            initial_owner: Some(major_nation("germany")),
-            port_level: 2,
-            ..CanonicalHexOverride::default()
-        },
-    );
     for column in 8..=10 {
         overrides.insert(
             sandbox_hex_id(column, 5),
@@ -311,7 +354,8 @@ fn apply_named_hex_overrides(overrides: &mut BTreeMap<HexId, CanonicalHexOverrid
 /// Builds the `12x6` land-and-sea sandbox [`MapBundle`].
 fn sandbox_map() -> MapBundle {
     let mut hex_overrides = base_grid_overrides();
-    apply_named_hex_overrides(&mut hex_overrides);
+    apply_capital_overrides(&mut hex_overrides);
+    apply_maritime_and_row5_overrides(&mut hex_overrides);
     MapBundle {
         width: SANDBOX_WIDTH,
         height: SANDBOX_HEIGHT,
@@ -488,94 +532,103 @@ fn sandbox_tech() -> TechSpec {
     }
 }
 
-/// Builds ground, naval, and air unit templates (`infantry_div`, `armor_div`, `destroyer`,
-/// `transport`, `fighter_wing`).
+/// Builds ground unit templates (`infantry_div`, `armor_div`).
+fn sandbox_ground_unit_types() -> BTreeMap<sim_core::UnitTypeId, GroundUnitTypeDef> {
+    BTreeMap::from([
+        (
+            slug("infantry_div"),
+            GroundUnitTypeDef {
+                max_strength: 100,
+                soft_attack: 12,
+                hard_attack: 4,
+                hardness_bps: 1_500,
+                defense: 14,
+                movement_points: 4,
+                sensor_range: 1,
+                supply_use: 2,
+                fuel_use: 0,
+                ic_cost: 40,
+                manpower_cost: 1_000,
+                material_costs: material_map(&[("raw_materials", 10)]),
+                refit_material_costs: material_map(&[("raw_materials", 4)]),
+                tech_track: None,
+            },
+        ),
+        (
+            slug("armor_div"),
+            GroundUnitTypeDef {
+                max_strength: 100,
+                soft_attack: 20,
+                hard_attack: 16,
+                hardness_bps: 7_000,
+                defense: 12,
+                movement_points: 5,
+                sensor_range: 1,
+                supply_use: 4,
+                fuel_use: 4,
+                ic_cost: 80,
+                manpower_cost: 800,
+                material_costs: material_map(&[("raw_materials", 12), ("steel", 8)]),
+                refit_material_costs: material_map(&[("raw_materials", 5), ("steel", 3)]),
+                tech_track: Some(slug("armor")),
+            },
+        ),
+    ])
+}
+
+/// Builds naval ship templates (`destroyer`, `transport`).
+fn sandbox_naval_unit_types() -> BTreeMap<sim_core::UnitTypeId, NavalShipTypeDef> {
+    BTreeMap::from([
+        (
+            slug("destroyer"),
+            NavalShipTypeDef {
+                max_hp: 100,
+                surface_attack: 10,
+                anti_air: 8,
+                asw: 12,
+                armor: 5,
+                speed_knots: 6,
+                range_hexes: 8,
+                sensor_range: 1,
+                fuel_use: 2,
+                ship_class: NavalShipClass::Surface,
+                amphibious_capacity: 0,
+                ic_cost: 60,
+                manpower_cost: 300,
+                material_costs: material_map(&[("raw_materials", 8), ("steel", 6)]),
+                refit_material_costs: material_map(&[("steel", 4)]),
+                tech_track: None,
+            },
+        ),
+        (
+            slug("transport"),
+            NavalShipTypeDef {
+                max_hp: 80,
+                surface_attack: 2,
+                anti_air: 2,
+                asw: 0,
+                armor: 2,
+                speed_knots: 4,
+                range_hexes: 10,
+                sensor_range: 1,
+                fuel_use: 1,
+                ship_class: NavalShipClass::Transport,
+                amphibious_capacity: 2,
+                ic_cost: 20,
+                manpower_cost: 150,
+                material_costs: material_map(&[("raw_materials", 4)]),
+                refit_material_costs: BTreeMap::new(),
+                tech_track: None,
+            },
+        ),
+    ])
+}
+
+/// Builds the complete ground, naval, and air unit template catalog.
 fn sandbox_unit_types() -> UnitTypesSpec {
     UnitTypesSpec {
-        ground: BTreeMap::from([
-            (
-                slug("infantry_div"),
-                GroundUnitTypeDef {
-                    max_strength: 100,
-                    soft_attack: 12,
-                    hard_attack: 4,
-                    hardness_bps: 1_500,
-                    defense: 14,
-                    movement_points: 4,
-                    sensor_range: 1,
-                    supply_use: 2,
-                    fuel_use: 0,
-                    ic_cost: 40,
-                    manpower_cost: 1_000,
-                    material_costs: material_map(&[("raw_materials", 10)]),
-                    refit_material_costs: material_map(&[("raw_materials", 4)]),
-                    tech_track: None,
-                },
-            ),
-            (
-                slug("armor_div"),
-                GroundUnitTypeDef {
-                    max_strength: 100,
-                    soft_attack: 20,
-                    hard_attack: 16,
-                    hardness_bps: 7_000,
-                    defense: 12,
-                    movement_points: 5,
-                    sensor_range: 1,
-                    supply_use: 4,
-                    fuel_use: 4,
-                    ic_cost: 80,
-                    manpower_cost: 800,
-                    material_costs: material_map(&[("raw_materials", 12), ("steel", 8)]),
-                    refit_material_costs: material_map(&[("raw_materials", 5), ("steel", 3)]),
-                    tech_track: Some(slug("armor")),
-                },
-            ),
-        ]),
-        naval: BTreeMap::from([
-            (
-                slug("destroyer"),
-                NavalShipTypeDef {
-                    max_hp: 100,
-                    surface_attack: 10,
-                    anti_air: 8,
-                    asw: 12,
-                    armor: 5,
-                    speed_knots: 6,
-                    range_hexes: 8,
-                    sensor_range: 1,
-                    fuel_use: 2,
-                    ship_class: NavalShipClass::Surface,
-                    amphibious_capacity: 0,
-                    ic_cost: 60,
-                    manpower_cost: 300,
-                    material_costs: material_map(&[("raw_materials", 8), ("steel", 6)]),
-                    refit_material_costs: material_map(&[("steel", 4)]),
-                    tech_track: None,
-                },
-            ),
-            (
-                slug("transport"),
-                NavalShipTypeDef {
-                    max_hp: 80,
-                    surface_attack: 2,
-                    anti_air: 2,
-                    asw: 0,
-                    armor: 2,
-                    speed_knots: 4,
-                    range_hexes: 10,
-                    sensor_range: 1,
-                    fuel_use: 1,
-                    ship_class: NavalShipClass::Transport,
-                    amphibious_capacity: 2,
-                    ic_cost: 20,
-                    manpower_cost: 150,
-                    material_costs: material_map(&[("raw_materials", 4)]),
-                    refit_material_costs: BTreeMap::new(),
-                    tech_track: None,
-                },
-            ),
-        ]),
+        ground: sandbox_ground_unit_types(),
+        naval: sandbox_naval_unit_types(),
         air: BTreeMap::from([(
             slug("fighter_wing"),
             AirWingTypeDef {
@@ -600,7 +653,7 @@ fn sandbox_unit_types() -> UnitTypesSpec {
 
 /// Builds the 3-tier command hierarchy for `uk`, `usa`, and `germany`.
 fn sandbox_command_nodes() -> BTreeMap<CommandNodeId, CommandNodeDef> {
-    let entries = [
+    [
         (
             "uk_high_command",
             "uk",
@@ -659,25 +712,24 @@ fn sandbox_command_nodes() -> BTreeMap<CommandNodeId, CommandNodeDef> {
                 hex: HexCoord::new(10, 1),
             },
         ),
-    ];
-    entries
-        .into_iter()
-        .map(|(node_slug, power_slug, parent_slug, kind)| {
-            (
-                slug(node_slug),
-                CommandNodeDef {
-                    major_power_id: slug(power_slug),
-                    parent: parent_slug.map(slug),
-                    kind,
-                },
-            )
-        })
-        .collect()
+    ]
+    .into_iter()
+    .map(|(node_slug, power_slug, parent_slug, kind)| {
+        (
+            slug(node_slug),
+            CommandNodeDef {
+                major_power_id: slug(power_slug),
+                parent: parent_slug.map(slug),
+                kind,
+            },
+        )
+    })
+    .collect()
 }
 
-/// Builds Turn-0 ground units, port ships, and air wings across all sandbox powers.
-fn sandbox_oob() -> OobSpec {
-    let ground_units = [
+/// Builds Turn-0 ground unit placements across all sandbox powers.
+fn sandbox_ground_placements() -> BTreeMap<sim_core::UnitId, GroundUnitPlacement> {
+    [
         (
             "uk_infantry_1",
             "infantry_div",
@@ -730,8 +782,14 @@ fn sandbox_oob() -> OobSpec {
             )
         },
     )
-    .collect();
+    .collect()
+}
 
+/// Builds Turn-0 port ships and air wings across all sandbox powers.
+fn sandbox_naval_and_air_placements() -> (
+    BTreeMap<sim_core::ShipId, PortShipPlacement>,
+    BTreeMap<sim_core::AirWingId, AirWingPlacement>,
+) {
     let port_ships = [
         (
             "uk_destroyer_1",
@@ -771,7 +829,6 @@ fn sandbox_oob() -> OobSpec {
         },
     )
     .collect();
-
     let air_wings = [
         (
             "uk_air_wing_1",
@@ -800,10 +857,15 @@ fn sandbox_oob() -> OobSpec {
         )
     })
     .collect();
+    (port_ships, air_wings)
+}
 
+/// Builds the complete Turn-0 [`OobSpec`] across all sandbox powers.
+fn sandbox_oob() -> OobSpec {
+    let (port_ships, air_wings) = sandbox_naval_and_air_placements();
     OobSpec {
         command_nodes: sandbox_command_nodes(),
-        ground_units,
+        ground_units: sandbox_ground_placements(),
         port_ships,
         task_forces: BTreeMap::new(),
         air_wings,
@@ -874,7 +936,7 @@ fn sandbox_roles() -> RolesSpec {
         power_roles: BTreeMap::from([
             (
                 slug("uk"),
-                power_roles(
+                build_power_roles(
                     "uk",
                     "uk_high_command",
                     &[
@@ -885,7 +947,7 @@ fn sandbox_roles() -> RolesSpec {
             ),
             (
                 slug("usa"),
-                power_roles(
+                build_power_roles(
                     "usa",
                     "usa_high_command",
                     &[("usa_theater_role", "usa_theater_atlantic")],
@@ -893,7 +955,7 @@ fn sandbox_roles() -> RolesSpec {
             ),
             (
                 slug("germany"),
-                power_roles(
+                build_power_roles(
                     "germany",
                     "germany_high_command",
                     &[("germany_theater_role", "germany_theater_west")],
@@ -962,58 +1024,63 @@ pub fn campaign_sandbox_world(match_seed: u64) -> WorldState {
     world_with_uk_active(campaign_sandbox_bundle(), match_seed)
 }
 
-/// Adds belligerent Allied major power `france` owning capital `(4, 3)` and coastal port `(4, 4)`.
-pub fn add_allied_france(bundle: &mut ScenarioBundle) {
+/// Inserts a parameterized major power, capital/secondary hexes, command tree, stockpile, and
+/// staff roles into `bundle`.
+pub fn add_major_power(bundle: &mut ScenarioBundle, parameters: MajorPowerParameters<'_>) {
+    let high_command_slug = format!("{}_high_command", parameters.power_slug);
+    let theater_role_slug = format!("{}_theater_role", parameters.power_slug);
     bundle.factions.major_powers.insert(
-        slug("france"),
+        slug(parameters.power_slug),
         MajorPowerDef {
-            side_id: slug("allies"),
-            initial_belligerent: true,
-            initial_morale_bps: 7_500,
-            initial_mobilization_bps: 5_000,
-            capitulation_threshold_bps: 2_000,
-            capital_hex: HexCoord::new(4, 3),
+            side_id: slug(parameters.side_slug),
+            initial_belligerent: parameters.initial_belligerent,
+            initial_morale_bps: parameters.initial_morale_bps,
+            initial_mobilization_bps: parameters.initial_mobilization_bps,
+            capitulation_threshold_bps: parameters.capitulation_threshold_bps,
+            capital_hex: parameters.capital_coord,
         },
     );
     bundle.map.hex_overrides.insert(
-        sandbox_hex_id(4, 3),
+        sandbox_hex_id(parameters.capital_coord.x, parameters.capital_coord.y),
         CanonicalHexOverride {
             terrain: Some(TerrainType::Urban),
-            initial_owner: Some(major_nation("france")),
-            city_name: Some("Paris".to_owned()),
-            victory_points: 8,
+            weather_zone_id: parameters.weather_zone_slug.map(slug),
+            initial_owner: Some(major_nation(parameters.power_slug)),
+            city_name: Some(parameters.capital_name.to_owned()),
+            victory_points: parameters.capital_victory_points,
             airfield_level: 1,
-            civilian_factories: 2,
-            military_factories: 1,
             ..CanonicalHexOverride::default()
         },
     );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(4, 4),
-        CanonicalHexOverride {
-            initial_owner: Some(major_nation("france")),
-            port_level: 2,
-            ..CanonicalHexOverride::default()
-        },
-    );
+    if let Some((secondary_coord, port_level)) = parameters.secondary_hex {
+        bundle.map.hex_overrides.insert(
+            sandbox_hex_id(secondary_coord.x, secondary_coord.y),
+            CanonicalHexOverride {
+                weather_zone_id: parameters.weather_zone_slug.map(slug),
+                initial_owner: Some(major_nation(parameters.power_slug)),
+                port_level,
+                ..CanonicalHexOverride::default()
+            },
+        );
+    }
     bundle.oob.command_nodes.insert(
-        slug("france_high_command"),
+        slug(&high_command_slug),
         CommandNodeDef {
-            major_power_id: slug("france"),
+            major_power_id: slug(parameters.power_slug),
             parent: None,
             kind: CommandNodeKind::NationalHighCommand,
         },
     );
     bundle.oob.command_nodes.insert(
-        slug("france_theater_home"),
+        slug(parameters.theater_slug),
         CommandNodeDef {
-            major_power_id: slug("france"),
-            parent: Some(slug("france_high_command")),
+            major_power_id: slug(parameters.power_slug),
+            parent: Some(slug(&high_command_slug)),
             kind: CommandNodeKind::TheaterBranchCommand,
         },
     );
     bundle.economy.initial_stockpiles.insert(
-        slug("france"),
+        slug(parameters.power_slug),
         NationEconomyInit {
             materials: material_map(&[("raw_materials", 60)]),
             fuel: 100,
@@ -1021,164 +1088,136 @@ pub fn add_allied_france(bundle: &mut ScenarioBundle) {
         },
     );
     bundle.roles.power_roles.insert(
-        slug("france"),
-        power_roles(
-            "france",
-            "france_high_command",
-            &[("france_theater_role", "france_theater_home")],
+        slug(parameters.power_slug),
+        build_power_roles(
+            parameters.power_slug,
+            &high_command_slug,
+            &[(&theater_role_slug, parameters.theater_slug)],
         ),
+    );
+}
+
+/// Inserts a parameterized pre-aligned minor nation and its capital hex into `bundle`.
+pub fn add_aligned_minor(bundle: &mut ScenarioBundle, parameters: AlignedMinorParameters<'_>) {
+    bundle.factions.minor_nations.insert(
+        slug(parameters.minor_slug),
+        MinorNationDef {
+            side_id: slug(parameters.side_slug),
+            controlling_major_power: Some(slug(parameters.controller_slug)),
+            default_command_node_id: Some(slug(parameters.default_command_node_slug)),
+            initial_belligerent: parameters.initial_belligerent,
+            initial_alignment: None,
+            initial_morale_bps: 6_500,
+            initial_mobilization_bps: 3_500,
+            capitulation_threshold_bps: 2_000,
+            capital_hex: parameters.capital_coord,
+            spawnable_midgame: false,
+        },
+    );
+    bundle.map.hex_overrides.insert(
+        sandbox_hex_id(parameters.capital_coord.x, parameters.capital_coord.y),
+        CanonicalHexOverride {
+            weather_zone_id: parameters.weather_zone_slug.map(slug),
+            initial_owner: Some(minor_nation(parameters.minor_slug)),
+            city_name: Some(parameters.city_name.to_owned()),
+            victory_points: parameters.victory_points,
+            ..CanonicalHexOverride::default()
+        },
+    );
+}
+
+/// Adds belligerent Allied major power `france` owning capital `(4, 3)` and coastal port `(4, 4)`.
+pub fn add_allied_france(bundle: &mut ScenarioBundle) {
+    add_major_power(
+        bundle,
+        MajorPowerParameters {
+            power_slug: "france",
+            side_slug: "allies",
+            initial_belligerent: true,
+            initial_morale_bps: 7_500,
+            initial_mobilization_bps: 5_000,
+            capitulation_threshold_bps: 2_000,
+            capital_coord: HexCoord::new(4, 3),
+            capital_name: "Paris",
+            capital_victory_points: 8,
+            secondary_hex: Some((HexCoord::new(4, 4), 2)),
+            weather_zone_slug: None,
+            theater_slug: "france_theater_home",
+        },
     );
 }
 
 /// Adds Axis major power `italy` owning capital `(8, 4)` and land hex `(8, 3)`.
 pub fn add_axis_italy(bundle: &mut ScenarioBundle, initial_belligerent: bool) {
-    bundle.factions.major_powers.insert(
-        slug("italy"),
-        MajorPowerDef {
-            side_id: slug("axis"),
+    add_major_power(
+        bundle,
+        MajorPowerParameters {
+            power_slug: "italy",
+            side_slug: "axis",
             initial_belligerent,
             initial_morale_bps: 7_000,
             initial_mobilization_bps: 4_500,
             capitulation_threshold_bps: 2_500,
-            capital_hex: HexCoord::new(8, 4),
+            capital_coord: HexCoord::new(8, 4),
+            capital_name: "Rome",
+            capital_victory_points: 6,
+            secondary_hex: Some((HexCoord::new(8, 3), 0)),
+            weather_zone_slug: Some("continental"),
+            theater_slug: "italy_theater_med",
         },
-    );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(8, 4),
-        CanonicalHexOverride {
-            terrain: Some(TerrainType::Urban),
-            weather_zone_id: Some(slug("continental")),
-            initial_owner: Some(major_nation("italy")),
-            city_name: Some("Rome".to_owned()),
-            victory_points: 6,
-            airfield_level: 1,
-            ..CanonicalHexOverride::default()
-        },
-    );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(8, 3),
-        CanonicalHexOverride {
-            weather_zone_id: Some(slug("continental")),
-            initial_owner: Some(major_nation("italy")),
-            ..CanonicalHexOverride::default()
-        },
-    );
-    bundle.oob.command_nodes.insert(
-        slug("italy_high_command"),
-        CommandNodeDef {
-            major_power_id: slug("italy"),
-            parent: None,
-            kind: CommandNodeKind::NationalHighCommand,
-        },
-    );
-    bundle.oob.command_nodes.insert(
-        slug("italy_theater_med"),
-        CommandNodeDef {
-            major_power_id: slug("italy"),
-            parent: Some(slug("italy_high_command")),
-            kind: CommandNodeKind::TheaterBranchCommand,
-        },
-    );
-    bundle.economy.initial_stockpiles.insert(
-        slug("italy"),
-        NationEconomyInit {
-            materials: material_map(&[("raw_materials", 50)]),
-            fuel: 80,
-            manpower: 3_000,
-        },
-    );
-    bundle.roles.power_roles.insert(
-        slug("italy"),
-        power_roles(
-            "italy",
-            "italy_high_command",
-            &[("italy_theater_role", "italy_theater_med")],
-        ),
     );
 }
 
-/// Adds belligerent Axis aligned minor `hungary` under `germany` owning capital `(8, 2)`.
+/// Adds Axis aligned minor `hungary` under `germany` owning capital `(8, 2)`.
 pub fn add_axis_minor_hungary(bundle: &mut ScenarioBundle) {
-    bundle.factions.minor_nations.insert(
-        slug("hungary"),
-        MinorNationDef {
-            side_id: slug("axis"),
-            controlling_major_power: Some(slug("germany")),
-            default_command_node_id: Some(slug("germany_theater_west")),
+    add_aligned_minor(
+        bundle,
+        AlignedMinorParameters {
+            minor_slug: "hungary",
+            side_slug: "axis",
+            controller_slug: "germany",
+            default_command_node_slug: "germany_theater_west",
             initial_belligerent: true,
-            initial_alignment: None,
-            initial_morale_bps: 6_500,
-            initial_mobilization_bps: 4_000,
-            capitulation_threshold_bps: 2_000,
-            capital_hex: HexCoord::new(8, 2),
-            spawnable_midgame: false,
-        },
-    );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(8, 2),
-        CanonicalHexOverride {
-            weather_zone_id: Some(slug("continental")),
-            initial_owner: Some(minor_nation("hungary")),
-            city_name: Some("Budapest".to_owned()),
+            capital_coord: HexCoord::new(8, 2),
+            city_name: "Budapest",
             victory_points: 2,
-            ..CanonicalHexOverride::default()
+            weather_zone_slug: Some("continental"),
         },
     );
 }
 
 /// Adds Axis aligned minor `albania` under `italy` owning capital `(8, 1)`.
 pub fn add_italy_minor_albania(bundle: &mut ScenarioBundle, initial_belligerent: bool) {
-    bundle.factions.minor_nations.insert(
-        slug("albania"),
-        MinorNationDef {
-            side_id: slug("axis"),
-            controlling_major_power: Some(slug("italy")),
-            default_command_node_id: Some(slug("italy_theater_med")),
+    add_aligned_minor(
+        bundle,
+        AlignedMinorParameters {
+            minor_slug: "albania",
+            side_slug: "axis",
+            controller_slug: "italy",
+            default_command_node_slug: "italy_theater_med",
             initial_belligerent,
-            initial_alignment: None,
-            initial_morale_bps: 6_000,
-            initial_mobilization_bps: 3_000,
-            capitulation_threshold_bps: 2_000,
-            capital_hex: HexCoord::new(8, 1),
-            spawnable_midgame: false,
-        },
-    );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(8, 1),
-        CanonicalHexOverride {
-            weather_zone_id: Some(slug("continental")),
-            initial_owner: Some(minor_nation("albania")),
-            city_name: Some("Tirana".to_owned()),
+            capital_coord: HexCoord::new(8, 1),
+            city_name: "Tirana",
             victory_points: 1,
-            ..CanonicalHexOverride::default()
+            weather_zone_slug: Some("continental"),
         },
     );
 }
 
 /// Adds pre-war Allied aligned minor `philippines` under `usa` owning capital `(1, 3)`.
 pub fn add_usa_minor_philippines(bundle: &mut ScenarioBundle) {
-    bundle.factions.minor_nations.insert(
-        slug("philippines"),
-        MinorNationDef {
-            side_id: slug("allies"),
-            controlling_major_power: Some(slug("usa")),
-            default_command_node_id: Some(slug("usa_theater_atlantic")),
+    add_aligned_minor(
+        bundle,
+        AlignedMinorParameters {
+            minor_slug: "philippines",
+            side_slug: "allies",
+            controller_slug: "usa",
+            default_command_node_slug: "usa_theater_atlantic",
             initial_belligerent: false,
-            initial_alignment: None,
-            initial_morale_bps: 6_500,
-            initial_mobilization_bps: 3_000,
-            capitulation_threshold_bps: 2_000,
-            capital_hex: HexCoord::new(1, 3),
-            spawnable_midgame: false,
-        },
-    );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(1, 3),
-        CanonicalHexOverride {
-            initial_owner: Some(minor_nation("philippines")),
-            city_name: Some("Manila".to_owned()),
+            capital_coord: HexCoord::new(1, 3),
+            city_name: "Manila",
             victory_points: 2,
-            ..CanonicalHexOverride::default()
+            weather_zone_slug: None,
         },
     );
 }

@@ -37,15 +37,9 @@ fn command_node(
     }
 }
 
-/// Verifies the full §2.3.3 #6 `resolve_spawn_command_node` priority chain: requested operational
-/// node, owner default fallback, lowest `TheaterBranchCommand`, lowest `FieldHq`, ignoring
-/// `NationalHighCommand` and foreign nodes, and returning `None` when zero operational nodes exist
-/// (`G-4`, `INV-4`).
-#[test]
-fn resolve_spawn_command_node_follows_exact_fallback_priority_chain() {
-    let uk_power: MajorPowerId = parse_slug("uk");
-
-    let full_tree = BTreeMap::from([
+/// Builds a full UK + foreign command tree containing high command, two theaters, and one `FieldHq`.
+fn build_full_command_tree() -> BTreeMap<CommandNodeId, CommandNodeState> {
+    BTreeMap::from([
         (
             parse_slug("uk_high_command"),
             command_node("uk", None, CommandNodeKind::NationalHighCommand),
@@ -84,12 +78,26 @@ fn resolve_spawn_command_node_follows_exact_fallback_priority_chain() {
                 CommandNodeKind::TheaterBranchCommand,
             ),
         ),
-    ]);
+    ])
+}
 
-    let field_hq_only_tree = BTreeMap::from([
+/// Builds a command tree with zero UK theaters, two UK `FieldHq`s, and a lexicographically earlier
+/// foreign `FieldHq`.
+fn build_field_hq_only_tree() -> BTreeMap<CommandNodeId, CommandNodeState> {
+    BTreeMap::from([
         (
             parse_slug("uk_high_command"),
             command_node("uk", None, CommandNodeKind::NationalHighCommand),
+        ),
+        (
+            parse_slug("germany_hq_00"),
+            command_node(
+                "germany",
+                Some("germany_theater_a"),
+                CommandNodeKind::FieldHq {
+                    hex: HexCoord::new(3, 0),
+                },
+            ),
         ),
         (
             parse_slug("uk_hq_zulu"),
@@ -119,8 +127,18 @@ fn resolve_spawn_command_node_follows_exact_fallback_priority_chain() {
                 CommandNodeKind::TheaterBranchCommand,
             ),
         ),
-    ]);
+    ])
+}
 
+/// Verifies the full §2.3.3 #6 `resolve_spawn_command_node` priority chain across requested
+/// `FieldHq`/`TheaterBranchCommand`, `owner_default` `TheaterBranchCommand`/`FieldHq`,
+/// `NationalHighCommand` rejection, foreign node filtering, lowest theater/HQ fallbacks, and
+/// `None` when zero operational nodes exist (`G-4`, `INV-4`).
+#[test]
+fn resolve_spawn_command_node_follows_exact_fallback_priority_chain() {
+    let uk_power: MajorPowerId = parse_slug("uk");
+    let full_tree = build_full_command_tree();
+    let field_hq_only_tree = build_field_hq_only_tree();
     let high_command_only_tree = BTreeMap::from([
         (
             parse_slug("uk_high_command"),
@@ -135,7 +153,6 @@ fn resolve_spawn_command_node_follows_exact_fallback_priority_chain() {
             ),
         ),
     ]);
-
     let empty_tree: BTreeMap<CommandNodeId, CommandNodeState> = BTreeMap::new();
 
     let cases = [
@@ -147,11 +164,25 @@ fn resolve_spawn_command_node_follows_exact_fallback_priority_chain() {
             expected_slug: Some("uk_hq_front"),
         },
         ResolveNodeCase {
-            label: "removed requested FieldHq falls back to operational owner_default",
+            label: "requested operational TheaterBranchCommand wins over lower theater",
+            command_nodes: &full_tree,
+            requested_slug: Some("uk_theater_beta"),
+            owner_default_slug: Some("uk_theater_alpha"),
+            expected_slug: Some("uk_theater_beta"),
+        },
+        ResolveNodeCase {
+            label: "removed requested FieldHq falls back to operational owner_default theater",
             command_nodes: &full_tree,
             requested_slug: Some("uk_hq_removed"),
             owner_default_slug: Some("uk_theater_beta"),
             expected_slug: Some("uk_theater_beta"),
+        },
+        ResolveNodeCase {
+            label: "absent requested node selects operational owner_default FieldHq",
+            command_nodes: &full_tree,
+            requested_slug: None,
+            owner_default_slug: Some("uk_hq_front"),
+            expected_slug: Some("uk_hq_front"),
         },
         ResolveNodeCase {
             label: "foreign requested node falls back to operational owner_default",
@@ -161,7 +192,14 @@ fn resolve_spawn_command_node_follows_exact_fallback_priority_chain() {
             expected_slug: Some("uk_theater_beta"),
         },
         ResolveNodeCase {
-            label: "NationalHighCommand requested and removed owner_default fall back to lowest TheaterBranchCommand",
+            label: "NationalHighCommand owner_default is skipped in favor of lowest TheaterBranchCommand",
+            command_nodes: &full_tree,
+            requested_slug: None,
+            owner_default_slug: Some("uk_high_command"),
+            expected_slug: Some("uk_theater_alpha"),
+        },
+        ResolveNodeCase {
+            label: "NationalHighCommand requested and removed owner_default fall back to lowest theater",
             command_nodes: &full_tree,
             requested_slug: Some("uk_high_command"),
             owner_default_slug: Some("uk_hq_removed"),
@@ -175,7 +213,7 @@ fn resolve_spawn_command_node_follows_exact_fallback_priority_chain() {
             expected_slug: Some("uk_theater_alpha"),
         },
         ResolveNodeCase {
-            label: "no TheaterBranchCommand selects lowest FieldHq owned by controller",
+            label: "no TheaterBranchCommand selects lowest UK FieldHq ignoring earlier foreign FieldHq",
             command_nodes: &field_hq_only_tree,
             requested_slug: None,
             owner_default_slug: None,

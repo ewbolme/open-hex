@@ -9,49 +9,81 @@ use crate::{CampaignErrorCode, validate_static_effects};
 
 use super::{minimal_static_scenario, parse_slug};
 
-/// Verifies valid static effects—including a `SpawnUnit` referencing a runtime-removed
-/// `command_node_id`—pass [`crate::validate_static_effects`], while malformed static effects fail
-/// closed with `CampaignErrorCode::PreconditionFailed` (`G-2`, `G-4`, `INV-3`).
-#[test]
-fn validate_static_effects_accepts_valid_and_rejects_malformed_effects() {
-    let scenario = minimal_static_scenario();
+/// Builds a `NationId::Major` from a static slug.
+fn major(power_slug: &str) -> NationId {
+    NationId::Major {
+        id: parse_slug(power_slug),
+    }
+}
 
+/// Builds a `NationId::Minor` from a static slug.
+fn minor(minor_slug: &str) -> NationId {
+    NationId::Minor {
+        id: parse_slug(minor_slug),
+    }
+}
+
+/// Builds a [`EventEffect::SpawnUnit`] targeting `owner_nation` at `coordinate`.
+fn spawn_effect(
+    unit_type_slug: &str,
+    coordinate: HexCoord,
+    owner_nation: NationId,
+    command_node_slug: Option<&str>,
+) -> EventEffect {
+    EventEffect::SpawnUnit {
+        unit: MobilizationUnitDef {
+            unit_type_id: parse_slug(unit_type_slug),
+            hex: coordinate,
+        },
+        owner_nation,
+        command_node_id: command_node_slug.map(parse_slug),
+    }
+}
+
+/// Verifies valid static effects—including runtime-removed `command_node_id`, neutral/spawnable
+/// `SetBelligerent`, duplicate land `TransferHexes`, and zero-quantity `GrantResources`—pass
+/// [`crate::validate_static_effects`] (`G-2`, `G-4`, `INV-3`).
+#[test]
+fn validate_static_effects_accepts_valid_effects_and_runtime_deferred_fields() {
+    let scenario = minimal_static_scenario();
     let valid_effects = vec![
         EventEffect::SetBelligerent {
-            nation: NationId::Major {
-                id: parse_slug("uk"),
-            },
+            nation: major("uk"),
+            belligerent: true,
+        },
+        EventEffect::SetBelligerent {
+            nation: minor("norway"),
+            belligerent: true,
+        },
+        EventEffect::SetBelligerent {
+            nation: minor("poland"),
             belligerent: true,
         },
         EventEffect::DeclareWar {
             aggressor: parse_slug("uk"),
-            target: NationId::Minor {
-                id: parse_slug("norway"),
-            },
+            target: minor("norway"),
         },
         EventEffect::TransferHexes {
-            hexes: vec![HexCoord::new(0, 0), HexCoord::new(1, 0)],
-            new_owner: NationId::Major {
-                id: parse_slug("uk"),
-            },
+            hexes: vec![
+                HexCoord::new(0, 0),
+                HexCoord::new(0, 0),
+                HexCoord::new(1, 0),
+            ],
+            new_owner: major("uk"),
         },
-        EventEffect::SpawnUnit {
-            unit: MobilizationUnitDef {
-                unit_type_id: parse_slug("infantry_div"),
-                hex: HexCoord::new(0, 0),
-            },
-            owner_nation: NationId::Major {
-                id: parse_slug("uk"),
-            },
-            command_node_id: Some(parse_slug("removed_runtime_hq")),
-        },
+        spawn_effect(
+            "infantry_div",
+            HexCoord::new(0, 0),
+            major("uk"),
+            Some("removed_runtime_hq"),
+        ),
         EventEffect::SetDecisionFlag {
             flag: "valid_flag_key".to_owned(),
             value: true,
         },
         EventEffect::GrantResources {
             major_power: parse_slug("uk"),
-            materials: BTreeMap::from([(parse_slug("steel"), 25)]),
+            materials: BTreeMap::from([(parse_slug("steel"), 0), (parse_slug("aluminum"), 25)]),
             fuel: 10,
             manpower: 100,
         },
@@ -61,23 +93,22 @@ fn validate_static_effects_accepts_valid_and_rejects_malformed_effects() {
     ];
     validate_static_effects(&scenario, &valid_effects)
         .expect("valid static effects including runtime command_node_id must pass");
+}
 
-    let invalid_cases: Vec<(&str, EventEffect)> = vec![
+/// Builds the table of malformed static [`EventEffect`] variants expected to fail Phase-1 checks.
+fn malformed_static_effect_cases() -> Vec<(&'static str, EventEffect)> {
+    vec![
         (
             "SetBelligerent false violates one-way war entry",
             EventEffect::SetBelligerent {
-                nation: NationId::Major {
-                    id: parse_slug("uk"),
-                },
+                nation: major("uk"),
                 belligerent: false,
             },
         ),
         (
             "SetBelligerent unknown major power",
             EventEffect::SetBelligerent {
-                nation: NationId::Major {
-                    id: parse_slug("unknown_power"),
-                },
+                nation: major("unknown_power"),
                 belligerent: true,
             },
         ),
@@ -85,18 +116,14 @@ fn validate_static_effects_accepts_valid_and_rejects_malformed_effects() {
             "DeclareWar unknown aggressor",
             EventEffect::DeclareWar {
                 aggressor: parse_slug("unknown_power"),
-                target: NationId::Major {
-                    id: parse_slug("germany"),
-                },
+                target: major("germany"),
             },
         ),
         (
             "DeclareWar unknown target minor",
             EventEffect::DeclareWar {
                 aggressor: parse_slug("uk"),
-                target: NationId::Minor {
-                    id: parse_slug("unknown_minor"),
-                },
+                target: minor("unknown_minor"),
             },
         ),
         (
@@ -121,99 +148,65 @@ fn validate_static_effects_accepts_valid_and_rejects_malformed_effects() {
             },
         ),
         (
+            "SpawnMinorNation unknown controlling major power",
+            EventEffect::SpawnMinorNation {
+                minor_nation: parse_slug("poland"),
+                controlling_major_power: parse_slug("unknown_power"),
+            },
+        ),
+        (
             "TransferHexes unknown recipient nation",
             EventEffect::TransferHexes {
                 hexes: vec![HexCoord::new(0, 0)],
-                new_owner: NationId::Major {
-                    id: parse_slug("unknown_power"),
-                },
+                new_owner: major("unknown_power"),
             },
         ),
         (
             "TransferHexes out-of-bounds hex",
             EventEffect::TransferHexes {
                 hexes: vec![HexCoord::new(99, 99)],
-                new_owner: NationId::Major {
-                    id: parse_slug("uk"),
-                },
+                new_owner: major("uk"),
             },
         ),
         (
             "TransferHexes sea hex",
             EventEffect::TransferHexes {
                 hexes: vec![HexCoord::new(3, 1)],
-                new_owner: NationId::Major {
-                    id: parse_slug("uk"),
-                },
+                new_owner: major("uk"),
             },
         ),
         (
             "SpawnUnit unknown unit_type_id",
-            EventEffect::SpawnUnit {
-                unit: MobilizationUnitDef {
-                    unit_type_id: parse_slug("unknown_tank"),
-                    hex: HexCoord::new(0, 0),
-                },
-                owner_nation: NationId::Major {
-                    id: parse_slug("uk"),
-                },
-                command_node_id: None,
-            },
+            spawn_effect("unknown_tank", HexCoord::new(0, 0), major("uk"), None),
         ),
         (
             "SpawnUnit out-of-bounds hex",
-            EventEffect::SpawnUnit {
-                unit: MobilizationUnitDef {
-                    unit_type_id: parse_slug("infantry_div"),
-                    hex: HexCoord::new(10, 10),
-                },
-                owner_nation: NationId::Major {
-                    id: parse_slug("uk"),
-                },
-                command_node_id: None,
-            },
+            spawn_effect("infantry_div", HexCoord::new(10, 10), major("uk"), None),
         ),
         (
             "SpawnUnit sea hex",
-            EventEffect::SpawnUnit {
-                unit: MobilizationUnitDef {
-                    unit_type_id: parse_slug("infantry_div"),
-                    hex: HexCoord::new(3, 1),
-                },
-                owner_nation: NationId::Major {
-                    id: parse_slug("uk"),
-                },
-                command_node_id: None,
-            },
+            spawn_effect("infantry_div", HexCoord::new(3, 1), major("uk"), None),
         ),
         (
             "SpawnUnit unknown owner nation",
-            EventEffect::SpawnUnit {
-                unit: MobilizationUnitDef {
-                    unit_type_id: parse_slug("infantry_div"),
-                    hex: HexCoord::new(0, 0),
-                },
-                owner_nation: NationId::Minor {
-                    id: parse_slug("unknown_minor"),
-                },
-                command_node_id: None,
-            },
+            spawn_effect(
+                "infantry_div",
+                HexCoord::new(0, 0),
+                minor("unknown_minor"),
+                None,
+            ),
         ),
         (
             "AdjustMorale unknown nation",
             EventEffect::AdjustMorale {
-                nation: NationId::Major {
-                    id: parse_slug("unknown_power"),
-                },
+                nation: major("unknown_power"),
                 delta_bps: 500,
             },
         ),
         (
             "AdjustMobilization unknown nation",
             EventEffect::AdjustMobilization {
-                nation: NationId::Minor {
-                    id: parse_slug("unknown_minor"),
-                },
+                nation: minor("unknown_minor"),
                 delta_bps: -500,
             },
         ),
@@ -274,9 +267,17 @@ fn validate_static_effects_accepts_valid_and_rejects_malformed_effects() {
                 manpower: 0,
             },
         ),
-    ];
+    ]
+}
 
-    for (label, malformed_effect) in invalid_cases {
+/// Verifies every malformed static [`EventEffect`] variant fails [`crate::validate_static_effects`]
+/// with `CampaignErrorCode::PreconditionFailed` (`G-2`, `G-4`, `INV-3`).
+#[test]
+fn validate_static_effects_rejects_malformed_effects_with_precondition_failed() {
+    let scenario = minimal_static_scenario();
+    validate_static_effects(&scenario, &[]).expect("empty effect slice baseline must pass");
+
+    for (label, malformed_effect) in malformed_static_effect_cases() {
         let error = validate_static_effects(&scenario, &[malformed_effect]).expect_err(label);
         assert_eq!(error.code, CampaignErrorCode::PreconditionFailed, "{label}");
     }

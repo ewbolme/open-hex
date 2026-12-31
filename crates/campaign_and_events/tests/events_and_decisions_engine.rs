@@ -1,91 +1,100 @@
 //! Integration tests for `evaluate_campaign_events` and `resolve_expired_pending_decisions`
-//! across all 11 `EventEffect` variants, deferred FIFO `SpawnMinorNation` mobilization, two-sub-pass
-//! `TransferHexes` batch evacuation and `FieldHq` reparenting, `one_shot` and pending decision
-//! lifecycles, cumulative `next_entity_seq` headroom atomicity, and `CINV-2` `FowSession`
-//! visibility-refresh canaries (`G-3`, `G-4`, `INV-2`, `INV-4`, `INV-5`).
+//! across all 11 `EventEffect` variants, `SetBelligerent` propagation and no-ops, deferred FIFO
+//! `SpawnMinorNation` mobilization, two-sub-pass `TransferHexes` (hostile, friendly, no-op,
+//! `FieldHq` evacuation and reparenting), `SpawnUnit` (ground/naval/air + `owner_default` +
+//! removed `FieldHq`), `one_shot` vs recurring events, multi-option timeout defaults, pass-wide
+//! cumulative headroom and calendar overflow atomicity, and `CINV-2` visibility canaries (`G-3`,
+//! `G-4`, `INV-2`, `INV-4`, `INV-5`).
 
 mod common;
-
-use std::collections::BTreeMap;
 
 use campaign_and_events::{
     CampaignErrorCode, annotate_campaign_events, evaluate_campaign_events, execute_campaign_action,
     resolve_expired_pending_decisions,
 };
 use common::{
-    LandUnitSpawnParams, add_axis_italy, add_fort_attachment, add_italy_minor_albania,
-    add_spawnable_czech, campaign_sandbox_bundle, composite_with_campaign, live_entity_count,
-    major_nation, material_map, minor_nation, sandbox_hex_id, set_power_stockpile, slug,
-    spawn_air_wing, spawn_land_unit, spawn_port_ship, with_checkpoint_override,
-    world_with_uk_active,
+    AlignedMinorParameters, LandUnitSpawnParameters, add_aligned_minor, add_allied_france,
+    add_axis_italy, add_fort_attachment, add_italy_minor_albania, add_spawnable_czech,
+    campaign_sandbox_bundle, composite_with_campaign, live_entity_count, major_nation,
+    make_decision_event, make_multi_option_decision_event, material_map, minor_nation,
+    sandbox_hex_id, set_power_stockpile, slug, spawn_air_wing, spawn_land_unit, spawn_port_ship,
+    with_checkpoint_override, world_with_uk_active,
 };
 use fog_of_war::{FowErrorCode, FowSession};
-use scenario_schema::{
-    DecisionOptionDef, DecisionSpec, DeclarativeEventDef, EventEffect, MobilizationUnitDef,
-};
+use scenario_schema::{DeclarativeEventDef, EventEffect, MobilizationUnitDef};
 use sim_core::{
-    CampaignAction, CommandableEntityRef, ConditionExpr, DomainEvent, GroundUnitLocation, HexCoord,
-    MAX_JS_SAFE_INT, PlayableSide, TurnAction,
+    CampaignAction, CommandNodeKind, CommandableEntityRef, ConditionExpr, DomainEvent,
+    GroundUnitLocation, HexCoord, MAX_JS_SAFE_INT, PlayableSide, TurnAction,
 };
 
-/// Builds a sandbox bundle with two UK pending-decision spawn events (`ev_dec_a`, `ev_dec_b`,
-/// spawning 2 units each) and one Germany pending decision (`ev_dec_other_power`).
-fn bundle_with_two_uk_spawn_decisions() -> sim_core::ScenarioBundle {
+/// Adds a second aligned minor `croatia` under `italy` owning `(9, 2)`.
+fn add_italy_minor_croatia(bundle: &mut sim_core::ScenarioBundle, initial_belligerent: bool) {
+    add_aligned_minor(
+        bundle,
+        AlignedMinorParameters {
+            minor_slug: "croatia",
+            side_slug: "axis",
+            controller_slug: "italy",
+            default_command_node_slug: "italy_theater_med",
+            initial_belligerent,
+            capital_coord: HexCoord::new(9, 2),
+            city_name: "Zagreb",
+            victory_points: 1,
+            weather_zone_slug: Some("continental"),
+        },
+    );
+}
+
+/// Builds a sandbox bundle with two multi-option UK pending-decision spawn events (`ev_dec_a`,
+/// `ev_dec_b`) where `default_option_id = opt_beta` (non-first!) spawns 2 units each, plus one
+/// Germany pending decision (`ev_dec_other_power`).
+fn bundle_with_two_multi_option_uk_decisions() -> sim_core::ScenarioBundle {
     let mut bundle = campaign_sandbox_bundle();
-    for (event_slug, coordinates) in [
-        ("ev_dec_a", [HexCoord::new(1, 0), HexCoord::new(2, 0)]),
-        ("ev_dec_b", [HexCoord::new(3, 0), HexCoord::new(0, 1)]),
+    for (event_slug, alpha_flag, beta_coords) in [
+        (
+            "ev_dec_a",
+            "alpha_a_must_not_run",
+            [HexCoord::new(1, 0), HexCoord::new(2, 0)],
+        ),
+        (
+            "ev_dec_b",
+            "alpha_b_must_not_run",
+            [HexCoord::new(3, 0), HexCoord::new(0, 1)],
+        ),
     ] {
+        let beta_effects: Vec<EventEffect> = beta_coords
+            .into_iter()
+            .map(|coordinate| EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: slug("infantry_div"),
+                    hex: coordinate,
+                },
+                owner_nation: major_nation("uk"),
+                command_node_id: Some(slug("uk_theater_west")),
+            })
+            .collect();
         bundle.events.events.insert(
             slug(event_slug),
-            DeclarativeEventDef {
-                one_shot: true,
-                condition: ConditionExpr::TurnAtLeast { turn: 99 },
-                decision_prompt: Some(DecisionSpec {
-                    target_major_power: slug("uk"),
-                    prompt_key: event_slug.to_owned(),
-                    default_option_id: slug("opt_spawn_two"),
-                    options: BTreeMap::from([(
-                        slug("opt_spawn_two"),
-                        DecisionOptionDef {
-                            label_key: "spawn_two".to_owned(),
-                            effects: coordinates
-                                .into_iter()
-                                .map(|coord| EventEffect::SpawnUnit {
-                                    unit: MobilizationUnitDef {
-                                        unit_type_id: slug("infantry_div"),
-                                        hex: coord,
-                                    },
-                                    owner_nation: major_nation("uk"),
-                                    command_node_id: Some(slug("uk_theater_west")),
-                                })
-                                .collect(),
-                        },
-                    )]),
-                }),
-                effects: Vec::new(),
-            },
+            make_multi_option_decision_event(
+                "uk",
+                "opt_beta",
+                vec![
+                    (
+                        "opt_alpha",
+                        vec![EventEffect::SetDecisionFlag {
+                            flag: alpha_flag.to_owned(),
+                            value: true,
+                        }],
+                    ),
+                    ("opt_beta", beta_effects),
+                ],
+                99,
+            ),
         );
     }
     bundle.events.events.insert(
         slug("ev_dec_other_power"),
-        DeclarativeEventDef {
-            one_shot: true,
-            condition: ConditionExpr::TurnAtLeast { turn: 99 },
-            decision_prompt: Some(DecisionSpec {
-                target_major_power: slug("germany"),
-                prompt_key: "germany_keep".to_owned(),
-                default_option_id: slug("opt_keep"),
-                options: BTreeMap::from([(
-                    slug("opt_keep"),
-                    DecisionOptionDef {
-                        label_key: "keep".to_owned(),
-                        effects: Vec::new(),
-                    },
-                )]),
-            }),
-            effects: Vec::new(),
-        },
+        make_decision_event("germany", "opt_keep", Vec::new()),
     );
     bundle
 }
@@ -97,33 +106,20 @@ fn event_phase_guards_reject_ended_match_and_invalid_powers_while_allowing_non_a
     let mut bundle = campaign_sandbox_bundle();
     bundle.events.events.insert(
         slug("ev_germany_timeout"),
-        DeclarativeEventDef {
-            one_shot: true,
-            condition: ConditionExpr::TurnAtLeast { turn: 99 },
-            decision_prompt: Some(DecisionSpec {
-                target_major_power: slug("germany"),
-                prompt_key: "germany_timeout".to_owned(),
-                default_option_id: slug("opt_default"),
-                options: BTreeMap::from([(
-                    slug("opt_default"),
-                    DecisionOptionDef {
-                        label_key: "default".to_owned(),
-                        effects: vec![EventEffect::SetDecisionFlag {
-                            flag: "germany_timed_out".to_owned(),
-                            value: true,
-                        }],
-                    },
-                )]),
-            }),
-            effects: Vec::new(),
-        },
+        make_decision_event(
+            "germany",
+            "opt_default",
+            vec![EventEffect::SetDecisionFlag {
+                flag: "germany_timed_out".to_owned(),
+                value: true,
+            }],
+        ),
     );
     let mut world = world_with_uk_active(bundle, 401);
     world
         .set_pending_decision(slug("ev_germany_timeout"), slug("germany"))
         .expect("register Germany pending decision");
 
-    // Active power is UK (Allies), yet resolving Germany's expired decisions succeeds cleanly.
     let report = resolve_expired_pending_decisions(&mut world, &slug("germany"))
         .expect("resolve_expired_pending_decisions must not require active_power match");
     assert!(report.triggered_events.is_empty());
@@ -137,21 +133,25 @@ fn event_phase_guards_reject_ended_match_and_invalid_powers_while_allowing_non_a
         Some(&true)
     );
 
-    // Unknown power -> PreconditionFailed; capitulated power -> InactivePower.
     let hash_before = world.compute_hash();
-    let unknown_error = resolve_expired_pending_decisions(&mut world, &slug("unknown_power"))
-        .expect_err("unknown power must return PreconditionFailed");
-    assert_eq!(unknown_error.code, CampaignErrorCode::PreconditionFailed);
+    assert_eq!(
+        resolve_expired_pending_decisions(&mut world, &slug("unknown_power"))
+            .expect_err("unknown power must fail with PreconditionFailed")
+            .code,
+        CampaignErrorCode::PreconditionFailed
+    );
     assert_eq!(world.compute_hash(), hash_before);
 
     world
         .capitulate_nation(&major_nation("usa"))
         .expect("capitulate USA");
-    let inactive_error = resolve_expired_pending_decisions(&mut world, &slug("usa"))
-        .expect_err("capitulated power must return InactivePower");
-    assert_eq!(inactive_error.code, CampaignErrorCode::InactivePower);
+    assert_eq!(
+        resolve_expired_pending_decisions(&mut world, &slug("usa"))
+            .expect_err("capitulated power must fail with InactivePower")
+            .code,
+        CampaignErrorCode::InactivePower
+    );
 
-    // Post-victory MatchEnded guard on both entrypoints.
     world
         .set_victor(PlayableSide::Allies)
         .expect("declare victor");
@@ -171,31 +171,139 @@ fn event_phase_guards_reject_ended_match_and_invalid_powers_while_allowing_non_a
     assert_eq!(world.compute_hash(), ended_hash);
 }
 
-/// Verifies `evaluate_campaign_events` across `SetBelligerent`, `DeclareWar`, `AlignMinor`,
-/// `AdjustMorale`, `AdjustMobilization`, `SetDecisionFlag`, `GrantResources` (`MAX_JS_SAFE_INT`
-/// saturation), ascending `EventId` order, `one_shot` non-refiring, pending decision
-/// non-duplication, and skipping prompt registration for capitulated target powers (`G-3`, `G-4`,
-/// `INV-5`).
+/// Verifies `EventEffect::SetBelligerent` flips a non-belligerent major power (or flips a minor's
+/// non-belligerent controller first) and emits `WarEntered` in ascending `MinorNationId` order
+/// (`G-3`, `G-4`, `INV-5`).
 #[test]
-fn evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_one_shot() {
+fn set_belligerent_propagates_major_and_minor_in_ascending_order() {
+    for (label, target_nation) in [
+        (
+            "SetBelligerent on non-belligerent major Italy",
+            major_nation("italy"),
+        ),
+        (
+            "SetBelligerent on non-belligerent minor Croatia flips Italy first",
+            minor_nation("croatia"),
+        ),
+    ] {
+        let mut bundle = campaign_sandbox_bundle();
+        add_axis_italy(&mut bundle, false);
+        add_italy_minor_albania(&mut bundle, false);
+        add_italy_minor_croatia(&mut bundle, false);
+        bundle.events.events.insert(
+            slug("ev_italy_enters"),
+            DeclarativeEventDef {
+                one_shot: true,
+                condition: ConditionExpr::TurnAtLeast { turn: 1 },
+                decision_prompt: None,
+                effects: vec![EventEffect::SetBelligerent {
+                    nation: target_nation,
+                    belligerent: true,
+                }],
+            },
+        );
+        let mut world = world_with_uk_active(bundle, 402);
+        let report = evaluate_campaign_events(&mut world).expect(label);
+        assert_eq!(
+            report.events,
+            vec![
+                DomainEvent::WarEntered {
+                    nation: major_nation("italy"),
+                    side_id: slug("axis"),
+                },
+                DomainEvent::WarEntered {
+                    nation: minor_nation("albania"),
+                    side_id: slug("axis"),
+                },
+                DomainEvent::WarEntered {
+                    nation: minor_nation("croatia"),
+                    side_id: slug("axis"),
+                },
+            ],
+            "{label}"
+        );
+        assert!(world.diplomacy_weather().major_powers["italy"].belligerent);
+        assert!(world.diplomacy_weather().minor_nations["albania"].belligerent);
+        assert!(world.diplomacy_weather().minor_nations["croatia"].belligerent);
+    }
+}
+
+/// Verifies `EventEffect::SetBelligerent` gracefully no-ops with zero `WarEntered` events for
+/// already-belligerent, capitulated, and capitulated-controller targets (`G-4`, `INV-5`).
+#[test]
+fn set_belligerent_graceful_noops_emit_no_events_and_preserve_state() {
     let mut bundle = campaign_sandbox_bundle();
+    add_allied_france(&mut bundle);
     add_axis_italy(&mut bundle, false);
     add_italy_minor_albania(&mut bundle, false);
-
     bundle.events.events.insert(
-        slug("ev_01_diplomacy_and_gauges"),
+        slug("ev_belligerent_noops"),
         DeclarativeEventDef {
             one_shot: true,
             condition: ConditionExpr::TurnAtLeast { turn: 1 },
             decision_prompt: None,
             effects: vec![
                 EventEffect::SetBelligerent {
+                    nation: major_nation("uk"),
+                    belligerent: true,
+                },
+                EventEffect::SetBelligerent {
+                    nation: minor_nation("canada"),
+                    belligerent: true,
+                },
+                EventEffect::SetBelligerent {
+                    nation: major_nation("france"),
+                    belligerent: true,
+                },
+                EventEffect::SetBelligerent {
+                    nation: minor_nation("belgium"),
+                    belligerent: true,
+                },
+                EventEffect::SetBelligerent {
                     nation: minor_nation("albania"),
                     belligerent: true,
                 },
+            ],
+        },
+    );
+    let mut world = world_with_uk_active(bundle, 403);
+    world
+        .capitulate_nation(&major_nation("france"))
+        .expect("capitulate France");
+    world
+        .capitulate_nation(&minor_nation("belgium"))
+        .expect("capitulate Belgium");
+    world
+        .capitulate_nation(&major_nation("italy"))
+        .expect("capitulate Italy while Albania stays non-belligerent");
+
+    let report = evaluate_campaign_events(&mut world).expect("graceful SetBelligerent no-ops");
+    assert_eq!(report.triggered_events, vec![slug("ev_belligerent_noops")]);
+    assert!(report.events.is_empty());
+    assert!(!world.diplomacy_weather().minor_nations["albania"].belligerent);
+}
+
+/// Verifies `evaluate_campaign_events` applies `AlignMinor`, `DeclareWar`, non-clamping and
+/// clamping `AdjustMorale`/`AdjustMobilization`, `SetDecisionFlag`, and `GrantResources`
+/// (`MAX_JS_SAFE_INT` saturation without clobbering unrelated stockpile fields) (`G-3`, `G-4`,
+/// `INV-5`).
+#[test]
+fn evaluate_campaign_events_applies_diplomacy_gauges_and_grant_resources_saturation() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_gauges_and_aid"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![
                 EventEffect::AlignMinor {
                     minor_nation: slug("norway"),
                     controlling_major_power: slug("uk"),
+                },
+                EventEffect::DeclareWar {
+                    aggressor: slug("usa"),
+                    target: major_nation("germany"),
                 },
                 EventEffect::AdjustMorale {
                     nation: major_nation("uk"),
@@ -207,14 +315,22 @@ fn evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_o
                 },
                 EventEffect::AdjustMobilization {
                     nation: major_nation("usa"),
-                    delta_bps: 9_000,
+                    delta_bps: 750,
                 },
                 EventEffect::AdjustMobilization {
                     nation: minor_nation("canada"),
+                    delta_bps: -500,
+                },
+                EventEffect::AdjustMobilization {
+                    nation: major_nation("uk"),
+                    delta_bps: 9_000,
+                },
+                EventEffect::AdjustMobilization {
+                    nation: minor_nation("belgium"),
                     delta_bps: -9_000,
                 },
                 EventEffect::SetDecisionFlag {
-                    flag: "step_one_done".to_owned(),
+                    flag: "aid_delivered".to_owned(),
                     value: true,
                 },
                 EventEffect::GrantResources {
@@ -226,59 +342,8 @@ fn evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_o
             ],
         },
     );
-    bundle.events.events.insert(
-        slug("ev_02_recurring_decision"),
-        DeclarativeEventDef {
-            one_shot: false,
-            condition: ConditionExpr::DecisionFlagSet {
-                flag: "step_one_done".to_owned(),
-            },
-            decision_prompt: Some(DecisionSpec {
-                target_major_power: slug("uk"),
-                prompt_key: "uk_recurring".to_owned(),
-                default_option_id: slug("opt_clear"),
-                options: BTreeMap::from([(
-                    slug("opt_clear"),
-                    DecisionOptionDef {
-                        label_key: "clear".to_owned(),
-                        effects: vec![EventEffect::SetDecisionFlag {
-                            flag: "step_one_done".to_owned(),
-                            value: false,
-                        }],
-                    },
-                )]),
-            }),
-            effects: vec![EventEffect::DeclareWar {
-                aggressor: slug("usa"),
-                target: major_nation("germany"),
-            }],
-        },
-    );
-    bundle.events.events.insert(
-        slug("ev_03_capitulated_target_prompt"),
-        DeclarativeEventDef {
-            one_shot: true,
-            condition: ConditionExpr::TurnAtLeast { turn: 1 },
-            decision_prompt: Some(DecisionSpec {
-                target_major_power: slug("italy"),
-                prompt_key: "italy_skip".to_owned(),
-                default_option_id: slug("opt_skip"),
-                options: BTreeMap::from([(
-                    slug("opt_skip"),
-                    DecisionOptionDef {
-                        label_key: "skip".to_owned(),
-                        effects: Vec::new(),
-                    },
-                )]),
-            }),
-            effects: Vec::new(),
-        },
-    );
 
-    let mut world = world_with_uk_active(bundle, 402);
-    world
-        .capitulate_nation(&major_nation("italy"))
-        .expect("capitulate Italy so ev_03 skips prompt registration");
+    let mut world = world_with_uk_active(bundle, 404);
     set_power_stockpile(
         &mut world,
         "uk",
@@ -289,29 +354,8 @@ fn evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_o
         7_500,
     );
 
-    let first_report =
-        evaluate_campaign_events(&mut world).expect("first evaluate_campaign_events pass");
-    assert_eq!(
-        first_report.triggered_events,
-        vec![
-            slug("ev_01_diplomacy_and_gauges"),
-            slug("ev_02_recurring_decision"),
-            slug("ev_03_capitulated_target_prompt"),
-        ]
-    );
-    assert_eq!(
-        first_report.registered_decisions,
-        vec![slug("ev_02_recurring_decision")]
-    );
-    assert!(first_report.resolved_decisions.is_empty());
-    assert!(
-        !world
-            .diplomacy_weather()
-            .pending_decisions
-            .contains_key("ev_03_capitulated_target_prompt"),
-        "decision prompt for capitulated major power must not be registered"
-    );
-
+    let report = evaluate_campaign_events(&mut world).expect("gauges and aid event");
+    assert_eq!(report.triggered_events, vec![slug("ev_gauges_and_aid")]);
     assert!(world.diplomacy_weather().major_powers["usa"].belligerent);
     assert_eq!(
         world.diplomacy_weather().minor_nations["norway"].controlling_major_power,
@@ -327,11 +371,26 @@ fn evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_o
     );
     assert_eq!(
         world.diplomacy_weather().major_powers["usa"].mobilization_bps,
-        10_000
+        3_750
     );
     assert_eq!(
         world.diplomacy_weather().minor_nations["canada"].mobilization_bps,
+        4_500
+    );
+    assert_eq!(
+        world.diplomacy_weather().major_powers["uk"].mobilization_bps,
+        10_000
+    );
+    assert_eq!(
+        world.diplomacy_weather().minor_nations["belgium"].mobilization_bps,
         0
+    );
+    assert_eq!(
+        world
+            .diplomacy_weather()
+            .decision_flags
+            .get("aid_delivered"),
+        Some(&true)
     );
 
     let uk_economy = &world.economy().stockpiles["uk"];
@@ -341,14 +400,245 @@ fn evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_o
     assert_eq!(uk_economy.manpower, MAX_JS_SAFE_INT);
     assert_eq!(uk_economy.available_ic, 42);
     assert_eq!(uk_economy.last_ic_headroom_bps, 7_500);
+    world.verify_cinv6().expect("CINV-6 holds");
+}
 
-    // Second pass: one_shot ev_01/ev_03 do not re-fire, and pending ev_02 does not duplicate.
-    let second_report =
-        evaluate_campaign_events(&mut world).expect("second evaluate_campaign_events pass");
-    assert!(second_report.triggered_events.is_empty());
+/// Verifies `one_shot: true` events never re-fire, `one_shot: false` recurring events are excluded
+/// from `fired_one_shot_events` and re-fire once not pending, pending decisions never duplicate,
+/// and prompts targeting a capitulated major power (`france`) are skipped (`G-4`, `INV-5`).
+#[test]
+fn evaluate_campaign_events_enforces_one_shot_refires_recurring_and_skips_capitulated_prompt() {
+    let mut bundle = campaign_sandbox_bundle();
+    add_allied_france(&mut bundle);
+
+    bundle.events.events.insert(
+        slug("ev_01_one_shot"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::AdjustMorale {
+                nation: major_nation("uk"),
+                delta_bps: 200,
+            }],
+        },
+    );
+    bundle.events.events.insert(
+        slug("ev_02_recurring_promptless"),
+        DeclarativeEventDef {
+            one_shot: false,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::AdjustMorale {
+                nation: major_nation("usa"),
+                delta_bps: 100,
+            }],
+        },
+    );
+    let mut recurring_prompt = make_decision_event("uk", "opt_ack", Vec::new());
+    recurring_prompt.one_shot = false;
+    recurring_prompt.condition = ConditionExpr::TurnAtLeast { turn: 1 };
+    bundle
+        .events
+        .events
+        .insert(slug("ev_03_recurring_decision"), recurring_prompt);
+    let mut capitulated_prompt = make_decision_event("france", "opt_skip", Vec::new());
+    capitulated_prompt.condition = ConditionExpr::TurnAtLeast { turn: 1 };
+    bundle
+        .events
+        .events
+        .insert(slug("ev_04_capitulated_france_prompt"), capitulated_prompt);
+
+    let mut world = world_with_uk_active(bundle, 405);
+    world
+        .capitulate_nation(&major_nation("france"))
+        .expect("capitulate France");
+
+    let first_report = evaluate_campaign_events(&mut world).expect("pass 1");
+    assert_eq!(
+        first_report.triggered_events,
+        vec![
+            slug("ev_01_one_shot"),
+            slug("ev_02_recurring_promptless"),
+            slug("ev_03_recurring_decision"),
+            slug("ev_04_capitulated_france_prompt"),
+        ]
+    );
+    assert_eq!(
+        first_report.registered_decisions,
+        vec![slug("ev_03_recurring_decision")]
+    );
+    assert!(
+        world
+            .diplomacy_weather()
+            .fired_one_shot_events
+            .contains("ev_01_one_shot")
+    );
+    assert!(
+        !world
+            .diplomacy_weather()
+            .fired_one_shot_events
+            .contains("ev_02_recurring_promptless")
+    );
+    assert!(
+        !world
+            .diplomacy_weather()
+            .fired_one_shot_events
+            .contains("ev_03_recurring_decision")
+    );
+    assert!(
+        !world
+            .diplomacy_weather()
+            .pending_decisions
+            .contains_key("ev_04_capitulated_france_prompt")
+    );
+    assert_eq!(
+        world.diplomacy_weather().major_powers["uk"].morale_bps,
+        8_200
+    );
+    assert_eq!(
+        world.diplomacy_weather().major_powers["usa"].morale_bps,
+        7_600
+    );
+
+    // Pass 2 while ev_03 is still pending: only promptless recurring ev_02 re-fires.
+    let second_report = evaluate_campaign_events(&mut world).expect("pass 2");
+    assert_eq!(
+        second_report.triggered_events,
+        vec![slug("ev_02_recurring_promptless")]
+    );
     assert!(second_report.registered_decisions.is_empty());
-    assert!(second_report.events.is_empty());
-    world.verify_cinv6().expect("CINV-6 holds after events");
+    assert_eq!(
+        world.diplomacy_weather().major_powers["uk"].morale_bps,
+        8_200
+    );
+    assert_eq!(
+        world.diplomacy_weather().major_powers["usa"].morale_bps,
+        7_700
+    );
+
+    // Pass 3 after clearing ev_03: both recurring events re-fire and ev_03 re-registers.
+    world
+        .clear_pending_decision(&slug("ev_03_recurring_decision"))
+        .expect("clear recurring decision");
+    let third_report = evaluate_campaign_events(&mut world).expect("pass 3");
+    assert_eq!(
+        third_report.triggered_events,
+        vec![
+            slug("ev_02_recurring_promptless"),
+            slug("ev_03_recurring_decision"),
+        ]
+    );
+    assert_eq!(
+        third_report.registered_decisions,
+        vec![slug("ev_03_recurring_decision")]
+    );
+}
+
+/// Verifies runtime graceful no-ops across `DeclareWar`, `AlignMinor`, `SpawnMinorNation`,
+/// `SpawnUnit`, `AdjustMorale`, `AdjustMobilization`, and `GrantResources` return `Ok` with zero
+/// unintended mutations (`G-4`, `INV-5`).
+#[test]
+fn evaluate_campaign_events_runtime_graceful_noops_preserve_state_without_error() {
+    let mut bundle = campaign_sandbox_bundle();
+    add_allied_france(&mut bundle);
+    add_spawnable_czech(&mut bundle);
+    bundle.events.events.insert(
+        slug("ev_runtime_noops"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![
+                EventEffect::DeclareWar {
+                    aggressor: slug("france"),
+                    target: major_nation("germany"),
+                },
+                EventEffect::DeclareWar {
+                    aggressor: slug("uk"),
+                    target: major_nation("germany"),
+                },
+                EventEffect::AlignMinor {
+                    minor_nation: slug("norway"),
+                    controlling_major_power: slug("france"),
+                },
+                EventEffect::SpawnMinorNation {
+                    minor_nation: slug("poland"),
+                    controlling_major_power: slug("france"),
+                },
+                EventEffect::SpawnUnit {
+                    unit: MobilizationUnitDef {
+                        unit_type_id: slug("infantry_div"),
+                        hex: HexCoord::new(10, 4),
+                    },
+                    owner_nation: minor_nation("czech"),
+                    command_node_id: None,
+                },
+                EventEffect::SpawnUnit {
+                    unit: MobilizationUnitDef {
+                        unit_type_id: slug("infantry_div"),
+                        hex: HexCoord::new(1, 2),
+                    },
+                    owner_nation: minor_nation("belgium"),
+                    command_node_id: Some(slug("uk_theater_reserve")),
+                },
+                EventEffect::AdjustMorale {
+                    nation: minor_nation("czech"),
+                    delta_bps: 500,
+                },
+                EventEffect::AdjustMorale {
+                    nation: minor_nation("belgium"),
+                    delta_bps: -500,
+                },
+                EventEffect::AdjustMobilization {
+                    nation: minor_nation("czech"),
+                    delta_bps: 500,
+                },
+                EventEffect::AdjustMobilization {
+                    nation: minor_nation("belgium"),
+                    delta_bps: -500,
+                },
+                EventEffect::GrantResources {
+                    major_power: slug("france"),
+                    materials: material_map(&[("steel", 50)]),
+                    fuel: 50,
+                    manpower: 500,
+                },
+            ],
+        },
+    );
+
+    let mut world = world_with_uk_active(bundle, 406);
+    world
+        .capitulate_nation(&major_nation("france"))
+        .expect("capitulate France");
+    world
+        .capitulate_nation(&minor_nation("belgium"))
+        .expect("capitulate Belgium");
+    let france_stockpile_before = world.economy().stockpiles["france"].clone();
+    let belgium_morale_before = world.diplomacy_weather().minor_nations["belgium"].morale_bps;
+    let ground_unit_count_before = world.entities().ground_units.len();
+
+    let report = evaluate_campaign_events(&mut world).expect("all runtime no-ops succeed");
+    assert_eq!(report.triggered_events, vec![slug("ev_runtime_noops")]);
+    assert!(report.events.is_empty());
+    assert_eq!(
+        world.economy().stockpiles["france"],
+        france_stockpile_before
+    );
+    assert_eq!(
+        world.diplomacy_weather().minor_nations["belgium"].morale_bps,
+        belgium_morale_before
+    );
+    assert_eq!(
+        world.entities().ground_units.len(),
+        ground_unit_count_before
+    );
+    assert!(!world.diplomacy_weather().minor_nations["poland"].spawned);
+    assert_eq!(
+        world.diplomacy_weather().minor_nations["norway"].controlling_major_power,
+        None
+    );
 }
 
 /// Verifies `SpawnMinorNation` defers dormant mobilization FIFO to the end of the effect slice
@@ -403,7 +693,7 @@ fn spawn_minor_nation_defers_fifo_mobilization_across_interleaved_flags_and_tran
         },
     );
 
-    let mut world = world_with_uk_active(bundle, 403);
+    let mut world = world_with_uk_active(bundle, 407);
     let report = evaluate_campaign_events(&mut world).expect("breakaway partition event");
     assert_eq!(
         report.triggered_events,
@@ -447,22 +737,25 @@ fn spawn_minor_nation_defers_fifo_mobilization_across_interleaved_flags_and_tran
         ]
     );
 
-    // FIFO deferred flush mobilizes Poland (`dyn_u_1`) onto (11, 5) then Czech (`dyn_u_2`) onto (10, 4).
-    let poland_unit = &world.entities().ground_units["dyn_u_1"];
-    assert_eq!(poland_unit.owner_nation, minor_nation("poland"));
-    assert_eq!(
-        poland_unit.location,
-        GroundUnitLocation::LandHex {
-            hex: sandbox_hex_id(11, 5),
-        }
+    let poland_unit_id = world
+        .ground_unit_at_coord(HexCoord::new(11, 5))
+        .expect("Poland unit mobilized onto (11, 5)")
+        .clone();
+    let czech_unit_id = world
+        .ground_unit_at_coord(HexCoord::new(10, 4))
+        .expect("Czech unit mobilized onto (10, 4)")
+        .clone();
+    assert!(
+        poland_unit_id < czech_unit_id,
+        "FIFO mobilization flush must allocate Poland's unit ID before Czech's"
     );
-    let czech_unit = &world.entities().ground_units["dyn_u_2"];
-    assert_eq!(czech_unit.owner_nation, minor_nation("czech"));
     assert_eq!(
-        czech_unit.location,
-        GroundUnitLocation::LandHex {
-            hex: sandbox_hex_id(10, 4),
-        }
+        world.entities().ground_units[&poland_unit_id].owner_nation,
+        minor_nation("poland")
+    );
+    assert_eq!(
+        world.entities().ground_units[&czech_unit_id].owner_nation,
+        minor_nation("czech")
     );
     world.verify_cinv6().expect("CINV-6 after FIFO breakaways");
 }
@@ -513,7 +806,7 @@ fn trigger_victory_skips_queued_minor_mobilization_and_halts_subsequent_events()
         },
     );
 
-    let mut world = world_with_uk_active(bundle, 404);
+    let mut world = world_with_uk_active(bundle, 408);
     let report = evaluate_campaign_events(&mut world).expect("victory event");
     assert_eq!(
         report.triggered_events,
@@ -538,7 +831,7 @@ fn trigger_victory_skips_queued_minor_mobilization_and_halts_subsequent_events()
 
 /// Verifies `EventEffect::SpawnUnit` applies 2-tier expanding-ring hex fallback, stamps unlocked
 /// `refit_tier` and tier-adjusted movement points, resolves runtime-removed `FieldHq` via lowest
-/// `TheaterBranchCommand`, and skips gracefully when zero legal hexes exist (`G-4`, `INV-4`).
+/// `TheaterBranchCommand`, and skips naval spawns with zero friendly ports (`G-4`, `INV-4`).
 #[test]
 fn spawn_unit_uses_two_tier_hex_fallback_tech_tier_and_runtime_removed_field_hq_fallback() {
     let mut bundle = campaign_sandbox_bundle();
@@ -568,10 +861,10 @@ fn spawn_unit_uses_two_tier_hex_fallback_tech_tier_and_runtime_removed_field_hq_
             ],
         },
     );
-    let mut world = world_with_uk_active(bundle, 405);
+    let mut world = world_with_uk_active(bundle, 409);
     world
         .advance_unlocked_tech_tier(&slug("uk"), &slug("armor"), 1)
-        .expect("unlock UK armor tier 1 (+1 movement_points)");
+        .expect("unlock UK armor tier 1");
     world
         .reassign_command(
             CommandableEntityRef::GroundUnit {
@@ -598,7 +891,6 @@ fn spawn_unit_uses_two_tier_hex_fallback_tech_tier_and_runtime_removed_field_hq_
         report.triggered_events,
         vec![slug("ev_spawn_reinforcements")]
     );
-    // Distance-1 odd-q neighbors of (2, 1): smallest unoccupied friendly HexId is (1, 0) = HexId(1).
     let spawned_unit_id = world
         .ground_unit_at_coord(HexCoord::new(1, 0))
         .expect("2-tier fallback must pick lowest HexId in distance-1 ring (1, 0)");
@@ -614,54 +906,133 @@ fn spawn_unit_uses_two_tier_hex_fallback_tech_tier_and_runtime_removed_field_hq_
             .entities()
             .port_ships
             .values()
-            .all(|ship| ship.owner_nation != major_nation("uk")),
-        "naval SpawnUnit with zero friendly ports must skip gracefully"
+            .all(|ship| ship.owner_nation != major_nation("uk"))
     );
     world.verify_cinv6().expect("CINV-6 holds after SpawnUnit");
 }
 
-/// Verifies two-sub-pass `TransferHexes` over a multi-hex batch evacuates displaced ground units
-/// (preserving movement points and `has_acted`), evacuates co-located `FieldHq`s preferring empty
-/// hexes, removes non-friendly `FixedAttachmentState`s, emits `HexCaptured`, and resets
-/// `supply_level == 0` immediately in both `Stage2ValidationView` and `FowView` (`G-4`, `INV-2`,
-/// `INV-4`).
+/// Verifies `EventEffect::SpawnUnit` resolves an aligned minor's `default_command_node_id` ahead
+/// of lowest theater (both via `command_node_id: None` on a runtime-aligned minor and via removed
+/// `FieldHq` fallback on `canada`), and handles air-wing spawning and zero-airfield graceful skip
+/// (`G-4`, `INV-4`).
+#[test]
+fn spawn_unit_resolves_minor_owner_default_and_handles_air_wing_spawn_and_skip() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_minor_and_air_spawns"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![
+                // Norway starts unaligned so command_node_id: None is canonical; aligned at runtime to uk_theater_west.
+                EventEffect::SpawnUnit {
+                    unit: MobilizationUnitDef {
+                        unit_type_id: slug("infantry_div"),
+                        hex: HexCoord::new(0, 4),
+                    },
+                    owner_nation: minor_nation("norway"),
+                    command_node_id: None,
+                },
+                // Air wing on UK airfield (0, 0) -> spawns cleanly.
+                EventEffect::SpawnUnit {
+                    unit: MobilizationUnitDef {
+                        unit_type_id: slug("fighter_wing"),
+                        hex: HexCoord::new(0, 0),
+                    },
+                    owner_nation: major_nation("uk"),
+                    command_node_id: Some(slug("uk_theater_west")),
+                },
+                // German air wing when Germany's sole airfield (11, 0) is lost -> graceful skip.
+                EventEffect::SpawnUnit {
+                    unit: MobilizationUnitDef {
+                        unit_type_id: slug("fighter_wing"),
+                        hex: HexCoord::new(11, 0),
+                    },
+                    owner_nation: major_nation("germany"),
+                    command_node_id: Some(slug("germany_theater_west")),
+                },
+            ],
+        },
+    );
+    let mut world = world_with_uk_active(bundle, 410);
+    world
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("uk"), Some(slug("uk_theater_west")))
+        .expect("align Norway under uk_theater_west (higher than uk_theater_reserve)");
+    world
+        .set_hex_owner(sandbox_hex_id(11, 0), Some(major_nation("uk")))
+        .expect("remove Germany's only airfield");
+    let german_air_count_before = world
+        .entities()
+        .air_wings
+        .values()
+        .filter(|wing| wing.owner_nation == major_nation("germany"))
+        .count();
+
+    evaluate_campaign_events(&mut world).expect("minor owner_default and air spawn");
+    world.verify_cinv6().expect("CINV-6 holds");
+
+    let norway_unit_id = world
+        .ground_unit_at_coord(HexCoord::new(0, 4))
+        .expect("Norway ground unit spawned at (0, 4)");
+    assert_eq!(
+        world.entities().ground_units[norway_unit_id].command_node_id,
+        slug("uk_theater_west"),
+        "aligned minor SpawnUnit with command_node_id: None must pick owner default over lowest theater"
+    );
+    let uk_air_count_after = world
+        .entities()
+        .air_wings
+        .values()
+        .filter(|wing| {
+            wing.owner_nation == major_nation("uk")
+                && wing.airfield_hex == sandbox_hex_id(0, 0)
+                && wing.directive.is_none()
+                && !wing.has_acted
+        })
+        .count();
+    assert_eq!(uk_air_count_after, 2);
+    let german_air_count_after = world
+        .entities()
+        .air_wings
+        .values()
+        .filter(|wing| wing.owner_nation == major_nation("germany"))
+        .count();
+    assert_eq!(
+        german_air_count_after, german_air_count_before,
+        "air SpawnUnit with zero friendly airfields must skip gracefully"
+    );
+}
+
+/// Verifies two-sub-pass hostile `TransferHexes` evacuates displaced ground units (preserving
+/// movement points and `has_acted`), spreads co-located `FieldHq`s onto empty hexes, removes
+/// non-friendly `FixedAttachmentState`s, emits `HexCaptured`, and resets `supply_level == 0` in
+/// both `Stage2ValidationView` and `FowView` (`G-4`, `INV-2`, `INV-4`).
 #[test]
 fn transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_resets_supply() {
     let mut bundle = campaign_sandbox_bundle();
     bundle.events.events.insert(
         slug("ev_rhineland_transfer"),
-        DeclarativeEventDef {
-            one_shot: true,
-            condition: ConditionExpr::TurnAtLeast { turn: 99 },
-            decision_prompt: Some(DecisionSpec {
-                target_major_power: slug("uk"),
-                prompt_key: "rhineland".to_owned(),
-                default_option_id: slug("opt_seize"),
-                options: BTreeMap::from([(
-                    slug("opt_seize"),
-                    DecisionOptionDef {
-                        label_key: "seize".to_owned(),
-                        effects: vec![EventEffect::TransferHexes {
-                            hexes: vec![
-                                HexCoord::new(9, 1),
-                                HexCoord::new(10, 1),
-                                HexCoord::new(10, 2),
-                            ],
-                            new_owner: major_nation("uk"),
-                        }],
-                    },
-                )]),
-            }),
-            effects: Vec::new(),
-        },
+        make_decision_event(
+            "uk",
+            "opt_seize",
+            vec![EventEffect::TransferHexes {
+                hexes: vec![
+                    HexCoord::new(9, 1),
+                    HexCoord::new(10, 1),
+                    HexCoord::new(10, 2),
+                ],
+                new_owner: major_nation("uk"),
+            }],
+        ),
     );
-    let mut world = world_with_uk_active(bundle, 406);
+    let mut world = world_with_uk_active(bundle, 411);
     world
         .set_pending_decision(slug("ev_rhineland_transfer"), slug("uk"))
         .expect("register UK transfer decision");
     spawn_land_unit(
         &mut world,
-        LandUnitSpawnParams {
+        LandUnitSpawnParameters {
             unit_slug: "germany_infantry_2",
             unit_type_slug: "infantry_div",
             owner_nation: major_nation("germany"),
@@ -671,7 +1042,7 @@ fn transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_res
     );
     world
         .set_ground_unit_mp_and_acted(&slug("germany_infantry_1"), 2, true)
-        .expect("set custom movement points and acted flag on germany_infantry_1");
+        .expect("set custom movement points and acted flag");
     world
         .add_field_hq(
             slug("germany_hq_colocated"),
@@ -689,9 +1060,6 @@ fn transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_res
     world
         .set_hex_supply_level(sandbox_hex_id(9, 1), 80)
         .expect("seed high supply on (9, 1)");
-    world
-        .set_hex_supply_level(sandbox_hex_id(10, 1), 75)
-        .expect("seed high supply on (10, 1)");
 
     let mut session = FowSession::new(world);
     session.begin_stage2().expect("enter Stage 2");
@@ -714,9 +1082,10 @@ fn transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_res
         )
         .expect("Stage 2 RespondDecision TransferHexes must succeed");
 
-    let stage2_view = session.stage2_validation_view().expect("Stage 2 view");
     assert_eq!(
-        stage2_view
+        session
+            .stage2_validation_view()
+            .expect("Stage 2 view")
             .as_fow_view()
             .hex_view(sandbox_hex_id(9, 1))
             .expect("transferred hex (9, 1) in Stage2ValidationView")
@@ -740,8 +1109,7 @@ fn transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_res
         !final_world
             .entities()
             .fixed_attachments
-            .contains_key("german_westwall"),
-        "non-friendly fixed attachment must be removed"
+            .contains_key("german_westwall")
     );
     let relocated_unit_1 = &final_world.entities().ground_units["germany_infantry_1"];
     assert_eq!(relocated_unit_1.movement_points_remaining, 2);
@@ -753,26 +1121,186 @@ fn transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_res
                 && hex != sandbox_hex_id(10, 1)
                 && hex != sandbox_hex_id(10, 2)
     ));
-    let colocated_field_hq_coord =
-        match final_world.entities().command_nodes["germany_hq_colocated"].kind {
-            sim_core::CommandNodeKind::FieldHq { hex } => hex,
-            _ => panic!("expected FieldHq"),
-        };
-    let front_field_hq_coord = match final_world.entities().command_nodes["germany_hq_front"].kind {
-        sim_core::CommandNodeKind::FieldHq { hex } => hex,
+    let colocated_coord = match final_world.entities().command_nodes["germany_hq_colocated"].kind {
+        CommandNodeKind::FieldHq { hex } => hex,
         _ => panic!("expected FieldHq"),
     };
-    assert_ne!(colocated_field_hq_coord, HexCoord::new(10, 1));
-    assert_ne!(front_field_hq_coord, HexCoord::new(10, 1));
-    assert_ne!(
-        colocated_field_hq_coord, front_field_hq_coord,
-        "co-located FieldHqs should spread onto distinct friendly hexes when available"
+    let front_coord = match final_world.entities().command_nodes["germany_hq_front"].kind {
+        CommandNodeKind::FieldHq { hex } => hex,
+        _ => panic!("expected FieldHq"),
+    };
+    assert_ne!(colocated_coord, HexCoord::new(10, 1));
+    assert_ne!(front_coord, HexCoord::new(10, 1));
+    assert_ne!(colocated_coord, front_coord);
+}
+
+/// Verifies friendly `TransferHexes` preserves units, `FieldHq`s, fixed attachments, and non-zero
+/// `supply_level` while emitting `HexCaptured`, and same-owner / unspawned / capitulated
+/// recipients no-op cleanly (`G-4`, `INV-4`).
+#[test]
+fn transfer_hexes_preserves_friendly_assets_and_skips_same_owner_or_inactive_recipients() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_friendly_and_noop_transfers"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![
+                EventEffect::TransferHexes {
+                    hexes: vec![HexCoord::new(1, 1), HexCoord::new(2, 1)],
+                    new_owner: minor_nation("canada"),
+                },
+                // Same-owner repeat on (1, 1) and unspawned/capitulated recipients must no-op.
+                EventEffect::TransferHexes {
+                    hexes: vec![HexCoord::new(1, 1)],
+                    new_owner: minor_nation("canada"),
+                },
+                EventEffect::TransferHexes {
+                    hexes: vec![HexCoord::new(0, 0)],
+                    new_owner: minor_nation("poland"),
+                },
+                EventEffect::TransferHexes {
+                    hexes: vec![HexCoord::new(0, 0)],
+                    new_owner: minor_nation("belgium"),
+                },
+            ],
+        },
     );
+
+    let mut world = world_with_uk_active(bundle, 412);
+    world
+        .capitulate_nation(&minor_nation("belgium"))
+        .expect("capitulate Belgium");
+    add_fort_attachment(&mut world, "uk_friendly_fort", "uk", HexCoord::new(1, 1));
+    world
+        .set_hex_supply_level(sandbox_hex_id(1, 1), 70)
+        .expect("seed friendly supply on (1, 1)");
+
+    let report = evaluate_campaign_events(&mut world).expect("friendly and noop transfers");
+    assert_eq!(
+        report.events.len(),
+        2,
+        "only the two actual UK->Canada transfers emit HexCaptured"
+    );
+    assert_eq!(
+        world
+            .hex_dynamic(sandbox_hex_id(1, 1))
+            .expect("(1, 1)")
+            .supply_level,
+        70
+    );
+    assert!(
+        world
+            .entities()
+            .fixed_attachments
+            .contains_key("uk_friendly_fort")
+    );
+    assert_eq!(
+        world.entities().command_nodes["uk_hq_west"].kind,
+        CommandNodeKind::FieldHq {
+            hex: HexCoord::new(1, 1),
+        }
+    );
+    assert_eq!(
+        world.entities().ground_units["uk_infantry_1"].location,
+        GroundUnitLocation::LandHex {
+            hex: sandbox_hex_id(2, 1),
+        }
+    );
+    world
+        .verify_cinv6()
+        .expect("CINV-6 after friendly transfer");
+}
+
+/// Verifies `TransferHexes` `FieldHq` evacuation prefers a farther empty friendly hex over a
+/// closer `FieldHq`-occupied hex, and stacks onto an occupied friendly hex when zero empty hexes
+/// remain (`G-4`, `INV-4`).
+#[test]
+fn transfer_hexes_field_hq_evacuation_prefers_empty_hex_over_closer_occupied_and_stacks_when_full()
+{
+    let mut bundle = campaign_sandbox_bundle();
+    let mut non_retained_german_hexes = Vec::new();
+    for row in 0..common::SANDBOX_HEIGHT {
+        for column in 0..common::SANDBOX_WIDTH {
+            let coord = HexCoord::new(column, row);
+            let hex_id = sandbox_hex_id(column, row);
+            if bundle
+                .map
+                .hex_overrides
+                .get(&hex_id)
+                .and_then(|hex_override| hex_override.initial_owner.as_ref())
+                == Some(&major_nation("germany"))
+                && coord != HexCoord::new(11, 1)
+                && coord != HexCoord::new(11, 3)
+            {
+                non_retained_german_hexes.push(coord);
+            }
+        }
+    }
+    bundle.events.events.insert(
+        slug("ev_evacuate_to_empty"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::TransferHexes {
+                hexes: non_retained_german_hexes,
+                new_owner: major_nation("uk"),
+            }],
+        },
+    );
+    bundle.events.events.insert(
+        slug("ev_force_stack"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 2 },
+            decision_prompt: None,
+            effects: vec![EventEffect::TransferHexes {
+                hexes: vec![HexCoord::new(11, 3)],
+                new_owner: major_nation("uk"),
+            }],
+        },
+    );
+
+    let mut world = world_with_uk_active(bundle, 413);
+    world
+        .add_field_hq(
+            slug("germany_hq_closer"),
+            slug("germany"),
+            slug("germany_theater_west"),
+            sandbox_hex_id(11, 1),
+        )
+        .expect("place existing German FieldHq on closer hex (11, 1)");
+
+    // Turn 1: Germany keeps (11, 1) [distance 1 from (10, 1), has FieldHq] and (11, 3) [distance 2, empty].
+    evaluate_campaign_events(&mut world).expect("evacuate to empty hex");
+    assert_eq!(
+        world.entities().command_nodes["germany_hq_front"].kind,
+        CommandNodeKind::FieldHq {
+            hex: HexCoord::new(11, 3),
+        },
+        "FieldHq must prefer empty (11, 3) over closer occupied (11, 1)"
+    );
+
+    // Turn 2: Transfer (11, 3) -> only German hex left is (11, 1) [occupied by germany_hq_closer] -> stacks!
+    world
+        .advance_turn(2, PlayableSide::Allies, slug("uk"))
+        .expect("advance to Turn 2");
+    evaluate_campaign_events(&mut world).expect("evacuate and stack onto (11, 1)");
+    assert_eq!(
+        world.entities().command_nodes["germany_hq_front"].kind,
+        CommandNodeKind::FieldHq {
+            hex: HexCoord::new(11, 1),
+        },
+        "FieldHq must stack onto sole remaining friendly hex rather than being destroyed"
+    );
+    world.verify_cinv6().expect("CINV-6 holds");
 }
 
 /// Verifies last-hex `TransferHexes` `FieldHq` removal reparents ALL FOUR `CommandableEntityRef`
-/// subordinate kinds (`GroundUnit` [land + embarked], `PortShip`, `TaskForce`, `AirWing`) to the
-/// parent `TheaterBranchCommand` before calling `remove_field_hq` (`G-4`, `INV-4`).
+/// subordinate kinds (`GroundUnit`, `PortShip`, `TaskForce`, `AirWing`) to the parent
+/// `TheaterBranchCommand` and destroys trapped land ground units (`G-4`, `INV-4`).
 #[test]
 fn transfer_hexes_last_hex_field_hq_removal_reparents_all_four_subordinate_kinds() {
     let mut bundle = campaign_sandbox_bundle();
@@ -804,7 +1332,7 @@ fn transfer_hexes_last_hex_field_hq_removal_reparents_all_four_subordinate_kinds
         },
     );
 
-    let mut world = world_with_uk_active(bundle, 407);
+    let mut world = world_with_uk_active(bundle, 414);
     spawn_port_ship(
         &mut world,
         "germany_port_dd",
@@ -821,10 +1349,10 @@ fn transfer_hexes_last_hex_field_hq_removal_reparents_all_four_subordinate_kinds
             sandbox_hex_id(6, 5),
             &[slug("germany_transport_1")],
         )
-        .expect("assemble germany_task_force_1 under germany_hq_front");
+        .expect("assemble germany_task_force_1");
     spawn_land_unit(
         &mut world,
-        LandUnitSpawnParams {
+        LandUnitSpawnParameters {
             unit_slug: "germany_embarked_1",
             unit_type_slug: "infantry_div",
             owner_nation: major_nation("germany"),
@@ -859,9 +1387,15 @@ fn transfer_hexes_last_hex_field_hq_removal_reparents_all_four_subordinate_kinds
     assert!(
         !world
             .entities()
+            .ground_units
+            .contains_key("germany_infantry_1"),
+        "trapped land ground unit with zero friendly hexes must be destroyed"
+    );
+    assert!(
+        !world
+            .entities()
             .command_nodes
-            .contains_key("germany_hq_front"),
-        "displaced last-hex FieldHq must be removed"
+            .contains_key("germany_hq_front")
     );
     assert_eq!(
         world.entities().ground_units["germany_embarked_1"].command_node_id,
@@ -885,12 +1419,143 @@ fn transfer_hexes_last_hex_field_hq_removal_reparents_all_four_subordinate_kinds
     );
 }
 
+/// Verifies `evaluate_campaign_events` computes pass-wide cumulative `next_entity_seq` headroom
+/// strictly over candidate events' top-level effects (excluding fired one-shots, pending events,
+/// and unchosen `decision_prompt.options`) and fails closed on calendar overflow (`G-4`, `INV-3`).
+#[test]
+fn evaluate_campaign_events_enforces_pass_wide_headroom_exclusion_and_calendar_overflow_guard() {
+    let make_spawn = |coordinate: HexCoord| EventEffect::SpawnUnit {
+        unit: MobilizationUnitDef {
+            unit_type_id: slug("infantry_div"),
+            hex: coordinate,
+        },
+        owner_nation: major_nation("uk"),
+        command_node_id: Some(slug("uk_theater_west")),
+    };
+
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_already_fired"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![
+                make_spawn(HexCoord::new(1, 0)),
+                make_spawn(HexCoord::new(2, 0)),
+                make_spawn(HexCoord::new(3, 0)),
+            ],
+        },
+    );
+    let mut already_pending = make_decision_event("uk", "opt_p", Vec::new());
+    already_pending.effects = vec![
+        make_spawn(HexCoord::new(1, 0)),
+        make_spawn(HexCoord::new(2, 0)),
+        make_spawn(HexCoord::new(3, 0)),
+    ];
+    bundle
+        .events
+        .events
+        .insert(slug("ev_already_pending"), already_pending);
+    let mut candidate_with_heavy_option = make_decision_event(
+        "uk",
+        "opt_heavy",
+        vec![
+            make_spawn(HexCoord::new(1, 0)),
+            make_spawn(HexCoord::new(2, 0)),
+            make_spawn(HexCoord::new(3, 0)),
+            make_spawn(HexCoord::new(0, 1)),
+        ],
+    );
+    candidate_with_heavy_option.condition = ConditionExpr::TurnAtLeast { turn: 1 };
+    candidate_with_heavy_option.effects = vec![make_spawn(HexCoord::new(1, 0))];
+    bundle
+        .events
+        .events
+        .insert(slug("ev_candidate_1"), candidate_with_heavy_option);
+    bundle.events.events.insert(
+        slug("ev_candidate_2"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![
+                make_spawn(HexCoord::new(2, 0)),
+                make_spawn(HexCoord::new(3, 0)),
+            ],
+        },
+    );
+
+    let mut base_world = world_with_uk_active(bundle, 415);
+    base_world
+        .mark_one_shot_event_fired(&slug("ev_already_fired"))
+        .expect("mark ev_already_fired");
+    base_world
+        .set_pending_decision(slug("ev_already_pending"), slug("uk"))
+        .expect("register ev_already_pending");
+    let live_count = live_entity_count(&base_world);
+
+    // Total candidate top-level spawns = 1 + 2 = 3. At u64::MAX - live_count - 3 -> overflows!
+    let mut overflow_world = with_checkpoint_override(&base_world, |dynamic_state| {
+        dynamic_state.turn_meta.next_entity_seq = u64::MAX - live_count - 3;
+    });
+    let hash_before = overflow_world.compute_hash();
+    assert_eq!(
+        evaluate_campaign_events(&mut overflow_world)
+            .expect_err("cumulative 3 candidate spawns must overflow")
+            .code,
+        CampaignErrorCode::IntegerOverflow
+    );
+    assert_eq!(overflow_world.compute_hash(), hash_before);
+
+    // At u64::MAX - live_count - 4 -> fits 3 spawns (< u64::MAX), proving excluded events/options are NOT counted!
+    let mut exact_fit_world = with_checkpoint_override(&base_world, |dynamic_state| {
+        dynamic_state.turn_meta.next_entity_seq = u64::MAX - live_count - 4;
+    });
+    let report =
+        evaluate_campaign_events(&mut exact_fit_world).expect("exact headroom for 3 spawns fits");
+    assert_eq!(
+        report.triggered_events,
+        vec![slug("ev_candidate_1"), slug("ev_candidate_2")]
+    );
+
+    // Upfront calendar overflow check fails atomically before applying TurnAtLeast effects.
+    let mut calendar_bundle = campaign_sandbox_bundle();
+    calendar_bundle.meta.calendar.start_year = 9_999;
+    calendar_bundle.meta.calendar.days_per_round = u16::MAX;
+    calendar_bundle.events.events.insert(
+        slug("ev_flag_must_not_run"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::SetDecisionFlag {
+                flag: "ran_despite_bad_calendar".to_owned(),
+                value: true,
+            }],
+        },
+    );
+    let base_calendar_world = world_with_uk_active(calendar_bundle, 416);
+    let mut calendar_overflow_world =
+        with_checkpoint_override(&base_calendar_world, |dynamic_state| {
+            dynamic_state.turn_meta.turn = u32::MAX;
+        });
+    let calendar_hash = calendar_overflow_world.compute_hash();
+    assert_eq!(
+        evaluate_campaign_events(&mut calendar_overflow_world)
+            .expect_err("upfront calendar overflow must abort with IntegerOverflow")
+            .code,
+        CampaignErrorCode::IntegerOverflow
+    );
+    assert_eq!(calendar_overflow_world.compute_hash(), calendar_hash);
+}
+
 /// Verifies `resolve_expired_pending_decisions` performs one pass-wide cumulative `next_entity_seq`
 /// headroom check across all expiring decisions before clearing any pending decision (`G-4`,
 /// `INV-3`, `INV-5`).
 #[test]
 fn resolve_expired_pending_decisions_aborts_atomically_on_cumulative_headroom_overflow() {
-    let mut base_world = world_with_uk_active(bundle_with_two_uk_spawn_decisions(), 408);
+    let mut base_world = world_with_uk_active(bundle_with_two_multi_option_uk_decisions(), 417);
     base_world
         .set_pending_decision(slug("ev_dec_b"), slug("uk"))
         .expect("register ev_dec_b");
@@ -898,7 +1563,6 @@ fn resolve_expired_pending_decisions_aborts_atomically_on_cumulative_headroom_ov
         .set_pending_decision(slug("ev_dec_a"), slug("uk"))
         .expect("register ev_dec_a");
 
-    // 1 decision (+2 spawns) would fit, but 2 decisions (+4 spawns) exceed `< u64::MAX`.
     let live_count = live_entity_count(&base_world);
     let mut tight_world = with_checkpoint_override(&base_world, |dynamic_state| {
         dynamic_state.turn_meta.next_entity_seq = u64::MAX - live_count - 3;
@@ -924,11 +1588,11 @@ fn resolve_expired_pending_decisions_aborts_atomically_on_cumulative_headroom_ov
 }
 
 /// Verifies `resolve_expired_pending_decisions` resolves all pending decisions targeting `power`
-/// in ascending `EventId` order via `default_option_id` while leaving other powers' decisions
-/// intact (`G-4`, `INV-5`).
+/// in ascending `EventId` order using explicit `default_option_id` (`opt_beta`, NOT
+/// lexicographically-first `opt_alpha`), leaving other powers' decisions intact (`G-4`, `INV-5`).
 #[test]
-fn resolve_expired_pending_decisions_resolves_power_decisions_in_ascending_order() {
-    let mut world = world_with_uk_active(bundle_with_two_uk_spawn_decisions(), 409);
+fn resolve_expired_pending_decisions_applies_default_option_in_ascending_order() {
+    let mut world = world_with_uk_active(bundle_with_two_multi_option_uk_decisions(), 418);
     world
         .set_pending_decision(slug("ev_dec_b"), slug("uk"))
         .expect("register ev_dec_b");
@@ -950,14 +1614,14 @@ fn resolve_expired_pending_decisions_resolves_power_decisions_in_ascending_order
     assert!(
         !world
             .diplomacy_weather()
-            .pending_decisions
-            .contains_key("ev_dec_a")
+            .decision_flags
+            .contains_key("alpha_a_must_not_run")
     );
     assert!(
         !world
             .diplomacy_weather()
-            .pending_decisions
-            .contains_key("ev_dec_b")
+            .decision_flags
+            .contains_key("alpha_b_must_not_run")
     );
     assert!(
         world
@@ -976,6 +1640,59 @@ fn resolve_expired_pending_decisions_resolves_power_decisions_in_ascending_order
     world
         .verify_cinv6()
         .expect("CINV-6 after timeout resolution");
+}
+
+/// Verifies `resolve_expired_pending_decisions` halts before resolving subsequent decisions once
+/// an earlier expiring decision executes `EventEffect::TriggerVictory` (`G-4`, `INV-6`).
+#[test]
+fn resolve_expired_pending_decisions_halts_remaining_decisions_after_trigger_victory() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_timeout_a"),
+        make_decision_event(
+            "uk",
+            "opt_win",
+            vec![EventEffect::TriggerVictory {
+                winner: PlayableSide::Allies,
+            }],
+        ),
+    );
+    bundle.events.events.insert(
+        slug("ev_timeout_b"),
+        make_decision_event(
+            "uk",
+            "opt_after",
+            vec![EventEffect::SetDecisionFlag {
+                flag: "must_not_run_after_timeout_victory".to_owned(),
+                value: true,
+            }],
+        ),
+    );
+    let mut world = world_with_uk_active(bundle, 419);
+    world
+        .set_pending_decision(slug("ev_timeout_a"), slug("uk"))
+        .expect("register ev_timeout_a");
+    world
+        .set_pending_decision(slug("ev_timeout_b"), slug("uk"))
+        .expect("register ev_timeout_b");
+
+    let report = resolve_expired_pending_decisions(&mut world, &slug("uk"))
+        .expect("timeout resolution halting on victory");
+    assert_eq!(report.resolved_decisions, vec![slug("ev_timeout_a")]);
+    assert_eq!(world.turn_meta().victor, Some(PlayableSide::Allies));
+    assert!(
+        world
+            .diplomacy_weather()
+            .pending_decisions
+            .contains_key("ev_timeout_b"),
+        "later expiring decision must remain untouched after TriggerVictory"
+    );
+    assert!(
+        !world
+            .diplomacy_weather()
+            .decision_flags
+            .contains_key("must_not_run_after_timeout_victory")
+    );
 }
 
 /// Verifies `CINV-2` `FowSession` visibility-refresh canaries across war entry, breakaway minor
@@ -1001,7 +1718,7 @@ fn fow_session_cinv2_visibility_canaries_refresh_across_war_spawn_and_transfer()
             ],
         },
     );
-    let mut world = world_with_uk_active(bundle, 410);
+    let mut world = world_with_uk_active(bundle, 420);
     add_fort_attachment(
         &mut world,
         "german_fort_8_3",
@@ -1013,7 +1730,7 @@ fn fow_session_cinv2_visibility_canaries_refresh_across_war_spawn_and_transfer()
         .expect("give (7, 3) to UK");
     spawn_land_unit(
         &mut world,
-        LandUnitSpawnParams {
+        LandUnitSpawnParameters {
             unit_slug: "uk_scout_7_3",
             unit_type_slug: "infantry_div",
             owner_nation: major_nation("uk"),
@@ -1024,22 +1741,22 @@ fn fow_session_cinv2_visibility_canaries_refresh_across_war_spawn_and_transfer()
 
     let mut session = FowSession::new(world);
     let validator = composite_with_campaign();
-
     assert!(session.fow_view(&slug("neutral_norway")).is_ok());
-    let allies_before = session.fow_view(&slug("allies")).expect("allies before");
     assert!(
-        !allies_before
+        !session
+            .fow_view(&slug("allies"))
+            .expect("allies before")
             .spotted_ground_units
             .contains_key("germany_infantry_1")
     );
-    let axis_before = session.fow_view(&slug("axis")).expect("axis before");
     assert!(
-        axis_before
+        session
+            .fow_view(&slug("axis"))
+            .expect("axis before")
             .spotted_ground_units
             .contains_key("uk_scout_7_3")
     );
 
-    // 1. War entry aligns neutral Norway under Axis Germany -> neutral_norway side is vacated.
     let declare_action = CampaignAction::DeclareWar {
         target: minor_nation("norway"),
     };
@@ -1062,10 +1779,13 @@ fn fow_session_cinv2_visibility_canaries_refresh_across_war_spawn_and_transfer()
             .code,
         FowErrorCode::InactiveSide
     );
-    let axis_after_norway = session.fow_view(&slug("axis")).expect("axis after Norway");
-    assert!(axis_after_norway.is_hex_visible(sandbox_hex_id(0, 4)));
+    assert!(
+        session
+            .fow_view(&slug("axis"))
+            .expect("axis after Norway")
+            .is_hex_visible(sandbox_hex_id(0, 4))
+    );
 
-    // 2. Advance to Turn 2 and run breakaway spawn + TransferHexes seizing (8, 3) & (11, 5).
     session
         .mutate_world(|authoritative_world| {
             authoritative_world
@@ -1084,22 +1804,7 @@ fn fow_session_cinv2_visibility_canaries_refresh_across_war_spawn_and_transfer()
     assert!(
         !allies_after
             .spotted_ground_units
-            .contains_key("germany_infantry_1"),
-        "distant unspotted German unit must remain hidden to Allies"
-    );
-
-    // Axis lost german_fort_8_3 on (8, 3); ensure its attachment and adjacent vision are gone.
-    let axis_after = session
-        .fow_view(&slug("axis"))
-        .expect("axis after transfer");
-    assert!(
-        !axis_after
-            .friendly_fixed_attachments
-            .contains_key("german_fort_8_3")
-    );
-    assert!(
-        !axis_after.spotted_ground_units.contains_key("uk_scout_7_3"),
-        "removing enemy fixed attachment must revoke its adjacent sensor vision"
+            .contains_key("germany_infantry_1")
     );
     assert_eq!(
         allies_after
@@ -1108,4 +1813,14 @@ fn fow_session_cinv2_visibility_canaries_refresh_across_war_spawn_and_transfer()
             .supply_level,
         Some(0)
     );
+
+    let axis_after = session
+        .fow_view(&slug("axis"))
+        .expect("axis after transfer");
+    assert!(
+        !axis_after
+            .friendly_fixed_attachments
+            .contains_key("german_fort_8_3")
+    );
+    assert!(!axis_after.spotted_ground_units.contains_key("uk_scout_7_3"));
 }
