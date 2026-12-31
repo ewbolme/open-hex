@@ -155,3 +155,14 @@
 - **Main Alternative & Trade-off:** A design amendment to §2.6 for the two capitulation cases would cost an unlock, a test audit and a re-lock for states that normal play does not reach. The gap is passed to the peer review instead.
 - **Affected Contracts / Cuts:** None. Note for `turn_engine` and `campaign_and_events`: `sim_core::capitulate_nation` leaves units on the map; this cut tolerates that state but does not define combat against them.
 - **How to Revisit:** `code_critic_report.md`, Iteration 1.
+
+### DEC-M2-013 — Mid-build design amendment: units that cannot be fought stop a landing (`naval_and_air_ops` §2.3.2, §2.6)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Low (cut-local; no interface, constant or cross-cut contract changes)
+- **Related Findings:** `CODE-001`, `CODE-002`; supersedes the "No design edit" notes in `DEC-M2-012`
+- **Decision:** Amend §2.3.2 and §2.6. A hostile unit is fought only when its controlling power is active. A unit that is not fought and that the view does not show stops a landing with the unit left aboard: an unseen non-hostile unit, a unit of a non-active nation, or an unseen hostile unit whose controlling power is not active. Seen, the last kind refuses the assault with `TargetOccupied`. The same stay-aboard outcome applies to disembarking onto a friendly hex that holds a unit of a non-active nation.
+- **Rationale:** The test author reported that the regression tests for `CODE-001` and `CODE-002` contradicted the design's wording (§2.1 "Hostile", §2.6 rule 1, and the sentence that an occupant of a friendly hex is always seen). Tests and design must say the same thing. The change is not material: it covers states that Cut 9's capitulation rules remove, so the design review is not rerun; the build skill's delta test audit for an amended requirement is run.
+- **Main Alternative & Trade-off:** Leaving the design unchanged would hand Machine 1 tests that contradict the contract.
+- **Affected Contracts / Cuts:** None. Amended requirements for the delta audits: `G-1`, `INV-2`.
+- **How to Revisit:** Design §2.3.2 row `AmphibiousAssault`, §2.6; `tests/landing_on_inactive_forces.rs`.
