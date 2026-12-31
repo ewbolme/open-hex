@@ -2,26 +2,35 @@
 sdd_report_id: TAR-campaign_and_events
 sdd_subsystem_id: campaign_and_events
 review_dispatch: "rolling; peak 4/4; eligible 4; none"
-test_audit_verdict: CHANGES_REQUESTED
+test_audit_verdict: APPROVED
 compacted_agents: []
 unknown_compaction_agents: []
-clean_full_audited_files: ["crates/campaign_and_events/src/unit_tests/calendar.rs", "crates/campaign_and_events/src/unit_tests/command_node_resolution.rs", "crates/campaign_and_events/src/unit_tests/mod.rs", "crates/campaign_and_events/src/unit_tests/static_effects.rs", "crates/campaign_and_events/tests/campaign_actions_influence_and_decisions.rs", "crates/campaign_and_events/tests/campaign_actions_validation_and_war.rs", "crates/campaign_and_events/tests/capitulation_engine.rs", "crates/campaign_and_events/tests/common/mod.rs", "crates/campaign_and_events/tests/common/sandbox_fixture.rs", "crates/campaign_and_events/tests/errors_fow_and_conditions.rs", "crates/campaign_and_events/tests/events_and_decisions_engine.rs", "crates/campaign_and_events/tests/victory_engine.rs", "crates/campaign_and_events/tests/wasm_parity.rs"]
+clean_full_audited_files: ["crates/campaign_and_events/src/unit_tests/calendar.rs", "crates/campaign_and_events/src/unit_tests/command_node_resolution.rs", "crates/campaign_and_events/src/unit_tests/mod.rs", "crates/campaign_and_events/src/unit_tests/static_effects.rs", "crates/campaign_and_events/tests/campaign_action_influence_minor.rs", "crates/campaign_and_events/tests/campaign_action_respond_decision.rs", "crates/campaign_and_events/tests/campaign_action_validator.rs", "crates/campaign_and_events/tests/campaign_actions_validation_and_war.rs", "crates/campaign_and_events/tests/capitulation_engine.rs", "crates/campaign_and_events/tests/common/mod.rs", "crates/campaign_and_events/tests/common/sandbox_fixture.rs", "crates/campaign_and_events/tests/condition_evaluator.rs", "crates/campaign_and_events/tests/error_conversion.rs", "crates/campaign_and_events/tests/events_and_decisions_engine.rs", "crates/campaign_and_events/tests/fow_event_annotation.rs", "crates/campaign_and_events/tests/victory_engine.rs", "crates/campaign_and_events/tests/wasm_parity.rs"]
 ---
 
-# Test Audit Report — `campaign_and_events` (Iteration 1)
+# Test Audit Report — `campaign_and_events` (Iteration 2)
 
 ## Audit Summary
 
-* **Verdict**: `CHANGES_REQUESTED` (`8` 🔴 Blocker, `17` 🟡 Major, `7` 🟢 Nit)
+* **Verdict**: `APPROVED` (`0` 🔴 Blocker, `10` 🟡 Major, `6` 🟢 Nit) — zero Blockers and zero spec conflicts remain; Major/Nit items are recorded for optional follow-up polish without blocking Green implementation.
 * **Review Dispatch**: `rolling; peak 4/4; eligible 4; none`
 * **Design Contract**: `docs/openspec/specs/campaign_and_events/design.md` (`Eval Scope: None`)
 * **Repository Rules**: `AGENTS.md` (plus `DefaultRules` for `sdd_egm_code_auditor_test_maintainability`)
-* **Zero-Test Guardrail**: Passed (`13` unit/integration test files present; zero `eval`-tier deliverables declared)
+* **Zero-Test Guardrail**: Passed (`17` unit/integration test files present; zero `eval`-tier deliverables declared)
+* **Prior-Finding Closure (Iteration 1 -> Iteration 2)**: `27` `RESOLVED`, `5` `PARTIAL` (`TEST-001`, `TEST-010`, `TEST-012`, `TEST-015`, `TEST-022`), `0` `OPEN`.
+* **Active Finding Origin Breakdown**:
+  * **In-delta / partial prior-repair findings (`5` Major, `1` Nit)**: `TEST-001`, `TEST-002`, `TEST-005`, `TEST-009` (new duplication from Iter 1 repair), `TEST-010`, and `TEST-011`.
+  * **`[EARLIER-ROUND MISS]` active findings (`5` Major, `5` Nit)**: `TEST-003`, `TEST-004`, `TEST-006`, `TEST-007` (partial `TEST-015` no-ops plus missed event oracles), `TEST-008`, and `TEST-012`–`TEST-016`.
+  * **Pre-existing (pre-cut legacy, non-blocking)**: `0` (all `17` target test files are `new_in_cut`).
+* **Compaction & Clean Full-Audit Rollup**:
+  * `CompactedAgents`: `[]`
+  * `UnknownCompactionAgents`: `[]`
+  * `CleanFullAuditedFiles`: all `17` target test files (every file audited in `full` mode by all 4 dispatched auditors, each explicitly reporting `compacted: false`).
 * **Dispatched Auditors (all completed, `compacted: false`)**:
-  * `sdd_egm_code_auditor_test_rigor`
-  * `sdd_egm_code_auditor_test_maintainability` (findings strictly capped at 🟡 Major / 🟢 Nit)
-  * `sdd_egm_code_auditor_test_fidelity`
-  * `sdd_egm_code_auditor_practical_verification`
+  * `sdd_egm_code_auditor_test_rigor` (`0` Blocker, `8` Major, `3` Nit)
+  * `sdd_egm_code_auditor_test_maintainability` (`0` Blocker, `2` Major, `2` Nit; strictly capped at 🟡 Major / 🟢 Nit)
+  * `sdd_egm_code_auditor_test_fidelity` (`🟢 PASS`)
+  * `sdd_egm_code_auditor_practical_verification` (`0` Blocker, `0` Major, `1` Nit)
 * **Pruned Auditors**:
   * `sdd_egm_code_auditor_eval_rigor`: 🟢 FAST_PASS: No eval files to audit
 
@@ -29,493 +38,233 @@ clean_full_audited_files: ["crates/campaign_and_events/src/unit_tests/calendar.r
 
 | ID | Severity | Auditor(s) | Location | One-Line Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| TEST-001 | 🔴 Blocker | `test_rigor`, `test_fidelity` | `tests/events_and_decisions_engine.rs:173-200,278-281` | `SetBelligerent` masked into a no-op and never asserted |
-| TEST-002 | 🔴 Blocker | `test_rigor` | `tests/errors_fow_and_conditions.rs:285-303,473-494,554-563,762-780` | `evaluate_condition` misses off-diagonal `Any`/`All`, strict `>=`, and recursion depth |
-| TEST-003 | 🔴 Blocker | `test_rigor` | `tests/campaign_actions_influence_and_decisions.rs:39-43` | `RespondDecision` misses untriggered prompts and multi-option selection |
-| TEST-004 | 🔴 Blocker | `test_rigor` | `tests/capitulation_engine.rs:38-42` | `evaluate_capitulations` misses low-morale intact capitals and `< threshold` cases |
-| TEST-005 | 🔴 Blocker | `test_rigor` | `tests/victory_engine.rs:51-55,126-188` | `evaluate_victory` misses partial side capitulation and `turn > max_rounds` |
-| TEST-006 | 🔴 Blocker | `test_rigor`, `test_fidelity` | `tests/campaign_actions_validation_and_war.rs:249-290,412-415` | `DeclareWar` misses `(true, false)`, controller priority, and minor guards |
-| TEST-007 | 🔴 Blocker | `test_rigor` | `tests/campaign_actions_influence_and_decisions.rs:201-253` | `InfluenceMinor` never tests Axis `-10_000` threshold alignment |
-| TEST-008 | 🔴 Blocker | `test_rigor` | `tests/events_and_decisions_engine.rs:348-352` | Recurring `one_shot: false` events never verified to re-fire |
-| TEST-009 | 🟡 Major | `test_rigor`, `test_fidelity` | `tests/campaign_actions_validation_and_war.rs:174,191-195,208-216` | Precedence test zero-IC `RuleViolation` never activates `InsufficientResources` |
-| TEST-010 | 🟡 Major | `practical_verification` | `tests/wasm_parity.rs:306-323` | `wasm_parity.rs` never compares native vs `wasm32` hashes across targets |
-| TEST-011 | 🟡 Major | `test_fidelity` | `tests/errors_fow_and_conditions.rs:452-462` | Unexecuted fixture passes `Some(bps: 0)` instead of `None` |
-| TEST-012 | 🟡 Major | `test_rigor` | `tests/events_and_decisions_engine.rs:766-872` | `TransferHexes` omits friendly transfers, duplicates, HQ priority, destroyed unit |
-| TEST-013 | 🟡 Major | `test_rigor` | `src/unit_tests/command_node_resolution.rs:165-169` | `SpawnUnit` misses minor default node, air wings, foreign HQ |
-| TEST-014 | 🟡 Major | `test_rigor` | `tests/events_and_decisions_engine.rs:891-893` | Missing pass-wide event headroom/calendar atomicity and timeout victory halt |
-| TEST-015 | 🟡 Major | `test_rigor` | `tests/events_and_decisions_engine.rs:212-216` | Missing effect no-ops, non-clamping mobilization, zero-material strip, controller check |
-| TEST-016 | 🟡 Major | `test_rigor` | `tests/capitulation_engine.rs:258-262` | Capitulation masks conqueror priority; omits neutral and HQ evacuation checks |
-| TEST-017 | 🟡 Major | `test_rigor` | `src/unit_tests/calendar.rs:61-65` | Calendar omits years `<= 0`, `i32::MIN`, large `elapsed_days`, invalid dates |
-| TEST-018 | 🟡 Major | `test_maintainability` | `tests/errors_fow_and_conditions.rs:1-781` | Multi-job file bundles error mapping, `FowSession`, and conditions |
-| TEST-019 | 🟡 Major | `test_maintainability` | `tests/campaign_actions_influence_and_decisions.rs:1-636` | Multi-job file bundles `InfluenceMinor` and `RespondDecision` tests |
-| TEST-020 | 🟡 Major | `test_maintainability` | `tests/campaign_actions_influence_and_decisions.rs:31-53` | Inline `DecisionSpec` boilerplate repeated across five test files |
-| TEST-021 | 🟡 Major | `test_maintainability` | `tests/common/sandbox_fixture.rs:967-1207` | Duplicated nation helpers and oversized builders in `sandbox_fixture.rs` |
-| TEST-022 | 🟡 Major | `test_maintainability` | `tests/events_and_decisions_engine.rs` | Three sprawling multi-behavior mega-methods in `events_and_decisions_engine.rs` |
-| TEST-023 | 🟡 Major | `test_maintainability` | `tests/capitulation_engine.rs` | Sprawling cascade mega-method and duplicated hex-transfer loop |
-| TEST-024 | 🟡 Major | `test_maintainability` | `tests/errors_fow_and_conditions.rs` | Sprawling multi-behavior `annotate_campaign_events` lifecycle test |
-| TEST-025 | 🟡 Major | `test_maintainability` | `tests/campaign_actions_influence_and_decisions.rs` | Multi-behavior `RespondDecision` masking and happy-path test |
-| TEST-026 | 🟢 Nit | `test_rigor`, `test_fidelity`, `test_maintainability` | `tests/errors_fow_and_conditions.rs:187-238` | `PHASE_*` constants unasserted; empty `complete_turn` victory; dead binding |
-| TEST-027 | 🟢 Nit | `test_fidelity` | `tests/events_and_decisions_engine.rs:447-465` | Hardcoded undocumented allocator IDs `"dyn_u_1"` and `"dyn_u_2"` |
-| TEST-028 | 🟢 Nit | `practical_verification` | `BuildPlan` (`Step 4c`) | Step 4c leaves `wasm32` `--lib` clippy check implicit |
-| TEST-029 | 🟢 Nit | `test_maintainability` | `tests/common/mod.rs` | Unused `power_roles` re-export, single-file helpers, `params` abbreviation |
-| TEST-030 | 🟢 Nit | `test_maintainability` | `tests/campaign_actions_validation_and_war.rs` | Borderline two-job file and four unrolled guard checks |
-| TEST-031 | 🟢 Nit | `test_maintainability` | `src/unit_tests/{mod.rs,command_node_resolution.rs,static_effects.rs}` | Long fixture and long table-driven unit test functions |
-| TEST-032 | 🟢 Nit | `test_maintainability` | `tests/wasm_parity.rs` | Long `build_expected_campaign_world` analytical oracle helper |
-
----
-
-## Blocker Findings
-
-### [🔴 Blocker] TEST-001: `EventEffect::SetBelligerent` Is Masked Into a No-Op and Never Verified
-* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:173-200,278-281` (`evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_one_shot`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`, `sdd_egm_code_auditor_test_fidelity`
-* **Verbatim Evidence**:
-  ```rust
-    add_axis_italy(&mut bundle, false);
-    add_italy_minor_albania(&mut bundle, false);
-    ...
-    let mut world = world_with_uk_active(bundle, 402);
-    world
-        .capitulate_nation(&major_nation("italy"))
-        .expect("capitulate Italy so ev_03 skips prompt registration");
-  ```
-* **What's Wrong**:
-  1. `ev_01_diplomacy_and_gauges` is the sole execution of `EventEffect::SetBelligerent` across all 13 test files (targeting `albania` under `italy`), yet line 279 capitulates `italy` *before* `evaluate_campaign_events` runs so `ev_03_capitulated_target_prompt` skips prompt registration.
-  2. Per `design.md` §2.3.3 #1, `SetBelligerent` on an aligned minor whose `controlling_major_power` is capitulated must be a graceful no-op. Lines 292–354 also assert nothing about `albania.belligerent`, `italy.belligerent`, or `first_report.events`. Replacing `EventEffect::SetBelligerent` with an empty `{}` stub passes the entire suite green.
-* **How to Fix**:
-  1. Decouple the fixtures: e.g., add `add_allied_france(&mut bundle)` and capitulate `france` for `ev_03_capitulated_target_prompt` while leaving `italy` active.
-  2. Add dedicated `SetBelligerent` tests covering: (a) a non-belligerent `MajorPower` with 2+ aligned active minors flipping all to `belligerent = true` and emitting `DomainEvent::WarEntered` in ascending `MinorNationId` order; (b) a non-belligerent aligned minor whose active controller is `!belligerent` flipping the controller first and propagating `WarEntered` to controller and active siblings; and (c) explicit graceful no-ops (zero mutation, zero `WarEntered`, `Ok`) for unspawned, capitulated, already-belligerent, unaligned-minor, and capitulated-controller targets.
-
-### [🔴 Blocker] TEST-002: `evaluate_condition` Misses Off-Diagonal `Any`/`All` Cases, Strict `>=` Boundaries, `AlignmentAtLeast`, and `All`/`Any` Depth Recursion
-* **Location**: `crates/campaign_and_events/tests/errors_fow_and_conditions.rs:285-303,473-494,554-563,762-780` (`evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states`, depth test; also `tests/wasm_parity.rs:48`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-        (
-            "Any disjunction true when second child holds",
-            ConditionExpr::Any {
-                conditions: vec![
-                    ConditionExpr::TurnAtLeast { turn: 10 },
-  ```
-* **Coverage Gap**:
-  1. `Any`: Only `Any([false, true]) -> true` is tested for valid inputs; hardcoding `ConditionExpr::Any { .. } => Ok(true)` passes 100% green.
-  2. `All`: Only `All([true, true]) -> true` and `All([false, true]) -> false` exist; evaluating only `conditions[0]` passes 100% green.
-  3. `TurnAtLeast` and `DateAtLeast`: Every `true` evaluation checks exact equality (`1 == 1`, `2 == 2`, `1939-09-15 == 1939-09-15`, including `wasm_parity.rs:48`), never `current > target`; swapping `>=` for `==` passes green.
-  4. `AlignmentAtLeast`: Unaligned `norway` (`Allies 2_500`) is never tested at `Allies 2_499` (`>`, so `==` passes) or `Axis 1` / `Axis 2_500` (dropping `a.side == *side` passes).
-  5. `MAX_CONDITION_DEPTH`: Lines 762–780 wrap solely with `Not`; omitting `depth + 1` in `All`/`Any` recursion passes green.
-* **Recommended Tests**:
-  1. Add the table cases below plus depth-8 (accepted) vs depth-9 (rejected) trees constructed via `All` and `Any` nodes:
-
-     | Input | Expected Result |
-     | :--- | :--- |
-     | `Any([false, false])` | `Ok(false)` |
-     | `Any([true, false])` | `Ok(true)` |
-     | `All([true, false])` | `Ok(false)` |
-     | `TurnAtLeast { turn: 1 }` on Turn 2 | `Ok(true)` |
-     | `DateAtLeast { 1939, 9, 14 }` on Turn 2 | `Ok(true)` |
-     | `AlignmentAtLeast { norway, Allies, 2_499 }` (at Allies 2_500) | `Ok(true)` |
-     | `AlignmentAtLeast { norway, Axis, 1 }` (at Allies 2_500) | `Ok(false)` |
-
-### [🔴 Blocker] TEST-003: `RespondDecision` Never Tests Un-Triggered Own/Same-Side Prompts or Non-Default Option Selection
-* **Location**: `crates/campaign_and_events/tests/campaign_actions_influence_and_decisions.rs:39-43` (`make_decision_event` and `RespondDecision` / `resolve_expired_pending_decisions` tests)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-            default_option_id: slug(option_slug),
-            options: BTreeMap::from([(
-                slug(option_slug),
-                DecisionOptionDef {
-                    label_key: format!("label_{option_slug}"),
-  ```
-* **Coverage Gap**:
-  1. Every test targeting `uk` (active power) or `usa` (same-side ally) pre-populates `set_pending_decision` before calling `RespondDecision`. Checking `prompt.target_major_power == active_power` instead of `pending_decisions`—allowing execution of un-triggered or replayed decisions—passes 100% green.
-  2. Every `DecisionSpec` in the test suite has exactly one option equal to `default_option_id`. Ignoring `action.option_id` in `RespondDecision`, or picking `options.values().next()` instead of `default_option_id` in `resolve_expired_pending_decisions`, passes 100% green.
-* **Recommended Tests**:
-  1. Use multi-option `DecisionSpec` fixtures (`opt_alpha`, `opt_beta` with `default_option_id = opt_beta` and distinct observable effects) and assert: (a) `RespondDecision` selecting non-default `opt_alpha` applies `opt_alpha` and not `opt_beta`; (b) `resolve_expired_pending_decisions` applies `opt_beta`, not lexicographically-first `opt_alpha`.
-  2. Test `RespondDecision` on an un-triggered and an already-answered `uk` event (fails with `RuleViolation` / `PreconditionFailed`, zero mutation) and an un-triggered same-side `usa` event (fails with `RuleViolation`, not `NotOwnedByActivePower`, with bit-identical `CampaignError` to an absent or opposing-side prompt).
-
-### [🔴 Blocker] TEST-004: `evaluate_capitulations` Misses Belligerent Low Morale With Intact Capital and `< threshold` Occupied Capital
-* **Location**: `crates/campaign_and_events/tests/capitulation_engine.rs:38-42` (`evaluate_capitulations_enforces_match_ended_and_eligibility_thresholds`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-    world
-        .set_nation_morale_bps(&minor_nation("belgium"), 2_001)
-        .expect("set Belgium morale 1 bps above capitulation_threshold_bps (2_000)");
-
-    let noop_report = evaluate_capitulations(&mut world).expect("no eligible capitulations");
-  ```
-* **Coverage Gap**:
-  1. No belligerent nation ever has `0 < morale_bps <= capitulation_threshold_bps` with an intact (or same-side/neutral/capitulated-occupied) capital, so sabotaging Rule (b) from `morale_bps == 0` to `morale_bps <= capitulation_threshold_bps` passes 100% green.
-  2. Every Rule (a) capitulation sets morale to exact `2_000 == capitulation_threshold_bps` rather than strictly below it, so replacing `<=` with `==` or omitting the non-capitulated opposing-`PlayableSide` occupier check passes green.
-* **Recommended Tests**:
-  1. Add control and boundary cases:
-
-     | Input | Expected Result |
-     | :--- | :--- |
-     | Belligerent `germany` or `uk`, own capital intact, `morale_bps = 1` and `== threshold` | Does NOT capitulate |
-     | Nation with `morale_bps <= threshold`, capital held by same-side ally, neutral minor, or capitulated enemy | Does NOT capitulate |
-     | Nation with opposing-side-occupied capital, `morale_bps = 1_500` (`0 < morale < 2_000`) | Capitulates |
-
-### [🔴 Blocker] TEST-005: `evaluate_victory` Never Tests Partial Side Capitulation (`any` vs `all`) or `turn > max_rounds`
-* **Location**: `crates/campaign_and_events/tests/victory_engine.rs:51-55,126-188` (`evaluate_victory_declares_winner_on_total_side_capitulation_and_double_extinction`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-        (
-            "all Allies major powers capitulated awards Axis",
-            &["uk", "usa"][..],
-            PlayableSide::Axis,
-            5,
-  ```
-* **Coverage Gap**:
-  1. `victory_engine.rs` never runs `evaluate_victory` when only one major power on a multi-major side has capitulated (`uk` out while `usa` remains active), so replacing `active_allies == 0` with `any_allies_major_capitulated` passes 100% green.
-  2. All `max_rounds` positive tests run at exact `turn == max_rounds` (`2 == 2`), never `turn > max_rounds`, so replacing `turn >= max_rounds` with `turn == max_rounds` passes 100% green.
-* **Recommended Tests**:
-  1. Capitulate `uk` while `usa` stays active (and separately `germany` while `italy` stays active) and assert `winner == None`, empty `events`, and zero `WorldState` mutation.
-  2. Test Rule 2 at `turn = max_rounds + 1` (`3 > 2`) with `is_end_of_round = true`.
-
-### [🔴 Blocker] TEST-006: `DeclareWar` Omits `(true, false)` Belligerency, `opposing_controller` Priority, and Unmasked Minor Rejection Guards
-* **Location**: `crates/campaign_and_events/tests/campaign_actions_validation_and_war.rs:249-290,412-415` (`declare_war_rejections_preserve_validator_executor_parity_and_world_hash`, `declare_war_on_neutral_minor_selects_belligerent_controller_mobilizes_and_emits_exact_events`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`, `sdd_egm_code_auditor_test_fidelity`
-* **Verbatim Evidence**:
-  ```rust
-    let mut bundle = campaign_sandbox_bundle();
-    add_axis_italy(&mut bundle, true);
-    add_italy_minor_albania(&mut bundle, true);
-    let mut world = world_with_uk_active(bundle, 203);
-    world
-        .capitulate_nation(&major_nation("italy"))
-        .expect("capitulate Italy while Albania remains uncapitulated for guard test");
-  ```
-* **What's Wrong**:
-  1. **Missing `(active=true, target=false)` off-diagonal**: Belligerent `uk` declaring war on non-belligerent opposing `italy` or `albania` is untested; replacing `!(active.belligerent && target.belligerent)` with `!active.belligerent` passes green.
-  2. **Masked `opposing_controller` priority and untested non-belligerent flip**: Because `"germany" < "italy"`, ignoring `p.belligerent` still picks `"germany"` in line 412–415. Flipping a *non-belligerent* chosen `opposing_controller` (and propagating `WarEntered` to its aligned minors before neutral `MinorAligned` -> `WarEntered`) is also untested.
-  3. **Masked/missing minor rejection guards**: Lines 251–252 initialize `italy` and `albania` with `initial_belligerent = true` while `uk` is also belligerent, so both capitulated-target cases simultaneously fail mutual belligerency with the exact same error codes (`RuleViolation` / `PreconditionFailed`). Capitulated minor targets (with active controller or neutral `norway`) and already-belligerent opposing aligned minors (`uk` -> `hungary`) are untested.
-* **How to Fix**:
-  1. Initialize `add_axis_italy(&mut bundle, false)` and `add_italy_minor_albania(&mut bundle, false)` in `declare_war_rejections_preserve_validator_executor_parity_and_world_hash` so `!target.capitulated` and `!target_controller.capitulated` are the sole failing guards; add capitulated minor and already-belligerent aligned-minor (`uk` -> `hungary`) rejection cases.
-  2. Add a test where belligerent `uk` declares war on non-belligerent `italy` (and `albania`), asserting no duplicate `uk` `WarEntered` while `italy` and its aligned minors flip.
-  3. Add neutral `DeclareWar` tests where belligerent `italy` beats non-belligerent `germany` (`"germany" < "italy"`), and where all opposing majors are non-belligerent (verifying chosen controller and aligned minors flip before neutral `MinorAligned` -> `WarEntered`).
-
-### [🔴 Blocker] TEST-007: `InfluenceMinor` Never Tests Axis (`-10_000`) Threshold Alignment
-* **Location**: `crates/campaign_and_events/tests/campaign_actions_influence_and_decisions.rs:201-253` (`influence_minor_reaching_threshold_aligns_belligerent_minor_and_consumes_excess_ic`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-    let outcome = assert_campaign_action_accepted_and_execute(
-        &mut uk_world,
-        &CampaignAction::InfluenceMinor {
-            minor_nation_id: slug("norway"),
-            ic_spend: safe_i64(MAX_JS_SAFE_INT),
-  ```
-* **Coverage Gap**:
-  1. Both threshold-join tests run as Allies (`uk`, `usa`, `+10_000`), while Axis (`germany`) only shifts to `None` and `Axis 500`. Checking `updated_signed == 10_000` instead of handling `-10_000` passes 100% green.
-* **Recommended Tests**:
-  1. Add a test where Axis (`germany`) spends IC reaching `-9_950` (must NOT join) and then `-10_000` (must emit `MinorAligned` under `germany`, `WarEntered` with `side_id: axis`, `alignment == None`, and mobilize dormant forces).
-
-### [🔴 Blocker] TEST-008: Recurring (`one_shot: false`) Campaign Events Are Never Verified to Re-Fire
-* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:348-352` (`evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_one_shot`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-    // Second pass: one_shot ev_01/ev_03 do not re-fire, and pending ev_02 does not duplicate.
-    let second_report =
-        evaluate_campaign_events(&mut world).expect("second evaluate_campaign_events pass");
-    assert!(second_report.triggered_events.is_empty());
-    assert!(second_report.registered_decisions.is_empty());
-  ```
-* **Coverage Gap**:
-  1. `ev_02_recurring_decision` is the only `one_shot: false` event in the entire suite, and it remains in `pending_decisions` on pass 2. The test never asserts `!fired_one_shot_events.contains("ev_02_recurring_decision")` or runs a pass after clearing it (nor tests a promptless `one_shot: false` event), so unconditionally marking every triggered event in `fired_one_shot_events` passes 100% green.
-* **Recommended Tests**:
-  1. Assert `!world.diplomacy_weather().fired_one_shot_events.contains("ev_02_recurring_decision")`, clear the pending decision (or add a promptless `one_shot: false` event), re-run `evaluate_campaign_events` with the condition still true, and assert it re-fires while `one_shot: true` events stay suppressed.
+| TEST-001 | 🟡 Major | `test_rigor` | `tests/events_and_decisions_engine.rs:291-404` | `GrantResources` zero-material stripping and non-saturating grant never executed |
+| TEST-002 | 🟡 Major | `test_rigor` | `tests/events_and_decisions_engine.rs:234-284` | `SetBelligerent` no-ops omit unspawned/unaligned minors and mask capitulated targets |
+| TEST-003 | 🟡 Major | `test_rigor` | `tests/condition_evaluator.rs:50-394,471-632` | `evaluate_condition` omits `NationId` arms and `All`/`Any` diagonal pairs |
+| TEST-004 | 🟡 Major | `test_rigor` | `tests/capitulation_engine.rs:209-295,448-477` | `HexCaptured` `has_port` and `has_airfield` flags never asserted true |
+| TEST-005 | 🟡 Major | `test_rigor` | `tests/events_and_decisions_engine.rs:1012-1214` | `TransferHexes` omits intra-effect duplicates, survivor check, and nearest-hex oracle |
+| TEST-006 | 🟡 Major | `test_rigor` | `tests/capitulation_engine.rs:448-549` | `evaluate_capitulations` Conqueror Rule (iii) side isolation is untested |
+| TEST-007 | 🟡 Major | `test_rigor` | `tests/events_and_decisions_engine.rs:291-404,542-642` | `AlignMinor`/`DeclareWar` lack event oracles and extra runtime no-op branches |
+| TEST-008 | 🟡 Major | `test_rigor` | `tests/campaign_action_validator.rs:145-225` | Precedence table omits `InvalidTarget` over `RuleViolation` and `NotOwnedByActivePower` |
+| TEST-009 | 🟡 Major | `test_maintainability` | `tests/campaign_actions_validation_and_war.rs:52-67` | `add_italy_minor_croatia` helper copied across two sibling test files |
+| TEST-010 | 🟡 Major | `test_maintainability` | `tests/events_and_decisions_engine.rs:1426-1551` | Headroom exclusion and calendar overflow bundled in one test |
+| TEST-011 | 🟢 Nit | `practical_verification` | `tests/wasm_parity.rs:27-28,96-149,329-339` | `wasm_parity.rs` pins only final hash, omitting intermediate phase digests |
+| TEST-012 | 🟢 Nit | `test_rigor` | `tests/campaign_actions_validation_and_war.rs:333-525` | Neutral `DeclareWar` omits `MAX_THEATERS-1` and capitulated lower-ID skip |
+| TEST-013 | 🟢 Nit | `test_rigor` | `tests/events_and_decisions_engine.rs:337-341,915-919` | `SetDecisionFlag` false clearing untested; stale `spawn_unit` doc comment |
+| TEST-014 | 🟢 Nit | `test_rigor` | `tests/capitulation_engine.rs:209-295` | Capitulation omits surviving-power attachment and decision preservation control |
+| TEST-015 | 🟢 Nit | `test_maintainability` | `tests/events_and_decisions_engine.rs:1223-1237,1307-1319` | Duplicated German-hex collection loop in `events_and_decisions_engine.rs` |
+| TEST-016 | 🟢 Nit | `test_maintainability` | `tests/victory_engine.rs:156-234` | Four `max_rounds` victory cases unrolled instead of table-driven |
 
 ---
 
 ## Major Findings
 
-### [🟡 Major] TEST-009: Precedence Test `"RuleViolation zero IC beats InsufficientResources"` Never Activates `InsufficientResources`
-* **Location**: `crates/campaign_and_events/tests/campaign_actions_validation_and_war.rs:174,191-195,208-216` (`campaign_action_validator_and_executor_enforce_error_precedence_table`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`, `sdd_egm_code_auditor_test_fidelity`
-* **Verbatim Evidence**:
-  ```rust
-    set_power_available_ic(&mut world, "uk", 5);
-    ...
-        (
-            "RuleViolation zero IC beats InsufficientResources",
-            CampaignAction::InfluenceMinor {
-                minor_nation_id: slug("norway"),
-                ic_spend: safe_i64(0),
-            },
-  ```
-* **What's Wrong**:
-  1. With `uk.available_ic == 5` and `ic_spend == 0`, `5 >= 0` satisfies the IC check, so `InsufficientResources` is not violated. Reversing `InsufficientResources` ahead of `RuleViolation` in `CampaignActionValidator` passes 100% green.
-* **How to Fix**:
-  1. Test an action violating both guards simultaneously—such as `InfluenceMinor { minor_nation_id: slug("canada"), ic_spend: safe_i64(500) }` when `available_ic == 5`—and assert `ValidationErrorCode::RuleViolation` (not `InsufficientResources`).
-
-### [🟡 Major] TEST-010: `wasm_parity.rs` Never Compares Native `x86_64` and `wasm32` `WorldStateHash` Values Across Targets
-* **Location**: `crates/campaign_and_events/tests/wasm_parity.rs:306-323` (`wasm_multi_phase_campaign_playthrough_matches_independent_reference_hash`)
-* **Auditor(s)**: `sdd_egm_code_auditor_practical_verification`
-* **Verbatim Evidence**:
-  ```rust
-    assert_eq!(first_hashes, second_hashes);
-    assert_eq!(
-        first_world.compute_hash(),
-        expected_reference.compute_hash(),
-        "playthrough must match independent sim_core reference WorldStateHash bit-for-bit"
-    );
-  ```
-* **What's Wrong**:
-  1. `build_expected_campaign_world(901)` runs on the *same* target architecture as `run_campaign_playthrough(901)`. Native checks `native_impl == native_ref`; `wasm32` checks `wasm_impl == wasm_ref`. Shared `usize`/architecture-width divergence in `campaign_and_events`, `sim_core`, or `compute_hash` passes silently on both targets despite `design.md` §4.3.1 #2 requiring cross-target parity.
-* **How to Fix**:
-  1. Keep `expected_reference` equality and also assert `first_hashes` (or at least final `first_world.compute_hash()`) against a fixed `WorldStateHash` constant captured from the native run after implementation (or explicitly emit and diff native vs `wasm32` hashes in Step 4c).
-
-### [🟡 Major] TEST-011: Unexecuted Fixture Passes `Some(InitialAlignment { bps: 0 })` Instead of `None` for `alignment: None`
-* **Location**: `crates/campaign_and_events/tests/errors_fow_and_conditions.rs:452-462` (`evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_fidelity`
-* **Verbatim Evidence**:
-  ```rust
-    // Verify neutral minor with `alignment: None` still satisfies threshold_bps == 0 and fails >= 1.
-    world
-        .set_minor_alignment(
-            &slug("norway"),
-            Some(InitialAlignment {
-                side: PlayableSide::Allies,
-                bps: 0,
-            }),
-        )
-        .expect("normalize Norway alignment to None");
-  ```
-* **What's Wrong**:
-  1. Per `design.md` §2.3.2, `campaign_and_events` itself normalizes `0` alignment to `None`. Passing `Some(InitialAlignment { bps: 0 })` without asserting `.alignment.is_none()` either panics at Green if `sim_core` rejects `bps == 0`, or silently tests `Some(..., bps: 0)` instead of `None`.
-* **How to Fix**:
-  1. Pass `None` directly (`world.set_minor_alignment(&slug("norway"), None).expect("clear Norway alignment")`) and assert `world.diplomacy_weather().minor_nations["norway"].alignment.is_none()`.
-
-### [🟡 Major] TEST-012: `TransferHexes` Omits Friendly Transfers, Self/Duplicate No-Ops, `FieldHq` Rules, and Destroyed-Unit Assertions
-* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:766-872` (`transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_resets_supply`, `transfer_hexes_last_hex_field_hq_removal_reparents_all_four_subordinate_kinds`)
+### [🟡 Major] TEST-001: `GrantResources` Runtime Zero-Material Stripping and Non-Saturating Material Additions Never Executed (Prior `TEST-015` Partial)
+* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:291-404` (`evaluate_campaign_events_applies_diplomacy_gauges_and_grant_resources_saturation`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
 * **Verbatim Evidence**:
   ```rust
-    assert_ne!(
-        colocated_field_hq_coord, front_field_hq_coord,
-        "co-located FieldHqs should spread onto distinct friendly hexes when available"
-    );
-  ```
-* **Coverage Gap**:
-  1. Friendly transfers (`can_share_friendly_access == true`), already-owned hexes (zero `HexCaptured`, preserved `supply_level`), duplicate coords in one batch, and unspawned/capitulated `new_owner` no-ops are untested.
-  2. `FieldHq` evacuation preference (`has_field_hq == false` over closer `true`), stacking when all friendly hexes hold HQs, and exclusion of hexes with non-friendly ground units are untested.
-  3. Lines 775–872 never assert `!world.entities().ground_units.contains_key("germany_infantry_1")` after annexing Germany's last hex.
-* **Recommended Tests**:
-  1. Add friendly `TransferHexes` (`canada -> uk` or `uk -> belligerent usa`) asserting units, HQs, attachments, and non-zero `supply_level` stay intact while `HexCaptured` emits.
-  2. Add same-owner, duplicate-coord, and unspawned/capitulated `new_owner` cases; test HQ empty-over-closer-occupied preference and HQ stacking fallback; assert `germany_infantry_1` is destroyed in the last-hex annexation test.
-
-### [🟡 Major] TEST-013: `SpawnUnit` & `resolve_spawn_command_node` Miss Minor Default Node, Air-Wing Spawns, and Foreign `FieldHq` Filtering
-* **Location**: `crates/campaign_and_events/src/unit_tests/command_node_resolution.rs:165-169` (`resolve_spawn_command_node_follows_exact_fallback_priority_chain`); `crates/campaign_and_events/tests/events_and_decisions_engine.rs:558-575`
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-        ResolveNodeCase {
-            label: "NationalHighCommand requested and removed owner_default fall back to lowest TheaterBranchCommand",
-            command_nodes: &full_tree,
-            requested_slug: Some("uk_high_command"),
-            owner_default_slug: Some("uk_hq_removed"),
-  ```
-* **Coverage Gap**:
-  1. Every integration `SpawnUnit` targets `major_nation("uk")`, so passing `owner_default = None` unconditionally passes green.
-  2. Neither `SpawnUnit` nor `minor_mobilization_forces` spawns an air wing (`fighter_wing`, requiring `airfield_level > 0`).
-  3. `command_node_resolution.rs` omits `owner_default = Some("uk_high_command")`, non-lowest `TheaterBranchCommand` as `requested`, `FieldHq` as `owner_default`, and a foreign `FieldHq` sorting below `uk_hq_alpha` in `field_hq_only_tree`.
-* **Recommended Tests**:
-  1. Add an integration `SpawnUnit` test for aligned minor `canada` (`default_command_node_id: Some("uk_theater_west")`) with `command_node_id: None`, plus an air-wing spawn test (primary airfield placement and graceful skip with zero friendly airfields).
-  2. Add the four missing rows (`owner_default = uk_high_command`, `requested = uk_theater_beta`, `owner_default = uk_hq_front`, foreign `germany_hq_00` in `field_hq_only_tree`) to `command_node_resolution.rs`.
-
-### [🟡 Major] TEST-014: `evaluate_campaign_events` Omits Pass-Wide Headroom/Calendar Atomicity; Timeout Omits `TriggerVictory` Halt
-* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:891-893` (`resolve_expired_pending_decisions_aborts_atomically_on_cumulative_headroom_overflow`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-    let overflow_error = resolve_expired_pending_decisions(&mut tight_world, &slug("uk"))
-        .expect_err("cumulative +4 spawns must overflow pass-wide headroom check");
-    assert_eq!(overflow_error.code, CampaignErrorCode::IntegerOverflow);
-  ```
-* **Coverage Gap**:
-  1. `evaluate_campaign_events` has no test for pass-wide cumulative `next_entity_seq` overflow across candidate events (excluding `fired_one_shot_events`, `pending_decisions`, and unchosen `decision_prompt.options`), nor upfront Phase-1 calendar-overflow abort before earlier events fire.
-  2. `resolve_expired_pending_decisions` never tests an earlier expiring decision's `TriggerVictory` halting subsequent pending decisions.
-* **Recommended Tests**:
-  1. Add near-`u64::MAX` cumulative headroom and upfront calendar-overflow tests on `evaluate_campaign_events` verifying zero mutation.
-  2. Add a two-decision timeout test where the first decision's default option triggers `TriggerVictory` and the second stays pending with its effects unapplied.
-
-### [🟡 Major] TEST-015: `EventEffect` Omits Runtime No-Ops, Non-Clamping `AdjustMobilization`, Zero-Material Strip, and `SpawnMinorNation` Controller Check
-* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:212-216`; `crates/campaign_and_events/src/unit_tests/static_effects.rs:111-119`
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-                EventEffect::AdjustMobilization {
-                    nation: major_nation("usa"),
-                    delta_bps: 9_000,
+                EventEffect::GrantResources {
+                    major_power: slug("uk"),
+                    materials: material_map(&[("steel", 1_000)]),
+                    fuel: 1_000,
+                    manpower: 1_000,
                 },
-                EventEffect::AdjustMobilization {
   ```
 * **Coverage Gap**:
-  1. `AdjustMobilization` only tests saturating deltas (`+9_000`, `-9_000`).
-  2. Runtime graceful no-ops for `DeclareWar`, `AlignMinor`, `SpawnMinorNation`, `SpawnUnit`, `AdjustMorale`, `AdjustMobilization`, and `GrantResources` are untested.
-  3. `GrantResources` never tests stripping zero-quantity `materials` entries (`("steel", 0)`), and `static_effects.rs` omits `SpawnMinorNation` with unknown `controlling_major_power`.
+  1. Prior finding `TEST-015` requested coverage for `design.md` §2.3.3 #10's zero-material stripping rule (`saturating-add non-negative materials (stripping zero entries)`). A `0` entry was added only to `src/unit_tests/static_effects.rs:86` (which calls `validate_static_effects`, not runtime execution).
+  2. Across all runtime tests (`events_and_decisions_engine.rs:342-348, 607-612`; `wasm_parity.rs:68-73`), `GrantResources` is never executed with a `0`-quantity material or a non-saturating positive material grant (`steel` is seeded at `MAX_JS_SAFE_INT - 5`, saturating to `MAX_JS_SAFE_INT`). An implementation that inserts `0`-quantity entries into `PowerEconomyState.materials` or unconditionally sets granted materials to `MAX_JS_SAFE_INT` passes the entire suite.
 * **Recommended Tests**:
-  1. Add non-clamping `AdjustMobilization` assertions (`3_000 + 750 == 3_750`, `5_000 - 500 == 4_500`), a dedicated graceful no-op test across those seven variants, a zero-quantity `GrantResources` material test, and an unknown-controller `SpawnMinorNation` row in `static_effects.rs`.
+  1. In `evaluate_campaign_events_applies_diplomacy_gauges_and_grant_resources_saturation`, include both a zero-quantity material (e.g., `("aluminum", 0)`) and a non-saturating positive material (e.g., `("rubber", 25)` or `("raw_materials", 30)`) in `GrantResources.materials`.
+  2. Assert `!uk_economy.materials.contains_key("aluminum")` (stripped) and exact arithmetic addition for the non-saturating material alongside `steel == MAX_JS_SAFE_INT`.
 
-### [🟡 Major] TEST-016: `evaluate_capitulations` Masks Conqueror Selection Priorities and Omits Neutral & Phase 2b-ii `FieldHq`/Batch Checks
-* **Location**: `crates/campaign_and_events/tests/capitulation_engine.rs:258-262` (`evaluate_capitulations_falls_back_to_surviving_allied_major_when_opposing_side_eliminated`)
+### [🟡 Major] TEST-002: `SetBelligerent` Runtime No-Ops Omit Unspawned/Unaligned Minors and Mask Capitulated Targets (Prior `TEST-001` Partial)
+* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:234-284` (`set_belligerent_graceful_noops_emit_no_events_and_preserve_state`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
 * **Verbatim Evidence**:
   ```rust
-    assert_eq!(
-        world
-            .nation_for_slot(london_owner_slot)
-            .expect("resolve slot"),
-        &major_nation("usa")
+                EventEffect::SetBelligerent {
+                    nation: major_nation("france"),
+                    belligerent: true,
+                },
+                EventEffect::SetBelligerent {
+                    nation: minor_nation("belgium"),
+                    belligerent: true,
+                },
   ```
 * **Coverage Gap**:
-  1. Conqueror Rule (i) vs (ii) is masked (`germany` is the only surviving Axis major on capital-occupation tests); Rule (ii)'s belligerent-first preference is masked (`"uk" < "usa"` lexicographically).
-  2. Unaligned neutral capitulation (`norway`, including `conqueror_power == None`), surviving-ally `FieldHq` global ascending `CommandNodeId` evacuation, and excluding Phase-1 batch nations from friendly evacuation targets are untested.
+  1. `design.md` §2.3.3 #1 defines five runtime graceful no-op conditions for `EventEffect::SetBelligerent`: `unspawned`, `capitulated`, `already belligerent`, `unaligned minor`, and `aligned minor whose controlling_major_power is capitulated`. Unspawned `poland` and unaligned `norway` are never passed to `SetBelligerent` at runtime (`static_effects.rs:53-60` only runs Phase-1 static checks), so failing to no-op on unspawned or unaligned minors passes green.
+  2. Capitulated targets `france` and `belgium` both start with `initial_belligerent: true` (`sandbox_fixture.rs:433, 1136`), masking the `!capitulated` guard behind the `already belligerent` early return.
 * **Recommended Tests**:
-  1. Add tests where: (a) belligerent `italy` occupies London while belligerent `germany` survives (`italy` wins Rule (i)); (b) `uk` collapses via morale 0 with non-belligerent `germany` and belligerent `italy` surviving (`italy` wins Rule (ii)); (c) unaligned `norway` capitulates under Rule (a); and (d) surviving-ally `FieldHq`s evacuate in ascending `CommandNodeId` order without landing on batch nations' hexes.
+  1. Add `minor_nation("norway")` (unaligned), `minor_nation("poland")` (unspawned), and non-belligerent capitulated `major_nation("italy")` (plus a non-belligerent capitulated minor) to `set_belligerent_graceful_noops_emit_no_events_and_preserve_state`.
+  2. Assert zero emitted events and `!belligerent` on `norway`, `poland`, `italy`, and `albania`.
 
-### [🟡 Major] TEST-017: `campaign_date_for_turn` Omits Astronomical Years `<= 0`, `i32::MIN`, `elapsed_days > u32::MAX`, and Leap/31-Day Invalids
-* **Location**: `crates/campaign_and_events/src/unit_tests/calendar.rs:61-65` (`campaign_date_for_turn_maps_leap_years_centuries_and_rollovers`)
+### [🟡 Major] TEST-003: `[EARLIER-ROUND MISS]` `evaluate_condition` Leaves One `NationId` Arm Unverified Across Three Variants and Misses `All`/`Any` Diagonal Pairs
+* **Location**: `crates/campaign_and_events/tests/condition_evaluator.rs:50-394,471-632` (`evaluate_condition_evaluates_all_ten_variants_across_true_and_false_states`, `evaluate_condition_rejects_malformed_ast_ids_bounds_keys_and_dates`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
 * **Verbatim Evidence**:
   ```rust
         (
-            "1900 non-leap century skips Feb 29",
-            make_calendar(1900, 2, 28, 1),
-            2,
-            CampaignCalendarDate {
+            "NationBelligerent unspawned Poland",
+            ConditionExpr::NationBelligerent {
+                nation: minor_nation("poland"),
+            },
+            false,
+        ),
+        (
+            "NationCapitulated capitulated Belgium",
+            ConditionExpr::NationCapitulated {
+                nation: minor_nation("belgium"),
+            },
+            true,
+        ),
   ```
 * **Coverage Gap**:
-  1. Every test uses `year >= 1900` and `elapsed_days <= 14`. Truncating `/` instead of `.div_euclid(400)` on negative years, `i32` underflow at `i32::MIN`, `u32` overflow on `elapsed_days`, and invalid `1940-02-30` / `1939-01-32` all pass green.
+  1. `HexControlledBy` only asserts `true` for a major-owned hex (`uk` at `(0, 0)`); its sole minor-owned hex `(1, 2)` is capitulated `belgium` (`false`). Hardcoding `NationId::Minor { .. } => Ok(false)` passes green.
+  2. `NationBelligerent` only asserts `true` for `major("uk")` and tests `minor("poland")` (`false`) plus unknown `major`. Hardcoding `NationId::Minor { .. } => Ok(false)` passes green.
+  3. `NationCapitulated` never passes any `NationId::Major` (active, capitulated, or unknown). Hardcoding `NationId::Major { .. } => Ok(false)` passes green.
+  4. `All` lacks `(false, false) -> false` and `Any` lacks `(true, true) -> true`, allowing XNOR/XOR combinator mutations to pass.
 * **Recommended Tests**:
-  1. Add cases for `0000-02-28 -> 02-29 -> 03-01`, `-1-12-31 -> 0000-01-01`, `-100-02-28 -> 03-01`, `-400-02-28 -> 02-29`, `i32::MIN-01-01` (turn 1), `turn = 100_000, days_per_round = 50_000`, and invalid `1940-02-30` / `1939-01-32`.
+  1. Add active minor `HexControlledBy` (`canada` at `(0, 2)` -> `true`, `norway` at `(0, 4)` on `"neutral_norway"` -> `true`).
+  2. Add `NationBelligerent` for belligerent `minor("canada")` (`true`), spawned non-belligerent `minor("norway")` (`false`), and unknown `minor`.
+  3. Add `NationCapitulated` for active `major("uk")` (`false`), capitulated `major` (`true`), and unknown `major`, plus `All([false, false]) -> false` and `Any([true, true]) -> true`.
 
-### [🟡 Major] TEST-018: Multi-Job Test File Bundling Error Mapping, `FowSession` Lifecycle, and Condition Evaluation
-* **Location**: `crates/campaign_and_events/tests/errors_fow_and_conditions.rs:1-781` (module)
+### [🟡 Major] TEST-004: `[EARLIER-ROUND MISS]` `DomainEvent::HexCaptured` `has_port` and `has_airfield` Routing Flags Never Asserted `true`
+* **Location**: `crates/campaign_and_events/tests/capitulation_engine.rs:209-295,448-477` and `crates/campaign_and_events/tests/events_and_decisions_engine.rs:1012-1135,1141-1214`
+* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
+* **Verbatim Evidence**:
+  ```rust
+    assert!(report.events.iter().any(|event| matches!(
+        event,
+        DomainEvent::HexCaptured {
+            hex,
+            new_owner,
+            ..
+        } if *hex == HexCoord::new(1, 4) && *new_owner == major_nation("germany")
+    )));
+  ```
+* **Coverage Gap**:
+  1. `design.md` §2.1 and §2.3.3 #5 pin `HexCaptured { hex, old_owner, new_owner, has_port: static_hex.port_level > 0, has_airfield: static_hex.airfield_level > 0 }` as the cross-cut trigger for `turn_engine` -> `naval_and_air_ops::reconcile_captured_facility`.
+  2. Across the entire suite, the only assertions inspecting `has_port`/`has_airfield` are on `(11, 5)` and `(10, 4)` (`events_and_decisions_engine.rs:716-739`), where both flags are `false`. Every other `HexCaptured` check asserts only `events.len()` or wildcards `..`—even on Norway's port `(1, 4)` (`port_level: 1`) and UK/Canada airfields/ports (`(0, 0)`, `(0, 2)`, `(5, 5)`). Hardcoding `has_port: false, has_airfield: false` in both `TransferHexes` and `evaluate_capitulations` passes green.
+* **Recommended Tests**:
+  1. Assert full `DomainEvent::HexCaptured` fields—including `old_owner`, `has_port: true` on port hexes (e.g., Norway `(1, 4)` / UK `(5, 5)`), and `has_airfield: true` on airfield hexes (e.g., Canada `(0, 2)` / Germany `(11, 0)`)—in both `capitulation_engine.rs` and `events_and_decisions_engine.rs`.
+
+### [🟡 Major] TEST-005: `TransferHexes` Omits Intra-Effect Duplicates, `germany_infantry_2` Survival, and Nearest-Hex Ground Evacuation Oracle (Prior `TEST-012` Partial)
+* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:1012-1214` (`transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_resets_supply`, `transfer_hexes_preserves_friendly_assets_and_skips_same_owner_or_inactive_recipients`)
+* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
+* **Verbatim Evidence**:
+  ```rust
+    assert!(matches!(
+        relocated_unit_1.location,
+        GroundUnitLocation::LandHex { hex }
+            if hex != sandbox_hex_id(9, 1)
+                && hex != sandbox_hex_id(10, 1)
+                && hex != sandbox_hex_id(10, 2)
+    ));
+  ```
+* **Coverage Gap**:
+  1. `transfer_hexes_preserves_friendly_assets_and_skips_same_owner_or_inactive_recipients` repeats `(1, 1)` only in a *second* `TransferHexes` effect (lines 1152-1161) rather than inside a single `TransferHexes { hexes: vec![(1, 1), (1, 1), (2, 1)] }` slice. Failing to deduplicate within Sub-pass A before committing ownership would emit duplicate `HexCaptured` events and still pass.
+  2. `germany_infantry_2` is spawned on `(10, 2)` (line 1037) and never asserted on after transfer—destroying it passes `verify_cinv6()` and all assertions.
+  3. Across the suite, ground-unit evacuation tests either leave only one free hex or assert only `hex != transferred_hexes`, so evacuating to the farthest hex or maximum `HexId` instead of minimizing `(sim_core::hex_distance, candidate_hex_id)` passes green.
+* **Recommended Tests**:
+  1. Duplicate `(1, 1)` within the first `TransferHexes.hexes` slice and keep asserting `report.events.len() == 2`.
+  2. In `transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_resets_supply`, assert the exact `(hex_distance, HexId)`-minimal evacuated destination for both `germany_infantry_1` (distance-1 lowest `HexId` `(9, 0)`) and `germany_infantry_2` (distance-1 lowest `HexId` `(11, 1)`).
+
+### [🟡 Major] TEST-006: `[EARLIER-ROUND MISS]` `evaluate_capitulations` Conqueror Selection Rule (iii) Side Isolation Is Untested
+* **Location**: `crates/campaign_and_events/tests/capitulation_engine.rs:448-549` (`evaluate_capitulations_collapses_unaligned_neutral_under_capital_occupation`, `evaluate_capitulations_falls_back_to_surviving_allied_major_when_opposing_side_eliminated`, `evaluate_capitulations_skips_hex_transfers_on_double_extinction`)
+* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
+* **Verbatim Evidence**:
+  ```rust
+    assert!(
+        report
+            .events
+            .iter()
+            .all(|event| matches!(event, DomainEvent::NationCapitulated { .. })),
+        "double extinction must skip hex transfers and emit zero HexCaptured events"
+    );
+  ```
+* **Coverage Gap**:
+  1. `design.md` §2.3.4 defines Conqueror Selection Rule (iii) as `the lowest surviving allied major on C's own side`, else (iv) `None` `(e.g., double-extinction or an unaligned neutral whose victor_side has no surviving major powers)`.
+  2. Currently `rule_iii` (line 482) has `usa` as the sole surviving major, `double_extinction` (line 513) has zero surviving majors, and `unaligned_neutral` (line 448) has surviving `germany` matching Rule (i). Omitting the `major.side_id == c.side_id` filter in Rule (iii) passes 100% of tests yet would erroneously hand unaligned neutral `norway`'s hexes to surviving `uk` if `germany` collapses simultaneously.
+* **Recommended Tests**:
+  1. Add a case where `germany` occupies Oslo `(0, 4)`, `norway` drops to morale `3_000`, and `germany` simultaneously drops to morale `0` while `uk`/`usa` survive.
+  2. Assert both `norway` and `germany` capitulate, `germany`'s hexes transfer to `uk`, and `norway`'s remaining hex `(1, 4)` stays owned by `norway` with zero `HexCaptured` event for `(1, 4)`.
+
+### [🟡 Major] TEST-007: `[EARLIER-ROUND MISS]` `EventEffect::AlignMinor` & `DeclareWar` Lack Event/Mobilization Oracles and Extra Runtime No-Op Branches (Also `TEST-015` Partial)
+* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:291-404,542-642` (`evaluate_campaign_events_applies_diplomacy_gauges_and_grant_resources_saturation`, `evaluate_campaign_events_runtime_graceful_noops_preserve_state_without_error`)
+* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
+* **Verbatim Evidence**:
+  ```rust
+    let report = evaluate_campaign_events(&mut world).expect("gauges and aid event");
+    assert_eq!(report.triggered_events, vec![slug("ev_gauges_and_aid")]);
+    assert!(world.diplomacy_weather().major_powers["usa"].belligerent);
+    assert_eq!(
+        world.diplomacy_weather().minor_nations["norway"].controlling_major_power,
+        Some(slug("uk"))
+    );
+  ```
+* **Coverage Gap**:
+  1. `evaluate_campaign_events_applies_diplomacy_gauges_and_grant_resources_saturation` never inspects `report.events` and does not seed `minor_mobilization_forces` for `norway`. An `EventEffect::AlignMinor` skipping `MinorAligned`/`WarEntered` or dormant mobilization, or an `EventEffect::DeclareWar` omitting `WarEntered` for `usa`, passes green.
+  2. `evaluate_campaign_events_runtime_graceful_noops_preserve_state_without_error` tests only capitulated-controller no-ops for `AlignMinor` and `SpawnMinorNation`, leaving already-aligned/spawnable/capitulated-target `AlignMinor`, non-spawnable/already-spawned `SpawnMinorNation`, and unaligned-minor (`norway`) `SpawnUnit` no-ops unexercised.
+* **Recommended Tests**:
+  1. Seed dormant forces for `norway` in `evaluate_campaign_events_applies_diplomacy_gauges_and_grant_resources_saturation` and assert exact `report.events` (`MinorAligned`, `WarEntered(norway)`, `WarEntered(usa)`) plus Norway's mobilized ground unit.
+  2. Expand `evaluate_campaign_events_runtime_graceful_noops_preserve_state_without_error` to cover `AlignMinor` on already-aligned `canada` and `spawnable_midgame` `poland`, `SpawnMinorNation` on non-spawnable `norway`, and `SpawnUnit` on unaligned `norway`.
+
+### [🟡 Major] TEST-008: `[EARLIER-ROUND MISS]` `CampaignActionValidator` Precedence Table Omits `InvalidTarget` Ahead of `RuleViolation` and `NotOwnedByActivePower`
+* **Location**: `crates/campaign_and_events/tests/campaign_action_validator.rs:145-225` (`campaign_action_validator_and_executor_enforce_error_precedence_table`)
+* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
+* **Verbatim Evidence**:
+  ```rust
+        (
+            "InvalidTarget unknown minor beats InsufficientResources (500 > 5 IC)",
+            CampaignAction::InfluenceMinor {
+                minor_nation_id: slug("unknown_minor"),
+                ic_spend: safe_i64(500),
+            },
+            ValidationErrorCode::InvalidTarget,
+            CampaignErrorCode::PreconditionFailed,
+        ),
+  ```
+* **Coverage Gap**:
+  1. `design.md` §2.3.2 pins the exact `ValidationErrorCode` evaluation order: `MatchEnded -> NotActivePower -> DomainNotSupported -> InvalidTarget -> RuleViolation -> NotOwnedByActivePower -> InsufficientResources`.
+  2. Every unknown-minor `InfluenceMinor` test uses positive `ic_spend` (`5` or `500`), so checking `ic_spend < 1` (`RuleViolation`) ahead of `minor_nation_id` existence (`InvalidTarget`) passes green.
+  3. The sole unknown-`option_id` `RespondDecision` test (`campaign_action_respond_decision.rs:265`) targets an actively pending `uk` event, so checking `pending_decision_owner` (`RuleViolation` / `NotOwnedByActivePower`) ahead of `option_id` existence (`InvalidTarget`) passes green.
+* **Recommended Tests**:
+  1. Add `InfluenceMinor { minor_nation_id: "unknown_minor", ic_spend: 0 }` asserting `InvalidTarget` beats `RuleViolation`.
+  2. Add `RespondDecision { event_id: "ev_usa_prompt", option_id: "unknown_option" }` asserting `InvalidTarget` beats `NotOwnedByActivePower` (and an untriggered event with `"unknown_option"` asserting `InvalidTarget` beats `RuleViolation`).
+
+### [🟡 Major] TEST-009: Duplicated `add_italy_minor_croatia` Helper Across Sibling Integration Test Files
+* **Location**: `crates/campaign_and_events/tests/campaign_actions_validation_and_war.rs:52-67` and `crates/campaign_and_events/tests/events_and_decisions_engine.rs:31-46` (`add_italy_minor_croatia`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
 * **Verbatim Evidence**:
   ```rust
-  //! Integration tests for `From<CampaignError> for FowError`, `annotate_campaign_events` across
-  //! `FowSession::{execute_action, mutate_world, complete_turn}`, and `evaluate_condition` across
-  //! all 10 `ConditionExpr` variants, full-AST pre-validation, invalid dates, and `MAX_CONDITION_DEPTH`
-  //! (`G-1`, `G-4`, `INV-1`, `INV-2`).
+  fn add_italy_minor_croatia(bundle: &mut sim_core::ScenarioBundle, initial_belligerent: bool) {
+      add_aligned_minor(
+          bundle,
+          AlignedMinorParameters {
+              minor_slug: "croatia",
   ```
 * **What's Wrong**:
-  1. Breaches `AGENTS.md` ("One job per file"): bundles error conversion, `FowSession` event annotation/redaction, and `evaluate_condition` AST testing in one 781-line file.
+  1. Identical 16-line `add_italy_minor_croatia` helper definitions were copied into both `campaign_actions_validation_and_war.rs:52-67` and `events_and_decisions_engine.rs:31-46` instead of living once in `tests/common/sandbox_fixture.rs` alongside `add_italy_minor_albania`.
+  2. This breaches `AGENTS.md` Layout rules ("Code used by more than one module lives in a shared module. Never copy a helper.") and risks fixture drift if Croatia's capital coordinate or default command node changes.
 * **How to Fix**:
-  1. Split into focused files (e.g., `error_conversion.rs`, `fow_event_annotation.rs`, and `condition_evaluator.rs`).
+  1. Move `add_italy_minor_croatia` into `crates/campaign_and_events/tests/common/sandbox_fixture.rs` immediately after `add_italy_minor_albania`, re-export it from `crates/campaign_and_events/tests/common/mod.rs`, and import it from `common` in both test files.
 
-### [🟡 Major] TEST-019: Multi-Job Test File Bundling `InfluenceMinor` and `RespondDecision` Actions
-* **Location**: `crates/campaign_and_events/tests/campaign_actions_influence_and_decisions.rs:1-636` (module)
+### [🟡 Major] TEST-010: Multi-Behavior Test Bundling Headroom-Exclusion and Calendar-Overflow Scenarios (Prior `TEST-022` Partial)
+* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs:1426-1551` (`evaluate_campaign_events_enforces_pass_wide_headroom_exclusion_and_calendar_overflow_guard`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
 * **Verbatim Evidence**:
   ```rust
-  //! Integration tests for `CampaignAction::InfluenceMinor` and `CampaignAction::RespondDecision`
-  //! covering validation/execution parity, signed alignment math, threshold joining, `CINV-2`
-  //! enemy-prompt masking without error-message oracles, and `next_entity_seq` headroom
-  //! (`G-2`, `G-3`, `INV-2`, `INV-3`, `INV-4`).
+      // Upfront calendar overflow check fails atomically before applying TurnAtLeast effects.
+      let mut calendar_bundle = campaign_sandbox_bundle();
+      calendar_bundle.meta.calendar.start_year = 9_999;
+      calendar_bundle.meta.calendar.days_per_round = u16::MAX;
   ```
 * **What's Wrong**:
-  1. Breaches `AGENTS.md` ("One job per file"): combines 5 `InfluenceMinor` tests and 4 `RespondDecision` tests with disjoint fixtures and contracts.
+  1. Lines `1426-1522` construct a 4-event bundle verifying pass-wide `next_entity_seq` headroom exclusion across fired/pending events and decision options; lines `1524-1550` build a completely separate `calendar_bundle` with `start_year = 9_999` and `turn = u32::MAX` to test the upfront calendar overflow guard.
+  2. This leaves prior finding `TEST-022` partially open and breaches `AGENTS.md` Tests/Layout rules ("One behavior per test" and "Keep functions short enough to read on one screen").
 * **How to Fix**:
-  1. Split into `campaign_action_influence_minor.rs` and `campaign_action_respond_decision.rs`.
-
-### [🟡 Major] TEST-020: Repeated Inline `DecisionSpec` / `DeclarativeEventDef` Construction Across Five Test Files
-* **Location**: `crates/campaign_and_events/tests/campaign_actions_influence_and_decisions.rs:31-53` (repeated inline in `campaign_actions_validation_and_war.rs`, `capitulation_engine.rs`, `events_and_decisions_engine.rs` [5 sites], and `wasm_parity.rs`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  fn make_decision_event(
-      target_power_slug: &str,
-      option_slug: &str,
-      effects: Vec<EventEffect>,
-  ) -> DeclarativeEventDef {
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` ("Code used by more than one module lives in a shared module. Never copy a helper."): identical `DeclarativeEventDef` + `DecisionSpec` boilerplate is copy-pasted ~9 times across 4 sibling files.
-* **How to Fix**:
-  1. Move a small shared `make_decision_event` (supporting multiple options to pair with `TEST-003`) into `tests/common/mod.rs` and reuse it from all 5 files.
-
-### [🟡 Major] TEST-021: Duplicated Nation-Addition Helpers and Oversized Builder Functions in `sandbox_fixture.rs`
-* **Location**: `crates/campaign_and_events/tests/common/sandbox_fixture.rs:967-1207` (`add_allied_france`, `add_axis_italy`, `add_axis_minor_hungary`, `add_italy_minor_albania`, `add_usa_minor_philippines`, `apply_named_hex_overrides`, `sandbox_unit_types`, `sandbox_oob`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  /// Adds belligerent Axis aligned minor `hungary` under `germany` owning capital `(8, 2)`.
-  pub fn add_axis_minor_hungary(bundle: &mut ScenarioBundle) {
-      bundle.factions.minor_nations.insert(
-          slug("hungary"),
-          MinorNationDef {
-  ```
-* **What's Wrong**:
-  1. The 3 `add_*_minor_*` helpers duplicate the same aligned-minor block, and `add_allied_france`/`add_axis_italy` duplicate the same major-power block.
-  2. `apply_named_hex_overrides` (~128 lines), `sandbox_unit_types` (~116 lines), and `sandbox_oob` (~148 lines) exceed one screen (`AGENTS.md`).
-* **How to Fix**:
-  1. Factor into `add_major_power(bundle, parameters)` and `add_aligned_minor(bundle, parameters)`, and split the oversized builders into focused sub-helpers.
-
-### [🟡 Major] TEST-022: Sprawling Multi-Behavior Mega-Methods in `events_and_decisions_engine.rs`
-* **Location**: `crates/campaign_and_events/tests/events_and_decisions_engine.rs` (`evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_one_shot` ~179 lines; `transfer_hexes_two_sub_pass_evacuates_units_colocated_hqs_attachments_and_resets_supply` ~159 lines; `fow_session_cinv2_visibility_canaries_refresh_across_war_spawn_and_transfer` ~125 lines)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn evaluate_campaign_events_applies_core_effects_clamps_saturates_and_enforces_one_shot() {
-      let mut bundle = campaign_sandbox_bundle();
-      add_axis_italy(&mut bundle, false);
-      add_italy_minor_albania(&mut bundle, false);
-  ```
-* **What's Wrong**:
-  1. All three functions bundle multiple independent behaviors and run well past one screen (`AGENTS.md`: "One behavior per test"), which also caused the `SetBelligerent` fixture masking in `TEST-001`.
-* **How to Fix**:
-  1. Split each mega-method into focused single-behavior tests (separate gauge clamping, `GrantResources`, `one_shot`, capitulated-target prompt skip; separate `TransferHexes` evacuation vs supply reset; separate war-entry vs spawn vs attachment-removal `CINV-2` canaries).
-
-### [🟡 Major] TEST-023: Sprawling Mega-Method and Duplicated Hex-Transfer Loop in `capitulation_engine.rs`
-* **Location**: `crates/campaign_and_events/tests/capitulation_engine.rs` (`evaluate_capitulations_cascades_controlling_major_cleans_resources_and_refreshes_fow` ~182 lines; duplicated loop across the two simultaneous-collapse tests)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn evaluate_capitulations_cascades_controlling_major_cleans_resources_and_refreshes_fow() {
-      let mut bundle = campaign_sandbox_bundle();
-      bundle.events.events.insert(
-          slug("ev_uk_decision"),
-  ```
-* **What's Wrong**:
-  1. The ~182-line cascade test mixes cascade ordering, resource cleanup, `FowView` canary revocation, turn advancement, Stage 2 entry, and `Stage2ValidationView` `supply_level == 0`; the two simultaneous-collapse tests duplicate the full-grid hex-reassignment loop (`AGENTS.md`).
-* **How to Fix**:
-  1. Split cascade order/cleanup from `FowSession`/`Stage2ValidationView` visibility and supply refresh, and extract a shared `reassign_power_hexes_except` helper.
-
-### [🟡 Major] TEST-024: Sprawling Multi-Behavior Test in `errors_fow_and_conditions.rs`
-* **Location**: `crates/campaign_and_events/tests/errors_fow_and_conditions.rs` (`annotate_campaign_events_redacts_minor_command_nodes_across_fow_session_lifecycle` ~149 lines)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  // Sanity check: CampaignActionValidator type is directly usable without CompositeActionValidator.
-  let _direct_validator = CampaignActionValidator;
-  ```
-* **What's Wrong**:
-  1. Bundles four distinct checks (`annotate_campaign_events` attribution, `execute_action` `MinorAligned` redaction, `mutate_world` `MinorSpawned` redaction, and `complete_turn` victory emission) into one ~149-line test (see also `TEST-026` regarding the empty victory emission and dead `_direct_validator` binding).
-* **How to Fix**:
-  1. Split into four concise single-behavior tests and remove the dead `_direct_validator` binding.
-
-### [🟡 Major] TEST-025: Multi-Behavior `RespondDecision` Masking & Happy-Path Test
-* **Location**: `crates/campaign_and_events/tests/campaign_actions_influence_and_decisions.rs` (`respond_decision_masks_enemy_prompts_without_cinv2_error_oracle` ~131 lines)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn respond_decision_masks_enemy_prompts_without_cinv2_error_oracle() {
-      let mut bundle = campaign_sandbox_bundle();
-      bundle.events.events.insert(
-  ```
-* **What's Wrong**:
-  1. Combines enemy-prompt masking across three validation views, bit-identical error comparison across untriggered vs pending enemy prompts, and a happy-path UK acceptance check in one ~131-line test (`AGENTS.md`).
-* **How to Fix**:
-  1. Keep `CINV-2` enemy-prompt masking focused on rejection parity (sharing a small `assert_validation_rejected_across_views` helper) and test UK's own pending-decision acceptance separately.
+  1. Split lines `1524-1550` into a standalone `evaluate_campaign_events_aborts_atomically_on_calendar_overflow` test function and narrow the existing test name and doc comment to pass-wide `next_entity_seq` headroom exclusion.
 
 ---
 
@@ -523,10 +272,52 @@ clean_full_audited_files: ["crates/campaign_and_events/src/unit_tests/calendar.r
 
 | ID | Location | What's Wrong | How to Fix |
 | :--- | :--- | :--- | :--- |
-| TEST-026 | `tests/errors_fow_and_conditions.rs:187-238` | Four `PHASE_*` `SimPhaseId` constants are never asserted; `complete_turn` claims `VictoryTriggered` emission but emits empty `events`; retains unused `_direct_validator` binding (`test_rigor`, `test_fidelity`, `test_maintainability`). | Assert exact `SimPhaseId` values for all four `PHASE_*` constants, capitulate `germany` (or reach `max_rounds`) so `VictoryTriggered` is actually logged, and delete `_direct_validator`. |
-| TEST-027 | `tests/events_and_decisions_engine.rs:447-465` | Directly indexes undocumented `sim_core` allocator ID literals `"dyn_u_1"` and `"dyn_u_2"` (`test_fidelity`). | Look up spawned units via `world.ground_unit_at_coord(...)` and assert `poland_unit_id < czech_unit_id` (or derive expected IDs via `allocate_unit_id()` on a clone). |
-| TEST-028 | `BuildPlan` (`Step 4c`) | Leaves `design.md` §4.3.1 #2's `cargo clippy --target wasm32-unknown-unknown -p campaign_and_events --lib -- -D warnings` check implicit (`practical_verification`). | List the `wasm32` `--lib` clippy command explicitly in Step 4c. |
-| TEST-029 | `tests/common/mod.rs` | Unused `power_roles` re-export (`#[allow(unused_imports)]`), several single-consumer `add_*` exports, and abbreviated `params` parameter (`test_maintainability`). | Remove unused `power_roles` re-export, rename `params` to `parameters`, and keep single-file helpers local unless shared after parameterization. |
-| TEST-030 | `tests/campaign_actions_validation_and_war.rs` | Borderline two-job file (`CampaignActionValidator` precedence + `DeclareWar`) and 4 unrolled guard checks in `direct_validator_trait_enforces_match_ended_not_active_power_and_domain_guards` (`test_maintainability`). | Optionally split validator guards into `campaign_action_validator.rs` and convert the 4 numbered guards to a table-driven test. |
-| TEST-031 | `src/unit_tests/{mod.rs,command_node_resolution.rs,static_effects.rs}` | Oversized `minimal_static_scenario` (~276 lines, single caller), inline trees in `command_node_resolution.rs` (~169 lines), and combined valid+23-row invalid table in `static_effects.rs` (~268 lines) (`test_maintainability`). | Split `minimal_static_scenario` into section helpers (or move beside `static_effects.rs`), extract tree builders, and split valid vs invalid effect tests. |
-| TEST-032 | `tests/wasm_parity.rs` | `build_expected_campaign_world` spans ~137 lines across all 5 scripted phases (`test_maintainability`). | Optionally extract per-phase helper functions so each stays within one screen. |
+| TEST-011 | `tests/wasm_parity.rs:27-28,96-149,329-339` | Pins only final `EXPECTED_FINAL_WORLD_HASH_HEX`; overwritten intermediate states (`hashes[1]` alignment, `hashes[2]` `dyn_u_1`, `hashes[3]` pending decision) check only same-target repeatability, and cross-target execution awaits Step 4c (`practical_verification`; `TEST-010` partial). | Replace scalar literal with 7-element `EXPECTED_PLAYTHROUGH_HASHES_HEX: [&str; 7]` (keeping the independent oracle) and verify all 7 digests match across native `x86_64` and `wasm32-unknown-unknown` in Step 4c. |
+| TEST-012 | `tests/campaign_actions_validation_and_war.rs:333-525` | `MAX_THEATERS_PER_POWER` fallback tests `1` and cap, omitting `MAX_THEATERS_PER_POWER - 1`; neutral `DeclareWar` never skips a capitulated lower-ID opposing major (`germany` out while `italy` survives) (`test_rigor`). | Add a `MAX_THEATERS_PER_POWER - 1` assertion verifying `minor_theater_norway` is created, and a case where `germany` is capitulated and `italy` is chosen. |
+| TEST-013 | `tests/events_and_decisions_engine.rs:337-341,915-919` | Every `SetDecisionFlag` passes `value: true` (hardcoding `true` passes); doc comment on `spawn_unit_resolves_minor_owner_default_and_handles_air_wing_spawn_and_skip` claims removed-`FieldHq` fallback on `canada`, which its body omits (`test_rigor`). | Add one `SetDecisionFlag { flag, value: false }` clearing a `true` flag, and either add the `canada` removed-`FieldHq` spawn case or align the doc comment. |
+| TEST-014 | `tests/capitulation_engine.rs:209-295` | Only UK owns a `fixed_attachment` and `pending_decision`, so clearing all attachments/decisions without filtering `owner == C` passes (`test_rigor`). | Seed one surviving `germany` fixed attachment on `(11, 0)` and one `germany` pending decision, asserting both remain intact after UK capitulates. |
+| TEST-015 | `tests/events_and_decisions_engine.rs:1223-1237,1307-1319` | Duplicates the `SANDBOX_HEIGHT` x `SANDBOX_WIDTH` German-hex collection loop differing only in an excluded coordinate slice (`test_maintainability`). | Extract local `collect_power_hexes_except(bundle, owner_slug, keep_coords)` and call it from both tests. |
+| TEST-016 | `tests/victory_engine.rs:156-234` | Unrolls four parallel `max_rounds` setup/advance/evaluate/assert blocks instead of a table-driven loop (`AGENTS.md`) (`test_maintainability`). | Fold all four cases into a single table executed in one loop. |
+
+---
+
+### Prior-Finding Closure
+
+| Prior ID | Status | Evidence |
+| :--- | :---: | :--- |
+| TEST-001 | `PARTIAL` | Propagation fixed (`tests/events_and_decisions_engine.rs:178-229`; `test_fidelity` marked `RESOLVED` on decoupling), but no-ops omit unspawned/unaligned minors and mask capitulated targets (`:234-284`; Iter 2 `TEST-002`). |
+| TEST-002 | `RESOLVED` | `tests/condition_evaluator.rs:50-394,404-415,637-681` covers `All`/`Any` off-diagonal pairs, strict `>=`, and depth 8/9 across `Not`/`All`/`Any`. |
+| TEST-003 | `RESOLVED` | `tests/campaign_action_respond_decision.rs:64-179` covers non-default `opt_alpha`, re-answering, and un-triggered own/same-side rejection; `tests/events_and_decisions_engine.rs:1594-1643` verifies non-first timeout default `opt_beta`. |
+| TEST-004 | `RESOLVED` | `tests/capitulation_engine.rs:88-100,135-203` covers `1_500 < 2_000` occupied capital and intact/non-enemy low-morale controls. |
+| TEST-005 | `RESOLVED` | `tests/victory_engine.rs:38-63,179-197` covers partial Allies/Axis capitulation and `turn == max_rounds + 1`. |
+| TEST-006 | `RESOLVED` | `tests/campaign_actions_validation_and_war.rs:72-223,333-484` isolates capitulation guards, tests `(true, false)` belligerency, and checks belligerent-first `opposing_controller` selection. |
+| TEST-007 | `RESOLVED` | `tests/campaign_action_influence_minor.rs:237-304` verifies Axis stays unaligned at `-9_950` and joins at `-10_000`. |
+| TEST-008 | `RESOLVED` | `tests/events_and_decisions_engine.rs:410-536` verifies `one_shot: false` promptless and decision events re-fire across passes 1–3. |
+| TEST-009 | `RESOLVED` | `tests/campaign_action_validator.rs:145-209` sets `available_ic = 5` with `ic_spend = 500` so `InsufficientResources` is genuinely activated beneath `InvalidTarget`/`RuleViolation`. |
+| TEST-010 | `PARTIAL` | `tests/wasm_parity.rs:27-28,311-340` pins `EXPECTED_FINAL_WORLD_HASH_HEX` (`test_fidelity` marked `RESOLVED` on oracle fidelity), but 6 overwritten intermediate phase hashes remain same-target only and Step 4c cross-target execution is pending (`practical_verification`; Iter 2 `TEST-011`). |
+| TEST-011 | `RESOLVED` | `tests/condition_evaluator.rs:367-390` passes `None` explicitly and asserts `.alignment.is_none()`. |
+| TEST-012 | `PARTIAL` | Friendly transfers, HQ priority/stacking, and destroyed-unit check fixed (`tests/events_and_decisions_engine.rs:1141-1420`), but intra-effect duplicates, `germany_infantry_2` survival, and nearest-hex oracle remain open (Iter 2 `TEST-005`). |
+| TEST-013 | `RESOLVED` | `src/unit_tests/command_node_resolution.rs:138-251` and `tests/events_and_decisions_engine.rs:919-1005` cover foreign `FieldHq` filtering, minor `owner_default`, air-wing spawn, and zero-airfield skip. |
+| TEST-014 | `RESOLVED` | `tests/events_and_decisions_engine.rs:1426-1551,1648-1696` covers pass-wide headroom exclusion, upfront calendar overflow, and timeout `TriggerVictory` halt. |
+| TEST-015 | `PARTIAL` | Non-clamping `AdjustMobilization`, unknown `SpawnMinorNation` controller, and initial no-ops fixed (`static_effects.rs:148-154`; `events_and_decisions_engine.rs:321-336,542-642`), but runtime `GrantResources` zero-material stripping/non-saturating addition and several no-op branches remain unexecuted (Iter 2 `TEST-001`, `TEST-007`). |
+| TEST-016 | `RESOLVED` | `tests/capitulation_engine.rs:383-477,637-725` covers unmasked Rules (i)/(ii), neutral collapse, and Phase 2b-ii `FieldHq` evacuation order/priority/exclusions. |
+| TEST-017 | `RESOLVED` | `src/unit_tests/calendar.rs:108-184,203-214` covers year `0`, negative years, `i32::MIN`, large span, and `1940-02-30` / `1939-01-32` rejections. |
+| TEST-018 | `RESOLVED` | Split into `tests/error_conversion.rs`, `tests/fow_event_annotation.rs`, and `tests/condition_evaluator.rs`. |
+| TEST-019 | `RESOLVED` | Split into `tests/campaign_action_influence_minor.rs` and `tests/campaign_action_respond_decision.rs`. |
+| TEST-020 | `RESOLVED` | Shared `make_multi_option_decision_event` and `make_decision_event` extracted to `tests/common/mod.rs:92-137` and reused across all 5 callers. |
+| TEST-021 | `RESOLVED` | `tests/common/sandbox_fixture.rs` parameterizes `add_major_power` (`1029-1098`) and `add_aligned_minor` (`1101-1127`) and splits builder sub-helpers. |
+| TEST-022 | `PARTIAL` | Split into focused tests except `tests/events_and_decisions_engine.rs:1426-1551`, which still bundles headroom exclusion and calendar overflow (Iter 2 `TEST-010`). |
+| TEST-023 | `RESOLVED` | `tests/capitulation_engine.rs` splits cascade (`209-295`) from FoW refresh (`301-378`) and extracts `reassign_power_hexes_except` (`25-50`). |
+| TEST-024 | `RESOLVED` | `tests/fow_event_annotation.rs` has 4 concise single-behavior tests (`20-60`, `65-107`, `112-165`, `170-210`). |
+| TEST-025 | `RESOLVED` | `tests/campaign_action_respond_decision.rs` splits enemy masking (`185-251`) from happy-path and fallback tests (`64-131`, `320-372`). |
+| TEST-026 | `RESOLVED` | `tests/error_conversion.rs:59-67` asserts `PHASE_*`/ruleset constants; `tests/fow_event_annotation.rs:170-210` asserts non-empty `VictoryTriggered`; dead `_direct_validator` removed and trait exercised at `tests/campaign_action_validator.rs:24-139`. |
+| TEST-027 | `RESOLVED` | Hardcoded `"dyn_u_1"`/`"dyn_u_2"` replaced with `ground_unit_at_coord(...)` and `allocate_unit_id()` lookups. |
+| TEST-028 | `RESOLVED` | `BuildPlan` explicitly includes `cargo clippy -j 8 --target wasm32-unknown-unknown -p campaign_and_events --lib -- -D warnings`. |
+| TEST-029 | `RESOLVED` | `tests/common/mod.rs` uses `LandUnitSpawnParameters` / `parameters` and drops unused `power_roles`. |
+| TEST-030 | `RESOLVED` | Split into `tests/campaign_action_validator.rs` with table-driven guard (`24-139`) and precedence (`145-225`) tests. |
+| TEST-031 | `RESOLVED` | `src/unit_tests/{mod,command_node_resolution,static_effects}.rs` are split into concise sub-helpers. |
+| TEST-032 | `RESOLVED` | `tests/wasm_parity.rs:299-305` delegates to focused per-phase helpers (`160-295`). |
+
+### Pre-Existing (Untouched, Non-Blocking)
+
+None — all 17 target test files have `CutFileOrigin: "new_in_cut"`.
