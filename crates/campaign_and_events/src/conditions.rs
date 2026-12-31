@@ -1,11 +1,12 @@
 //! Pure trusted-host evaluator over all 10 [`ConditionExpr`] variants with full-AST
 //! pre-validation and 1-based depth bounding (`G-4`, `INV-1`, `INV-2`).
 
-use sim_core::{BPS_SCALE, ConditionExpr, HexCoord, MinorNationId, NationId, SideId, WorldState};
+use sim_core::{BPS_SCALE, ConditionExpr, HexCoord, MinorNationId, SideId, WorldState};
 
 use crate::MAX_CONDITION_DEPTH;
 use crate::calendar::{campaign_date_for_turn, validate_proleptic_gregorian_date};
 use crate::diplomacy::{nation_status_or_error, resolve_playable_side};
+use crate::effect_validation::validate_static_nation;
 use crate::error::{CampaignError, CampaignErrorCode, map_sim_error};
 use crate::hex_transfer::resolve_hex_owner;
 
@@ -63,7 +64,9 @@ pub(crate) fn validate_condition_tree(
             validate_hex_controlled_by_condition(world, *hex, side)
         }
         ConditionExpr::NationBelligerent { nation }
-        | ConditionExpr::NationCapitulated { nation } => validate_known_nation(world, nation),
+        | ConditionExpr::NationCapitulated { nation } => {
+            validate_static_nation(world.static_scenario(), nation)
+        }
         ConditionExpr::DecisionFlagSet { flag } => validate_decision_flag_key(flag),
         ConditionExpr::AlignmentAtLeast {
             minor_nation,
@@ -137,22 +140,6 @@ fn validate_turn_at_least(turn: u32) -> Result<(), CampaignError> {
         return Err(CampaignError::new(
             CampaignErrorCode::PreconditionFailed,
             "TurnAtLeast condition requires turn >= 1",
-        ));
-    }
-    Ok(())
-}
-
-/// Validates that `nation` exists in the immutable scenario faction registries.
-fn validate_known_nation(world: &WorldState, nation: &NationId) -> Result<(), CampaignError> {
-    let scenario = world.static_scenario();
-    let known = match nation {
-        NationId::Major { id } => scenario.major_power_defs().contains_key(id),
-        NationId::Minor { id } => scenario.minor_nation_defs().contains_key(id),
-    };
-    if !known {
-        return Err(CampaignError::new(
-            CampaignErrorCode::PreconditionFailed,
-            "condition references unknown nation identifier",
         ));
     }
     Ok(())

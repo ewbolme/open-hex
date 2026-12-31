@@ -100,11 +100,11 @@ where
 }
 
 /// Finishes `find_nearest_ring_hex` in a single `O(W * H)` pass over all hexes with
-/// `hex_distance(origin, candidate) >= min_distance`, preserving exact `(distance, HexId)` order.
+/// `hex_distance(origin, candidate) >= minimum_distance`, preserving exact `(distance, HexId)` order.
 fn scan_remaining_hexes_linear<F>(
     scenario: &StaticScenario,
     origin: HexCoord,
-    min_distance: u32,
+    minimum_distance: u32,
     predicate: &mut F,
 ) -> Result<Option<HexId>, CampaignError>
 where
@@ -117,7 +117,9 @@ where
         let hex_id = HexId(index);
         let coordinate = scenario.hex_coord(hex_id).map_err(map_sim_error)?;
         let distance = hex_distance(origin, coordinate);
-        if distance < min_distance || best.is_some_and(|(best_dist, _)| distance >= best_dist) {
+        if distance < minimum_distance
+            || best.is_some_and(|(best_distance, _)| distance >= best_distance)
+        {
             continue;
         }
         if predicate(hex_id)? {
@@ -128,11 +130,11 @@ where
 }
 
 /// Finishes `find_nearest_prioritized_ring_hex` in a single `O(W * H)` pass over hexes with
-/// `hex_distance(origin, candidate) >= min_distance`, merging with any earlier secondary match.
+/// `hex_distance(origin, candidate) >= minimum_distance`, merging with any earlier secondary match.
 fn scan_remaining_prioritized_linear<F>(
     scenario: &StaticScenario,
     origin: HexCoord,
-    min_distance: u32,
+    minimum_distance: u32,
     mut best_secondary: Option<(u32, HexId)>,
     classify_candidate: &mut F,
 ) -> Result<Option<HexId>, CampaignError>
@@ -146,15 +148,17 @@ where
         let hex_id = HexId(index);
         let coordinate = scenario.hex_coord(hex_id).map_err(map_sim_error)?;
         let distance = hex_distance(origin, coordinate);
-        if distance < min_distance
-            || best_primary.is_some_and(|(best_dist, _)| distance >= best_dist)
+        if distance < minimum_distance
+            || best_primary.is_some_and(|(best_distance, _)| distance >= best_distance)
         {
             continue;
         }
         if let Some(has_field_hq) = classify_candidate(hex_id)? {
             if !has_field_hq {
                 best_primary = Some((distance, hex_id));
-            } else if best_secondary.is_none_or(|(sec_dist, _)| distance < sec_dist) {
+            } else if best_secondary
+                .is_none_or(|(secondary_distance, _)| distance < secondary_distance)
+            {
                 best_secondary = Some((distance, hex_id));
             }
         }

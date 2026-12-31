@@ -55,7 +55,11 @@ fn validate_single_static_effect(
         }
         EventEffect::DeclareWar { aggressor, target } => {
             validate_static_major(scenario, aggressor)?;
-            validate_static_nation(scenario, target)
+            validate_static_nation(scenario, target)?;
+            if let NationId::Minor { id } = target {
+                validate_minor_mobilization_roster(scenario, id)?;
+            }
+            Ok(())
         }
         EventEffect::AlignMinor {
             minor_nation,
@@ -66,7 +70,8 @@ fn validate_single_static_effect(
             controlling_major_power,
         } => {
             validate_static_minor(scenario, minor_nation)?;
-            validate_static_major(scenario, controlling_major_power)
+            validate_static_major(scenario, controlling_major_power)?;
+            validate_minor_mobilization_roster(scenario, minor_nation)
         }
         EventEffect::TransferHexes { hexes, new_owner } => {
             validate_static_nation(scenario, new_owner)?;
@@ -145,7 +150,7 @@ fn validate_static_minor(
 }
 
 /// Validates that `nation` exists in immutable major or minor faction registries.
-fn validate_static_nation(
+pub(crate) fn validate_static_nation(
     scenario: &StaticScenario,
     nation: &NationId,
 ) -> Result<(), CampaignError> {
