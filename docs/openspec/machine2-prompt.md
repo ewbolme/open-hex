@@ -17,15 +17,19 @@ Do NOT work on Machine 1's cuts (`campaign_and_events`, `turn_engine`, `match_pr
 2. **Wave 2 (Start immediately after Cut 10 — do NOT wait for Machine 1):**
    - Branch directly off `origin/goal-mode` (NOT off `cut-10`): `git fetch origin goal-mode && git checkout -b cut-17-europe-atlantic-scenario origin/goal-mode`
    - Complete **Cut 17 (`europe_atlantic_scenario`)** end-to-end (`sdd_impl_status: VERIFIED` in `docs/openspec/specs/europe_atlantic_scenario/design.md`) under `scenarios/europe_atlantic/` and push `origin/cut-17-europe-atlantic-scenario`. (Depends only on Cut 1 `scenario_schema`; zero overlap with `Cargo.toml` or Machine 1.)
-3. **Autonomous Sync Barrier A (Wait for `turn_engine` on `origin/goal-mode` — zero human babysitting):**
-   - Run `git fetch origin goal-mode` and check whether `origin/goal-mode:docs/openspec/specs/turn_engine/design.md` exists and contains `sdd_impl_status: VERIFIED` (and `crates/turn_engine/Cargo.toml` exists on `origin/goal-mode`).
-   - If not yet ready, do NOT stop or ask the user to merge: wait 10 minutes between checks (using your scheduler/timer if available, otherwise a quiet 10-minute sleep before re-fetching `origin/goal-mode`; never tight-loop or busy-poll) and resume automatically the moment `turn_engine` is `VERIFIED` on `origin/goal-mode`.
+3. **Autonomous Sync Barrier A (Peer-Review Machine 1 & Wait for `turn_engine` — zero human babysitting):**
+   - Run `git fetch origin goal-mode`.
+   - **Peer review while at the gate:** As soon as `origin/goal-mode` contains `VERIFIED` Cut 9 (`campaign_and_events`) and/or Cut 11 (`turn_engine`), review Machine 1's implementation from a downstream consumer's perspective (`standard_ai`, `wasm_bridge`, `web_client` ergonomics, edge cases, invariants, and `AGENTS.md` readability) and publish concise, actionable notes under `docs/openspec/peer-notes/m2-review-of-<cut>.md` on branch `origin/peer-notes-m2` (see Peer Review Protocol below).
+   - **Consume Machine 1's peer notes on your Cuts 10 & 17:** Check `origin/goal-mode:docs/openspec/peer-notes/m1-review-of-naval_and_air_ops.md` and `m1-review-of-europe_atlantic_scenario.md` once merged; if Machine 1 left suggestions, run at most one bounded revision pass before moving on.
+   - **Continue condition:** Check whether `origin/goal-mode:docs/openspec/specs/turn_engine/design.md` exists and contains `sdd_impl_status: VERIFIED` (and `crates/turn_engine/Cargo.toml` exists on `origin/goal-mode`). If not yet ready, wait 10 minutes between checks (using your scheduler/timer if available, otherwise a quiet 10-minute sleep before re-fetching `origin/goal-mode`; never tight-loop) and resume automatically the moment `turn_engine` is `VERIFIED` on `origin/goal-mode` (and Machine 1 has had a chance to respond to any unread peer note on `turn_engine`, or proceed after recording your note if `turn_engine` is ready and no blocking interface flaw exists).
 4. **Wave 3 (Immediately after Sync Barrier A clears):**
    - Branch off updated `origin/goal-mode`: `git checkout -b cut-13-standard-ai origin/goal-mode`
    - Complete **Cut 13 (`standard_ai`)** end-to-end (`sdd_impl_status: VERIFIED` in `docs/openspec/specs/standard_ai/design.md`) and push `origin/cut-13-standard-ai`.
-5. **Autonomous Sync Barrier B (Wait for `match_protocol` + `standard_ai` merged on `origin/goal-mode`):**
-   - Run `git fetch origin goal-mode` and check whether BOTH `origin/goal-mode:docs/openspec/specs/match_protocol/design.md` AND `origin/goal-mode:docs/openspec/specs/standard_ai/design.md` contain `sdd_impl_status: VERIFIED` (confirming Machine 1 finished Cut 12 and merged both Cuts 12 and 13 into `origin/goal-mode`).
-   - If not yet ready, recheck every 10 minutes (never tight-loop) and resume automatically once both are `VERIFIED` on `origin/goal-mode`.
+5. **Autonomous Sync Barrier B (Peer-Review Cut 12 & Wait for `match_protocol` + `standard_ai` on `origin/goal-mode`):**
+   - Run `git fetch origin goal-mode`.
+   - **Peer review while at the gate:** As soon as `origin/goal-mode` contains `VERIFIED` Cut 12 (`match_protocol`), review it from Cut 14 `wasm_bridge` / Cut 16 `web_client`'s perspective and publish `docs/openspec/peer-notes/m2-review-of-match_protocol.md` on `origin/peer-notes-m2`.
+   - **Consume Machine 1's peer notes on your Cut 13:** Read `origin/goal-mode:docs/openspec/peer-notes/m1-review-of-standard_ai.md` once merged and take any worthwhile suggestions into account (at most one bounded revision pass on a follow-up fix commit before Wave 4).
+   - **Continue condition:** Proceed to Wave 4 once BOTH `origin/goal-mode:docs/openspec/specs/match_protocol/design.md` AND `origin/goal-mode:docs/openspec/specs/standard_ai/design.md` contain `sdd_impl_status: VERIFIED`. If not yet ready, recheck every 10 minutes (never tight-loop) and resume automatically.
 6. **Wave 4 — Full WASM & Browser UI Stack (No more barriers — run straight to MVP completion):**
    - **Cut 14 (`wasm_bridge`):** Branch `cut-14-wasm-bridge` off `origin/goal-mode`. Verify `wasm-pack` and `wasm-bindgen-cli@0.2.130` are installed first (install if missing). Complete Cut 14 (`sdd_impl_status: VERIFIED`) and push `origin/cut-14-wasm-bridge`.
    - **Cut 15 (`map_renderer`):** Branch `cut-15-map-renderer` off `cut-14-wasm-bridge` (or updated `origin/goal-mode` if Machine 1 already merged Cut 14). Complete Cut 15 (`sdd_impl_status: VERIFIED`) and push `origin/cut-15-map-renderer`.
@@ -36,6 +40,16 @@ Do NOT work on Machine 1's cuts (`campaign_and_events`, `turn_engine`, `match_pr
 ### OPTIONAL VISUAL REFERENCE FOR CUT 17 & CUT 15
 - You may use computer use to open Uber's H3 web viewer (e.g., h3geo.org) as a visual geographic reference for how a hex grid overlays Europe and the North Atlantic (coastline shapes, strait chokepoints like Gibraltar/English Channel/Skagerrak, island spacing, and hex overlay styling).
 - Keep all authored scenario data and rendering strictly on Open-Hex's frozen flat-top `odd-q` coordinate system (`scenario_schema` / `sim_core`) — treat H3 strictly as a visual reference, never as a runtime dependency or coordinate format.
+
+### CROSS-MACHINE PEER REVIEW PROTOCOL (AT SYNC BARRIERS — SINGLE-PASS, BOUNDED)
+- **Writing notes on Machine 1's cuts (`campaign_and_events`, `turn_engine`, `match_protocol`):**
+  - Publish one concise markdown note per reviewed cut at `docs/openspec/peer-notes/m2-review-of-<cut>.md` on dedicated branch `peer-notes-m2` (`git checkout -B peer-notes-m2 origin/goal-mode`, add/commit your note, `git push origin peer-notes-m2`; if `origin/peer-notes-m2` already exists, base off it so earlier notes are preserved).
+  - Focus strictly on high-signal feedback: downstream integration ergonomics, overlooked edge cases, `CINV-*` / `FowView` / `wasm32` risks, and `AGENTS.md` clarity (aim for 3–8 concrete, file-referenced items — no nitpicking).
+  - Machine 1 fetches `origin/peer-notes-m2`, merges your note into `goal-mode` with an `## Owner Response` (`ACCEPTED` / `DEFERRED` / `DECLINED` + 1-line rationale), and optionally applies one bounded revision pass before continuing.
+- **Actively responding to Machine 1's notes on your cuts (`naval_and_air_ops`, `europe_atlantic_scenario`, `standard_ai`):**
+  - When Machine 1 merges your verified cut into `origin/goal-mode`, it will write `docs/openspec/peer-notes/m1-review-of-<cut>.md` on `origin/goal-mode`.
+  - Before starting your next wave, read each unread `m1-review-of-<cut>.md` note, decide objectively on each item (`ACCEPTED`, `DEFERRED`, or `DECLINED` with a 1-line rationale), and append `## Owner Response` to that file.
+  - For any `ACCEPTED` item worth revising, apply **at most one bounded revision pass** (re-running affected tests, `cargo fmt --check`, native & `wasm32` `clippy -- -D warnings`, and `xtask check`; never weaken invariants or start an infinite back-and-forth loop) on a short branch `peer-fix-m2-<cut>` pushed to `origin/peer-fix-m2-<cut>` (or directly into your Wave 4 stack if already in Wave 4), then proceed immediately.
 
 ### GIT & PARALLEL-COORDINATION RULES (PREVENT MERGE CONFLICTS WITH MACHINE 1)
 - **Never push directly to `goal-mode`, never force-push, and never amend pushed commits.** Work strictly on the exact branch names listed above (`cut-10-naval-and-air-ops`, `cut-17-europe-atlantic-scenario`, `cut-13-standard-ai`, `cut-14-wasm-bridge`, `cut-15-map-renderer`, `cut-16-web-client`) so Machine 1 can discover and merge them automatically once `sdd_impl_status: VERIFIED` lands.
