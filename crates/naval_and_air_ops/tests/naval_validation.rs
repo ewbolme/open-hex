@@ -1,13 +1,16 @@
-//! Accept and reject rules of the naval actions (design section 2.3.2; G-1, G-2, G-5, INV-3,
-//! INV-5). Rejections are checked through the validator and through a direct call.
+//! Accept and reject rules of the naval actions (design section 2.3.2; G-1, G-2, G-3, G-6,
+//! INV-3, INV-5). Rejections are checked through the validator and through a direct call.
 
 mod common;
 
 use common::actions::{assemble, convoy_mission, disband, naval_attack, sail};
 use common::forces::{
-    dock_ship, place_embarked_unit, place_task_force, set_fuel, set_owner, set_weather,
+    dock_ship, place_embarked_unit, place_german_submarine, place_task_force, set_fuel, set_owner,
+    set_weather,
 };
-use common::scenario::{DOVER, KIEL, SCAPA, UK_BEACH, at, nation, slug, uk_turn, usa_enters_war};
+use common::scenario::{
+    DOVER, KIEL, SCAPA, UK_BEACH, at, give_turn_to_germany, nation, slug, uk_turn, usa_enters_war,
+};
 use common::session::{assert_rejected, unchanged, validate};
 use fog_of_war::ValidationErrorCode::{
     BelligerentRequired, InsufficientMovementPoints, InsufficientResources, InvalidCommandNode,
@@ -46,6 +49,12 @@ fn invalid_assembly_is_rejected() {
     assert_rejected(
         &world,
         vec![
+            (
+                "port off the map",
+                unchanged,
+                assemble(at(99, 9), &["frigate"], sea),
+                OutOfBounds,
+            ),
             (
                 "sea hex off the map",
                 unchanged,
@@ -201,10 +210,11 @@ fn invalid_path_is_rejected() {
                 sail("squadron", &[UK_BEACH]),
                 InvalidTerrain,
             ),
+            // Three steps cost ceil(3 x 3 / 6) = 2 fuel, and the first alone costs 1.
             (
-                "no fuel",
-                |world| set_fuel(world, "uk", 0),
-                sail("squadron", &[at(4, 2)]),
+                "one fuel short for the whole path",
+                |world| set_fuel(world, "uk", 1),
+                sail("squadron", &[at(4, 2), at(5, 2), at(6, 2)]),
                 InsufficientResources,
             ),
         ],
@@ -217,6 +227,16 @@ fn path_that_uses_all_movement_points_is_accepted() {
     let world = world_with_fleet(&[("frigate", "destroyer")]);
     let six_steps: Vec<_> = (4..=9).map(|column| at(column, 2)).collect();
     assert_eq!(validate(&world, &sail("squadron", &six_steps)), Ok(()));
+}
+
+/// Checks that the exact fuel for a whole path is enough.
+#[test]
+fn path_with_exactly_enough_fuel_is_accepted() {
+    let mut world = world_with_fleet(&[("frigate", "destroyer")]);
+    // Three steps cost ceil(3 x 3 / 6) = 2 fuel.
+    set_fuel(&mut world, "uk", 2);
+    let order = sail("squadron", &[at(4, 2), at(5, 2), at(6, 2)]);
+    assert_eq!(validate(&world, &order), Ok(()));
 }
 
 /// Checks every reason to refuse an attack by a fleet without a carrier.
@@ -355,14 +375,8 @@ fn invalid_convoy_mission_is_rejected() {
 fn escort_of_a_hostile_route_is_rejected() {
     let mut world = uk_turn();
     usa_enters_war(&mut world);
-    place_task_force(
-        &mut world,
-        "wolfpack",
-        "germany",
-        at(10, 2),
-        &[("u_1", "submarine")],
-    );
-    common::scenario::give_turn_to_germany(&mut world);
+    place_german_submarine(&mut world, at(10, 2));
+    give_turn_to_germany(&mut world);
     let escort = convoy_mission("wolfpack", "convoy_uk_usa", ConvoyMissionKind::Escort);
     assert_rejected(
         &world,

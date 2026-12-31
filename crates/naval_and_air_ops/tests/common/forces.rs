@@ -1,13 +1,15 @@
-//! Placement of forces and direct state changes through `sim_core` mutators.
+//! Test access to world state: placement of forces, direct changes through `sim_core` mutators,
+//! readers for the values that tests compare, and a check for a call's only combat report.
 
 use fog_of_war::{CombatDomain, RawCombatReport};
 use sim_core::{
     ActiveAirDirective, ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirWingState,
-    ConvoyMissionAssignment, FixedAttachmentState, GroundUnitLocation, GroundUnitState, HexCoord,
-    HexId, PortShipState, ShipRecord, TaskForceState, VeterancyXp, WeatherState, WorldState,
+    CombatSupportInput, ConvoyMissionAssignment, FixedAttachmentState, GroundUnitLocation,
+    GroundUnitState, HexCoord, HexId, PlayableSide, PortShipState, ShipRecord, TaskForceState,
+    VeterancyXp, WeatherState, WorldState,
 };
 
-use super::scenario::{DOVER, at, hex, nation, slug};
+use super::scenario::{DOVER, EMDEN, GERMAN_BEACH, KIEL, at, hex, nation, slug};
 
 /// Names the theater of the power that controls `owner`.
 fn theater(owner: &str) -> String {
@@ -66,7 +68,13 @@ pub fn place_task_force(
 }
 
 /// Places a rested full-strength air wing at `airfield`.
-pub fn place_wing(world: &mut WorldState, wing: &str, wing_type: &str, owner: &str, at: HexCoord) {
+pub fn place_wing(
+    world: &mut WorldState,
+    wing: &str,
+    wing_type: &str,
+    owner: &str,
+    airfield: HexCoord,
+) {
     world
         .add_air_wing(
             slug(wing),
@@ -74,7 +82,7 @@ pub fn place_wing(world: &mut WorldState, wing: &str, wing_type: &str, owner: &s
                 unit_type_id: slug(wing_type),
                 owner_nation: nation(owner),
                 command_node_id: slug(&theater(owner)),
-                airfield_hex: hex(at),
+                airfield_hex: hex(airfield),
                 strength_bps: 10_000,
                 veterancy: VeterancyXp::ZERO,
                 refit_tier: 0,
@@ -146,17 +154,56 @@ pub fn place_embarked_unit(world: &mut WorldState, unit: &str, owner: &str, task
         .expect("embark ground unit");
 }
 
+/// Places the UK transport group `landing_force` at `sea_hex` with rested `marines` aboard.
+pub fn place_landing_force(world: &mut WorldState, sea_hex: HexCoord, ships: &[(&str, &str)]) {
+    place_task_force(world, "landing_force", "uk", sea_hex, ships);
+    place_embarked_unit(world, "marines", "uk", "landing_force");
+}
+
+/// Places the pre-war USA's Task Force `americans` with the destroyer `reuben`.
+pub fn place_neutral_destroyer(world: &mut WorldState, sea_hex: HexCoord) {
+    place_task_force(
+        world,
+        "americans",
+        "usa",
+        sea_hex,
+        &[("reuben", "destroyer")],
+    );
+}
+
+/// Places the German Task Force `hunters` with the destroyer `z_1`.
+pub fn place_german_destroyer(world: &mut WorldState, sea_hex: HexCoord) {
+    place_task_force(
+        world,
+        "hunters",
+        "germany",
+        sea_hex,
+        &[("z_1", "destroyer")],
+    );
+}
+
+/// Places the German Task Force `wolfpack` with the submarine `u_1`.
+pub fn place_german_submarine(world: &mut WorldState, sea_hex: HexCoord) {
+    place_task_force(
+        world,
+        "wolfpack",
+        "germany",
+        sea_hex,
+        &[("u_1", "submarine")],
+    );
+}
+
 /// Builds a battery with an anti-aircraft and a coastal rating on `land_hex`.
 pub fn place_battery(
     world: &mut WorldState,
+    battery: &str,
     owner_power: &str,
     land_hex: HexCoord,
-    aa_rating: u16,
-    coastal_battery: u16,
+    (aa_rating, coastal_battery): (u16, u16),
 ) {
     world
         .add_fixed_attachment(FixedAttachmentState {
-            id: slug("battery"),
+            id: slug(battery),
             owner_power: slug(owner_power),
             hex: hex(land_hex),
             fort_bonus: 0,
@@ -164,6 +211,31 @@ pub fn place_battery(
             coastal_battery,
         })
         .expect("place battery");
+}
+
+/// Gives the German beach two batteries that defend it, with 10 + 5 anti-aircraft and 12 + 8
+/// coastal rating, and two that must not count: a UK battery there and a German one in Kiel.
+pub fn place_mixed_batteries(world: &mut WorldState) {
+    place_battery(world, "beach_battery_1", "germany", GERMAN_BEACH, (10, 12));
+    place_battery(world, "beach_battery_2", "germany", GERMAN_BEACH, (5, 8));
+    place_battery(world, "uk_battery", "uk", GERMAN_BEACH, (40, 40));
+    place_battery(world, "kiel_battery", "germany", KIEL, (40, 40));
+}
+
+/// Leaves combat support for an attack on Emden set, as if it had not been cleared.
+pub fn leave_stale_support(world: &mut WorldState) {
+    world
+        .set_combat_support(CombatSupportInput {
+            target_hex: hex(EMDEN),
+            attacker_side: PlayableSide::Allies,
+            cas_attack_bonus_bps: 1_000,
+            cas_defense_penalty_bps: 0,
+            shore_bombardment_attack_bonus_bps: 0,
+            shore_bombardment_defense_penalty_bps: 0,
+            supporting_air_wings: [].into(),
+            supporting_task_forces: [].into(),
+        })
+        .expect("leave stale support");
 }
 
 /// Assigns a convoy mission without spending fuel or the Task Force's action.
@@ -185,7 +257,7 @@ pub fn assign_convoy_mission(
 }
 
 /// Sets the hit points and experience of a ship at sea.
-pub fn set_ship(
+pub fn set_ship_hp_and_experience(
     world: &mut WorldState,
     task_force: &str,
     ship: &str,
@@ -211,11 +283,24 @@ pub fn refit_ship(world: &mut WorldState, task_force: &str, ship: &str) {
         .expect("refit ship");
 }
 
-/// Sets the strength of a wing and leaves it without experience.
-pub fn set_wing_strength(world: &mut WorldState, wing: &str, strength_bps: u16) {
+/// Sets the strength and experience of a wing.
+pub fn set_wing_strength_and_experience(
+    world: &mut WorldState,
+    wing: &str,
+    strength_bps: u16,
+    experience: u32,
+) {
+    let veterancy = VeterancyXp::new(experience).expect("experience in range");
     world
-        .set_air_wing_strength_and_xp(&slug(wing), strength_bps, VeterancyXp::ZERO, None, None)
+        .set_air_wing_strength_and_xp(&slug(wing), strength_bps, veterancy, None, None)
         .expect("set wing strength");
+}
+
+/// Refits a full-strength wing to the first `hardware` tier.
+pub fn refit_wing(world: &mut WorldState, wing: &str) {
+    world
+        .set_air_wing_strength_and_xp(&slug(wing), 10_000, VeterancyXp::ZERO, Some(1), None)
+        .expect("refit wing");
 }
 
 /// Sets a power's fuel stockpile.

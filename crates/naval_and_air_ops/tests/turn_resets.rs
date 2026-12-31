@@ -78,10 +78,9 @@ fn expiry_keeps_readiness() {
     assert!(wing_state(&world, "uk_wing").has_acted);
 }
 
-/// Checks that after Germany capitulates, Finland's raider and fighters lose their missions and
-/// take no part in convoy operations or interception.
-#[test]
-fn minor_nation_of_a_capitulated_power_takes_no_part() {
+/// Starts the UK turn just after Germany capitulated and its missions expired. Finland's fleet
+/// raided a convoy route and its fighters covered `(20, 2)`.
+fn world_after_german_capitulation() -> WorldState {
     let mut world = uk_turn();
     usa_enters_war(&mut world);
     place_forces_on_missions(&mut world, "finland", ActiveConvoyMissionKind::Raid);
@@ -90,13 +89,30 @@ fn minor_nation_of_a_capitulated_power_takes_no_part() {
     place_wing_on_mission(&mut world, fighters, cover, (at(20, 2), 2));
     capitulate(&mut world, "germany");
     expire_power_missions(&mut world, &slug("germany")).expect("missions expire");
+    world
+}
+
+/// Checks that the minor nation of a capitulated power loses its missions.
+#[test]
+fn capitulation_ends_the_missions_of_minor_nations() {
+    let world = world_after_german_capitulation();
     assert_eq!(has_missions(&world, "finland"), (false, false));
     assert_eq!(wing_state(&world, "finnish_fighters").directive, None);
+}
 
-    let convoys = resolve_convoy_operations(&mut world).expect("convoy operations resolve");
-    assert_eq!(convoys, NavalAirOutcome::default());
+/// Checks that such a minor nation no longer raids convoys.
+#[test]
+fn minor_nation_of_a_capitulated_power_does_not_raid() {
+    let mut world = world_after_german_capitulation();
+    let outcome = resolve_convoy_operations(&mut world).expect("convoy operations resolve");
+    assert_eq!(outcome, NavalAirOutcome::default());
     assert_eq!(route_interdiction(&world, "convoy_uk_usa"), Some(0));
+}
 
+/// Checks that such a minor nation no longer intercepts.
+#[test]
+fn minor_nation_of_a_capitulated_power_does_not_intercept() {
+    let mut world = world_after_german_capitulation();
     place_wing(&mut world, "bomber_1", "bomber", "uk", LONDON);
     let patrol = air_mission("bomber_1", AirDirectiveKind::ReconNavalPatrol, at(20, 2), 1);
     let (after, _) = execute(&world, &patrol);

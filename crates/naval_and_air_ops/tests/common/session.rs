@@ -1,11 +1,14 @@
 //! Drives actions through a real `FowSession`, following the `action_seq` rule of design
 //! section 2.2.3.
 
+use std::fmt::Debug;
+
 use fog_of_war::{
     CompositeActionValidator, FowError, FowErrorCode, FowSession, ValidationErrorCode,
 };
 use naval_and_air_ops::{
-    NavalAirActionValidator, NavalAirErrorCode, NavalAirOutcome, execute_naval_air_action,
+    NavalAirActionValidator, NavalAirError, NavalAirErrorCode, NavalAirOutcome,
+    execute_naval_air_action,
 };
 use sim_core::{NavalAirAction, TurnAction, WorldState};
 
@@ -70,6 +73,18 @@ pub fn validate(world: &WorldState, action: &NavalAirAction) -> Result<(), Valid
         .map_err(|error| error.code())
 }
 
+/// Checks that a call fails its precondition and leaves the world unchanged (INV-3).
+pub fn assert_precondition_failure<T: Debug>(
+    label: &str,
+    mut world: WorldState,
+    call: impl FnOnce(&mut WorldState) -> Result<T, NavalAirError>,
+) {
+    let hash_before = world.compute_hash();
+    let error = call(&mut world).expect_err(label);
+    assert_eq!(error.code, NavalAirErrorCode::PreconditionFailed, "{label}");
+    assert_eq!(world.compute_hash(), hash_before, "{label}");
+}
+
 /// Checks that each case is rejected by the validator with its code, and by a direct call without
 /// any mutation (INV-3).
 pub fn assert_rejected(starting_world: &WorldState, cases: Vec<RejectionCase>) {
@@ -77,15 +92,8 @@ pub fn assert_rejected(starting_world: &WorldState, cases: Vec<RejectionCase>) {
         let mut world = starting_world.clone();
         prepare(&mut world);
         assert_eq!(validate(&world, &action), Err(expected_code), "{label}");
-
-        let hash_before = world.compute_hash();
-        let direct_error = execute_naval_air_action(&mut world, &action)
-            .expect_err("a direct call breaks the same rule");
-        assert_eq!(
-            direct_error.code,
-            NavalAirErrorCode::PreconditionFailed,
-            "{label}"
-        );
-        assert_eq!(world.compute_hash(), hash_before, "{label}");
+        assert_precondition_failure(label, world, |world| {
+            execute_naval_air_action(world, &action)
+        });
     }
 }

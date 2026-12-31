@@ -1,12 +1,13 @@
-//! Task Force assembly, docking, sailing and contact (design section 2.4; G-1, INV-4, INV-5).
+//! Task Force assembly, docking, sailing and contact (design section 2.4; G-2, INV-4, INV-5).
 
 mod common;
 
 use common::actions::{assemble, disband, sail};
 use common::exchange::{NAVAL_COMBAT, exchange, ship_loss};
 use common::forces::{
-    dock_ship, fuel, only_report, place_task_force, readiness, revealed_hexes, set_fuel, set_ship,
-    ship_at_sea, task_force_state,
+    dock_ship, fuel, only_report, place_german_destroyer, place_german_submarine,
+    place_neutral_destroyer, place_task_force, readiness, revealed_hexes, set_fuel,
+    set_ship_hp_and_experience, ship_at_sea, task_force_state,
 };
 use common::scenario::{DOVER, at, hex, nation, slug, uk_turn, usa_enters_war};
 use common::session::execute;
@@ -41,6 +42,12 @@ fn world_with_destroyer() -> WorldState {
     world
 }
 
+/// Returns the hit points left to `ship` after one full-strength destroyer fought another: attack
+/// 20 on durability 20 x 100 / 100 = 20.
+fn hp_after_even_exchange(before: &WorldState, ship: &str) -> u16 {
+    10_000 - ship_loss(before, NAVAL_COMBAT, ship, exchange(20, 20))
+}
+
 /// Predicts the identifier of the Task Force that the next assembly creates.
 fn next_task_force_id(world: &WorldState) -> String {
     let task_force_id = world.clone().allocate_task_force_id().expect("next id");
@@ -71,17 +78,13 @@ fn assembly_into_a_hostile_fleet_fights_at_distance_zero() {
     let task_force = next_task_force_id(&world);
     let (after, outcome) = execute(&world, &assemble(DOVER, &["frigate"], at(3, 2)));
 
-    // Destroyer against destroyer: attack 20, durability 20 x 100 / 100 = 20.
-    let even = exchange(20, 20);
-    let defender_loss = ship_loss(&world, NAVAL_COMBAT, "waiting_ship", even);
-    let attacker_loss = ship_loss(&world, NAVAL_COMBAT, "frigate", even);
     assert_eq!(
         ship_at_sea(&after, "waiting", "waiting_ship").hp_bps,
-        10_000 - defender_loss
+        hp_after_even_exchange(&world, "waiting_ship")
     );
     assert_eq!(
         ship_at_sea(&after, &task_force, "frigate").hp_bps,
-        10_000 - attacker_loss
+        hp_after_even_exchange(&world, "frigate")
     );
     assert_eq!(readiness(&after, &task_force), (0, true));
     // The attack costs ceil(3 / 2) = 2 fuel.
@@ -120,7 +123,7 @@ fn disbanded_ships_are_docked_with_their_condition() {
         at(3, 2),
         &[("frigate", "destroyer")],
     );
-    set_ship(&mut world, "squadron", "frigate", 7_000, 2_500);
+    set_ship_hp_and_experience(&mut world, "squadron", "frigate", 7_000, 2_500);
     world
         .set_task_force_mp_and_acted(&slug("squadron"), 0, false)
         .expect("use up movement");
@@ -168,13 +171,7 @@ fn sailing_into_a_friendly_fleet_shares_the_hex() {
 #[test]
 fn sailing_through_a_neutral_fleet_emits_nothing() {
     let mut world = world_with_destroyer();
-    place_task_force(
-        &mut world,
-        "americans",
-        "usa",
-        at(6, 2),
-        &[("reuben", "destroyer")],
-    );
+    place_neutral_destroyer(&mut world, at(6, 2));
     let (after, outcome) = execute(&world, &sail("squadron", &[at(6, 2), at(7, 2)]));
     assert_eq!(task_force_state(&after, "squadron").sea_hex, hex(at(7, 2)));
     assert_eq!(revealed_hexes(&after, "allies"), []);
@@ -185,13 +182,7 @@ fn sailing_through_a_neutral_fleet_emits_nothing() {
 #[test]
 fn stopping_at_a_neutral_fleet_reports_contact_without_combat() {
     let mut world = world_with_destroyer();
-    place_task_force(
-        &mut world,
-        "americans",
-        "usa",
-        at(6, 2),
-        &[("reuben", "destroyer")],
-    );
+    place_neutral_destroyer(&mut world, at(6, 2));
     let (after, outcome) = execute(&world, &sail("squadron", &[at(6, 2)]));
 
     let contact = AnnotatedDomainEvent {
@@ -217,44 +208,49 @@ fn stopping_at_a_neutral_fleet_reports_contact_without_combat() {
 #[test]
 fn unseen_hostile_fleet_halts_the_move_and_is_fought() {
     let mut world = world_with_destroyer();
-    place_task_force(
-        &mut world,
-        "hunters",
-        "germany",
-        at(7, 2),
-        &[("z_1", "destroyer")],
-    );
+    place_german_destroyer(&mut world, at(7, 2));
     let (after, outcome) = execute(&world, &sail("squadron", &[at(6, 2), at(7, 2), at(8, 2)]));
 
     assert_eq!(task_force_state(&after, "squadron").sea_hex, hex(at(6, 2)));
     assert_eq!(readiness(&after, "squadron"), (0, true));
     // One step costs ceil(3 x 1 / 6) = 1 and the engagement ceil(3 / 2) = 2 fuel.
     assert_eq!(fuel(&after, "uk"), 97);
-    let even = exchange(20, 20);
-    let defender_loss = ship_loss(&world, NAVAL_COMBAT, "z_1", even);
-    let attacker_loss = ship_loss(&world, NAVAL_COMBAT, "frigate", even);
     assert_eq!(
         ship_at_sea(&after, "hunters", "z_1").hp_bps,
-        10_000 - defender_loss
+        hp_after_even_exchange(&world, "z_1")
     );
     assert_eq!(
         ship_at_sea(&after, "squadron", "frigate").hp_bps,
-        10_000 - attacker_loss
+        hp_after_even_exchange(&world, "frigate")
     );
     only_report(&outcome.combat_reports, CombatDomain::Naval, at(7, 2));
+}
+
+/// Checks that a neutral fleet hides no enemy: the move halts and all hostile fleets in the hex are
+/// fought, but not the neutral one (INV-5).
+#[test]
+fn contact_fights_every_hostile_fleet_beside_a_neutral_one() {
+    let mut world = world_with_destroyer();
+    place_neutral_destroyer(&mut world, at(6, 2));
+    place_german_destroyer(&mut world, at(6, 2));
+    place_german_submarine(&mut world, at(6, 2));
+    let (after, _) = execute(&world, &sail("squadron", &[at(6, 2)]));
+
+    assert_eq!(task_force_state(&after, "squadron").sea_hex, hex(at(5, 2)));
+    let destroyer = ship_at_sea(&after, "hunters", "z_1");
+    assert_eq!(destroyer.hp_bps, hp_after_even_exchange(&world, "z_1"));
+    // The destroyer's asw 30 on the submarine's 10.
+    let submarine_loss = ship_loss(&world, NAVAL_COMBAT, "u_1", exchange(30, 10));
+    let submarine = ship_at_sea(&after, "wolfpack", "u_1");
+    assert_eq!(submarine.hp_bps, 10_000 - submarine_loss);
+    assert_eq!(ship_at_sea(&after, "americans", "reuben").hp_bps, 10_000);
 }
 
 /// Checks that contact reveals each side's hex to the other side.
 #[test]
 fn contact_reveals_both_fleets() {
     let mut world = world_with_destroyer();
-    place_task_force(
-        &mut world,
-        "hunters",
-        "germany",
-        at(6, 2),
-        &[("z_1", "destroyer")],
-    );
+    place_german_destroyer(&mut world, at(6, 2));
     let (after, _) = execute(&world, &sail("squadron", &[at(6, 2)]));
     assert_eq!(task_force_state(&after, "squadron").sea_hex, hex(at(5, 2)));
     assert_eq!(revealed_hexes(&after, "allies"), [hex(at(6, 2))]);
@@ -265,13 +261,7 @@ fn contact_reveals_both_fleets() {
 #[test]
 fn contact_charges_only_the_fuel_that_remains() {
     let mut world = world_with_destroyer();
-    place_task_force(
-        &mut world,
-        "hunters",
-        "germany",
-        at(7, 2),
-        &[("z_1", "destroyer")],
-    );
+    place_german_destroyer(&mut world, at(7, 2));
     // Three steps cost ceil(3 x 3 / 6) = 2. One step costs 1, which leaves 1 of the 2 to fight.
     set_fuel(&mut world, "uk", 2);
     let (after, outcome) = execute(&world, &sail("squadron", &[at(6, 2), at(7, 2), at(8, 2)]));

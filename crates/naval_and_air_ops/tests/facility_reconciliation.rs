@@ -2,9 +2,11 @@
 
 mod common;
 
-use common::forces::{capitulate, dock_ship, place_wing, set_owner, wing_state};
+use common::forces::{
+    capitulate, dock_ship, place_wing, set_owner, set_wing_strength_and_experience, wing_state,
+};
 use common::scenario::{
-    BERLIN, DANZIG, DOVER, EMDEN, KIEL, NORFOLK, hex, nation, slug, uk_turn, usa_enters_war,
+    BERLIN, DANZIG, DOVER, EMDEN, KIEL, NORFOLK, POSEN, hex, nation, slug, uk_turn, usa_enters_war,
 };
 use fog_of_war::{AnnotatedDomainEvent, EventAttribution};
 use naval_and_air_ops::{NavalAirOutcome, reconcile_captured_facility};
@@ -25,6 +27,14 @@ fn reconcile(world: &mut WorldState, facility: HexCoord, new_owner: &str) -> Nav
         .expect("reconciliation succeeds");
     world.verify_cinv6().expect("ships and units are conserved");
     outcome
+}
+
+/// Checks that a call returns nothing and leaves the world unchanged.
+fn assert_reconcile_changes_nothing(world: &mut WorldState, facility: HexCoord, new_owner: &str) {
+    let hash_before = world.compute_hash();
+    let outcome = reconcile(world, facility, new_owner);
+    assert_eq!(outcome, NavalAirOutcome::default());
+    assert_eq!(world.compute_hash(), hash_before);
 }
 
 /// Ships and wings listed by one event, in the order relocated ships, destroyed ships, relocated
@@ -77,11 +87,13 @@ fn ship_escapes_to_the_nearest_port_with_damage() {
     assert!(outcome.combat_reports.is_empty());
 }
 
-/// Checks that a captured port is no refuge.
+/// Checks that Emden, three sea hexes away, is chosen over Dover, which is 24 away but has the
+/// lower HexId, and that captured Danzig is no refuge.
 #[test]
-fn ship_escapes_past_a_lost_port_to_the_next_friendly_one() {
+fn ship_prefers_the_nearest_port_to_the_lowest_hex_id() {
     let mut world = world_with_captured_kiel();
     set_owner(&mut world, DANZIG, "uk");
+    set_owner(&mut world, DOVER, "germany");
     dock_ship(&mut world, "z_1", "destroyer", "germany", KIEL);
     reconcile(&mut world, KIEL, "uk");
     assert_eq!(berth(&world, "z_1"), (hex(EMDEN), 8_000));
@@ -151,6 +163,34 @@ fn wings_escape_within_their_range_or_are_destroyed() {
     );
 }
 
+/// Checks that Posen, 3 hexes away, is chosen over Dover, which is 25 away and in range but has
+/// the lower HexId.
+#[test]
+fn wing_prefers_the_nearest_airfield_to_the_lowest_hex_id() {
+    let mut world = world_with_captured_kiel();
+    set_owner(&mut world, BERLIN, "uk");
+    set_owner(&mut world, DOVER, "germany");
+    place_wing(&mut world, "jagd_1", "fighter", "germany", KIEL);
+    reconcile(&mut world, KIEL, "uk");
+    assert_eq!(wing_state(&world, "jagd_1").airfield_hex, hex(POSEN));
+}
+
+/// Checks that a wing with no more than the escape damage left is destroyed.
+#[test]
+fn wing_too_damaged_to_escape_is_destroyed() {
+    let mut world = world_with_captured_kiel();
+    for (wing, strength_bps) in [("jagd_1", 2_000), ("jagd_2", 2_001)] {
+        place_wing(&mut world, wing, "fighter", "germany", KIEL);
+        set_wing_strength_and_experience(&mut world, wing, strength_bps, 0);
+    }
+    let outcome = reconcile(&mut world, KIEL, "uk");
+    assert_eq!(
+        outcome.events,
+        [kiel_event("axis", [&[], &[], &["jagd_2"], &["jagd_1"]])]
+    );
+    assert_eq!(wing_state(&world, "jagd_2").strength_bps, 1);
+}
+
 /// Checks that forces friendly with the new owner stay where they are.
 #[test]
 fn friendly_forces_stay() {
@@ -158,12 +198,7 @@ fn friendly_forces_stay() {
     usa_enters_war(&mut world);
     dock_ship(&mut world, "reuben", "destroyer", "usa", NORFOLK);
     set_owner(&mut world, NORFOLK, "uk");
-    let hash_before = world.compute_hash();
-    assert_eq!(
-        reconcile(&mut world, NORFOLK, "uk"),
-        NavalAirOutcome::default()
-    );
-    assert_eq!(world.compute_hash(), hash_before);
+    assert_reconcile_changes_nothing(&mut world, NORFOLK, "uk");
 }
 
 /// Checks that the forces of a capitulated power are destroyed instead of relocated.
@@ -186,12 +221,7 @@ fn repeated_reconciliation_changes_nothing() {
     let mut world = world_with_captured_kiel();
     dock_ship(&mut world, "z_1", "destroyer", "germany", KIEL);
     reconcile(&mut world, KIEL, "uk");
-    let hash_before = world.compute_hash();
-    assert_eq!(
-        reconcile(&mut world, KIEL, "uk"),
-        NavalAirOutcome::default()
-    );
-    assert_eq!(world.compute_hash(), hash_before);
+    assert_reconcile_changes_nothing(&mut world, KIEL, "uk");
 }
 
 /// Checks a port that the UK takes and Germany retakes before the first call: the outdated event
@@ -202,12 +232,7 @@ fn port_that_changes_hands_twice_follows_the_live_owner() {
     dock_ship(&mut world, "z_1", "destroyer", "germany", KIEL);
     dock_ship(&mut world, "frigate", "destroyer", "uk", KIEL);
     set_owner(&mut world, KIEL, "germany");
-    let hash_before = world.compute_hash();
-    assert_eq!(
-        reconcile(&mut world, KIEL, "uk"),
-        NavalAirOutcome::default()
-    );
-    assert_eq!(world.compute_hash(), hash_before);
+    assert_reconcile_changes_nothing(&mut world, KIEL, "uk");
 
     let outcome = reconcile(&mut world, KIEL, "germany");
     assert_eq!(

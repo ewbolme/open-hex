@@ -6,9 +6,9 @@ mod common;
 use common::actions::convoy_mission;
 use common::exchange::{CONVOY_OPERATIONS, exchange, ship_loss};
 use common::forces::{
-    assign_convoy_mission, fuel, only_report, place_task_force, place_wing_on_mission, readiness,
-    revealed_hexes, route_interdiction, set_owner, set_weather, ship_at_sea, task_force_state,
-    wing_state,
+    assign_convoy_mission, fuel, only_report, place_german_submarine, place_task_force,
+    place_wing_on_mission, readiness, revealed_hexes, route_interdiction, set_owner, set_weather,
+    ship_at_sea, task_force_state, wing_state,
 };
 use common::scenario::{DOVER, NORFOLK, POSEN, at, german_turn, slug, uk_turn, usa_enters_war};
 use common::session::execute;
@@ -49,9 +49,15 @@ fn place_raider(world: &mut WorldState, task_force: &str, sea_hex: HexCoord) {
     );
 }
 
-/// Places a UK destroyer that escorts the raided route at `(5, 2)`.
-fn place_escort(world: &mut WorldState) {
-    place_task_force(world, "escort", "uk", at(5, 2), &[("frigate", "destroyer")]);
+/// Places a UK Task Force of one ship that escorts the raided route.
+fn place_escort(world: &mut WorldState, ship_type: &str, sea_hex: HexCoord) {
+    place_task_force(
+        world,
+        "escort",
+        "uk",
+        sea_hex,
+        &[("escort_ship", ship_type)],
+    );
     assign_convoy_mission(
         world,
         "escort",
@@ -83,13 +89,7 @@ fn resolve(world: &mut WorldState) -> NavalAirOutcome {
 fn convoy_mission_is_stored_and_spends_the_task_force() {
     let mut world = german_turn();
     usa_enters_war(&mut world);
-    place_task_force(
-        &mut world,
-        "wolfpack",
-        "germany",
-        at(10, 2),
-        &[("u_1", "submarine")],
-    );
+    place_german_submarine(&mut world, at(10, 2));
     let order = convoy_mission("wolfpack", RAIDED_ROUTE, ConvoyMissionKind::Raid);
     let (after, _) = execute(&world, &order);
     let mission = task_force_state(&after, "wolfpack")
@@ -107,7 +107,7 @@ fn convoy_mission_is_stored_and_spends_the_task_force() {
 #[test]
 fn clearing_a_mission_is_free_and_keeps_readiness() {
     let mut world = world_with_active_routes();
-    place_escort(&mut world);
+    place_escort(&mut world, "destroyer", at(5, 2));
     world
         .set_task_force_mp_and_acted(&slug("escort"), 3, true)
         .expect("spend the escort");
@@ -120,54 +120,85 @@ fn clearing_a_mission_is_free_and_keeps_readiness() {
     );
 }
 
-/// Checks the engagement of raider and escort and the interdiction by the survivors.
-#[test]
-fn raider_and_escort_fight_before_interdiction_is_computed() {
+/// Starts the UK turn with a German submarine raiding the route that one UK ship escorts.
+fn world_with_escorted_raid(escort_type: &str) -> WorldState {
     let mut world = world_with_active_routes();
     place_raider(&mut world, "wolfpack", at(10, 2));
-    place_escort(&mut world);
-    // Convoy draws use sequence 0 even when actions have advanced the counter.
+    place_escort(&mut world, escort_type, at(5, 2));
+    world
+}
+
+/// Computes interdiction as `100 x R^2 / ((R + E) x 10_000)` from both strengths.
+fn expected_interdiction(raid_strength: u64, escort_strength: u64) -> Option<u16> {
+    let total_strength = raid_strength + escort_strength;
+    let interdiction = 100 * raid_strength * raid_strength / (total_strength * 10_000);
+    Some(u16::try_from(interdiction).expect("interdiction fits u16"))
+}
+
+/// Checks the losses and experience of an engagement, whose draws use sequence `0` even when
+/// actions have advanced the counter.
+#[test]
+fn raider_and_escort_fight_one_engagement() {
+    let mut world = world_with_escorted_raid("destroyer");
     let at_sequence_zero = world.clone();
     world.advance_action_seq().expect("an earlier action");
-    let outcome = resolve(&mut world);
+    resolve(&mut world);
 
     // Escort asw 30 on the submarine's 10; raider surface attack 40 on the destroyer's 20.
     let loss = |ship, totals| ship_loss(&at_sequence_zero, CONVOY_OPERATIONS, ship, totals);
     let raider = ship_at_sea(&world, "wolfpack", "wolfpack_boat");
-    let escort = ship_at_sea(&world, "escort", "frigate");
+    let escort = ship_at_sea(&world, "escort", "escort_ship");
+    let raider_loss = loss("wolfpack_boat", exchange(30, 10));
+    assert_eq!(raider.hp_bps, 10_000 - raider_loss);
     assert_eq!(
-        raider.hp_bps,
-        10_000 - loss("wolfpack_boat", exchange(30, 10))
+        escort.hp_bps,
+        10_000 - loss("escort_ship", exchange(40, 20))
     );
-    assert_eq!(escort.hp_bps, 10_000 - loss("frigate", exchange(40, 20)));
     assert_eq!((raider.veterancy.get(), escort.veterancy.get()), (250, 250));
+}
 
-    // R = 40 x hp, E = max(20, 30) x hp, interdiction = 100 x R^2 / ((R + E) x 10_000).
-    let raid_strength = 40 * u64::from(raider.hp_bps);
-    let escort_strength = 30 * u64::from(escort.hp_bps);
-    let total_strength = raid_strength + escort_strength;
-    let expected = 100 * raid_strength * raid_strength / (total_strength * 10_000);
-    assert_eq!(
-        route_interdiction(&world, RAIDED_ROUTE).map(u64::from),
-        Some(expected)
-    );
+/// Checks that interdiction counts what survives, with the better of an escort's surface attack
+/// and asw: 30 asw for a destroyer and 60 surface attack for a battleship.
+#[test]
+fn interdiction_is_computed_from_the_survivors() {
+    for (escort_type, escort_value) in [("destroyer", 30), ("battleship", 60)] {
+        let mut world = world_with_escorted_raid(escort_type);
+        resolve(&mut world);
+        let raider = ship_at_sea(&world, "wolfpack", "wolfpack_boat");
+        let escort = ship_at_sea(&world, "escort", "escort_ship");
+        assert!(escort.hp_bps < 10_000, "{escort_type} was hit");
+        let expected = expected_interdiction(
+            40 * u64::from(raider.hp_bps),
+            escort_value * u64::from(escort.hp_bps),
+        );
+        assert_eq!(
+            route_interdiction(&world, RAIDED_ROUTE),
+            expected,
+            "{escort_type}"
+        );
+    }
+}
 
-    let report = only_report(&outcome.combat_reports, CombatDomain::Naval, at(10, 2));
+/// Checks that the report makes the raiders the attacker and names the first Task Force's hex.
+#[test]
+fn convoy_report_names_the_first_raider_as_attacker() {
+    let mut world = world_with_active_routes();
+    place_raider(&mut world, "pack_b", at(10, 2));
+    place_raider(&mut world, "pack_a", at(12, 2));
+    place_escort(&mut world, "destroyer", at(5, 2));
+    let outcome = resolve(&mut world);
+    let report = only_report(&outcome.combat_reports, CombatDomain::Naval, at(12, 2));
     assert_eq!(
         (&report.attacker_side, &report.defender_side),
         (&slug("axis"), &slug("allies"))
     );
 }
 
-/// Checks that the report names the first raiding Task Force and that no hex is revealed.
+/// Checks that an engagement adds no hex to either side's visibility.
 #[test]
-fn convoy_engagement_reports_the_first_raider_and_reveals_nothing() {
-    let mut world = world_with_active_routes();
-    place_raider(&mut world, "pack_b", at(10, 2));
-    place_raider(&mut world, "pack_a", at(12, 2));
-    place_escort(&mut world);
-    let outcome = resolve(&mut world);
-    only_report(&outcome.combat_reports, CombatDomain::Naval, at(12, 2));
+fn convoy_engagement_reveals_no_hex() {
+    let mut world = world_with_escorted_raid("destroyer");
+    resolve(&mut world);
     assert_eq!(revealed_hexes(&world, "allies"), []);
     assert_eq!(revealed_hexes(&world, "axis"), []);
 }
@@ -211,28 +242,49 @@ fn patrol_wings_raid_and_escort_every_route_in_their_zone() {
     let mut world = world_with_active_routes();
     place_patrol(&mut world, "condor_1", "germany", POSEN);
     place_patrol(&mut world, "coastal_1", "uk", DOVER);
-    place_escort(&mut world);
+    place_escort(&mut world, "destroyer", at(5, 2));
     let outcome = resolve(&mut world);
     // R = 40, E = 30 + 40 on the escorted route: 100 x 1_600 / 110 = 1_454.5.
     assert_eq!(route_interdiction(&world, RAIDED_ROUTE), Some(1_454));
     // R = 40, E = 40 on the other: 100 x 1_600 / 80 = 2_000.
     assert_eq!(route_interdiction(&world, OTHER_ROUTE), Some(2_000));
     assert_eq!(wing_state(&world, "condor_1").strength_bps, 10_000);
-    assert_eq!(ship_at_sea(&world, "escort", "frigate").hp_bps, 10_000);
+    assert_eq!(ship_at_sea(&world, "escort", "escort_ship").hp_bps, 10_000);
     assert_eq!(outcome, NavalAirOutcome::default());
 }
 
-/// Checks that raiders which no longer meet their mission's rules do not count.
+/// Checks that raiders and escorts which no longer meet their mission's rules do not count: an
+/// absent raider leaves 0, and an absent escort leaves the submarine's 100 x 40 = 4_000.
 #[test]
-fn raiders_out_of_place_do_not_count() {
-    let mut sailed_away = world_with_active_routes();
-    place_raider(&mut sailed_away, "wolfpack", at(20, 2));
-    let mut grounded = world_with_active_routes();
-    place_patrol(&mut grounded, "condor_1", "germany", POSEN);
-    set_weather(&mut grounded, "inland", WeatherState::SnowBlizzard);
-    for (label, mut world) in [("off the route", sailed_away), ("grounded", grounded)] {
-        resolve(&mut world);
-        assert_eq!(route_interdiction(&world, RAIDED_ROUTE), Some(0), "{label}");
+fn forces_out_of_place_do_not_count() {
+    let raided = || {
+        let mut world = world_with_active_routes();
+        place_raider(&mut world, "wolfpack", at(10, 2));
+        world
+    };
+    let mut distant_raider = world_with_active_routes();
+    place_raider(&mut distant_raider, "wolfpack", at(20, 2));
+    let mut grounded_raider = world_with_active_routes();
+    place_patrol(&mut grounded_raider, "condor_1", "germany", POSEN);
+    set_weather(&mut grounded_raider, "inland", WeatherState::SnowBlizzard);
+    let mut distant_escort = raided();
+    place_escort(&mut distant_escort, "destroyer", at(20, 2));
+    let mut grounded_escort = raided();
+    place_patrol(&mut grounded_escort, "coastal_1", "uk", DOVER);
+    set_weather(&mut grounded_escort, "west", WeatherState::SnowBlizzard);
+    for (label, mut world, expected) in [
+        ("raider off the route", distant_raider, 0),
+        ("raiding wing in a storm", grounded_raider, 0),
+        ("escort off the route", distant_escort, 4_000),
+        ("escorting wing in a storm", grounded_escort, 4_000),
+    ] {
+        let outcome = resolve(&mut world);
+        assert_eq!(
+            route_interdiction(&world, RAIDED_ROUTE),
+            Some(expected),
+            "{label}"
+        );
+        assert_eq!(outcome, NavalAirOutcome::default(), "{label}");
     }
 }
 
@@ -249,13 +301,7 @@ fn inactive_route_has_no_engagement_and_no_interdiction() {
         ("captured origin", captured_port(DOVER)),
         ("captured destination", captured_port(NORFOLK)),
     ] {
-        place_task_force(
-            &mut world,
-            "wolfpack",
-            "germany",
-            at(10, 2),
-            &[("u_1", "submarine")],
-        );
+        place_german_submarine(&mut world, at(10, 2));
         place_task_force(
             &mut world,
             "escort",

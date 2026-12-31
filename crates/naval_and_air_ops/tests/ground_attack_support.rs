@@ -3,13 +3,14 @@
 
 mod common;
 
-use common::exchange::{AIR_DEFENSE_FIRE, exchange, wing_loss};
+use common::exchange::{AIR_COMBAT, AIR_DEFENSE_FIRE, exchange, wing_loss};
 use common::forces::{
-    fuel, only_report, place_battery, place_task_force, place_wing_on_mission, readiness, set_ship,
-    set_weather, wing_state,
+    fuel, leave_stale_support, only_report, place_battery, place_mixed_batteries, place_task_force,
+    place_wing_on_mission, readiness, set_ship_hp_and_experience, set_weather,
+    set_wing_strength_and_experience, wing_state,
 };
 use common::scenario::{
-    DANZIG, DOVER, EMDEN, GERMAN_BEACH, at, hex, slug, uk_turn, usa_enters_war,
+    DANZIG, DOVER, EMDEN, GERMAN_BEACH, KIEL, at, hex, slug, uk_turn, usa_enters_war,
 };
 use fog_of_war::CombatDomain;
 use naval_and_air_ops::{
@@ -94,9 +95,10 @@ fn support_bonuses_are_limited() {
 fn coastal_guns_and_damage_weaken_bombardment() {
     let mut world = uk_turn();
     place_battleship(&mut world, "gunline", "uk", at(26, 3));
-    place_battery(&mut world, "germany", GERMAN_BEACH, 0, 20);
+    // Only the two German batteries on the beach count: 12 + 8 = 20.
+    place_mixed_batteries(&mut world);
     // (60 x 0.735 - 20) x 50 = (44.1 - 20) x 50 = 1_205, and half of it is 602.5.
-    set_ship(&mut world, "gunline", "gunline_ship", 7_350, 0);
+    set_ship_hp_and_experience(&mut world, "gunline", "gunline_ship", 7_350, 0);
     support_beach_attack(&mut world);
     assert_eq!(support_bonuses(&world), Some((0, 0, 1_205, 602)));
 }
@@ -115,30 +117,21 @@ fn support_is_cleared_when_nothing_contributes() {
     );
     let mut outgunned = uk_turn();
     place_battleship(&mut outgunned, "gunline", "uk", sea_hex);
-    place_battery(&mut outgunned, "germany", GERMAN_BEACH, 0, 60);
+    place_battery(&mut outgunned, "battery", "germany", GERMAN_BEACH, (0, 60));
     let mut neutral = uk_turn();
     place_battleship(&mut neutral, "gunline", "usa", sea_hex);
+    let mut distant = uk_turn();
+    place_battleship(&mut distant, "gunline", "uk", at(25, 3));
     let mut wing_elsewhere = uk_turn();
     place_support_wing(&mut wing_elsewhere, "bomber_1", EMDEN);
     for (label, mut world) in [
         ("submarines do not bombard", submarine),
         ("coastal guns match the fleet", outgunned),
         ("neutral fleet", neutral),
+        ("fleet two hexes away", distant),
         ("wing covers another hex", wing_elsewhere),
     ] {
-        let stale_support = CombatSupportInput {
-            target_hex: hex(EMDEN),
-            attacker_side: PlayableSide::Allies,
-            cas_attack_bonus_bps: 1_000,
-            cas_defense_penalty_bps: 0,
-            shore_bombardment_attack_bonus_bps: 0,
-            shore_bombardment_defense_penalty_bps: 0,
-            supporting_air_wings: [].into(),
-            supporting_task_forces: [].into(),
-        };
-        world
-            .set_combat_support(stale_support)
-            .expect("stale support");
+        leave_stale_support(&mut world);
         support_beach_attack(&mut world);
         assert_eq!(world.turn_meta().combat_support, None, "{label}");
     }
@@ -160,12 +153,70 @@ fn storm_at_either_hex_stops_bombardment() {
     assert_eq!(support_bonuses(&clear), Some((0, 0, 3_000, 1_500)));
 }
 
+/// Checks that a storm at the airfield or the target grounds close air support and that mud at
+/// either weakens it. Dover lies in the western weather zone and the beach in the eastern one.
+#[test]
+fn weather_at_either_hex_limits_close_air_support() {
+    let mut clear = uk_turn();
+    place_support_wing(&mut clear, "bomber_1", GERMAN_BEACH);
+    // Yield 40 x 0.6 = 24 in mud, x 100, and half of it.
+    let muddy = Some((2_400, 1_200, 0, 0));
+    for (zone, weather, expected) in [
+        ("west", WeatherState::SnowBlizzard, None),
+        ("east", WeatherState::RoughSeasStorm, None),
+        ("west", WeatherState::MudRain, muddy),
+        ("east", WeatherState::MudRain, muddy),
+    ] {
+        let mut world = clear.clone();
+        set_weather(&mut world, zone, weather);
+        support_beach_attack(&mut world);
+        assert_eq!(support_bonuses(&world), expected, "{weather:?} in {zone}");
+    }
+}
+
+/// Checks that wings fly one joint sortie against an interceptor and that only the survivor
+/// supports the attack.
+#[test]
+fn intercepted_joint_sortie_supports_with_its_survivor() {
+    let mut world = uk_turn();
+    place_support_wing(&mut world, "bomber_1", GERMAN_BEACH);
+    place_support_wing(&mut world, "bomber_2", GERMAN_BEACH);
+    set_wing_strength_and_experience(&mut world, "bomber_2", 200, 0);
+    let fighter = ("jagd_1", "fighter", "germany", KIEL);
+    let cover = ActiveAirDirectiveKind::AirSuperiority;
+    place_wing_on_mission(&mut world, fighter, cover, (GERMAN_BEACH, 1));
+    let before = world.clone();
+    support_beach_attack(&mut world);
+
+    // Interceptor 30 x 10_000 on 20 x (10_000 + 200) costs each bomber more than 200; both
+    // bombers' 10 x (10_000 + 200) hit the interceptor's 30 x 10_000.
+    let loss = |wing, totals| wing_loss(&before, AIR_COMBAT, wing, totals);
+    let remaining = 10_000 - loss("bomber_1", exchange(30 * 10_000, 20 * 10_200));
+    let interceptor_loss = loss("jagd_1", exchange(10 * 10_200, 30 * 10_000));
+    assert_eq!(wing_state(&world, "bomber_1").strength_bps, remaining);
+    assert_eq!(
+        wing_state(&world, "jagd_1").strength_bps,
+        10_000 - interceptor_loss
+    );
+    assert!(!world.entities().air_wings.contains_key("bomber_2"));
+
+    // Yield 40 x remaining strength, floored, x 100, and half of it.
+    let bonus = 40 * i32::from(remaining) / 10_000 * 100;
+    assert_eq!(support_bonuses(&world), Some((bonus, bonus / 2, 0, 0)));
+    let support = world
+        .turn_meta()
+        .combat_support
+        .as_ref()
+        .expect("support is set");
+    assert_eq!(support.supporting_air_wings, [slug("bomber_1")].into());
+}
+
 /// Checks that supporting two attacks exposes the wing to anti-aircraft fire twice.
 #[test]
 fn close_air_support_takes_fire_at_each_attack() {
     let mut world = uk_turn();
     place_support_wing(&mut world, "bomber_1", GERMAN_BEACH);
-    place_battery(&mut world, "germany", GERMAN_BEACH, 10, 0);
+    place_battery(&mut world, "battery", "germany", GERMAN_BEACH, (10, 0));
     let mut strength = 10_000;
     for attack in ["first", "second"] {
         // Battery 10 at full strength on the bomber's 20 at its current strength.

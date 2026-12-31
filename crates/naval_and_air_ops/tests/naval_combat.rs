@@ -1,4 +1,4 @@
-//! Naval attacks and the exchange formula (design sections 2.3.3, 2.3.4 and 2.5; G-2, INV-5,
+//! Naval attacks and the exchange formula (design sections 2.3.3, 2.3.4 and 2.5; G-3, INV-5,
 //! INV-6).
 
 mod common;
@@ -6,8 +6,9 @@ mod common;
 use common::actions::naval_attack;
 use common::exchange::{NAVAL_COMBAT, exchange, ship_loss};
 use common::forces::{
-    fuel, only_report, place_embarked_unit, place_task_force, readiness, refit_ship,
-    revealed_hexes, set_ship, ship_at_sea,
+    fuel, only_report, place_embarked_unit, place_german_submarine, place_neutral_destroyer,
+    place_task_force, readiness, refit_ship, revealed_hexes, set_ship_hp_and_experience,
+    ship_at_sea,
 };
 use common::scenario::{at, give_turn_to_germany, hex, nation, slug, uk_turn};
 use common::session::{execute, run_in_session};
@@ -49,13 +50,7 @@ fn german_hp(world: &WorldState, ship: &str) -> u16 {
 fn mixed_fleets_exchange_fire_by_target_group() {
     let uk_ships = [("frigate", "destroyer"), ("warspite", "battleship")];
     let mut world = world_with_fleets(&uk_ships, &[("bismarck", "battleship")]);
-    place_task_force(
-        &mut world,
-        "wolfpack",
-        "germany",
-        GERMAN_POSITION,
-        &[("u_1", "submarine")],
-    );
+    place_german_submarine(&mut world, GERMAN_POSITION);
     let (after, _) = execute(&world, &naval_attack("home_fleet", GERMAN_POSITION));
 
     let loss = |ship, totals| ship_loss(&world, NAVAL_COMBAT, ship, totals);
@@ -81,28 +76,28 @@ fn mixed_fleets_exchange_fire_by_target_group() {
     );
 }
 
-/// Checks that current hit points and experience scale attack and durability.
+/// Checks that current hit points and each experience level scale attack and durability.
 #[test]
 fn hit_points_and_experience_scale_the_exchange() {
-    let mut world = world_with_fleets(&[("frigate", "destroyer")], &[("z_1", "destroyer")]);
-    // Seasoned (4_000 experience) multiplies by 1.1, so the UK ship counts as 6_000 x 1.1.
-    set_ship(&mut world, "home_fleet", "frigate", 6_000, 4_000);
-    let (after, _) = execute(&world, &naval_attack("home_fleet", GERMAN_POSITION));
+    for (level, experience, multiplier) in [
+        ("Green", 0, 10_000),
+        ("Regular", 2_000, 10_500),
+        ("Seasoned", 4_000, 11_000),
+        ("Veteran", 6_000, 11_500),
+        ("Elite", 8_000, 12_000),
+    ] {
+        let mut world = world_with_fleets(&[("frigate", "destroyer")], &[("z_1", "destroyer")]);
+        set_ship_hp_and_experience(&mut world, "home_fleet", "frigate", 6_000, experience);
+        let (after, _) = execute(&world, &naval_attack("home_fleet", GERMAN_POSITION));
 
-    let german_loss = ship_loss(
-        &world,
-        NAVAL_COMBAT,
-        "z_1",
-        exchange(20 * 6_600, 20 * 10_000),
-    );
-    let uk_loss = ship_loss(
-        &world,
-        NAVAL_COMBAT,
-        "frigate",
-        exchange(20 * 10_000, 20 * 6_600),
-    );
-    assert_eq!(german_hp(&after, "z_1"), 10_000 - german_loss);
-    assert_eq!(uk_hp(&after, "frigate"), 6_000 - uk_loss);
+        // Both destroyers have 20 attack and 20 durability; the German one is full-strength Green.
+        let (uk_scale, german_scale) = (6_000 * multiplier, 10_000 * 10_000);
+        let loss = |ship, totals| ship_loss(&world, NAVAL_COMBAT, ship, totals);
+        let german_loss = loss("z_1", exchange(20 * uk_scale, 20 * german_scale));
+        let uk_loss = loss("frigate", exchange(20 * german_scale, 20 * uk_scale));
+        assert_eq!(german_hp(&after, "z_1"), 10_000 - german_loss, "{level}");
+        assert_eq!(uk_hp(&after, "frigate"), 6_000 - uk_loss, "{level}");
+    }
 }
 
 /// Checks the largest loss, the smallest loss, and that an unarmed fleet causes none.
@@ -116,7 +111,7 @@ fn losses_stay_within_their_limits() {
 
     // Attack 20 x 200 on durability 100 x 10_000 would cost about 8.
     let mut weak = world_with_fleets(&[("frigate", "destroyer")], &[("bismarck", "battleship")]);
-    set_ship(&mut weak, "home_fleet", "frigate", 200, 0);
+    set_ship_hp_and_experience(&mut weak, "home_fleet", "frigate", 200, 0);
     let (after, _) = execute(&weak, &naval_attack("home_fleet", GERMAN_POSITION));
     assert_eq!(german_hp(&after, "bismarck"), 10_000 - 100);
 }
@@ -170,13 +165,7 @@ fn attack_without_a_hostile_target_only_searches_the_hex() {
         UK_POSITION,
         &[("frigate", "destroyer")],
     );
-    place_task_force(
-        &mut world,
-        "americans",
-        "usa",
-        GERMAN_POSITION,
-        &[("reuben", "destroyer")],
-    );
+    place_neutral_destroyer(&mut world, GERMAN_POSITION);
     let (after, outcome) = execute(&world, &naval_attack("home_fleet", GERMAN_POSITION));
     assert_eq!(revealed_hexes(&after, "allies"), [hex(GERMAN_POSITION)]);
     assert_eq!(
@@ -191,13 +180,7 @@ fn attack_without_a_hostile_target_only_searches_the_hex() {
 #[test]
 fn neutral_fleet_beside_the_target_is_not_hit() {
     let mut world = world_with_fleets(&[("frigate", "destroyer")], &[("z_1", "destroyer")]);
-    place_task_force(
-        &mut world,
-        "americans",
-        "usa",
-        GERMAN_POSITION,
-        &[("reuben", "destroyer")],
-    );
+    place_neutral_destroyer(&mut world, GERMAN_POSITION);
     let (after, _) = execute(&world, &naval_attack("home_fleet", GERMAN_POSITION));
     assert_eq!(ship_at_sea(&after, "americans", "reuben").hp_bps, 10_000);
     let loss = ship_loss(&world, NAVAL_COMBAT, "z_1", exchange(20, 20));
@@ -256,7 +239,7 @@ fn every_ship_fires_at_distance_zero() {
 fn sunk_fleet_is_removed_with_its_passengers() {
     let mut world = world_with_fleets(&[("frigate", "destroyer")], &[("tanker", "transport")]);
     place_embarked_unit(&mut world, "marines", "germany", "high_seas_fleet");
-    set_ship(&mut world, "high_seas_fleet", "tanker", 50, 0);
+    set_ship_hp_and_experience(&mut world, "high_seas_fleet", "tanker", 50, 0);
     let (after, outcome) = execute(&world, &naval_attack("home_fleet", GERMAN_POSITION));
 
     assert!(!after.entities().task_forces.contains_key("high_seas_fleet"));

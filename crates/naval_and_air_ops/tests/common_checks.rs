@@ -1,5 +1,5 @@
-//! Checks shared by every action: ownership, readiness, bounds, engine preconditions and hidden
-//! information (design sections 2.2.2, 2.3.1 and 2.3.2; INV-2, INV-3).
+//! Validation rules shared by every action: ownership, readiness, bounds and hidden information
+//! (design sections 2.3.1 and 2.3.2; G-1, INV-2, INV-3).
 
 mod common;
 
@@ -7,22 +7,16 @@ use common::actions::{
     air_mission, assault, convoy_mission, disband, disembark, embark, naval_attack, rebase, sail,
 };
 use common::forces::{
-    capitulate, place_embarked_unit, place_task_force, place_unit, place_wing,
-    place_wing_on_mission,
+    place_embarked_unit, place_german_destroyer, place_landing_force, place_task_force, place_unit,
+    place_wing, place_wing_on_mission, set_fuel,
 };
 use common::scenario::{
-    BERLIN, DOVER, GERMAN_BEACH, KIEL, LONDON, UK_BEACH, at, hex, slug, uk_turn, usa_enters_war,
+    BERLIN, DOVER, GERMAN_BEACH, KIEL, LONDON, UK_BEACH, at, slug, uk_turn, usa_enters_war,
 };
 use common::session::{RejectionCase, assert_rejected, unchanged, validate};
 use fog_of_war::ValidationErrorCode;
-use naval_and_air_ops::{
-    NavalAirError, NavalAirErrorCode, clear_ground_attack_support, execute_naval_air_action,
-    expire_air_interdiction, expire_power_missions, reconcile_captured_facility,
-    resolve_convoy_operations, resolve_ground_attack_support,
-};
 use sim_core::{
-    ActiveAirDirectiveKind, AirDirectiveKind, ConvoyMissionKind, HexId, NavalAirAction,
-    PlayableSide, WorldState,
+    ActiveAirDirectiveKind, AirDirectiveKind, ConvoyMissionKind, NavalAirAction, WorldState,
 };
 
 /// Starts the UK turn with a transport group, a wing and marines ashore and afloat, all owned by
@@ -49,25 +43,33 @@ fn world_with_forces_of(owner: &str) -> WorldState {
     world
 }
 
+/// Lists the three landing actions for the units ashore and afloat of `owner`.
+fn landing_actions(owner: &str) -> Vec<(&'static str, NavalAirAction)> {
+    let fleet = format!("{owner}_fleet");
+    let afloat = format!("{owner}_afloat");
+    vec![
+        ("embark", embark(&format!("{owner}_ashore"), &fleet)),
+        ("disembark", disembark(&afloat, &fleet, UK_BEACH)),
+        ("assault", assault(&afloat, &fleet, UK_BEACH)),
+    ]
+}
+
 /// Lists one otherwise plausible action of each kind but assembly for the forces of `owner`.
 fn one_action_of_each_kind(owner: &str) -> Vec<(&'static str, NavalAirAction)> {
     let fleet = format!("{owner}_fleet");
     let wing = format!("{owner}_wing");
-    let afloat = format!("{owner}_afloat");
-    let ashore = format!("{owner}_ashore");
     let escort = ConvoyMissionKind::Escort;
     let cover = AirDirectiveKind::AirSuperiority;
-    vec![
+    let mut actions = landing_actions(owner);
+    actions.extend([
         ("disband", disband(&fleet, DOVER)),
         ("sail", sail(&fleet, &[at(4, 2)])),
         ("attack", naval_attack(&fleet, at(4, 2))),
-        ("embark", embark(&ashore, &fleet)),
-        ("disembark", disembark(&afloat, &fleet, UK_BEACH)),
-        ("assault", assault(&afloat, &fleet, UK_BEACH)),
         ("convoy", convoy_mission(&fleet, "convoy_uk_usa", escort)),
         ("rebase", rebase(&wing, DOVER)),
         ("air mission", air_mission(&wing, cover, DOVER, 1)),
-    ]
+    ]);
+    actions
 }
 
 /// Pairs each action with the code expected from an unchanged world.
@@ -124,10 +126,8 @@ fn landing_actions_with_spent_units_are_rejected() {
             .set_ground_unit_mp_and_acted(&slug(unit), 0, true)
             .expect("spend the unit's action");
     }
-    let mut actions = one_action_of_each_kind("uk");
-    actions.retain(|(label, _)| ["embark", "disembark", "assault"].contains(label));
     let code = ValidationErrorCode::AlreadyActed;
-    assert_rejected(&world, cases_with_code(actions, code));
+    assert_rejected(&world, cases_with_code(landing_actions("uk"), code));
 }
 
 /// Checks that coordinates off the map are reported as such.
@@ -156,134 +156,65 @@ fn forces_of_a_controlled_minor_nation_accept_orders() {
     assert_eq!(validate(&world, &order), Ok(()));
 }
 
-/// Checks that forces the active side cannot see never change a validation result (INV-2).
-#[test]
-fn hidden_forces_do_not_change_any_validation_result() {
-    let mut visible_world = world_with_forces_of("uk");
-    usa_enters_war(&mut visible_world);
-    place_task_force(
-        &mut visible_world,
-        "invaders",
-        "uk",
-        at(26, 4),
-        &[("lst", "transport")],
-    );
-    place_embarked_unit(&mut visible_world, "commandos", "uk", "invaders");
+/// Builds two worlds that look the same to the UK: one without and one with a German destroyer at
+/// `(4, 2)`, a garrison on the German beach and fighters over it.
+fn worlds_without_and_with_hidden_forces() -> (WorldState, WorldState) {
+    let mut open_world = world_with_forces_of("uk");
+    usa_enters_war(&mut open_world);
+    place_landing_force(&mut open_world, at(26, 4), &[("lst", "transport")]);
+    place_wing(&mut open_world, "bomber_1", "bomber", "uk", DOVER);
 
-    let mut hidden_world = visible_world.clone();
-    place_task_force(
-        &mut hidden_world,
-        "raiders",
-        "germany",
-        at(4, 2),
-        &[("z_1", "destroyer")],
-    );
+    let mut hidden_world = open_world.clone();
+    place_german_destroyer(&mut hidden_world, at(4, 2));
     place_unit(&mut hidden_world, "garrison", "germany", GERMAN_BEACH);
-    let defender = ("jagdwing", "fighter", "germany", KIEL);
+    let defender = ("jagd_1", "fighter", "germany", KIEL);
     let cover = ActiveAirDirectiveKind::AirSuperiority;
     place_wing_on_mission(&mut hidden_world, defender, cover, (GERMAN_BEACH, 5));
+    (open_world, hidden_world)
+}
 
-    let mut actions = one_action_of_each_kind("uk");
+/// Checks that legal actions which run into hidden forces stay legal (INV-2).
+#[test]
+fn hidden_forces_do_not_make_a_legal_action_invalid() {
+    let (open_world, hidden_world) = worlds_without_and_with_hidden_forces();
     let bombing = AirDirectiveKind::StrategicBombing;
-    actions.push(("landing", assault("commandos", "invaders", GERMAN_BEACH)));
-    actions.push(("bombing", air_mission("uk_wing", bombing, GERMAN_BEACH, 0)));
-    for (label, action) in actions {
-        let without_hidden_forces = validate(&visible_world, &action);
+    for (label, action) in [
+        ("sail", sail("uk_fleet", &[at(4, 2)])),
+        ("attack", naval_attack("uk_fleet", at(4, 2))),
+        ("landing", assault("marines", "landing_force", GERMAN_BEACH)),
+        ("bombing", air_mission("bomber_1", bombing, GERMAN_BEACH, 0)),
+    ] {
+        assert_eq!(validate(&open_world, &action), Ok(()), "{label}");
+        assert_eq!(validate(&hidden_world, &action), Ok(()), "{label}");
+    }
+}
+
+/// Checks that hidden forces change no validation result, whether legal or not (INV-2).
+#[test]
+fn hidden_forces_do_not_change_any_validation_result() {
+    let (open_world, hidden_world) = worlds_without_and_with_hidden_forces();
+    for (label, action) in one_action_of_each_kind("uk") {
+        let without_hidden_forces = validate(&open_world, &action);
         let with_hidden_forces = validate(&hidden_world, &action);
         assert_eq!(with_hidden_forces, without_hidden_forces, "{label}");
     }
-}
-
-/// Checks that a call failed its precondition and left the world unchanged.
-fn assert_precondition_failure<T: std::fmt::Debug>(
-    label: &str,
-    mut world: WorldState,
-    call: impl FnOnce(&mut WorldState) -> Result<T, NavalAirError>,
-) {
-    let hash_before = world.compute_hash();
-    let error = call(&mut world).expect_err(label);
-    assert_eq!(error.code, NavalAirErrorCode::PreconditionFailed, "{label}");
-    assert_eq!(world.compute_hash(), hash_before, "{label}");
-}
-
-/// Checks the entry points that a declared victor closes.
-#[test]
-fn victory_closes_actions_support_and_convoys() {
-    let mut world = world_with_forces_of("uk");
-    world.set_victor(PlayableSide::Allies).expect("set victor");
-    assert_precondition_failure("action", world.clone(), |world| {
-        execute_naval_air_action(world, &sail("uk_fleet", &[at(4, 2)]))
-    });
-    assert_precondition_failure("support", world.clone(), |world| {
-        resolve_ground_attack_support(world, hex(GERMAN_BEACH))
-    });
-    assert_precondition_failure("convoys", world, resolve_convoy_operations);
-}
-
-/// Checks that clean-up functions still work after a victory.
-#[test]
-fn victory_leaves_clean_up_functions_open() {
-    let mut world = uk_turn();
-    world.set_victor(PlayableSide::Allies).expect("set victor");
-    clear_ground_attack_support(&mut world);
-    expire_power_missions(&mut world, &slug("uk")).expect("missions expire");
-    expire_air_interdiction(&mut world, PlayableSide::Axis).expect("interdiction expires");
-    let owner = common::scenario::nation("germany");
-    reconcile_captured_facility(&mut world, hex(KIEL), &owner).expect("the base is reconciled");
-}
-
-/// Checks that a capitulated active power can neither act nor get support.
-#[test]
-fn capitulated_active_power_is_refused() {
-    let mut world = world_with_forces_of("uk");
-    capitulate(&mut world, "uk");
-    assert_precondition_failure("action", world.clone(), |world| {
-        execute_naval_air_action(world, &sail("uk_fleet", &[at(4, 2)]))
-    });
-    assert_precondition_failure("support", world, |world| {
-        resolve_ground_attack_support(world, hex(GERMAN_BEACH))
-    });
-}
-
-/// Checks the hex and power arguments of the engine entry points.
-#[test]
-fn invalid_engine_arguments_are_refused() {
-    let owner = common::scenario::nation("germany");
-    for (label, invalid_hex) in [("sea", hex(at(10, 2))), ("off the map", HexId(9_999))] {
-        assert_precondition_failure(label, uk_turn(), |world| {
-            resolve_ground_attack_support(world, invalid_hex)
-        });
-        assert_precondition_failure(label, uk_turn(), |world| {
-            reconcile_captured_facility(world, invalid_hex, &owner)
-        });
-    }
-    assert_precondition_failure("unknown power", uk_turn(), |world| {
-        expire_power_missions(world, &slug("atlantis"))
-    });
 }
 
 /// Checks that rejecting a landing for lack of fuel does not fly its close air support (INV-3).
 #[test]
 fn rejected_assault_with_close_air_support_changes_nothing() {
     let mut world = uk_turn();
-    place_task_force(
-        &mut world,
-        "invaders",
-        "uk",
-        at(26, 4),
-        &[("lst", "transport")],
-    );
-    place_embarked_unit(&mut world, "commandos", "uk", "invaders");
+    place_landing_force(&mut world, at(26, 4), &[("lst", "transport")]);
     place_unit(&mut world, "garrison", "germany", GERMAN_BEACH);
     let support = ActiveAirDirectiveKind::CloseAirSupport;
     let bomber = ("bomber_1", "bomber", "uk", DOVER);
     place_wing_on_mission(&mut world, bomber, support, (GERMAN_BEACH, 0));
-    let interceptor = ("jagdwing", "fighter", "germany", BERLIN);
+    let interceptor = ("jagd_1", "fighter", "germany", BERLIN);
     let cover = ActiveAirDirectiveKind::AirSuperiority;
     place_wing_on_mission(&mut world, interceptor, cover, (GERMAN_BEACH, 1));
     // The assault costs ceil(4 / 2) = 2 fuel.
-    common::forces::set_fuel(&mut world, "uk", 1);
-    let landing = assault("commandos", "invaders", GERMAN_BEACH);
+    set_fuel(&mut world, "uk", 1);
+    let landing = assault("marines", "landing_force", GERMAN_BEACH);
     let code = ValidationErrorCode::InsufficientResources;
     assert_rejected(&world, vec![("no fuel", unchanged, landing, code)]);
 }
