@@ -1,0 +1,58 @@
+# Machine 2 Decisions: `naval_and_air_ops` (Cut 10)
+
+> **Authority and isolation notice:** Every entry is an **Elephant decision, never human approval**. The user delegated approval gates in advance. Adopted rules live in `specs/naval_and_air_ops/design.md`. Do **not** pass this file to blind reviewers or code and test auditors.
+
+### DEC-M2-001 — Cut 10 architecture and turn hooks
+- **Authority:** Elephant decision, never human approval (delegated by the user for all design gates)
+- **Cut:** `naval_and_air_ops`; no edits to Cuts 1–9 or `packages/**`
+- **Impact:** High (sets the calls `turn_engine` must make)
+- **Related Findings:** `RSK-011`, `RSK-014`, `RSK-034`, `RSK-042`, `RSK-069`, `RSK-074`, `RSK-120`, `RSK-121`, `RSK-133`
+- **Decision:** One validator, one action executor, and separate functions for ground attack support, convoy operations, directive expiry, interdiction expiry and facility reconciliation. No standalone engine.
+- **Rationale:** `turn_engine` arrives in Cut 11, so a second engine would be thrown away.
+- **Main Alternative & Trade-off:** A `NavalAirSliceEngine` like Cut 4's would allow conformance tests now, at the cost of duplicate turn logic.
+- **Affected Contracts / Cuts:** `turn_engine`, `standard_ai`.
+- **How to Revisit:** Change the call table in design §2.2.3 before Cut 11 is built.
+
+### DEC-M2-002 — Opposing sea and air forces resolve simultaneously (RSK-014)
+- **Authority:** Elephant decision, never human approval
+- **Cut:** `naval_and_air_ops`
+- **Impact:** High (balance and determinism)
+- **Related Findings:** `RSK-014`, `RSK-034`
+- **Decision:** Engagements happen in action order across a turn. Inside one engagement both sides' losses use pre-engagement strength. Missions run weather, interception, anti-aircraft fire, effect.
+- **Rationale:** Turns are already sequential, so only the inside of an engagement needed a rule, and simultaneous losses avoid a first-mover bonus from identifier order.
+- **Main Alternative & Trade-off:** Resolve all air missions together at a turn phase. That hides results from the player until later and gives planners no feedback.
+- **Affected Contracts / Cuts:** `turn_engine`, `standard_ai`.
+- **How to Revisit:** Exchange rules sit in one kernel.
+
+### DEC-M2-003 — Missions last until the owner's next turn; interdiction lasts one enemy half
+- **Authority:** Elephant decision, never human approval
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium
+- **Related Findings:** `RSK-069`
+- **Decision:** Directives clear at the start of the owner's turn. Interdiction clears at the start of a side's half on every hex that side does not own.
+- **Rationale:** Effects reach the opponent's supply and movement exactly once and cannot go stale.
+- **Main Alternative & Trade-off:** Repeating orders would save clicks but needs a fuel upkeep rule. A client can reissue orders.
+- **Affected Contracts / Cuts:** `turn_engine`, `web_client`.
+- **How to Revisit:** Change the two expiry functions.
+
+### DEC-M2-004 — Moving fleets may still act; hostile contact fights
+- **Authority:** Elephant decision, never human approval
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium (differs from `ReferenceEngine`, which marks a moved fleet as acted)
+- **Related Findings:** `RSK-042`, `RSK-121`
+- **Decision:** A completed move leaves the fleet ready. Hostile contact halts and fights a meeting engagement. Neutral contact never fights. New Task Forces cannot act on their first turn.
+- **Rationale:** `tactical_executor` moves next to a target and then attacks only if the fleet is still ready, so marking movement as an action would make every approach useless.
+- **Main Alternative & Trade-off:** Halt without combat on hostile contact. There is no wire event to report that.
+- **Affected Contracts / Cuts:** `tactical_executor`, `standard_ai`.
+- **How to Revisit:** Design §2.4.
+
+### DEC-M2-005 — Captured bases: relocate with damage or destroy
+- **Authority:** Elephant decision, never human approval
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium
+- **Related Findings:** `RSK-011`
+- **Decision:** Ships flee by sea path up to 24 hexes, wings within their range, each losing 2,000 bps. Anything else is destroyed. Ships are never captured.
+- **Rationale:** A sea path stops ships from jumping between unconnected seas. Transfer would need new ownership rules.
+- **Main Alternative & Trade-off:** Straight-line distance is simpler but allows impossible escapes.
+- **Affected Contracts / Cuts:** `turn_engine`, `campaign_and_events`.
+- **How to Revisit:** Constants in design §2.2.4.
