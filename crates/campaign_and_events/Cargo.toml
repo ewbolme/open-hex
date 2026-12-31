@@ -1,0 +1,15 @@
+[package]
+name = "campaign_and_events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+scenario_schema = { path = "../scenario_schema" }
+sim_core = { path = "../sim_core" }
+fog_of_war = { path = "../fog_of_war" }
+thiserror = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-test = { workspace = true }
