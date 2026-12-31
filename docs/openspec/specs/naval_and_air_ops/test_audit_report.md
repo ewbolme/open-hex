@@ -5,7 +5,7 @@ review_dispatch: "batch; peak 4/4; eligible 4; none"
 test_audit_verdict: APPROVED
 compacted_agents: []
 unknown_compaction_agents: []
-clean_full_audited_files: ["crates/naval_and_air_ops/tests/air_missions.rs", "crates/naval_and_air_ops/tests/air_validation.rs", "crates/naval_and_air_ops/tests/amphibious_operations.rs", "crates/naval_and_air_ops/tests/common/forces.rs", "crates/naval_and_air_ops/tests/common/session.rs", "crates/naval_and_air_ops/tests/common_checks.rs", "crates/naval_and_air_ops/tests/convoy_operations.rs", "crates/naval_and_air_ops/tests/engine_preconditions.rs", "crates/naval_and_air_ops/tests/facility_reconciliation.rs", "crates/naval_and_air_ops/tests/ground_attack_support.rs", "crates/naval_and_air_ops/tests/inactive_nations.rs", "crates/naval_and_air_ops/tests/landing_validation.rs", "crates/naval_and_air_ops/tests/task_force_movement.rs", "crates/naval_and_air_ops/tests/wasm_parity.rs"]
+clean_full_audited_files: ["crates/naval_and_air_ops/tests/landing_on_inactive_forces.rs"]
 ---
 
 # Test Audit Report: `naval_and_air_ops`, Iteration 1
@@ -761,3 +761,133 @@ None.
 | TEST-026 | RESOLVED | Closed by maintainability. |
 | TEST-027 | RESOLVED | Cases come from `landing_actions` (maintainability). |
 | TEST-028 | RESOLVED | Tests split by outcome (maintainability, rigor). |
+
+---
+
+# Test Audit Report: `naval_and_air_ops`, Iteration 3
+
+## Audit Summary
+
+**Verdict: APPROVED** with 0 Blockers, 3 Majors and 4 Nits. All paths are relative to the repository root.
+
+The verdict does not require another round. TEST-047 to TEST-049 each let a wrong production repair pass the suite, so any that is accepted should go in before the repair is made. No two auditors made opposing demands, and no finding needs a design clarification.
+
+* **Origin of active findings:** all 7 are in the delta. None is `[EARLIER-ROUND MISS]` or pre-existing.
+* **Audited:** test revision `41ad4dc`, after the cut-local amendment to design sections 2.3.2 and 2.6 (G-1, INV-2). 5 active test files, unsharded: `landing_on_inactive_forces.rs` in full mode; `ground_attack_support.rs`, `naval_combat.rs`, `naval_validation.rs` and `task_force_movement.rs` in delta mode.
+* **Carried forward:** 🟢 FAST_PASS (Carryover): the other 19 test files are unchanged. No open finding is carried forward, since the prior contexts record every earlier finding as accepted, apart from the rejected sub-case of TEST-013.
+* **Lenses run:** `test-rigor` (3 Majors, 1 Nit), `test-maintainability` (1 Major, 3 Nits), `test-fidelity` (1 Nit), `practical-verification` (PASS, run because the design was amended). Each reported `compacted: false`. TEST-049 and TEST-051 each merge two auditors' findings.
+* **Pruned:** `eval-rigor`. 🟢 FAST_PASS: No eval files to audit.
+* **Zero-Test Guardrail:** passed (`unit` tier declared, 24 test files present, no `eval` tier).
+* **Dispatch:** `test-rigor` and `test-fidelity` were requested on `opus` at `medium`; the other two used role defaults. No rejection or substitution was reported.
+* **Isolation:** every auditor was told not to open the excluded files, and no report cites them. Their tool logs were not inspected.
+
+**Notes for the production repair** (from reading the code, not from a test run).
+
+* The 5 red tests are the four in `landing_on_inactive_forces.rs` and `move_halted_beside_a_neutral_fleet_reports_combat_and_neutral_contact`.
+* The fifth is outside the G-1 and INV-2 amendment. `test-fidelity` traces it to `move_task_force` (`src/task_force_actions.rs`), which returns from the hostile-contact path without the neutral-contact event. A repair limited to the landing rules would leave it red.
+* `test-rigor` traces both capitulated-nation tests to `WorldFacts::seen_ground_unit_owner_at` (`src/facts_world.rs`), which reports a unit that the view does not list, so the direct call refuses an action the validator accepted.
+
+**Not verified.**
+
+* The audit was static and ran no tests. The suite state (164 pass, 5 fail by intent) is as the caller reported it.
+* Line numbers and snippets are as the auditors reported them. The synthesizer did not re-read the test files.
+* Most repairs made for iteration 2 have not been re-checked by any test audit round. See the note under Prior-Finding Closure.
+
+## Summary Index
+
+| ID | Severity | Auditor(s) | Location | One-Line Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| TEST-047 | 🟡 Major | test-rigor | `landing_on_inactive_forces.rs:67-89` | No test fights a minor nation's unit whose controller stays active |
+| TEST-048 | 🟡 Major | test-rigor | `landing_on_inactive_forces.rs:19-26, 58-65` | Stopped landings never show that air support stays unused |
+| TEST-049 | 🟡 Major | test-rigor, test-maintainability | `task_force_movement.rs:284-305` | Halt test misses the hex reveal and copies the event block |
+| TEST-050 | 🟢 Nit | test-rigor | `landing_on_inactive_forces.rs:94-100` | Reveal assertion is already true before the capitulated-nation assault |
+| TEST-051 | 🟢 Nit | test-fidelity, test-maintainability | `naval_combat.rs:314-324` | Partial-sinking test pins list order and repeats an extraction |
+| TEST-052 | 🟢 Nit | test-maintainability | `naval_combat.rs:1-2` | Module doc comment omits INV-4 |
+| TEST-053 | 🟢 Nit | test-maintainability | `landing_on_inactive_forces.rs:44-46` | New landing file rebuilds the embarked-location helper |
+
+## Blockers
+
+None.
+
+## Majors
+
+### [🟡 Major] TEST-047: No test fights a minor nation's unit whose controlling power is still active
+* **Location**: `crates/naval_and_air_ops/tests/landing_on_inactive_forces.rs:67-89` (`assault_on_a_visible_unit_of_a_capitulated_power_is_rejected`, `unseen_unit_of_a_capitulated_power_stops_the_assault`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  fn assault_on_a_visible_unit_of_a_capitulated_power_is_rejected() {
+      let mut world = world_with_finns_on_the_island("germany");
+      reveal_island(&mut world);
+  ```
+* **Coverage Gap**:
+  1. The amended rule turns on whether the controlling power is active. Every Finnish defender in the suite is placed with Germany or Finland capitulated, and every defender that is fought belongs to Germany itself.
+  2. A repair that treats every hostile minor nation's unit as not fought (for example by testing for `NationId::Minor`) passes all four new tests and all existing assault tests. While Germany is still in the war, it would return `TargetOccupied` for a visible Finnish garrison, or stop the landing on an unseen one, which breaks §2.6 rule 1.
+* **Recommended Tests**:
+  1. Add the positive control on the same fixture with no capitulation:
+
+     | Input | Expected Result |
+     | :--- | :--- |
+     | Finns on the revealed island, no capitulation | `validate` returns `Ok(())`; one `CombatDomain::Amphibious` report at `ISLAND` |
+     | Same, island not revealed | One `CombatDomain::Amphibious` report at `ISLAND` |
+
+  2. `world_with_finns_on_the_island` always capitulates a nation, so split that step out or make it optional.
+
+### [🟡 Major] TEST-048: Stopped landings never show that support stays unused
+* **Location**: `crates/naval_and_air_ops/tests/landing_on_inactive_forces.rs:19-26, 58-65` (`world_with_finns_on_the_island`, `assert_assault_is_stopped`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  assert_eq!(after.turn_meta().combat_support, None);
+  assert_eq!(revealed_hexes(after, "allies"), [hex(ISLAND)]);
+  assert_eq!(outcome, &NavalAirOutcome::default());
+  ```
+* **Coverage Gap**:
+  1. §2.6 resolves support only when rule 1 applies. The fixture has stale support but no CAS wing, bombarding ship or interceptor, so support has nothing to change.
+  2. In `storm_shore`, `support_ground_attack` runs before `resolve_ground_combat`. A repair that detects the unfought unit after that call would fly the sortie, cost the wing strength, then stop the landing, and every assertion would still pass. `undefended_landing_uses_no_support` covers only an empty hex.
+* **Recommended Tests**:
+  1. In the unseen-unit case, place a UK bomber in Dover on CAS over `ISLAND` and a Finnish fighter in Posen on Air Superiority over `ISLAND`. Finland is still active, so its fighter is hostile, and both wings are in range.
+  2. Assert that both `wing_state` values are unchanged and the outcome is empty. An anti-aircraft battery on the island would not work, because the island has no owner and `take_ground_fire` returns early.
+
+### [🟡 Major] TEST-049: The new halt-beside-neutral test misses the reveal and copies the expected event
+* **Location**: `crates/naval_and_air_ops/tests/task_force_movement.rs:284-305` (`move_halted_beside_a_neutral_fleet_reports_combat_and_neutral_contact`); event block copied from `:209-221` (`stopping_at_a_neutral_fleet_reports_contact_without_combat`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`, `sdd-egm-code-auditor-test-maintainability`
+* **Verbatim Evidence**:
+  ```rust
+  assert_eq!(task_force_state(&after, "squadron").sea_hex, hex(at(6, 2)));
+  only_report(&outcome.combat_reports, CombatDomain::Naval, at(7, 2));
+  ```
+* **What's Wrong**:
+  1. §2.4 gives a move that ends beside a neutral fleet two effects: it reveals the hex and emits `NonCombatSeaContact`. The test pins only the event. The halted path is a separate branch of `move_task_force`, which today reveals only the contact hex to the acting side, so a repair that adds the event but not the reveal passes. The reveal assertion in the sibling test covers only `finish_voyage`.
+  2. The 12-line `AnnotatedDomainEvent` literal and its `assert_eq!` repeat the sibling's at `:209-221` field for field, against the `AGENTS.md` rule on repeated blocks.
+* **How to Fix**:
+  1. Add `assert_eq!(revealed_hexes(&after, "allies"), [hex(at(6, 2)), hex(at(7, 2))]);`.
+  2. Add a private helper `neutral_contact_event() -> AnnotatedDomainEvent` with a one-line doc comment and use it in both tests.
+
+### Minor / Nit Findings
+
+| ID | Location | What's Wrong | How to Fix |
+| :--- | :--- | :--- | :--- |
+| TEST-050 | `landing_on_inactive_forces.rs:94-100` | The fixture reveals the island first, so the check that the assault shows the island to the Allies cannot fail for a capitulated nation's unit. | Also run the capitulated-Finland world without `reveal_island` and apply `assert_assault_is_stopped`. Keep the revealed case, which exposes the view mismatch. |
+| TEST-051 | `naval_combat.rs:314-324`, also `:263-272` | The exact destroyed list pins ship-before-unit order, which §2.3.4 does not explicitly fix (`test-fidelity`). The destroyed-participant extraction also repeats the sunk-fleet test (`test-maintainability`). | Check membership plus length as the sibling does, or state the order in §2.3.4. Add a documented `destroyed_defenders(outcome)` helper for both tests. |
+| TEST-052 | `naval_combat.rs:1-2` | The new test's doc comment cites INV-4, which the module doc's list of goals and invariants omits. | Add INV-4 to the module doc comment. |
+| TEST-053 | `landing_on_inactive_forces.rs:44-46` | `assert_marines_stay_aboard` rebuilds the location that `aboard()` in `amphibious_operations.rs:70` appears to return. The auditor saw only that helper's opening lines. | Confirm the bodies match, then move `aboard()` into `common/forces.rs` and use it in both files. |
+
+### Prior-Finding Closure
+
+| Prior ID | Status | Evidence |
+| :--- | :--- | :--- |
+| TEST-001 | RESOLVED | Plan still compares wasm32 against a native recording (practical-verification). |
+| TEST-011 | RESOLVED | Empty-hex branch is covered (rigor). The stopped-landing branch is new (TEST-048). |
+| TEST-013 | HONORED (REJECTED) | The no-sea-zone case was not reopened (fidelity). |
+| TEST-014 | RESOLVED | wasm32 parity test is still in the plan (practical-verification). |
+| TEST-017 | RESOLVED | New tests use the shared placement helpers (fidelity). |
+| TEST-018 | RESOLVED | Shared fleet helpers are used (fidelity, maintainability). |
+| TEST-023 | RESOLVED | The trial still targets fog-of-war leaks (practical-verification). |
+| TEST-024 | RESOLVED | Rejections go through the one `assert_rejected` (fidelity). |
+| TEST-033 | RESOLVED | Visible major-power garrison is tested (rigor, fidelity). The minor-nation control is new (TEST-047). |
+| TEST-037 | RESOLVED | Neutral and allied coast cases are present (rigor, fidelity). |
+| TEST-044 | RESOLVED for the reveal part | `task_force_movement.rs:93` asserts the Axis reveal (rigor). The other two parts were not re-checked. |
+| TEST-045 | RESOLVED in the delta | Shared helpers are used in `ground_attack_support.rs` (maintainability). Other named files were not re-checked. |
+
+Not re-checked this round: TEST-002 to TEST-010, TEST-012, TEST-015, TEST-016, TEST-019 to TEST-022, TEST-025 to TEST-032, TEST-034 to TEST-036, TEST-038 to TEST-043 and TEST-046. Iteration 2 confirmed those up to TEST-028. Those from TEST-029 on are recorded as accepted and have no later confirmation. For TEST-022 and TEST-046, the short build plan does not restate the steps, so `practical-verification` could not confirm them. It saw no sign that they were dropped.
