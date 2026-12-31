@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-campaign_and_events
 sdd_level: COMPONENT
 sdd_implements: campaign_and_events
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # `campaign_and_events` Technical Design Specification
@@ -327,15 +327,15 @@ All arithmetic uses checked integer / `i128` operations with zero floats and zer
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `crates/campaign_and_events/Cargo.toml` | linter |
-| [ ] | Workspace `Cargo.toml` registration (`members` and `default-members`) | linter |
-| [ ] | Ruleset Constants, Reserved `SimPhaseId`s, Error Taxonomy, Event Annotation, Internal Calendar Helper & Public `evaluate_condition` (`campaign_and_events`) | unit, linter |
-| [ ] | Read-Only `CampaignActionValidator` & Atomic Two-Phase `execute_campaign_action` (`DeclareWar`, `InfluenceMinor`, `RespondDecision`) | unit |
-| [ ] | Runtime `MinorNation` Alignment, `spawnable_midgame` Spawning & Dormant `minor_mobilization_forces` Activation | unit |
-| [ ] | Declarative Campaign Event Evaluator & Pending Decision Timeout Engine (`evaluate_campaign_events`, `resolve_expired_pending_decisions`) | unit |
-| [ ] | Nation Capitulation Engine & Entity/Territory Cleanup (`evaluate_capitulations`) | unit |
-| [ ] | Campaign Victory Evaluator (`evaluate_victory`) | unit |
-| [ ] | `wasm32-unknown-unknown` Canonical Hash-Parity Verification | unit |
+| [x] | `crates/campaign_and_events/Cargo.toml` | linter |
+| [x] | Workspace `Cargo.toml` registration (`members` and `default-members`) | linter |
+| [x] | Ruleset Constants, Reserved `SimPhaseId`s, Error Taxonomy, Event Annotation, Internal Calendar Helper & Public `evaluate_condition` (`campaign_and_events`) | unit, linter |
+| [x] | Read-Only `CampaignActionValidator` & Atomic Two-Phase `execute_campaign_action` (`DeclareWar`, `InfluenceMinor`, `RespondDecision`) | unit |
+| [x] | Runtime `MinorNation` Alignment, `spawnable_midgame` Spawning & Dormant `minor_mobilization_forces` Activation | unit |
+| [x] | Declarative Campaign Event Evaluator & Pending Decision Timeout Engine (`evaluate_campaign_events`, `resolve_expired_pending_decisions`) | unit |
+| [x] | Nation Capitulation Engine & Entity/Territory Cleanup (`evaluate_capitulations`) | unit |
+| [x] | Campaign Victory Evaluator (`evaluate_victory`) | unit |
+| [x] | `wasm32-unknown-unknown` Canonical Hash-Parity Verification | unit |
 
 ### 4.2 Invariant & Requirement Coverage Table
 

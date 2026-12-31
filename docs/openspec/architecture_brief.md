@@ -440,7 +440,7 @@ The following shared `WorldState` fields span multiple Rust simulation cuts via 
 * **Target Spec:** `docs/openspec/specs/campaign_and_events/spec.md`
 * **Core Role:** Implements lightweight diplomacy (neutrality, alignment/influence, war declarations flipping `MajorPower` `belligerent: bool = true` on permanent historical `Side`s, pair-wise `belligerent == true` gating for hostile attacks/raids and cross-power friendly transit/basing/supply sharing, capitulation/surrender, mid-game `MinorNation` breakaway spawns with immutable `MajorPower` `Side`s, victory conditions) and declarative deterministic diplomatic/decision events.
 * **Archetype:** `module`
-* **Status:** Proposed
+* **Status:** Completed
 * **Depends on:** `sim_core`, `fog_of_war`
 * **Data Boundaries:** Operates on `WorldState` via `sim_core` contracts and `CINV-6` mutators alongside `fog_of_war` (`FowView`-only validation rules plugged into `fog_of_war`'s `validate_action` harness enforcing pair-wise `belligerent == true` checks for hostile attacks/raids and cross-power friendly troop transit, basing, and supply sharing, with persistent visibility refreshing cleanly from `sim_core::WorldState` in `fog_of_war` on `belligerent: bool` war-entry/control/spawn transitions; `RSK-071`, `RSK-075`, `RSK-121`), accepting diplomatic actions and decision-event responses with atomic zero-mutation rejection on illegal commands (`CINV-4`); writes diplomatic/morale/war-mobilization/`belligerent: bool`/capitulation states (across both `MajorPower` and `MinorNation`) and emits `DomainEvent` records (`HexCaptured`, `NationCapitulated`—no `MajorPowerSideSwitched` in v1 per `RSK-040`) reconciled by `turn_engine`.
 * **Key Capabilities:**
