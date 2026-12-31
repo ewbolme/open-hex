@@ -166,3 +166,14 @@
 - **Main Alternative & Trade-off:** Leaving the design unchanged would hand Machine 1 tests that contradict the contract.
 - **Affected Contracts / Cuts:** None. Amended requirements for the delta audits: `G-1`, `INV-2`.
 - **How to Revisit:** Design §2.3.2 row `AmphibiousAssault`, §2.6; `tests/landing_on_inactive_forces.rs`.
+
+### DEC-M2-014 — Delta test audit iteration 3 triage (`TEST-047`–`TEST-053`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Low (audit `APPROVED`; 0 Blockers, 3 Majors, 4 Nits)
+- **Related Findings:** `TEST-047`–`TEST-053`
+- **Decision:** Accept all seven. `TEST-047` adds the control case in which a minor nation's unit is fought while its controlling power is active. `TEST-048` shows that a stopped landing uses no air support. `TEST-049` adds the reveal check and shares the event literal. The four Nits are one-line changes in files that are open anyway. No further audit swarm: the audit approved the delta, so the Elephant checks the repair diff.
+- **Rationale:** Each Major names a wrong repair that the tests would pass, and each fix is one case on an existing fixture.
+- **Main Alternative & Trade-off:** Deferring them would leave the amended rule guarded on one side only.
+- **Affected Contracts / Cuts:** None.
+- **How to Revisit:** `test_audit_report.md`, Iteration 3.
