@@ -2,10 +2,10 @@
 sdd_report_id: TAR-naval_and_air_ops
 sdd_subsystem_id: naval_and_air_ops
 review_dispatch: "batch; peak 4/4; eligible 4; none"
-test_audit_verdict: CHANGES_REQUESTED
+test_audit_verdict: APPROVED
 compacted_agents: []
 unknown_compaction_agents: []
-clean_full_audited_files: ["crates/naval_and_air_ops/tests/air_missions.rs", "crates/naval_and_air_ops/tests/amphibious_operations.rs", "crates/naval_and_air_ops/tests/common/actions.rs", "crates/naval_and_air_ops/tests/common/exchange.rs", "crates/naval_and_air_ops/tests/common/forces.rs", "crates/naval_and_air_ops/tests/common/mod.rs", "crates/naval_and_air_ops/tests/common/scenario.rs", "crates/naval_and_air_ops/tests/common/session.rs", "crates/naval_and_air_ops/tests/common_checks.rs", "crates/naval_and_air_ops/tests/convoy_operations.rs", "crates/naval_and_air_ops/tests/facility_reconciliation.rs", "crates/naval_and_air_ops/tests/ground_attack_support.rs", "crates/naval_and_air_ops/tests/landing_and_air_validation.rs", "crates/naval_and_air_ops/tests/naval_combat.rs", "crates/naval_and_air_ops/tests/naval_validation.rs", "crates/naval_and_air_ops/tests/public_surface.rs", "crates/naval_and_air_ops/tests/task_force_movement.rs", "crates/naval_and_air_ops/tests/turn_resets.rs", "crates/naval_and_air_ops/tests/wasm_parity.rs"]
+clean_full_audited_files: ["crates/naval_and_air_ops/tests/air_missions.rs", "crates/naval_and_air_ops/tests/air_validation.rs", "crates/naval_and_air_ops/tests/amphibious_operations.rs", "crates/naval_and_air_ops/tests/common/forces.rs", "crates/naval_and_air_ops/tests/common/session.rs", "crates/naval_and_air_ops/tests/common_checks.rs", "crates/naval_and_air_ops/tests/convoy_operations.rs", "crates/naval_and_air_ops/tests/engine_preconditions.rs", "crates/naval_and_air_ops/tests/facility_reconciliation.rs", "crates/naval_and_air_ops/tests/ground_attack_support.rs", "crates/naval_and_air_ops/tests/inactive_nations.rs", "crates/naval_and_air_ops/tests/landing_validation.rs", "crates/naval_and_air_ops/tests/task_force_movement.rs", "crates/naval_and_air_ops/tests/wasm_parity.rs"]
 ---
 
 # Test Audit Report: `naval_and_air_ops`, Iteration 1
@@ -405,3 +405,359 @@ The Blocker concerns how the parity hashes get into a write-locked test. It does
 | TEST-026 | `common/forces.rs:68-69, 187-194` | The parameter `at` shadows the coordinate constructor's name, and `set_ship` does not say what it sets. | Rename to `airfield` and `set_ship_hp_and_experience`. |
 | TEST-027 | `common_checks.rs:127-128` | Landing cases are filtered by label strings, so a renamed label silently drops its case. | List the three actions directly or through a `landing_actions(owner)` helper. |
 | TEST-028 | `convoy_operations.rs:123-160, 162-173` | Two convoy tests each bundle separate outcomes (the `turn_resets.rs` case is in TEST-006). | Split by outcome, sharing the existing fixtures. |
+
+---
+
+# Test Audit Report: `naval_and_air_ops`, Iteration 2
+
+## Audit Summary
+
+**Verdict: APPROVED** with 0 Blockers, 15 Majors and 3 Nits. All paths are relative to the repository root.
+
+All 28 iteration 1 findings are resolved, and the rejected sub-case of TEST-013 is honored. The 15 Majors are coverage gaps that iteration 1 did not report. Each describes a design rule that a wrong implementation could break while the hand-written assertions still pass. The parity recording cannot catch this, because it is taken from the implementation itself. The verdict does not require another round. Any Major that is accepted needs to go in before the tests are locked for Green. No two auditors made opposing demands, and no finding needs a design clarification.
+
+* **Origin of active findings:** 1 is in the delta (TEST-045, Nit). The other 17 are `[EARLIER-ROUND MISS]` (15 Majors, 2 Nits). There are no pre-existing items.
+* **Audited:** test revision `c60ed83`, pre-Green (compile-only stubs, all 140 tests reported failing by the caller). 17 active test files, unsharded: 14 in full mode and 3 in delta mode (`naval_combat.rs`, `naval_validation.rs`, `turn_resets.rs`).
+* **Carried forward:** 🟢 FAST_PASS (Carryover): `common/actions.rs`, `common/exchange.rs`, `common/mod.rs`, `common/scenario.rs` and `public_surface.rs` are unchanged.
+* **Lenses run:** `test-rigor` (15 Majors, 1 Nit), `test-fidelity` (PASS), `test-maintainability` (1 Nit), `practical-verification` (1 Nit, run because the build plan changed). Each reported `compacted: false`.
+* **Pruned:** `eval-rigor`. 🟢 FAST_PASS: No eval files to audit.
+* **Zero-Test Guardrail:** passed (`unit` tier declared, 22 test files present, no `eval` tier).
+* **Dispatch:** `test-rigor` and `test-fidelity` were requested on `opus` at `medium`; the other two used role defaults. No rejection or substitution was reported.
+* **Isolation:** every auditor was told not to open the excluded files, and no report cites them. Their tool logs were not inspected.
+
+**Not verified.**
+
+* The audit was static and ran no tests. Stubs panic at the first call into the crate, so later assertions have never run.
+* Line numbers and snippets are as the auditors reported them. The synthesizer did not re-read the test files.
+* `successive_engagements_use_different_draws` compares two seeded losses whose draws were not computed. If that assertion alone fails after Green, check the seed before the implementation.
+* `parity/recorded_native_outcomes.txt` still says `pending` on all 11 lines. It has to be recorded from the native run before the wasm32 run.
+
+## Summary Index
+
+| ID | Severity | Auditor(s) | Location | One-Line Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| TEST-029 | 🟡 Major | test-rigor | `air_missions.rs:35-39`, `ground_attack_support.rs:24-27` | No test shows a sector covering a hex off its centre |
+| TEST-030 | 🟡 Major | test-rigor | `air_missions.rs:380-393` | Interdiction anti-aircraft fire and its combat report are untested |
+| TEST-031 | 🟡 Major | test-rigor | `air_missions.rs:447-455`, `ground_attack_support.rs:159-175` | Mud at both hexes and interception in mud are untested |
+| TEST-032 | 🟡 Major | test-rigor | `air_missions.rs:286-329`, `ground_attack_support.rs:108-138` | Air escort and CAS wing eligibility is only partly tested |
+| TEST-033 | 🟡 Major | test-rigor | `landing_validation.rs:160-165` | No assault is validated against a visible enemy defender |
+| TEST-034 | 🟡 Major | test-rigor | `air_missions.rs:110-125`, `convoy_operations.rs:108-121` | Stand-down and clear tests cannot detect a spent force |
+| TEST-035 | 🟡 Major | test-rigor | `air_missions.rs`, `task_force_movement.rs`, `convoy_operations.rs` | Acting force never dies in superiority, meeting or convoy fights |
+| TEST-036 | 🟡 Major | test-rigor | `common_checks.rs:153-157` | Minor-nation orders are validated but never executed |
+| TEST-037 | 🟡 Major | test-rigor | `landing_validation.rs:59-109` | Disembarking onto neutral or allied coasts is untested |
+| TEST-038 | 🟡 Major | test-rigor | `facility_reconciliation.rs:206-216` | Reconciliation rule order is not tested |
+| TEST-039 | 🟡 Major | test-rigor | `convoy_operations.rs:259-289` | No test excludes a patrol wing outside the route's zones |
+| TEST-040 | 🟡 Major | test-rigor | `common/forces.rs:337-339` | Fuel payment is not shown to preserve other stockpile fields |
+| TEST-041 | 🟡 Major | test-rigor | `turn_resets.rs:83-101` | Mission expiry is untested for a capitulated minor nation |
+| TEST-042 | 🟡 Major | test-rigor | `naval_combat.rs:105-117` | The armor and defense floor of 1 is untested |
+| TEST-043 | 🟡 Major | test-rigor | `ground_attack_support.rs:30-33` | Only battleships are shown to bombard |
+| TEST-044 | 🟢 Nit | test-rigor | Three test files | Three smaller reveal, blocking and experience checks are missing |
+| TEST-045 | 🟢 Nit | test-maintainability | `ground_attack_support.rs:185-187` and others | Force-placement setups are rewritten across test files |
+| TEST-046 | 🟢 Nit | practical-verification | BuildPlan | Practical trial never says it captures a facility |
+
+## Blockers
+
+None.
+
+## Majors
+
+### [🟡 Major] TEST-029: [EARLIER-ROUND MISS] No test shows a standing mission covering a hex off its centre
+* **Location**: `crates/naval_and_air_ops/tests/air_missions.rs:35-39` (`place_interceptor`); `crates/naval_and_air_ops/tests/ground_attack_support.rs:24-27` (`place_support_wing`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  let cover = ActiveAirDirectiveKind::AirSuperiority;
+  place_wing_on_mission(world, fighter, cover, (GERMAN_BEACH, 1));
+  ```
+* **Coverage Gap**:
+  1. Every interceptor, escort and CAS wing that takes part is centred exactly on the attacked hex. The only off-centre cases are negative (`EMDEN`).
+  2. Code that tests `directive.target_hex == target_hex` and ignores `radius_hexes` passes, although §2.1 defines a sector as every hex within the radius.
+* **Recommended Tests**:
+
+  | Input | Expected Result |
+  | :--- | :--- |
+  | Interceptor centred on `KIEL`, radius 1, raid on `GERMAN_BEACH` | It fights |
+  | Same interceptor, radius 0 | It takes no part |
+  | CAS wing centred one hex from the target, radius 1 | Attack bonus 4_000 |
+  | Same wing, radius 0 | No support |
+
+### [🟡 Major] TEST-030: [EARLIER-ROUND MISS] Anti-aircraft fire on Interdiction, and its report, are untested
+* **Location**: `crates/naval_and_air_ops/tests/air_missions.rs:380-393` (`intercepted_interdiction_is_weaker`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  place_interceptor(&mut world);
+  let order = air_mission("bomber_1", AirDirectiveKind::Interdiction, GERMAN_BEACH, 1);
+  let (after, _) = execute(&world, &order);
+  ```
+* **Coverage Gap**:
+  1. §2.7.2 step 3 applies ground fire to CAS, Interdiction and Strategic Bombing. Batteries appear only in the bombing and CAS tests, so skipping step 3 for Interdiction passes.
+  2. The test discards the outcome, so a missing report or the wrong domain passes. §2.3.4 requires `Air` at the target hex.
+* **Recommended Tests**:
+  1. Add a battery case for Interdiction. Assert the exact remaining strength, the reduced interdiction and `only_report(.., CombatDomain::Air, GERMAN_BEACH)`.
+
+### [🟡 Major] TEST-031: [EARLIER-ROUND MISS] Mud at both hexes, and interception in mud, are untested
+* **Location**: `crates/naval_and_air_ops/tests/air_missions.rs:447-455` (`strength_and_mud_reduce_the_effect`); `crates/naval_and_air_ops/tests/ground_attack_support.rs:159-175`
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  set_weather(&mut world, "west", WeatherState::MudRain);
+  let order = air_mission("bomber_1", AirDirectiveKind::Interdiction, GERMAN_BEACH, 0);
+  ```
+* **Coverage Gap**:
+  1. Mud is only ever set at one of the two hexes, so multiplying both factors (0.36) instead of using the worse one (0.6) passes.
+  2. No muddy sortie meets an interceptor, so scaling `air_attack` by weather passes, although §2.7.2 step 1 excludes interception.
+* **Recommended Tests**:
+
+  | Input | Expected Result |
+  | :--- | :--- |
+  | `west` and `east` both in `MudRain`, full-strength bomber on Interdiction | 24 interdiction |
+  | Muddy intercepted sortie | `jagd_1` loses exactly `exchange(10, 30)` |
+
+### [🟡 Major] TEST-032: [EARLIER-ROUND MISS] Eligibility of air escorts and CAS wings is only partly tested
+* **Location**: `crates/naval_and_air_ops/tests/air_missions.rs:286-309, 313-329` (`distant_or_grounded_interceptors_do_not_fight`, `neutral_fighters_do_not_intercept`); `crates/naval_and_air_ops/tests/ground_attack_support.rs:108-138` (`support_is_cleared_when_nothing_contributes`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  ("neutral fleet", neutral),
+  ("fleet two hexes away", distant),
+  ("wing covers another hex", wing_elsewhere),
+  ```
+* **Coverage Gap**:
+  1. The sector, storm and neutrality rules are tested for interceptors but not for escorts. An escort that is out of sector, grounded or owned by the pre-war USA could join and pass.
+  2. CAS wings are only ever UK or capitulated Canadian. Accepting a pre-war USA wing (an INV-5 breach) passes, and so does ignoring a USA wing at war.
+* **Recommended Tests**:
+
+  | Input | Expected Result |
+  | :--- | :--- |
+  | Distant escort | Bomber loss stays `exchange(30, 20)` |
+  | Escort whose own airfield is in a storm | Bomber loss stays `exchange(30, 20)` |
+  | Pre-war USA escort | Bomber loss stays `exchange(30, 20)` |
+  | USA CAS wing before `usa_enters_war` | No support |
+  | USA CAS wing after `usa_enters_war` | Attack bonus 4_000 |
+
+### [🟡 Major] TEST-033: [EARLIER-ROUND MISS] No assault is validated against a visible enemy defender
+* **Location**: `crates/naval_and_air_ops/tests/landing_validation.rs:160-165` (`assault_on_a_visible_allied_unit_is_rejected`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  place_unit(&mut world, "americans", "usa", ISLAND);
+  let landing = assault("marines", "landing_force", ISLAND);
+  assert_eq!(validate(&world, &landing), Err(TargetOccupied));
+  ```
+* **Coverage Gap**:
+  1. §2.3.2 rejects only a visible non-hostile unit. All sensors have range 0 and the beach is outside every UK city, port and airfield ring, so every garrison in the suite is unseen.
+  2. A validator that returns `TargetOccupied` for any visible unit passes, yet it would forbid landing on any garrison a player has scouted.
+* **Recommended Tests**:
+  1. Reveal `GERMAN_BEACH` to the Allies, for example by a patrol in the same session. Assert that the assault on the visible garrison validates as `Ok(())` and executes.
+
+### [🟡 Major] TEST-034: [EARLIER-ROUND MISS] The stand-down test cannot detect a wing being spent
+* **Location**: `crates/naval_and_air_ops/tests/air_missions.rs:110-125` (`standing_down_is_free_and_keeps_readiness`); `crates/naval_and_air_ops/tests/convoy_operations.rs:108-121` (convoy `Clear` test)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  .set_air_wing_directive(&slug("bomber_1"), Some(mission), true)
+  ...
+  assert_eq!((&bomber.directive, bomber.has_acted), (&None, true));
+  ```
+* **Coverage Gap**:
+  1. The wing starts with `has_acted == true` and is expected to stay `true`. An executor that sets the flag for every directive, `StandDown` included, passes, although §2.7.1 leaves it unchanged.
+  2. The convoy `Clear` test has the same blind spot.
+* **Recommended Tests**:
+
+  | Input | Expected Result |
+  | :--- | :--- |
+  | `StandDown` with `has_acted == false` | Stays `false` |
+  | `StandDown` with `has_acted == true` | Stays `true` |
+  | Convoy `clear` with `has_acted == false` | Stays `false` |
+  | Convoy `clear` with `has_acted == true` | Stays `true` |
+
+### [🟡 Major] TEST-035: [EARLIER-ROUND MISS] The acting force is never destroyed in Air Superiority, a meeting engagement or a convoy fight
+* **Location**: `crates/naval_and_air_ops/tests/air_missions.rs:333-355` (`air_superiority_fights_once_and_stays_on_station`); `crates/naval_and_air_ops/tests/task_force_movement.rs:209-227`; `crates/naval_and_air_ops/tests/convoy_operations.rs:163-180`
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  assert_eq!(task_force_state(&after, "squadron").sea_hex, hex(at(6, 2)));
+  assert_eq!(readiness(&after, "squadron"), (0, true));
+  ```
+* **Coverage Gap**:
+  1. The executor writes a directive or readiness to the acting force after combat. If that force was just destroyed, the write can fail, so hidden contact causes an execution error and breaks G-1 and §2.3.1 rule 3. §2.7.2 stores the directive only if the wing survives.
+  2. Only an attacker sunk in a plain `NavalAttack` is exercised, incidentally, in `losses_stay_within_their_limits`. No convoy test shows that a sunk raider adds nothing to `R`.
+* **Recommended Tests**:
+
+  | Input | Expected Result |
+  | :--- | :--- |
+  | 100 bps fighter setting Air Superiority into `jagd_1` | Success, wing removed |
+  | 100 bps destroyer sailing into a hidden fleet | Success, Task Force removed |
+  | 100 bps destroyer assembling into a hidden fleet | Success, Task Force removed |
+  | 100 bps raider meeting an escort | Raider removed, interdiction `Some(0)` |
+
+### [🟡 Major] TEST-036: [EARLIER-ROUND MISS] Minor-nation orders are validated but never executed
+* **Location**: `crates/naval_and_air_ops/tests/common_checks.rs:153-157` (`forces_of_a_controlled_minor_nation_accept_orders`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  let order = sail("canada_fleet", &[at(4, 2)]);
+  assert_eq!(validate(&world, &order), Ok(()));
+  ```
+* **Coverage Gap**:
+  1. No test executes an action by a Canadian force. An executor that rejects minor-owned forces, or takes fuel from the owner instead of the active power (§2.3.1 rule 4), passes.
+  2. No test orders a capitulated minor's force, although "Controlled" requires an active minor nation (§2.1).
+* **Recommended Tests**:
+  1. Execute the sail. Assert the new hex and the fuel taken from the UK.
+  2. Capitulate Canada and assert `NotOwnedByActivePower` with an unchanged hash.
+
+### [🟡 Major] TEST-037: [EARLIER-ROUND MISS] Disembarking onto a neutral or allied coast is untested
+* **Location**: `crates/naval_and_air_ops/tests/landing_validation.rs:59-109` (`invalid_disembarkation_is_rejected`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  "hostile coast",
+  ...
+  "unowned coast",
+  ```
+* **Coverage Gap**:
+  1. The owner rule is checked only for hostile and unowned land. A same-side check would let UK marines land in the pre-war USA (an INV-5 breach). An own-land-only check would refuse a wartime ally's coast. Both pass.
+  2. Docking and assembling at an ally's port also have no positive case.
+* **Recommended Tests**:
+
+  | Input | Expected Result |
+  | :--- | :--- |
+  | Disembark onto a pre-war USA coast | `InvalidTarget` |
+  | Same landing after `usa_enters_war` | `Ok(())` |
+  | Disband or assemble at `NORFOLK` after `usa_enters_war` | Accepted |
+
+### [🟡 Major] TEST-038: [EARLIER-ROUND MISS] The order of the reconciliation rules is not tested
+* **Location**: `crates/naval_and_air_ops/tests/facility_reconciliation.rs:206-216` (`forces_of_a_capitulated_power_are_destroyed`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  capitulate(&mut world, "germany");
+  let outcome = reconcile(&mut world, KIEL, "uk");
+  ```
+* **Coverage Gap**:
+  1. §2.9 applies the capitulated-owner rule before the friendly-controller rule. The test uses only an owner hostile to the captor, so both orders agree.
+  2. Checking friendliness first would keep a capitulated Canadian ship in a UK-held port and pass.
+* **Recommended Tests**:
+  1. Dock a Canadian ship and station a Canadian wing at UK-held `KIEL`, capitulate Canada and reconcile for the UK. Expect both destroyed in one `allies` event.
+
+### [🟡 Major] TEST-039: [EARLIER-ROUND MISS] No test excludes a patrol wing outside the route's sea zones
+* **Location**: `crates/naval_and_air_ops/tests/convoy_operations.rs:259-289` (`forces_out_of_place_do_not_count`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  ("raider off the route", distant_raider, 0),
+  ("raiding wing in a storm", grounded_raider, 0),
+  ("escort off the route", distant_escort, 4_000),
+  ("escorting wing in a storm", grounded_escort, 4_000),
+  ```
+* **Coverage Gap**:
+  1. The zone rule is tested for Task Forces only. `place_patrol` always targets `(8, 2)`, inside `sz_west`.
+  2. Counting every patrol wing anywhere on the map passes, although §2.8 step 1 requires the target hex to be in the route's zones.
+* **Recommended Tests** (let `place_patrol` take a target):
+
+  | Input | Expected Result |
+  | :--- | :--- |
+  | Raiding wing targeting `(20, 2)` | Interdiction 0 |
+  | Escorting wing targeting `(20, 2)` | Interdiction stays 4_000 |
+  | Patrol targeting `(15, 2)` with radius 1 | The target hex decides, not the sector |
+
+### [🟡 Major] TEST-040: [EARLIER-ROUND MISS] Nothing checks that paying fuel preserves the rest of the stockpile
+* **Location**: `crates/naval_and_air_ops/tests/common/forces.rs:337-339` (`fuel`), used by every fuel assertion
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  pub fn fuel(world: &WorldState, power: &str) -> i64 {
+      world.economy().stockpiles[power].fuel
+  }
+  ```
+* **Coverage Gap**:
+  1. §2.3.1 rule 4 leaves every other stockpile field unchanged, but tests read only `fuel`. An executor that writes a fresh stockpile with the right fuel and zero manpower passes.
+  2. The fixture's `materials` map is empty, so lost materials would also go unseen.
+* **Recommended Tests**:
+  1. Seed a non-empty materials entry. After one paid action, compare the UK stockpile with a clone of the original in which only `fuel` is reduced, and check that other powers' stockpiles are unchanged.
+
+### [🟡 Major] TEST-041: [EARLIER-ROUND MISS] Mission expiry is not tested for a capitulated minor nation
+* **Location**: `crates/naval_and_air_ops/tests/turn_resets.rs:83-101` (`world_after_german_capitulation`, `capitulation_ends_the_missions_of_minor_nations`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  capitulate(&mut world, "germany");
+  expire_power_missions(&mut world, &slug("germany")).expect("missions expire");
+  ```
+* **Coverage Gap**:
+  1. §2.2.2 clears the missions of every minor nation the power controls, "capitulated or not". Only the major power is capitulated here.
+  2. Reusing the usual "active minor" filter passes and leaves missions set past their reset point (INV-8).
+* **Recommended Tests**:
+  1. Give Canada missions, capitulate Canada, expire the UK's missions and assert `has_missions(&world, "canada") == (false, false)`.
+
+### [🟡 Major] TEST-042: [EARLIER-ROUND MISS] The `max(1, armor or defense)` floor is untested
+* **Location**: `crates/naval_and_air_ops/tests/naval_combat.rs:105-117` (`losses_stay_within_their_limits`); ship and wing types in `crates/naval_and_air_ops/tests/common/scenario.rs:326-366`
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  // Attack 60 on durability 5 x 150 / 100 = 7.5 would cost about 16_000.
+  let strong = world_with_fleets(&[("warspite", "battleship")], &[("tanker", "transport")]);
+  ```
+* **Coverage Gap**:
+  1. §2.3.3 floors armor and defense at 1. Every fixture type has at least 5, so code without the floor passes.
+  2. That code would then divide by zero for a target group whose ships or wings all have armor or defense 0.
+* **Recommended Tests**:
+  1. Add an unarmored ship type and attack it with a weak ship, so the loss stays below the 8_000 limit. Assert the loss computed with armor 1.
+
+### [🟡 Major] TEST-043: [EARLIER-ROUND MISS] Only battleships are shown to bombard
+* **Location**: `crates/naval_and_air_ops/tests/ground_attack_support.rs:30-33` (`place_battleship`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  place_task_force(world, task_force, owner, sea_hex, &[(&ship, "battleship")]);
+  ```
+* **Coverage Gap**:
+  1. §2.7.4 lets `Surface`, `Capital` and `Carrier` ships bombard. All positive cases use a battleship and the only negative one is a submarine.
+  2. Code that counts `Capital` alone passes.
+* **Recommended Tests**:
+
+  | Input | Expected Result |
+  | :--- | :--- |
+  | One Task Force of a destroyer (20), a carrier (40) and a submarine | Attack bonus 3_000, which is (20 + 40) x 50 |
+
+### Minor / Nit Findings
+
+| ID | Location | What's Wrong | How to Fix |
+| :--- | :--- | :--- | :--- |
+| TEST-044 | `task_force_movement.rs:92`; `facility_reconciliation.rs:76-100`; `air_missions.rs:467-487` | `[EARLIER-ROUND MISS]` Not asserted: the Axis reveal after a hostile assembly, escape past a hostile fleet (§2.9), and the patrol wing's 250 experience after ship fire. | Assert `revealed_hexes(&after, "axis")`, put a UK fleet across the route to Danzig, and assert the bomber's experience in the patrol strike test. |
+| TEST-045 | `ground_attack_support.rs:24-27, 185-187`; `wasm_parity.rs:90-92`; `amphibious_operations.rs:201-203, 262-264`; `common_checks.rs:209-211`; `engine_preconditions.rs:54-56`; `inactive_nations.rs:23-33` | German interceptor, beach CAS bomber and one-ship convoy setups repeat `place_interceptor`, `place_support_wing`, `place_raider` or `place_escort`. The auditor rates this borderline. | Move `place_interceptor`, a beach CAS helper and one convoy-force helper into `common/forces.rs`. |
+| TEST-046 | BuildPlan (practical trial) | `[EARLIER-ROUND MISS]` The trial does not say it captures a port or airfield holding ships or wings, so the filtered `FacilityReconciled` view (§2.9) may go unseen. This narrows TEST-023. | Add one step: capture such a facility, reconcile in the same session closure, and read both sides' filtered logs. |
+
+### Prior-Finding Closure
+
+| Prior ID | Status | Evidence |
+| :--- | :--- | :--- |
+| TEST-001 | RESOLVED | Expected values sit outside the test lock; a pending file fails (rigor, fidelity). |
+| TEST-002 | RESOLVED | Bomber is based in Dover, within range (fidelity, rigor). |
+| TEST-003 | RESOLVED | Escort is based in Dover, within range (fidelity, rigor). |
+| TEST-004 | RESOLVED | Nearest-base, tie and limit cases present (rigor). |
+| TEST-005 | RESOLVED | Interception and storm cases present (rigor). Further gaps are in TEST-032. |
+| TEST-006 | RESOLVED | `inactive_nations.rs` tests exclusion with missions still set (rigor, fidelity). |
+| TEST-007 | RESOLVED | Mixed batteries are placed (rigor). |
+| TEST-008 | RESOLVED | Closed by rigor; fidelity confirmed experience thresholds and totals. |
+| TEST-009 | RESOLVED | Closed by rigor. |
+| TEST-010 | RESOLVED | Closed by rigor. The patrol-wing zone case is new (TEST-039). |
+| TEST-011 | RESOLVED | Closed by rigor. |
+| TEST-012 | RESOLVED | Clean-up starts from non-empty state (fidelity, rigor). |
+| TEST-013 | RESOLVED; HONORED (REJECTED) | Off-map port and fuel boundary added; the no-sea-zone case stays rejected (rigor, fidelity). |
+| TEST-014 | RESOLVED | Plan runs wasm32 parity, else reports G-9 pending (practical-verification). |
+| TEST-015 | RESOLVED | File split in two (maintainability). |
+| TEST-016 | RESOLVED | Entry-point tests moved to `engine_preconditions.rs` (maintainability). |
+| TEST-017 | RESOLVED | Closed by maintainability. |
+| TEST-018 | RESOLVED | Shared fleet helpers replace repeats (maintainability). |
+| TEST-019 | RESOLVED | Assertion helpers replace copied blocks (maintainability). |
+| TEST-020 | RESOLVED | UK turn start expires only UK missions (fidelity, rigor). |
+| TEST-021 | RESOLVED | Closed by maintainability. |
+| TEST-022 | RESOLVED | Plan includes workspace tests and `packages/` diff (practical-verification). |
+| TEST-023 | RESOLVED | Plan reads each side's filtered output (practical-verification). See TEST-046. |
+| TEST-024 | RESOLVED | One shared precondition assertion (maintainability, fidelity). |
+| TEST-025 | RESOLVED | Module doc now covers readers (maintainability). |
+| TEST-026 | RESOLVED | Closed by maintainability. |
+| TEST-027 | RESOLVED | Cases come from `landing_actions` (maintainability). |
+| TEST-028 | RESOLVED | Tests split by outcome (maintainability, rigor). |
