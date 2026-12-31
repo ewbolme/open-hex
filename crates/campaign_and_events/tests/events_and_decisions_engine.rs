@@ -1824,3 +1824,751 @@ fn fow_session_cinv2_visibility_canaries_refresh_across_war_spawn_and_transfer()
     );
     assert!(!axis_after.spotted_ground_units.contains_key("uk_scout_7_3"));
 }
+
+/// Reassigns all land hexes currently owned by `germany` to `uk` except `retained_coordinates`.
+fn reassign_german_hexes_except(
+    world: &mut sim_core::WorldState,
+    retained_coordinates: &[HexCoord],
+) {
+    for row in 0..common::SANDBOX_HEIGHT {
+        for column in 0..common::SANDBOX_WIDTH {
+            let coordinate = HexCoord::new(column, row);
+            if retained_coordinates.contains(&coordinate) {
+                continue;
+            }
+            let hex_id = sandbox_hex_id(column, row);
+            let Some(owner_slot) = world.hex_dynamic(hex_id).expect("valid hex").owner else {
+                continue;
+            };
+            if world.nation_for_slot(owner_slot).expect("owner nation") == &major_nation("germany")
+            {
+                world
+                    .set_hex_owner(hex_id, Some(major_nation("uk")))
+                    .expect("reassign German hex to UK");
+            }
+        }
+    }
+}
+
+/// Verifies `TransferHexes` destroys a displaced ground unit owned by a previously capitulated
+/// major power instead of relocating it onto that nation's remaining capitulated hex (`G-4`,
+/// `INV-4`).
+#[test]
+fn transfer_hexes_destroys_displaced_unit_of_capitulated_major_power() {
+    let mut bundle = campaign_sandbox_bundle();
+    add_allied_france(&mut bundle);
+    bundle.events.events.insert(
+        slug("ev_seize_french_hex"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::TransferHexes {
+                hexes: vec![HexCoord::new(4, 3)],
+                new_owner: major_nation("germany"),
+            }],
+        },
+    );
+    let mut world = world_with_uk_active(bundle, 421);
+    spawn_land_unit(
+        &mut world,
+        LandUnitSpawnParameters {
+            unit_slug: "france_remnant_1",
+            unit_type_slug: "infantry_div",
+            owner_nation: major_nation("france"),
+            command_node_slug: "france_theater_home",
+            coordinate: HexCoord::new(4, 3),
+        },
+    );
+    world
+        .capitulate_nation(&major_nation("france"))
+        .expect("capitulate France while owning (4, 3) and (4, 4)");
+    world
+        .verify_cinv6()
+        .expect("pre-transfer setup with capitulated France unit satisfies CINV-6");
+
+    evaluate_campaign_events(&mut world).expect("TransferHexes must succeed");
+    assert!(
+        !world
+            .entities()
+            .ground_units
+            .contains_key("france_remnant_1"),
+        "displaced unit of capitulated France must be destroyed instead of relocated to (4, 4)"
+    );
+    assert!(world.ground_unit_at_coord(HexCoord::new(4, 4)).is_none());
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after destroying capitulated major unit");
+}
+
+/// Verifies `TransferHexes` destroys a displaced ground unit owned by an aligned minor whose
+/// controlling major power has already capitulated instead of relocating it onto the minor's
+/// remaining hex (`G-4`, `INV-4`).
+#[test]
+fn transfer_hexes_destroys_displaced_unit_of_minor_with_capitulated_controller() {
+    let mut bundle = campaign_sandbox_bundle();
+    add_axis_italy(&mut bundle, true);
+    add_italy_minor_albania(&mut bundle, true);
+    bundle.events.events.insert(
+        slug("ev_seize_albanian_hex"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::TransferHexes {
+                hexes: vec![HexCoord::new(8, 1)],
+                new_owner: major_nation("uk"),
+            }],
+        },
+    );
+    let mut world = world_with_uk_active(bundle, 422);
+    world
+        .set_hex_owner(sandbox_hex_id(8, 2), Some(minor_nation("albania")))
+        .expect("give Albania second land hex (8, 2)");
+    spawn_land_unit(
+        &mut world,
+        LandUnitSpawnParameters {
+            unit_slug: "albania_remnant_1",
+            unit_type_slug: "infantry_div",
+            owner_nation: minor_nation("albania"),
+            command_node_slug: "italy_theater_med",
+            coordinate: HexCoord::new(8, 1),
+        },
+    );
+    world
+        .capitulate_nation(&major_nation("italy"))
+        .expect("capitulate controlling major power Italy");
+    world
+        .verify_cinv6()
+        .expect("pre-transfer setup satisfies CINV-6");
+
+    evaluate_campaign_events(&mut world).expect("TransferHexes must succeed");
+    assert!(
+        !world
+            .entities()
+            .ground_units
+            .contains_key("albania_remnant_1"),
+        "displaced unit of minor with capitulated controller must be destroyed, not relocated"
+    );
+    assert!(world.ground_unit_at_coord(HexCoord::new(8, 2)).is_none());
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after destroying capitulated-controller minor unit");
+}
+
+/// Verifies valid active neighbor: `TransferHexes` evacuates an active non-belligerent aligned
+/// minor's ground unit onto its own remaining active hex (`G-4`, `INV-4`).
+#[test]
+fn transfer_hexes_evacuates_active_minor_unit_onto_own_remaining_hex() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_seize_oslo"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::TransferHexes {
+                hexes: vec![HexCoord::new(0, 4)],
+                new_owner: major_nation("germany"),
+            }],
+        },
+    );
+    let mut world = world_with_uk_active(bundle, 423);
+    world
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("usa"), None)
+        .expect("align Norway under non-belligerent USA");
+    spawn_land_unit(
+        &mut world,
+        LandUnitSpawnParameters {
+            unit_slug: "norway_active_garrison",
+            unit_type_slug: "infantry_div",
+            owner_nation: minor_nation("norway"),
+            command_node_slug: "minor_theater_norway",
+            coordinate: HexCoord::new(0, 4),
+        },
+    );
+    world
+        .verify_cinv6()
+        .expect("pre-transfer active minor setup satisfies CINV-6");
+
+    evaluate_campaign_events(&mut world).expect("TransferHexes must succeed");
+    assert_eq!(
+        world
+            .entities()
+            .ground_units
+            .get("norway_active_garrison")
+            .expect("active Norway unit must evacuate onto remaining active hex (1, 4)")
+            .location,
+        GroundUnitLocation::LandHex {
+            hex: sandbox_hex_id(1, 4),
+        }
+    );
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after active minor evacuation");
+}
+
+/// Verifies `EventEffect::DeclareWar` targeting unaligned neutral `norway` with dormant
+/// `minor_mobilization_forces` aligns it under the opposing controller, emits `WarEntered` +
+/// `MinorAligned` + `WarEntered` in exact order, and spawns its mobilization roster (`G-3`,
+/// `G-4`, `INV-4`).
+#[test]
+fn event_effect_declare_war_on_neutral_minor_aligns_opposing_controller_and_mobilizes() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.oob.minor_mobilization_forces.insert(
+        slug("norway"),
+        vec![MobilizationUnitDef {
+            unit_type_id: slug("infantry_div"),
+            hex: HexCoord::new(0, 4),
+        }],
+    );
+    bundle.events.events.insert(
+        slug("ev_usa_invades_norway"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::DeclareWar {
+                aggressor: slug("usa"),
+                target: minor_nation("norway"),
+            }],
+        },
+    );
+
+    let mut world = world_with_uk_active(bundle, 424);
+    let report =
+        evaluate_campaign_events(&mut world).expect("DeclareWar on neutral Norway succeeds");
+    assert_eq!(
+        report.events,
+        vec![
+            DomainEvent::WarEntered {
+                nation: major_nation("usa"),
+                side_id: slug("allies"),
+            },
+            DomainEvent::MinorAligned {
+                minor_nation_id: slug("norway"),
+                controlling_major_power: slug("germany"),
+                command_node_id: slug("minor_theater_norway"),
+            },
+            DomainEvent::WarEntered {
+                nation: minor_nation("norway"),
+                side_id: slug("axis"),
+            },
+        ]
+    );
+    assert_eq!(
+        world.diplomacy_weather().minor_nations["norway"].controlling_major_power,
+        Some(slug("germany"))
+    );
+    assert!(world.diplomacy_weather().minor_nations["norway"].belligerent);
+    let mobilized_unit_id = world
+        .ground_unit_at_coord(HexCoord::new(0, 4))
+        .expect("Norway dormant roster must spawn at (0, 4)");
+    let mobilized_unit = &world.entities().ground_units[mobilized_unit_id];
+    assert_eq!(mobilized_unit.owner_nation, minor_nation("norway"));
+    assert_eq!(mobilized_unit.command_node_id, slug("minor_theater_norway"));
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after neutral DeclareWar mobilization");
+}
+
+/// Verifies `EventEffect::DeclareWar` targeting a minor with dormant mobilization forces aborts
+/// pre-commit with `IntegerOverflow` near `u64::MAX` without mutating `WorldState`, while fitting
+/// headroom succeeds (`G-4`, `INV-3`).
+#[test]
+fn event_effect_declare_war_on_minor_aborts_atomically_on_headroom_overflow() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.oob.minor_mobilization_forces.insert(
+        slug("norway"),
+        vec![
+            MobilizationUnitDef {
+                unit_type_id: slug("infantry_div"),
+                hex: HexCoord::new(0, 4),
+            },
+            MobilizationUnitDef {
+                unit_type_id: slug("infantry_div"),
+                hex: HexCoord::new(1, 4),
+            },
+        ],
+    );
+    bundle.events.events.insert(
+        slug("ev_uk_war_norway"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::DeclareWar {
+                aggressor: slug("uk"),
+                target: minor_nation("norway"),
+            }],
+        },
+    );
+
+    let base_world = world_with_uk_active(bundle, 425);
+    let live_count = live_entity_count(&base_world);
+    let mut overflow_world = with_checkpoint_override(&base_world, |dynamic_state| {
+        dynamic_state.turn_meta.next_entity_seq = u64::MAX - live_count - 2;
+    });
+    let hash_before = overflow_world.compute_hash();
+    let overflow_error = evaluate_campaign_events(&mut overflow_world)
+        .expect_err("DeclareWar minor mobilization lacking headroom must abort");
+    assert_eq!(overflow_error.code, CampaignErrorCode::IntegerOverflow);
+    assert_eq!(overflow_world.compute_hash(), hash_before);
+    assert!(
+        !overflow_world
+            .diplomacy_weather()
+            .fired_one_shot_events
+            .contains("ev_uk_war_norway")
+    );
+    assert_eq!(
+        overflow_world.diplomacy_weather().minor_nations["norway"].controlling_major_power,
+        None
+    );
+
+    let mut exact_fit_world = with_checkpoint_override(&base_world, |dynamic_state| {
+        dynamic_state.turn_meta.next_entity_seq = u64::MAX - live_count - 3;
+    });
+    evaluate_campaign_events(&mut exact_fit_world)
+        .expect("DeclareWar with exact headroom for 2 mobilization units must succeed");
+    assert!(
+        exact_fit_world
+            .ground_unit_at_coord(HexCoord::new(0, 4))
+            .is_some()
+    );
+    assert!(
+        exact_fit_world
+            .ground_unit_at_coord(HexCoord::new(1, 4))
+            .is_some()
+    );
+    exact_fit_world
+        .verify_cinv6()
+        .expect("CINV-6 holds after exact-headroom DeclareWar");
+}
+
+/// Table-driven check verifying `EventEffect::DeclareWar` runtime graceful no-ops (capitulated
+/// target, unspawned target, neutral aligned onto aggressor's side, and zero surviving opposing
+/// major powers) emit zero events and preserve `WorldStateHash` (`G-4`, `INV-5`).
+#[test]
+fn event_effect_declare_war_runtime_noops_emit_zero_events_and_preserve_state() {
+    type SetupFn = fn(&mut sim_core::WorldState);
+    let cases: [(&str, sim_core::NationId, SetupFn); 4] = [
+        (
+            "capitulated opposing major target no-ops",
+            major_nation("italy"),
+            |world| {
+                world
+                    .capitulate_nation(&major_nation("italy"))
+                    .expect("capitulate Italy");
+            },
+        ),
+        (
+            "unspawned midgame minor target no-ops",
+            minor_nation("poland"),
+            |_| {},
+        ),
+        (
+            "neutral minor aligned onto aggressor's own side at runtime no-ops",
+            minor_nation("norway"),
+            |world| {
+                world
+                    .align_or_spawn_minor_nation(&slug("norway"), &slug("uk"), None)
+                    .expect("align Norway under UK");
+            },
+        ),
+        (
+            "neutral minor with zero surviving opposing major powers no-ops",
+            minor_nation("norway"),
+            |world| {
+                world
+                    .capitulate_nation(&major_nation("germany"))
+                    .expect("capitulate Germany");
+                world
+                    .capitulate_nation(&major_nation("italy"))
+                    .expect("capitulate Italy");
+            },
+        ),
+    ];
+
+    for (label, target_nation, setup) in cases {
+        let mut bundle = campaign_sandbox_bundle();
+        add_axis_italy(&mut bundle, true);
+        bundle.events.events.insert(
+            slug("ev_declare_war_noop"),
+            DeclarativeEventDef {
+                one_shot: false,
+                condition: ConditionExpr::TurnAtLeast { turn: 1 },
+                decision_prompt: None,
+                effects: vec![EventEffect::DeclareWar {
+                    aggressor: slug("uk"),
+                    target: target_nation,
+                }],
+            },
+        );
+        let mut world = world_with_uk_active(bundle, 426);
+        setup(&mut world);
+        let hash_before = world.compute_hash();
+
+        let report = evaluate_campaign_events(&mut world).expect(label);
+        assert_eq!(
+            report.triggered_events,
+            vec![slug("ev_declare_war_noop")],
+            "{label}"
+        );
+        assert!(report.events.is_empty(), "{label}");
+        assert_eq!(world.compute_hash(), hash_before, "{label}");
+    }
+}
+
+/// Table row `(label, effect, setup)` for active-controller runtime graceful no-op tests.
+type RuntimeNoopCase = (&'static str, EventEffect, fn(&mut sim_core::WorldState));
+
+/// Builds table-driven active-controller runtime graceful no-op cases across remaining effects.
+fn active_controller_runtime_noop_cases() -> Vec<RuntimeNoopCase> {
+    vec![
+        (
+            "AlignMinor no-ops when minor is already aligned at runtime under active controller",
+            EventEffect::AlignMinor {
+                minor_nation: slug("norway"),
+                controlling_major_power: slug("uk"),
+            },
+            |world| {
+                world
+                    .align_or_spawn_minor_nation(&slug("norway"), &slug("usa"), None)
+                    .expect("align Norway under USA");
+            },
+        ),
+        (
+            "AlignMinor no-ops when minor is capitulated under active controller",
+            EventEffect::AlignMinor {
+                minor_nation: slug("norway"),
+                controlling_major_power: slug("uk"),
+            },
+            |world| {
+                world
+                    .capitulate_nation(&minor_nation("norway"))
+                    .expect("capitulate Norway");
+            },
+        ),
+        (
+            "SpawnMinorNation no-ops when minor is already spawned under active controller",
+            EventEffect::SpawnMinorNation {
+                minor_nation: slug("poland"),
+                controlling_major_power: slug("uk"),
+            },
+            |world| {
+                world
+                    .align_or_spawn_minor_nation(&slug("poland"), &slug("usa"), None)
+                    .expect("spawn Poland under USA");
+            },
+        ),
+        (
+            "SpawnMinorNation no-ops when minor is capitulated under active controller",
+            EventEffect::SpawnMinorNation {
+                minor_nation: slug("poland"),
+                controlling_major_power: slug("uk"),
+            },
+            |world| {
+                world
+                    .align_or_spawn_minor_nation(&slug("poland"), &slug("usa"), None)
+                    .expect("spawn Poland");
+                world
+                    .capitulate_nation(&minor_nation("poland"))
+                    .expect("capitulate Poland");
+            },
+        ),
+        (
+            "SpawnUnit no-ops when owner_nation is an unaligned spawned minor",
+            EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: slug("infantry_div"),
+                    hex: HexCoord::new(0, 4),
+                },
+                owner_nation: minor_nation("norway"),
+                command_node_id: None,
+            },
+            |_| {},
+        ),
+        (
+            "SpawnUnit no-ops when owner_nation is a capitulated major power",
+            EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: slug("infantry_div"),
+                    hex: HexCoord::new(4, 3),
+                },
+                owner_nation: major_nation("france"),
+                command_node_id: Some(slug("france_theater_home")),
+            },
+            |world| {
+                world
+                    .capitulate_nation(&major_nation("france"))
+                    .expect("capitulate France");
+            },
+        ),
+        (
+            "AdjustMorale no-ops when targeting a capitulated major power",
+            EventEffect::AdjustMorale {
+                nation: major_nation("france"),
+                delta_bps: 1_000,
+            },
+            |world| {
+                world
+                    .capitulate_nation(&major_nation("france"))
+                    .expect("capitulate France");
+            },
+        ),
+        (
+            "AdjustMobilization no-ops when targeting a capitulated major power",
+            EventEffect::AdjustMobilization {
+                nation: major_nation("france"),
+                delta_bps: -1_000,
+            },
+            |world| {
+                world
+                    .capitulate_nation(&major_nation("france"))
+                    .expect("capitulate France");
+            },
+        ),
+        (
+            "TransferHexes no-ops when targeting a capitulated major power",
+            EventEffect::TransferHexes {
+                hexes: vec![HexCoord::new(0, 0)],
+                new_owner: major_nation("france"),
+            },
+            |world| {
+                world
+                    .capitulate_nation(&major_nation("france"))
+                    .expect("capitulate France");
+            },
+        ),
+    ]
+}
+
+/// Table-driven check verifying remaining `EventEffect` runtime graceful no-ops with active
+/// controllers (`AlignMinor`, `SpawnMinorNation`, `SpawnUnit`, `AdjustMorale`,
+/// `AdjustMobilization`, `TransferHexes`) emit zero events and preserve `WorldStateHash` (`G-4`,
+/// `INV-5`).
+#[test]
+fn evaluate_campaign_events_remaining_runtime_noops_with_active_controllers() {
+    for (label, effect, setup) in active_controller_runtime_noop_cases() {
+        let mut bundle = campaign_sandbox_bundle();
+        add_allied_france(&mut bundle);
+        bundle.events.events.insert(
+            slug("ev_active_controller_noop"),
+            DeclarativeEventDef {
+                one_shot: false,
+                condition: ConditionExpr::TurnAtLeast { turn: 1 },
+                decision_prompt: None,
+                effects: vec![effect],
+            },
+        );
+        let mut world = world_with_uk_active(bundle, 427);
+        setup(&mut world);
+        let hash_before = world.compute_hash();
+
+        let report = evaluate_campaign_events(&mut world).expect(label);
+        assert_eq!(
+            report.triggered_events,
+            vec![slug("ev_active_controller_noop")],
+            "{label}"
+        );
+        assert!(report.events.is_empty(), "{label}");
+        assert_eq!(world.compute_hash(), hash_before, "{label}");
+    }
+}
+
+/// Verifies `TransferHexes` `FieldHq` evacuation skips a closer friendly land hex occupied by a
+/// non-friendly ground unit and selects the next legal friendly land hex (`G-4`, `INV-4`).
+#[test]
+fn transfer_hexes_field_hq_skips_friendly_hex_occupied_by_non_friendly_unit() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_displace_hq_past_blocker"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::TransferHexes {
+                hexes: vec![HexCoord::new(10, 1)],
+                new_owner: major_nation("uk"),
+            }],
+        },
+    );
+    let mut world = world_with_uk_active(bundle, 428);
+    world
+        .destroy_ground_unit(&slug("germany_infantry_1"))
+        .expect("remove unrelated German ground unit");
+    reassign_german_hexes_except(
+        &mut world,
+        &[
+            HexCoord::new(10, 1),
+            HexCoord::new(11, 1),
+            HexCoord::new(11, 3),
+        ],
+    );
+    world
+        .move_ground_unit(&slug("uk_infantry_1"), sandbox_hex_id(11, 1), 4, false)
+        .expect("place hostile UK unit on closer German hex (11, 1)");
+    world
+        .verify_cinv6()
+        .expect("pre-transfer setup satisfies CINV-6");
+
+    evaluate_campaign_events(&mut world).expect("TransferHexes must evacuate HQ past blocker");
+    assert_eq!(
+        world.entities().command_nodes["germany_hq_front"].kind,
+        CommandNodeKind::FieldHq {
+            hex: HexCoord::new(11, 3),
+        },
+        "FieldHq must skip closer friendly hex (11, 1) occupied by hostile UK unit"
+    );
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after skipping hostile-occupied friendly hex");
+}
+
+/// Verifies `TransferHexes` reparents subordinates and removes a displaced `FieldHq` when the
+/// only remaining friendly land hex is occupied by a non-friendly ground unit (`G-4`, `INV-4`).
+#[test]
+fn transfer_hexes_field_hq_reparents_and_removes_when_sole_friendly_hex_has_hostile_unit() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_displace_hq_all_blocked"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::TransferHexes {
+                hexes: vec![HexCoord::new(10, 1)],
+                new_owner: major_nation("uk"),
+            }],
+        },
+    );
+    let mut world = world_with_uk_active(bundle, 429);
+    world
+        .destroy_ground_unit(&slug("germany_infantry_1"))
+        .expect("remove unrelated German ground unit");
+    world
+        .reassign_command(
+            CommandableEntityRef::AirWing {
+                id: slug("germany_air_wing_1"),
+            },
+            slug("germany_hq_front"),
+        )
+        .expect("attach germany_air_wing_1 to germany_hq_front");
+    reassign_german_hexes_except(&mut world, &[HexCoord::new(10, 1), HexCoord::new(11, 0)]);
+    world
+        .move_ground_unit(&slug("uk_infantry_1"), sandbox_hex_id(11, 0), 4, false)
+        .expect("place hostile UK unit on Germany's only other land hex (11, 0)");
+    world
+        .verify_cinv6()
+        .expect("pre-transfer setup satisfies CINV-6");
+
+    evaluate_campaign_events(&mut world)
+        .expect("TransferHexes must reparent subordinates and remove blocked FieldHq");
+    assert!(
+        !world
+            .entities()
+            .command_nodes
+            .contains_key("germany_hq_front"),
+        "FieldHq with only a hostile-occupied friendly hex must be removed"
+    );
+    assert_eq!(
+        world.entities().air_wings["germany_air_wing_1"].command_node_id,
+        slug("germany_theater_west"),
+        "subordinate air wing must be reparented to parent TheaterBranchCommand"
+    );
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after fallback FieldHq removal");
+}
+
+/// Verifies `TransferHexes` populates exact `has_port` and `has_airfield` flags on emitted
+/// `DomainEvent::HexCaptured` records for real airfield `(0, 0)` and port `(1, 4)` hexes (`G-4`).
+#[test]
+fn transfer_hexes_emits_hex_captured_with_exact_port_and_airfield_flags() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_capture_facilities"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::TransferHexes {
+                hexes: vec![HexCoord::new(0, 0), HexCoord::new(1, 4)],
+                new_owner: major_nation("germany"),
+            }],
+        },
+    );
+    let mut world = world_with_uk_active(bundle, 430);
+    let report = evaluate_campaign_events(&mut world).expect("facility TransferHexes must succeed");
+    assert_eq!(
+        report.events,
+        vec![
+            DomainEvent::HexCaptured {
+                hex: HexCoord::new(0, 0),
+                old_owner: Some(major_nation("uk")),
+                new_owner: major_nation("germany"),
+                has_port: false,
+                has_airfield: true,
+            },
+            DomainEvent::HexCaptured {
+                hex: HexCoord::new(1, 4),
+                old_owner: Some(minor_nation("norway")),
+                new_owner: major_nation("germany"),
+                has_port: true,
+                has_airfield: false,
+            },
+        ]
+    );
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after facility capture");
+}
+
+/// Verifies `EventEffect::SetDecisionFlag { value: false }` clears a previously `true` flag from
+/// `world.diplomacy_weather().decision_flags` (`G-4`, `INV-5`).
+#[test]
+fn set_decision_flag_false_clears_previously_set_flag() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_clear_flag"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::SetDecisionFlag {
+                flag: "winter_offensive_active".to_owned(),
+                value: false,
+            }],
+        },
+    );
+    let mut world = world_with_uk_active(bundle, 431);
+    world
+        .set_decision_flag("winter_offensive_active", true)
+        .expect("seed winter_offensive_active to true");
+    assert_eq!(
+        world
+            .diplomacy_weather()
+            .decision_flags
+            .get("winter_offensive_active"),
+        Some(&true)
+    );
+
+    let report = evaluate_campaign_events(&mut world).expect("clearing flag must succeed");
+    assert_eq!(report.triggered_events, vec![slug("ev_clear_flag")]);
+    assert!(
+        !world
+            .diplomacy_weather()
+            .decision_flags
+            .contains_key("winter_offensive_active"),
+        "SetDecisionFlag {{ value: false }} must clear previously true flag"
+    );
+    assert_eq!(
+        campaign_and_events::evaluate_condition(
+            &world,
+            &ConditionExpr::DecisionFlagSet {
+                flag: "winter_offensive_active".to_owned(),
+            },
+        ),
+        Ok(false)
+    );
+}

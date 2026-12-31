@@ -1043,3 +1043,278 @@ fn evaluate_capitulations_sinks_minor_ships_in_surviving_task_forces_and_prunes_
         "emptied task force must be removed cleanly"
     );
 }
+
+/// Verifies `evaluate_capitulations` destroys a displaced unit owned by a previously capitulated
+/// major power (outside the current batch) instead of relocating it onto that nation's remaining
+/// capitulated hex (`G-5`, `INV-4`).
+#[test]
+fn evaluate_capitulations_destroys_displaced_unit_of_previously_capitulated_major() {
+    let mut bundle = campaign_sandbox_bundle();
+    add_allied_france(&mut bundle);
+    let mut world = world_with_uk_active(bundle, 516);
+
+    // Give (4, 3) to Belgium while France keeps (4, 4), place a French unit on (4, 3), and
+    // pre-capitulate France outside the upcoming capitulation batch.
+    world
+        .set_hex_owner(sandbox_hex_id(4, 3), Some(minor_nation("belgium")))
+        .expect("assign (4, 3) to Belgium");
+    spawn_land_unit(
+        &mut world,
+        LandUnitSpawnParameters {
+            unit_slug: "france_remnant_on_belgium",
+            unit_type_slug: "infantry_div",
+            owner_nation: major_nation("france"),
+            command_node_slug: "france_theater_home",
+            coordinate: HexCoord::new(4, 3),
+        },
+    );
+    world
+        .capitulate_nation(&major_nation("france"))
+        .expect("pre-capitulate France outside batch");
+    world
+        .verify_cinv6()
+        .expect("pre-capitulation setup with capitulated France remnant satisfies CINV-6");
+
+    // Capitulate Belgium alone (Germany conquers Belgium's hex (4, 3), displacing France's unit).
+    world
+        .set_hex_owner(sandbox_hex_id(1, 2), Some(major_nation("germany")))
+        .expect("Germany occupies Brussels");
+    world
+        .set_nation_morale_bps(&minor_nation("belgium"), 2_000)
+        .expect("drop Belgium morale to threshold");
+
+    let report = evaluate_capitulations(&mut world).expect("Belgium capitulation succeeds");
+    assert_eq!(report.capitulated_nations, vec![minor_nation("belgium")]);
+    assert_eq!(
+        owner_at_coord(&world, HexCoord::new(4, 3)),
+        major_nation("germany")
+    );
+    assert_eq!(
+        owner_at_coord(&world, HexCoord::new(4, 4)),
+        major_nation("france")
+    );
+    assert!(
+        !world
+            .entities()
+            .ground_units
+            .contains_key("france_remnant_on_belgium"),
+        "displaced unit owned by previously capitulated France must be destroyed, not relocated"
+    );
+    assert!(world.ground_unit_at_coord(HexCoord::new(4, 4)).is_none());
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after destroying capitulated-nation remnant");
+}
+
+/// Verifies valid active neighbor: when `evaluate_capitulations` transfers a hex holding an active
+/// non-belligerent aligned minor's ground unit, that unit evacuates onto its own remaining active
+/// hex (`G-5`, `INV-4`).
+#[test]
+fn evaluate_capitulations_evacuates_active_minor_unit_onto_own_remaining_hex() {
+    let mut world = campaign_sandbox_world(517);
+    world
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("usa"), None)
+        .expect("align Norway under non-belligerent USA");
+    world
+        .set_hex_owner(sandbox_hex_id(0, 3), Some(minor_nation("belgium")))
+        .expect("assign (0, 3) to Belgium");
+    spawn_land_unit(
+        &mut world,
+        LandUnitSpawnParameters {
+            unit_slug: "norway_active_on_belgium",
+            unit_type_slug: "infantry_div",
+            owner_nation: minor_nation("norway"),
+            command_node_slug: "minor_theater_norway",
+            coordinate: HexCoord::new(0, 3),
+        },
+    );
+    world
+        .verify_cinv6()
+        .expect("pre-capitulation setup satisfies CINV-6");
+
+    world
+        .set_hex_owner(sandbox_hex_id(1, 2), Some(major_nation("germany")))
+        .expect("Germany occupies Brussels");
+    world
+        .set_nation_morale_bps(&minor_nation("belgium"), 2_000)
+        .expect("drop Belgium morale to threshold");
+
+    let report = evaluate_capitulations(&mut world).expect("Belgium capitulation succeeds");
+    assert_eq!(report.capitulated_nations, vec![minor_nation("belgium")]);
+    assert_eq!(
+        world
+            .entities()
+            .ground_units
+            .get("norway_active_on_belgium")
+            .expect("active Norway unit must evacuate onto its own remaining active hex")
+            .location,
+        GroundUnitLocation::LandHex {
+            hex: sandbox_hex_id(0, 4),
+        }
+    );
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after active minor evacuation");
+}
+
+/// Collects expected canonical `HexCaptured` and `NationCapitulated` events plus transferred
+/// coordinates for `cascade_order` before `evaluate_capitulations` runs.
+fn collect_expected_cascade_events(
+    world: &WorldState,
+    cascade_order: &[NationId],
+    conqueror: &NationId,
+    victor_side: PlayableSide,
+) -> (Vec<DomainEvent>, Vec<HexCoord>) {
+    let mut expected_events = Vec::new();
+    let mut transferred_coordinates = Vec::new();
+    for nation in cascade_order {
+        for row in 0..SANDBOX_HEIGHT {
+            for column in 0..SANDBOX_WIDTH {
+                let coordinate = HexCoord::new(column, row);
+                let hex_id = sandbox_hex_id(column, row);
+                let static_hex = world
+                    .static_scenario()
+                    .static_hex(hex_id)
+                    .expect("valid sandbox hex");
+                if !static_hex.terrain.is_land() {
+                    continue;
+                }
+                let Some(owner_slot) = world.hex_dynamic(hex_id).expect("hex dynamic").owner else {
+                    continue;
+                };
+                if world.nation_for_slot(owner_slot).expect("owner nation") == nation {
+                    transferred_coordinates.push(coordinate);
+                    expected_events.push(DomainEvent::HexCaptured {
+                        hex: coordinate,
+                        old_owner: Some(nation.clone()),
+                        new_owner: conqueror.clone(),
+                        has_port: static_hex.port_level > 0,
+                        has_airfield: static_hex.airfield_level > 0,
+                    });
+                }
+            }
+        }
+    }
+    for nation in cascade_order {
+        expected_events.push(DomainEvent::NationCapitulated {
+            nation: nation.clone(),
+            victor_side,
+        });
+    }
+    (expected_events, transferred_coordinates)
+}
+
+/// Verifies a major power controlling multiple aligned minors (`belgium` and `canada`) cascades in
+/// canonical `[Minor ASC, Major ASC]` order and emits every `HexCaptured` (in `[Minor ASC, Major
+/// ASC]` / ascending `HexId` order) followed by `NationCapitulated` in exact canonical order
+/// (`G-5`, `INV-1`, `INV-4`).
+#[test]
+fn evaluate_capitulations_multi_minor_cascade_emits_canonical_hex_and_capitulation_order() {
+    let mut world = campaign_sandbox_world(518);
+    // Give Belgium a second hex (2, 3) and Canada a second hex (3, 2) so hex IDs interleave
+    // across UK (HexId 0), Canada (HexId 24, 27), and Belgium (HexId 25, 38).
+    world
+        .set_hex_owner(sandbox_hex_id(2, 3), Some(minor_nation("belgium")))
+        .expect("assign (2, 3) to Belgium");
+    world
+        .set_hex_owner(sandbox_hex_id(3, 2), Some(minor_nation("canada")))
+        .expect("assign (3, 2) to Canada");
+
+    let cascade_order = [
+        minor_nation("belgium"),
+        minor_nation("canada"),
+        major_nation("uk"),
+    ];
+    let (expected_events, transferred_coordinates) = collect_expected_cascade_events(
+        &world,
+        &cascade_order,
+        &major_nation("germany"),
+        PlayableSide::Axis,
+    );
+
+    world
+        .set_nation_morale_bps(&major_nation("uk"), 0)
+        .expect("collapse belligerent UK");
+    let report = evaluate_capitulations(&mut world).expect("UK multi-minor cascade");
+
+    assert_eq!(report.capitulated_nations, cascade_order.to_vec());
+    assert_eq!(
+        report.events, expected_events,
+        "all HexCaptured and NationCapitulated events must follow [Minor ASC, Major ASC] and ascending HexId order"
+    );
+    // Explicitly pin the outer-order boundary: Belgium (1, 2), (2, 3) precede Canada (0, 2), (3, 2),
+    // which precede UK's lower HexId (0, 0).
+    let captured_coordinates: Vec<HexCoord> = report
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            DomainEvent::HexCaptured { hex, .. } => Some(*hex),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        &captured_coordinates[..5],
+        &[
+            HexCoord::new(1, 2),
+            HexCoord::new(2, 3),
+            HexCoord::new(0, 2),
+            HexCoord::new(3, 2),
+            HexCoord::new(0, 0),
+        ]
+    );
+    for coordinate in transferred_coordinates {
+        assert_eq!(owner_at_coord(&world, coordinate), major_nation("germany"));
+    }
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after multi-minor cascade");
+}
+
+/// Verifies neutral minor `norway` collapsing in the same batch as its sole opposing occupier
+/// `germany` triggers conqueror Rule (iv) (`None`) even while Allies majors `uk` and `usa` survive
+/// (Rule (iii) side mismatch), leaving Norway's remaining hex untransferred (`G-5`, `INV-4`).
+#[test]
+fn evaluate_capitulations_skips_neutral_minor_transfer_under_rule_iv_with_other_side_surviving() {
+    let mut world = campaign_sandbox_world(519);
+    world
+        .set_hex_owner(sandbox_hex_id(0, 4), Some(major_nation("germany")))
+        .expect("Germany occupies Oslo (0, 4)");
+    world
+        .set_nation_morale_bps(&minor_nation("norway"), 3_000)
+        .expect("drop Norway morale to threshold 3_000");
+    world
+        .set_nation_morale_bps(&major_nation("germany"), 0)
+        .expect("collapse sole Axis major Germany in the same batch");
+
+    let report =
+        evaluate_capitulations(&mut world).expect("simultaneous Norway + Germany collapse");
+    assert_eq!(
+        report.capitulated_nations,
+        vec![minor_nation("norway"), major_nation("germany")]
+    );
+    assert!(world.diplomacy_weather().minor_nations["norway"].capitulated);
+    assert!(world.diplomacy_weather().major_powers["germany"].capitulated);
+    assert_eq!(
+        owner_at_coord(&world, HexCoord::new(1, 4)),
+        minor_nation("norway"),
+        "Rule (iv) must skip transferring neutral Norway's hex to surviving Allies powers UK or USA"
+    );
+    assert!(
+        !report.events.iter().any(|event| matches!(
+            event,
+            DomainEvent::HexCaptured { old_owner, .. } if old_owner.as_ref() == Some(&minor_nation("norway"))
+        )),
+        "zero HexCaptured events may transfer neutral Norway's territory under Rule (iv)"
+    );
+    assert!(report.events.contains(&DomainEvent::NationCapitulated {
+        nation: minor_nation("norway"),
+        victor_side: PlayableSide::Axis,
+    }));
+    assert!(report.events.contains(&DomainEvent::NationCapitulated {
+        nation: major_nation("germany"),
+        victor_side: PlayableSide::Allies,
+    }));
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after neutral Rule (iv) skip");
+}

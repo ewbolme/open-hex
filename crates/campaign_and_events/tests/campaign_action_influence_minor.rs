@@ -380,3 +380,99 @@ fn influence_minor_headroom_check_runs_only_on_threshold_join_with_spawns() {
     assert_eq!(overflow_error.code, CampaignErrorCode::IntegerOverflow);
     assert_eq!(tight_world.compute_hash(), hash_before);
 }
+
+/// Verifies rejected threshold-reaching `InfluenceMinor` actions (headroom overflow, insufficient
+/// IC, and ineligible targets) leave `available_ic` and `WorldStateHash` unchanged, while a valid
+/// threshold-reaching neighbor deducts exact `ic_spend` (`G-2`, `G-3`, `INV-3`).
+#[test]
+fn influence_minor_rejected_threshold_join_preserves_available_ic_while_valid_neighbor_deducts() {
+    let mut base_world = world_with_uk_active(bundle_with_norway_mobilization(), 307);
+    set_power_available_ic(&mut base_world, "uk", 200);
+
+    // 1. Threshold-reaching headroom overflow preserves available_ic and WorldStateHash.
+    let live_count = live_entity_count(&base_world);
+    let mut overflow_world = with_checkpoint_override(&base_world, |dynamic_state| {
+        dynamic_state.turn_meta.next_entity_seq = u64::MAX - live_count - 1;
+    });
+    let overflow_hash_before = overflow_world.compute_hash();
+    let overflow_error = execute_campaign_action(
+        &mut overflow_world,
+        &CampaignAction::InfluenceMinor {
+            minor_nation_id: slug("norway"),
+            ic_spend: safe_i64(150),
+        },
+    )
+    .expect_err("threshold join overflowing next_entity_seq must fail closed");
+    assert_eq!(overflow_error.code, CampaignErrorCode::IntegerOverflow);
+    assert_eq!(overflow_world.economy().stockpiles["uk"].available_ic, 200);
+    assert_eq!(
+        overflow_world.diplomacy_weather().minor_nations["norway"].controlling_major_power,
+        None
+    );
+    assert_eq!(overflow_world.compute_hash(), overflow_hash_before);
+
+    // 2. Threshold-reaching insufficient IC preserves available_ic and WorldStateHash.
+    let mut low_ic_world = base_world.clone();
+    set_power_available_ic(&mut low_ic_world, "uk", 149);
+    assert_campaign_action_rejected_atomically(
+        &mut low_ic_world,
+        &CampaignAction::InfluenceMinor {
+            minor_nation_id: slug("norway"),
+            ic_spend: safe_i64(150),
+        },
+        ValidationErrorCode::InsufficientResources,
+        CampaignErrorCode::PreconditionFailed,
+        "threshold join exceeding available_ic must preserve available_ic",
+    );
+    assert_eq!(low_ic_world.economy().stockpiles["uk"].available_ic, 149);
+
+    // 3. Threshold-reaching spend on already-aligned or capitulated minors preserves available_ic.
+    let mut ineligible_world = base_world.clone();
+    assert_campaign_action_rejected_atomically(
+        &mut ineligible_world,
+        &CampaignAction::InfluenceMinor {
+            minor_nation_id: slug("canada"),
+            ic_spend: safe_i64(150),
+        },
+        ValidationErrorCode::RuleViolation,
+        CampaignErrorCode::PreconditionFailed,
+        "threshold spend on already aligned minor must preserve available_ic",
+    );
+    assert_eq!(
+        ineligible_world.economy().stockpiles["uk"].available_ic,
+        200
+    );
+    ineligible_world
+        .capitulate_nation(&minor_nation("norway"))
+        .expect("capitulate Norway");
+    assert_campaign_action_rejected_atomically(
+        &mut ineligible_world,
+        &CampaignAction::InfluenceMinor {
+            minor_nation_id: slug("norway"),
+            ic_spend: safe_i64(150),
+        },
+        ValidationErrorCode::RuleViolation,
+        CampaignErrorCode::PreconditionFailed,
+        "threshold spend on capitulated minor must preserve available_ic",
+    );
+    assert_eq!(
+        ineligible_world.economy().stockpiles["uk"].available_ic,
+        200
+    );
+
+    // 4. Valid threshold-reaching neighbor succeeds, aligns Norway, and deducts exact ic_spend.
+    let valid_outcome = assert_campaign_action_accepted_and_execute(
+        &mut base_world,
+        &CampaignAction::InfluenceMinor {
+            minor_nation_id: slug("norway"),
+            ic_spend: safe_i64(150),
+        },
+        "valid threshold join deducts exact 150 IC",
+    );
+    assert_eq!(valid_outcome.ic_spent, 150);
+    assert_eq!(base_world.economy().stockpiles["uk"].available_ic, 50);
+    assert_eq!(
+        base_world.diplomacy_weather().minor_nations["norway"].controlling_major_power,
+        Some(slug("uk"))
+    );
+}

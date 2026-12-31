@@ -4,6 +4,7 @@
 
 mod calendar;
 mod command_node_resolution;
+mod hex_search;
 mod static_effects;
 
 use std::collections::{BTreeMap, BTreeSet};
