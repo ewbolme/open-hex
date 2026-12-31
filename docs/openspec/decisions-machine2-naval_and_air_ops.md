@@ -56,3 +56,21 @@
 - **Main Alternative & Trade-off:** Straight-line distance is simpler but allows impossible escapes.
 - **Affected Contracts / Cuts:** `turn_engine`, `campaign_and_events`.
 - **How to Revisit:** Constants in design §2.2.4.
+
+### DEC-M2-006 — Design review iteration 1 triage (`REV-001`–`REV-053`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** High (0 Blockers, 28 Majors, 25 Nits; 48 accepted, 3 deferred to the build, 2 rejected)
+- **Related Findings:** `REV-001`–`REV-053`; rejected `REV-050`, `REV-053`; deferred `REV-045`–`REV-047`
+- **Decision:** The choices that change play:
+  - Convoy routes are active only between powers friendly to each other, so neutral fleets are never drawn into a convoy fight.
+  - A Task Force may stop in a hex with a neutral one; only hostile contact halts it.
+  - Sailing out into a hostile fleet starts a battle at distance 0. This is how a blockade works.
+  - Every meeting engagement costs attack fuel, up to what is left.
+  - Convoy missions expire each turn, like air missions.
+  - Overseas supply and supply effects on ships and wings are deferred after v1.
+- **Rationale:** Each choice removes a special case or closes a free action.
+- **Main Alternative & Trade-off:** Rejecting moves into visible enemies would be clearer to players, but `ValidationView` cannot look up Task Forces by hex.
+- **Affected Contracts / Cuts:** `turn_engine` (hook renamed `expire_power_missions`), `standard_ai`.
+- **How to Revisit:** Design §2.4 and §2.8. These changes are material, so a second review follows.
+- **Note on blindness:** Three reviewers opened this ledger in iteration 1. Later dispatches tell reviewers not to.
