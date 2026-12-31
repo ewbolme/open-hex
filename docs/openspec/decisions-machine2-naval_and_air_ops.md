@@ -129,3 +129,29 @@
 - **Main Alternative & Trade-off:** A longer trial with every action type would repeat what the locked tests already assert.
 - **Affected Contracts / Cuts:** None.
 - **How to Revisit:** Commit `c5d525c`; `code_critic_report.md` when it exists.
+
+### DEC-M2-012 — Code critic iteration 1 triage (`CODE-001`–`CODE-017`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium (review `APPROVED`; 0 Blockers, 11 Majors, 6 Nits)
+- **Related Findings:** `CODE-001`–`CODE-017`
+- **Decision:**
+
+| Finding | Disposition | What is done |
+| :--- | :--- | :--- |
+| `CODE-001` | ACCEPTED (MODIFIED) | A hostile occupant whose controlling power is not active cannot be fought by `ground_and_supply`. It is treated as a unit that stops the landing: seen, the assault is refused with `TargetOccupied`; unseen, §2.6 rule 3 applies. Support is cleared before a combat error is returned. No design edit. Two tests. |
+| `CODE-002` | ACCEPTED (MODIFIED) | Live facts list the same units as the view (none of a non-active nation); a visibility error reads as "seen", which refuses. A landing that finds such a unit keeps the unit aboard as in §2.6 rule 3, for assault and for disembarking. No design edit. Two tests. |
+| `CODE-003` | ACCEPTED | Convoy and reconciliation execution propagate lookup errors. Rule checks keep their refusing default. |
+| `CODE-004` | ACCEPTED | Literal reading of §2.4: a move that ends beside neutral Task Forces reports the contact also when hostile forces halted it, if the Task Force is still afloat. One test. |
+| `CODE-005` | ACCEPTED | One test of a Task Force that loses one of two transports. |
+| `CODE-006` | ACCEPTED (MODIFIED) | Tests: close air support over an own-side hex with a friendly battery; an allied power's command node in the assembly table. Anti-aircraft ratings are summed without a cap. The island and `FieldHq` cases are declined as extra permutations. |
+| `CODE-007`, `CODE-009`–`CODE-011` | ACCEPTED | Doc comments state the full error contract and what each check requires. |
+| `CODE-008` | ACCEPTED | Side lookups move to the diplomacy module. |
+| `CODE-012` | ACCEPTED | Assembly reads the stockpile before its first write. |
+| `CODE-013` | REJECTED | Interdiction is computed from the survivors, so it must follow the battle commit. The arithmetic cannot overflow `u128` with `u16` statistics and `u16` strengths. |
+| `CODE-014`–`CODE-017` | ACCEPTED | Unreachable arm removed where the types allow, doc comments corrected, duplicated blocks factored, variable renamed. |
+
+- **Rationale:** Code review policy: accept every valid fix, decline demands for many extra tests. `CODE-001` and `CODE-002` need a nation that capitulated while its units stayed on the map, which the Cut 9 capitulation rules remove; the fixes make the validator and a direct call agree anyway and never error on hidden state (§2.3.1).
+- **Main Alternative & Trade-off:** A design amendment to §2.6 for the two capitulation cases would cost an unlock, a test audit and a re-lock for states that normal play does not reach. The gap is passed to the peer review instead.
+- **Affected Contracts / Cuts:** None. Note for `turn_engine` and `campaign_and_events`: `sim_core::capitulate_nation` leaves units on the map; this cut tolerates that state but does not define combat against them.
+- **How to Revisit:** `code_critic_report.md`, Iteration 1.
