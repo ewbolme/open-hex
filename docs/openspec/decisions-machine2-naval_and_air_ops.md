@@ -85,3 +85,14 @@
 - **Main Alternative & Trade-off:** A third review might find more wording issues, at the cost of another full reviewer run.
 - **Affected Contracts / Cuts:** `turn_engine` must call `expire_power_missions` after a major power capitulates and reconcile captured bases inside the capturing closure.
 - **How to Revisit:** Design §2.2.3 and §2.8.
+
+### DEC-M2-008 — Test audit iteration 1 triage (`TEST-001`–`TEST-028`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium (1 Blocker, 18 Majors, 9 Nits on the 118-test Red suite)
+- **Related Findings:** `TEST-001`–`TEST-028`
+- **Decision:** Accept all findings except one sub-item of `TEST-013`. The no-sea-zone rejection stays untested because scenario validation makes it unreachable. `TEST-001`: recorded parity values move to a fixture file outside the test lock, filled once from the native run after Green, with an outcome digest per step. `TEST-014`, `TEST-022`, `TEST-023` change the build plan, not the tests: the wasm32 parity test is run after recording, INV-9 includes the workspace test run and the `packages/` diff, and the practical trial reads per-side logs through `FowSession`.
+- **Rationale:** Each accepted gap lets a wrong implementation pass. Fixes are limited to the smallest check.
+- **Main Alternative & Trade-off:** Keeping the hashes in the locked file would need an unlock, repair and full re-audit after Green just to paste values.
+- **Affected Contracts / Cuts:** None.
+- **How to Revisit:** `test_audit_report.md` in the cut's spec folder.
