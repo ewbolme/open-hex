@@ -118,3 +118,14 @@
 - **Main Alternative & Trade-off:** A third audit swarm would cost a full review round for changes that only add checks.
 - **Affected Contracts / Cuts:** None.
 - **How to Revisit:** `test_audit_report.md` Iteration 2; commit of the round 2 repairs.
+
+### DEC-M2-011 — Implementation verified; Confirmation 2 (`naval_and_air_ops`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium
+- **Related Findings:** `TEST-046` (practical trial scope)
+- **Decision:** Confirmation 2: proceed to the code critic swarm. The locked suite passes (162 of 162 natively; both parity tests on wasm32 against the native recording), the lock digest is intact, and the practical trial passed 26 of 26 checks. The trial played two rounds through a real `FowSession` in the §2.2.3 call order, captured Kiel while it held a ship and a wing, and read both sides' filtered logs. Three points the tests leave open were settled as coded: embarked units are not counted in naval loss totals; both sides' survivors gain experience in a long-range attack; an assembly into a waiting hostile fleet pays attack fuel up to the fuel that remains.
+- **Rationale:** No production change came out of the trial, so there is nothing to retry before review.
+- **Main Alternative & Trade-off:** A longer trial with every action type would repeat what the locked tests already assert.
+- **Affected Contracts / Cuts:** None.
+- **How to Revisit:** Commit `c5d525c`; `code_critic_report.md` when it exists.
