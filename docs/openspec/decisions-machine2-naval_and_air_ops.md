@@ -96,3 +96,25 @@
 - **Main Alternative & Trade-off:** Keeping the hashes in the locked file would need an unlock, repair and full re-audit after Green just to paste values.
 - **Affected Contracts / Cuts:** None.
 - **How to Revisit:** `test_audit_report.md` in the cut's spec folder.
+
+### DEC-M2-009 — Test audit iteration 2 triage (`TEST-029`–`TEST-046`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium (audit `APPROVED`; 0 Blockers, 15 Majors, 3 Nits)
+- **Related Findings:** `TEST-029`–`TEST-046`
+- **Decision:** Accept all. Each Major names a wrong implementation that the suite would pass. The fixes are rows in existing tables or single tests, plus one unarmored ship type in the fixture. `TEST-046` changes the practical trial: it captures a port or airfield that holds ships or wings and reads both sides' filtered logs. No third audit swarm: the audit approved the suite, so the Elephant checks the repair diff directly, as the build skill prescribes.
+- **Rationale:** Closing the gaps before the lock is cheaper than an unlock and re-audit after Green.
+- **Main Alternative & Trade-off:** Deferring the Majors would let the code critic find the same gaps against locked tests.
+- **Affected Contracts / Cuts:** None.
+- **How to Revisit:** `test_audit_report.md`, Iteration 2.
+
+### DEC-M2-010 — Test audit round 2 repairs checked; Confirmation 1 (`naval_and_air_ops`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium
+- **Related Findings:** `TEST-029`–`TEST-045`; Red impasse on `TEST-036`
+- **Decision:** (1) `TEST-036`: an order to a capitulated minor nation's force is refused with `UnknownVisibleEntity`, not `NotOwnedByActivePower`. Design §2.3.2 checks "listed in the view" before "controlled", and the side's view does not list a capitulated nation's forces. No design change. (2) The repair diff was checked by the Elephant: additions and strengthened loops only, no assertion weakened; True Red holds at 0 passed, 162 failed. (3) Confirmation 1: proceed to implementation and practical verification, and lock the tests.
+- **Rationale:** The audit approved the suite before these repairs, so the build skill asks for a diff check, not a third swarm.
+- **Main Alternative & Trade-off:** A third audit swarm would cost a full review round for changes that only add checks.
+- **Affected Contracts / Cuts:** None.
+- **How to Revisit:** `test_audit_report.md` Iteration 2; commit of the round 2 repairs.
