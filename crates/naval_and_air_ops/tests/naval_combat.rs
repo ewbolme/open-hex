@@ -1,5 +1,5 @@
-//! Naval attacks and the exchange formula (design sections 2.3.3, 2.3.4 and 2.5; G-3, INV-5,
-//! INV-6).
+//! Naval attacks and the exchange formula (design sections 2.3.3, 2.3.4 and 2.5; G-3, INV-4,
+//! INV-5, INV-6).
 
 mod common;
 
@@ -12,7 +12,9 @@ use common::forces::{
 };
 use common::scenario::{at, give_turn_to_germany, hex, nation, slug, uk_turn};
 use common::session::{execute, run_in_session};
-use fog_of_war::{CombatDomain, CombatParticipantRef, FowSession, RawCombatParticipant};
+use fog_of_war::{
+    CombatDomain, CombatParticipantRef, FowSession, RawCombatParticipant, RawCombatReport,
+};
 use sim_core::{HexCoord, WorldState};
 
 /// Where the UK fleet starts.
@@ -42,6 +44,12 @@ fn uk_hp(world: &WorldState, ship: &str) -> u16 {
 /// Returns the hit points of a ship of the German fleet.
 fn german_hp(world: &WorldState, ship: &str) -> u16 {
     ship_at_sea(world, "high_seas_fleet", ship).hp_bps
+}
+
+/// Lists what the defender lost for good in an engagement.
+fn destroyed_defenders(report: &RawCombatReport) -> Vec<&CombatParticipantRef> {
+    let destroyed = report.defender_destroyed.iter();
+    destroyed.map(|entry| &entry.participant).collect()
 }
 
 /// Checks that hostile Task Forces in one hex fight as one fleet, with submarines hit by `asw`
@@ -265,11 +273,7 @@ fn sunk_fleet_is_removed_with_its_passengers() {
         CombatDomain::Naval,
         GERMAN_POSITION,
     );
-    let destroyed: Vec<_> = report
-        .defender_destroyed
-        .iter()
-        .map(|entry| &entry.participant)
-        .collect();
+    let destroyed = destroyed_defenders(report);
     for lost_entity in [
         CombatParticipantRef::TaskForce {
             id: slug("high_seas_fleet"),
@@ -317,11 +321,11 @@ fn partly_sunk_fleet_keeps_the_passengers_that_still_fit() {
         CombatDomain::Naval,
         GERMAN_POSITION,
     );
-    let destroyed = report
-        .defender_destroyed
-        .iter()
-        .map(|entry| entry.participant.clone());
-    assert_eq!(destroyed.collect::<Vec<_>>(), expected);
+    let destroyed = destroyed_defenders(report);
+    for lost_entity in &expected {
+        assert!(destroyed.contains(&lost_entity), "{lost_entity:?}");
+    }
+    assert_eq!(destroyed.len(), expected.len());
 }
 
 /// Checks sides, participants and losses of a naval combat report.

@@ -390,6 +390,13 @@ pub fn unit_state<'a>(world: &'a WorldState, unit: &str) -> &'a GroundUnitState 
     &world.entities().ground_units[unit]
 }
 
+/// Returns the location of a unit aboard the landing force.
+pub fn aboard() -> GroundUnitLocation {
+    GroundUnitLocation::Embarked {
+        task_force_id: slug("landing_force"),
+    }
+}
+
 /// Lists the hexes transiently revealed to `side` in ascending order.
 pub fn revealed_hexes(world: &WorldState, side: &str) -> Vec<HexId> {
     world

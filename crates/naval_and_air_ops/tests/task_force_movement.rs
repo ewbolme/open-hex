@@ -13,7 +13,7 @@ use common::scenario::{DOVER, at, hex, nation, slug, uk_turn, usa_enters_war};
 use common::session::execute;
 use fog_of_war::{AnnotatedDomainEvent, CombatDomain, EventAttribution};
 use naval_and_air_ops::NavalAirOutcome;
-use sim_core::{DomainEvent, VeterancyXp, WorldState};
+use sim_core::{DomainEvent, HexCoord, VeterancyXp, WorldState};
 
 /// Starts the UK turn with a destroyer docked in Dover and another power's destroyer at `(3, 2)`.
 fn world_with_waiting_fleet(owner: &str) -> WorldState {
@@ -52,6 +52,22 @@ fn hp_after_even_exchange(before: &WorldState, ship: &str) -> u16 {
 fn next_task_force_id(world: &WorldState) -> String {
     let task_force_id = world.clone().allocate_task_force_id().expect("next id");
     task_force_id.as_str().to_owned()
+}
+
+/// Returns the only event of a `squadron` move that ends on a neutral fleet in `sea_hex`.
+fn neutral_contact_at(sea_hex: HexCoord) -> AnnotatedDomainEvent {
+    AnnotatedDomainEvent {
+        event: DomainEvent::NonCombatSeaContact {
+            task_force_id: slug("squadron"),
+            halted_hex: sea_hex,
+            neutral_hex: sea_hex,
+        },
+        attribution: EventAttribution {
+            former_facility_owner_side: None,
+            moving_entity_side: Some(slug("allies")),
+            contacted_entity_side: None,
+        },
+    }
 }
 
 /// Checks that assembly moves the ships to sea without fuel cost and without movement left.
@@ -206,19 +222,7 @@ fn stopping_at_a_neutral_fleet_reports_contact_without_combat() {
     place_neutral_destroyer(&mut world, at(6, 2));
     let (after, outcome) = execute(&world, &sail("squadron", &[at(6, 2)]));
 
-    let contact = AnnotatedDomainEvent {
-        event: DomainEvent::NonCombatSeaContact {
-            task_force_id: slug("squadron"),
-            halted_hex: at(6, 2),
-            neutral_hex: at(6, 2),
-        },
-        attribution: EventAttribution {
-            former_facility_owner_side: None,
-            moving_entity_side: Some(slug("allies")),
-            contacted_entity_side: None,
-        },
-    };
-    assert_eq!(outcome.events, [contact]);
+    assert_eq!(outcome.events, [neutral_contact_at(at(6, 2))]);
     assert!(outcome.combat_reports.is_empty());
     assert_eq!(revealed_hexes(&after, "allies"), [hex(at(6, 2))]);
     assert_eq!(readiness(&after, "squadron"), (5, false));
@@ -278,8 +282,8 @@ fn contact_fights_every_hostile_fleet_beside_a_neutral_one() {
     assert_eq!(ship_at_sea(&after, "americans", "reuben").hp_bps, 10_000);
 }
 
-/// Checks that a move halted by an enemy ahead still reports the neutral fleet it halts beside
-/// (INV-5).
+/// Checks that a move halted by an enemy ahead still reports and reveals the neutral fleet it
+/// halts beside (INV-5).
 #[test]
 fn move_halted_beside_a_neutral_fleet_reports_combat_and_neutral_contact() {
     let mut world = world_with_destroyer();
@@ -289,19 +293,9 @@ fn move_halted_beside_a_neutral_fleet_reports_combat_and_neutral_contact() {
 
     assert_eq!(task_force_state(&after, "squadron").sea_hex, hex(at(6, 2)));
     only_report(&outcome.combat_reports, CombatDomain::Naval, at(7, 2));
-    let contact = AnnotatedDomainEvent {
-        event: DomainEvent::NonCombatSeaContact {
-            task_force_id: slug("squadron"),
-            halted_hex: at(6, 2),
-            neutral_hex: at(6, 2),
-        },
-        attribution: EventAttribution {
-            former_facility_owner_side: None,
-            moving_entity_side: Some(slug("allies")),
-            contacted_entity_side: None,
-        },
-    };
-    assert_eq!(outcome.events, [contact]);
+    assert_eq!(outcome.events, [neutral_contact_at(at(6, 2))]);
+    let halted_and_contact_hexes = [hex(at(6, 2)), hex(at(7, 2))];
+    assert_eq!(revealed_hexes(&after, "allies"), halted_and_contact_hexes);
 }
 
 /// Checks that contact reveals each side's hex to the other side.
