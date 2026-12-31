@@ -13,7 +13,7 @@ use common::scenario::{DOVER, at, hex, nation, slug, uk_turn, usa_enters_war};
 use common::session::execute;
 use fog_of_war::{AnnotatedDomainEvent, CombatDomain, EventAttribution};
 use naval_and_air_ops::NavalAirOutcome;
-use sim_core::{DomainEvent, WorldState};
+use sim_core::{DomainEvent, VeterancyXp, WorldState};
 
 /// Starts the UK turn with a destroyer docked in Dover and another power's destroyer at `(3, 2)`.
 fn world_with_waiting_fleet(owner: &str) -> WorldState {
@@ -90,6 +90,27 @@ fn assembly_into_a_hostile_fleet_fights_at_distance_zero() {
     // The attack costs ceil(3 / 2) = 2 fuel.
     assert_eq!(fuel(&after, "uk"), 98);
     assert!(revealed_hexes(&after, "allies").contains(&hex(at(3, 2))));
+    assert_eq!(revealed_hexes(&after, "axis"), [hex(at(3, 2))]);
+    only_report(&outcome.combat_reports, CombatDomain::Naval, at(3, 2));
+}
+
+/// Checks that a Task Force sunk at once by a waiting fleet is a result, not an error: attack
+/// 20 x 10_000 on durability 20 x 100 reaches the limit of 8_000.
+#[test]
+fn assembled_task_force_can_be_sunk_by_a_waiting_fleet() {
+    let mut world = world_with_waiting_fleet("germany");
+    world
+        .set_port_ship_hp_and_xp(&slug("frigate"), 100, VeterancyXp::ZERO, None)
+        .expect("damage ship");
+    let task_force = next_task_force_id(&world);
+    let (after, outcome) = execute(&world, &assemble(DOVER, &["frigate"], at(3, 2)));
+    assert!(
+        !after
+            .entities()
+            .task_forces
+            .contains_key(task_force.as_str())
+    );
+    assert!(!after.entities().port_ships.contains_key("frigate"));
     only_report(&outcome.combat_reports, CombatDomain::Naval, at(3, 2));
 }
 
@@ -224,6 +245,17 @@ fn unseen_hostile_fleet_halts_the_move_and_is_fought() {
         hp_after_even_exchange(&world, "frigate")
     );
     only_report(&outcome.combat_reports, CombatDomain::Naval, at(7, 2));
+}
+
+/// Checks that a moving Task Force sunk by an unseen fleet is a result, not an error.
+#[test]
+fn moving_task_force_can_be_sunk_by_an_unseen_fleet() {
+    let mut world = world_with_destroyer();
+    place_german_destroyer(&mut world, at(6, 2));
+    set_ship_hp_and_experience(&mut world, "squadron", "frigate", 100, 0);
+    let (after, outcome) = execute(&world, &sail("squadron", &[at(6, 2)]));
+    assert!(!after.entities().task_forces.contains_key("squadron"));
+    only_report(&outcome.combat_reports, CombatDomain::Naval, at(6, 2));
 }
 
 /// Checks that a neutral fleet hides no enemy: the move halts and all hostile fleets in the hex are

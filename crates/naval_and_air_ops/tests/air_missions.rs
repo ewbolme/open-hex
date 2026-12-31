@@ -9,13 +9,13 @@ use common::exchange::{
 };
 use common::forces::{
     air_interdiction, assign_standing_mission, fuel, infra_damage, only_report, place_battery,
-    place_german_destroyer, place_mixed_batteries, place_neutral_destroyer, place_task_force,
-    place_wing, place_wing_on_mission, refit_wing, revealed_hexes, set_fuel, set_owner,
-    set_weather, set_wing_strength_and_experience, ship_at_sea, wing_state,
+    place_german_destroyer, place_interceptor, place_mixed_batteries, place_neutral_destroyer,
+    place_task_force, place_wing, place_wing_on_mission, refit_wing, revealed_hexes, set_fuel,
+    set_owner, set_weather, set_wing_strength_and_experience, ship_at_sea, wing_state,
 };
 use common::scenario::{
-    DOVER, EMDEN, GERMAN_BEACH, KIEL, LONDON, POSEN, UK_BEACH, at, german_turn, hex, nation, slug,
-    uk_turn,
+    BERLIN, DOVER, EMDEN, GERMAN_BEACH, KIEL, LONDON, POSEN, UK_BEACH, at, german_turn, hex,
+    nation, slug, uk_turn,
 };
 use common::session::{execute, run_in_session};
 use fog_of_war::{CombatDomain, CombatParticipantRef, FowSession, RawCombatParticipant};
@@ -29,13 +29,6 @@ fn world_with_bomber() -> WorldState {
     let mut world = uk_turn();
     place_wing(&mut world, "bomber_1", "bomber", "uk", DOVER);
     world
-}
-
-/// Places the German fighter wing `jagd_1` in Kiel, covering the beach.
-fn place_interceptor(world: &mut WorldState) {
-    let fighter = ("jagd_1", "fighter", "germany", KIEL);
-    let cover = ActiveAirDirectiveKind::AirSuperiority;
-    place_wing_on_mission(world, fighter, cover, (GERMAN_BEACH, 1));
 }
 
 /// Returns what is left of a full-strength Green bomber that `jagd_1` intercepts alone: air attack
@@ -105,23 +98,25 @@ fn assigned_mission_is_stored_and_paid() {
     assert!(outcome.combat_reports.is_empty());
 }
 
-/// Checks that standing down is free and open to a wing that has acted.
+/// Checks that standing down is free and leaves a rested wing rested and a spent wing spent.
 #[test]
 fn standing_down_is_free_and_keeps_readiness() {
-    let mut world = world_with_bomber();
     let mission = ActiveAirDirective {
         directive: ActiveAirDirectiveKind::CloseAirSupport,
         target_hex: hex(GERMAN_BEACH),
         radius_hexes: 2,
     };
-    world
-        .set_air_wing_directive(&slug("bomber_1"), Some(mission), true)
-        .expect("assign mission");
-    set_fuel(&mut world, "uk", 0);
-    let order = air_mission("bomber_1", AirDirectiveKind::StandDown, DOVER, 0);
-    let (after, _) = execute(&world, &order);
-    let bomber = wing_state(&after, "bomber_1");
-    assert_eq!((&bomber.directive, bomber.has_acted), (&None, true));
+    for has_acted in [false, true] {
+        let mut world = world_with_bomber();
+        world
+            .set_air_wing_directive(&slug("bomber_1"), Some(mission.clone()), has_acted)
+            .expect("assign mission");
+        set_fuel(&mut world, "uk", 0);
+        let order = air_mission("bomber_1", AirDirectiveKind::StandDown, DOVER, 0);
+        let (after, _) = execute(&world, &order);
+        let bomber = wing_state(&after, "bomber_1");
+        assert_eq!((&bomber.directive, bomber.has_acted), (&None, has_acted));
+    }
 }
 
 /// Checks interception of bomber and escort together, then anti-aircraft fire on the bomber
@@ -308,6 +303,50 @@ fn distant_or_grounded_interceptors_do_not_fight() {
     }
 }
 
+/// Checks that a mission centred on Kiel, one hex from the beach, covers the beach with radius 1 but
+/// not with radius 0.
+#[test]
+fn interceptor_covers_every_hex_of_its_sector() {
+    let fighter = ("jagd_1", "fighter", "germany", KIEL);
+    let cover = ActiveAirDirectiveKind::AirSuperiority;
+    for (radius_hexes, fights) in [(1, true), (0, false)] {
+        let mut world = world_with_bomber();
+        place_wing_on_mission(&mut world, fighter, cover, (KIEL, radius_hexes));
+        let (after, _) = execute(&world, &bomb_beach("bomber_1"));
+        let expected = if fights {
+            strength_after_interception(&world)
+        } else {
+            10_000
+        };
+        let strength = wing_state(&after, "bomber_1").strength_bps;
+        assert_eq!(strength, expected, "radius {radius_hexes}");
+    }
+}
+
+/// Checks that fighters outside their sector, in a storm at home or of a pre-war power do not
+/// escort (INV-5), so the interceptor fights the bomber alone.
+#[test]
+fn distant_grounded_or_neutral_fighters_do_not_escort() {
+    let cover = ActiveAirDirectiveKind::AirSuperiority;
+    for (label, owner, airfield, target) in [
+        ("distant", "uk", DOVER, EMDEN),
+        ("grounded", "uk", BERLIN, GERMAN_BEACH),
+        ("neutral", "usa", DOVER, GERMAN_BEACH),
+    ] {
+        let mut world = world_with_bomber();
+        place_interceptor(&mut world);
+        set_owner(&mut world, BERLIN, "uk");
+        set_weather(&mut world, "inland", WeatherState::SnowBlizzard);
+        let fighter = ("fighter_1", "fighter", owner, airfield);
+        place_wing_on_mission(&mut world, fighter, cover, (target, 1));
+        let (after, _) = execute(&world, &bomb_beach("bomber_1"));
+        let remaining = strength_after_interception(&world);
+        let strength = |wing| wing_state(&after, wing).strength_bps;
+        assert_eq!(strength("bomber_1"), remaining, "{label}");
+        assert_eq!(strength("fighter_1"), 10_000, "{label}");
+    }
+}
+
 /// Checks that a pre-war power's fighters do not defend an ally's land (INV-5).
 #[test]
 fn neutral_fighters_do_not_intercept() {
@@ -354,6 +393,20 @@ fn air_superiority_fights_once_and_stays_on_station() {
     only_report(&outcome.combat_reports, CombatDomain::Air, GERMAN_BEACH);
 }
 
+/// Checks that a wing shot down while setting air superiority is a result, not an error.
+#[test]
+fn air_superiority_wing_can_be_destroyed_by_its_interceptors() {
+    let mut world = uk_turn();
+    place_wing(&mut world, "fighter_1", "fighter", "uk", DOVER);
+    place_interceptor(&mut world);
+    // Attack 30 x 10_000 on 30 x 100 reaches the limit of 8_000, more than the 100 left.
+    set_wing_strength_and_experience(&mut world, "fighter_1", 100, 0);
+    let cover = AirDirectiveKind::AirSuperiority;
+    let order = air_mission("fighter_1", cover, GERMAN_BEACH, 1);
+    let (after, _) = execute(&world, &order);
+    assert!(!after.entities().air_wings.contains_key("fighter_1"));
+}
+
 /// Checks that interdiction spreads over the hostile land hexes of its sector only.
 #[test]
 fn interdiction_affects_hostile_land_in_the_sector() {
@@ -390,6 +443,25 @@ fn intercepted_interdiction_is_weaker() {
         u32::from(air_interdiction(&after, GERMAN_BEACH)),
         interdiction
     );
+}
+
+/// Checks that batteries on the target hex fire at an interdiction sortie before it acts.
+#[test]
+fn anti_aircraft_fire_weakens_interdiction() {
+    let mut world = world_with_bomber();
+    place_battery(&mut world, "battery", "germany", GERMAN_BEACH, (10, 0));
+    let order = air_mission("bomber_1", AirDirectiveKind::Interdiction, GERMAN_BEACH, 0);
+    let (after, outcome) = execute(&world, &order);
+    // Battery 10 on the bomber's defense 20.
+    let remaining = 10_000 - wing_loss(&world, AIR_DEFENSE_FIRE, "bomber_1", exchange(10, 20));
+    assert_eq!(wing_state(&after, "bomber_1").strength_bps, remaining);
+    // Yield 40 x remaining strength, divided by radius 0 + 1.
+    let interdiction = 40 * u32::from(remaining) / 10_000;
+    assert_eq!(
+        u32::from(air_interdiction(&after, GERMAN_BEACH)),
+        interdiction
+    );
+    only_report(&outcome.combat_reports, CombatDomain::Air, GERMAN_BEACH);
 }
 
 /// Checks that a refitted bomber acts with the stats of its own tier.
@@ -454,6 +526,35 @@ fn strength_and_mud_reduce_the_effect() {
     assert_eq!(air_interdiction(&after, GERMAN_BEACH), 12);
 }
 
+/// Checks that mud at both airfield and target counts once.
+#[test]
+fn mud_at_both_hexes_reduces_the_effect_once() {
+    let mut world = world_with_bomber();
+    for zone in ["west", "east"] {
+        set_weather(&mut world, zone, WeatherState::MudRain);
+    }
+    let order = air_mission("bomber_1", AirDirectiveKind::Interdiction, GERMAN_BEACH, 0);
+    let (after, _) = execute(&world, &order);
+    // 40 x 0.6 = 24.
+    assert_eq!(air_interdiction(&after, GERMAN_BEACH), 24);
+}
+
+/// Checks that mud weakens neither side of an interception.
+#[test]
+fn mud_does_not_affect_interception() {
+    let mut world = world_with_bomber();
+    place_interceptor(&mut world);
+    for zone in ["west", "east"] {
+        set_weather(&mut world, zone, WeatherState::MudRain);
+    }
+    let (after, _) = execute(&world, &bomb_beach("bomber_1"));
+    let strength = |wing| wing_state(&after, wing).strength_bps;
+    assert_eq!(strength("bomber_1"), strength_after_interception(&world));
+    // Bomber air attack 10 on the interceptor's defense 30.
+    let interceptor_loss = wing_loss(&world, AIR_COMBAT, "jagd_1", exchange(10, 30));
+    assert_eq!(strength("jagd_1"), 10_000 - interceptor_loss);
+}
+
 /// Checks that a patrol reveals its whole sector.
 #[test]
 fn patrol_reveals_its_sector() {
@@ -474,7 +575,11 @@ fn patrol_strikes_the_fleet_in_its_target_hex() {
     // Anti-air 20 + 0 on defense 20.
     let fire_loss = wing_loss(&world, AIR_DEFENSE_FIRE, "bomber_1", exchange(20, 20));
     let remaining = 10_000 - fire_loss;
-    assert_eq!(wing_state(&after, "bomber_1").strength_bps, remaining);
+    let bomber = wing_state(&after, "bomber_1");
+    assert_eq!(
+        (bomber.strength_bps, bomber.veterancy.get()),
+        (remaining, 250)
+    );
     // Naval attack 40 at the remaining strength and 0.6 for mud, on 100 + 10 = 110.
     let strike = exchange(40 * u128::from(remaining) * 6_000, 110 * 10_000 * 10_000);
     for ship in ["bismarck", "u_1"] {

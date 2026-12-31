@@ -9,7 +9,8 @@ use common::forces::{
     set_weather,
 };
 use common::scenario::{
-    DOVER, KIEL, SCAPA, UK_BEACH, at, give_turn_to_germany, nation, slug, uk_turn, usa_enters_war,
+    DOVER, KIEL, NORFOLK, RAIDED_ROUTE, SCAPA, UK_BEACH, at, give_turn_to_germany, nation, slug,
+    uk_turn, usa_enters_war,
 };
 use common::session::{assert_rejected, unchanged, validate};
 use fog_of_war::ValidationErrorCode::{
@@ -172,6 +173,16 @@ fn invalid_disbanding_is_rejected() {
     );
 }
 
+/// Checks that a fleet may dock in the port of an ally at war.
+#[test]
+fn disbanding_in_an_allied_port_is_accepted() {
+    let mut world = uk_turn();
+    usa_enters_war(&mut world);
+    let ships = [("frigate", "destroyer")];
+    place_task_force(&mut world, "squadron", "uk", at(3, 5), &ships);
+    assert_eq!(validate(&world, &disband("squadron", NORFOLK)), Ok(()));
+}
+
 /// Checks every reason to refuse a path.
 #[test]
 fn invalid_path_is_rejected() {
@@ -323,8 +334,7 @@ fn invalid_convoy_mission_is_rejected() {
         at(20, 2),
         &[("sloop", "destroyer")],
     );
-    let escort =
-        |task_force| convoy_mission(task_force, "convoy_uk_usa", ConvoyMissionKind::Escort);
+    let escort = |task_force| convoy_mission(task_force, RAIDED_ROUTE, ConvoyMissionKind::Escort);
     assert_rejected(
         &world,
         vec![(
@@ -337,7 +347,7 @@ fn invalid_convoy_mission_is_rejected() {
 
     usa_enters_war(&mut world);
     let unknown_route = convoy_mission("squadron", "convoy_nowhere", ConvoyMissionKind::Clear);
-    let own_raid = convoy_mission("squadron", "convoy_uk_usa", ConvoyMissionKind::Raid);
+    let own_raid = convoy_mission("squadron", RAIDED_ROUTE, ConvoyMissionKind::Raid);
     assert_rejected(
         &world,
         vec![
@@ -377,7 +387,7 @@ fn escort_of_a_hostile_route_is_rejected() {
     usa_enters_war(&mut world);
     place_german_submarine(&mut world, at(10, 2));
     give_turn_to_germany(&mut world);
-    let escort = convoy_mission("wolfpack", "convoy_uk_usa", ConvoyMissionKind::Escort);
+    let escort = convoy_mission("wolfpack", RAIDED_ROUTE, ConvoyMissionKind::Escort);
     assert_rejected(
         &world,
         vec![("hostile sender", unchanged, escort, BelligerentRequired)],

@@ -3,17 +3,21 @@
 
 mod common;
 
-use common::actions::{assault, disembark, embark};
+use common::actions::{air_mission, assault, disembark, embark};
 use common::forces::{
-    place_embarked_unit, place_landing_force, place_task_force, place_unit, set_fuel, set_owner,
-    set_weather,
+    only_report, place_embarked_unit, place_landing_force, place_task_force, place_unit,
+    place_wing, revealed_hexes, set_fuel, set_owner, set_weather,
 };
-use common::scenario::{DANZIG, EMDEN, GERMAN_BEACH, ISLAND, UK_BEACH, at, uk_turn};
-use common::session::{assert_rejected, unchanged, validate};
+use common::scenario::{
+    DANZIG, DOVER, EMDEN, GERMAN_BEACH, ISLAND, UK_BEACH, at, hex, uk_turn, usa_enters_war,
+};
+use common::session::{assert_rejected, execute, unchanged, validate};
+use fog_of_war::CombatDomain;
 use fog_of_war::ValidationErrorCode::{
     BelligerentRequired, InsufficientResources, InvalidTarget, InvalidTerrain, RuleViolation,
     TargetOccupied,
 };
+use sim_core::AirDirectiveKind::ReconNavalPatrol;
 use sim_core::{HexCoord, WeatherState, WorldState};
 
 /// Starts the UK turn with the marines aboard one transport at `sea_hex`.
@@ -99,6 +103,12 @@ fn invalid_disembarkation_is_rejected() {
                 InvalidTarget,
             ),
             (
+                "neutral coast",
+                |world| set_owner(world, UK_BEACH, "usa"),
+                ashore(UK_BEACH),
+                InvalidTarget,
+            ),
+            (
                 "occupied coast",
                 |world| place_unit(world, "guards", "uk", UK_BEACH),
                 ashore(UK_BEACH),
@@ -106,6 +116,16 @@ fn invalid_disembarkation_is_rejected() {
             ),
         ],
     );
+}
+
+/// Checks that a unit may land on the coast of an ally at war.
+#[test]
+fn disembarkation_on_an_allied_coast_is_accepted() {
+    let mut world = world_with_landing_force(at(3, 2));
+    set_owner(&mut world, UK_BEACH, "usa");
+    usa_enters_war(&mut world);
+    let landing = disembark("marines", "landing_force", UK_BEACH);
+    assert_eq!(validate(&world, &landing), Ok(()));
 }
 
 /// Checks every reason to refuse an assault.
@@ -153,6 +173,23 @@ fn invalid_assault_is_rejected() {
             ),
         ],
     );
+}
+
+/// Checks that an assault on a garrison that a patrol has just revealed is accepted and fought.
+#[test]
+fn assault_on_a_visible_garrison_is_accepted() {
+    let mut world = world_with_landing_force(at(26, 3));
+    place_unit(&mut world, "garrison", "germany", GERMAN_BEACH);
+    place_wing(&mut world, "bomber_1", "bomber", "uk", DOVER);
+    let patrol = air_mission("bomber_1", ReconNavalPatrol, GERMAN_BEACH, 0);
+    let (scouted, _) = execute(&world, &patrol);
+    assert_eq!(revealed_hexes(&scouted, "allies"), [hex(GERMAN_BEACH)]);
+
+    let landing = assault("marines", "landing_force", GERMAN_BEACH);
+    assert_eq!(validate(&scouted, &landing), Ok(()));
+    let (_, outcome) = execute(&scouted, &landing);
+    let domain = CombatDomain::Amphibious;
+    only_report(&outcome.combat_reports, domain, GERMAN_BEACH);
 }
 
 /// Checks that a visible allied unit on an unowned coast blocks an assault there.

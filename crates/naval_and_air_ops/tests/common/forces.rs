@@ -9,7 +9,7 @@ use sim_core::{
     VeterancyXp, WeatherState, WorldState,
 };
 
-use super::scenario::{DOVER, EMDEN, GERMAN_BEACH, KIEL, at, hex, nation, slug};
+use super::scenario::{DOVER, EMDEN, GERMAN_BEACH, KIEL, RAIDED_ROUTE, at, hex, nation, slug};
 
 /// Names the theater of the power that controls `owner`.
 fn theater(owner: &str) -> String {
@@ -123,6 +123,20 @@ pub fn place_wing_on_mission(
 ) {
     place_wing(world, wing, wing_type, owner, airfield);
     assign_standing_mission(world, wing, directive, target, radius_hexes);
+}
+
+/// Places the German fighter wing `jagd_1` in Kiel, covering the German beach.
+pub fn place_interceptor(world: &mut WorldState) {
+    let fighter = ("jagd_1", "fighter", "germany", KIEL);
+    let cover = ActiveAirDirectiveKind::AirSuperiority;
+    place_wing_on_mission(world, fighter, cover, (GERMAN_BEACH, 1));
+}
+
+/// Places a UK bomber wing in Dover that supports attacks on the German beach alone.
+pub fn place_beach_support(world: &mut WorldState, wing: &str) {
+    let bomber = (wing, "bomber", "uk", DOVER);
+    let mission = ActiveAirDirectiveKind::CloseAirSupport;
+    place_wing_on_mission(world, bomber, mission, (GERMAN_BEACH, 0));
 }
 
 /// Places a rested full-strength marine division on land.
@@ -254,6 +268,18 @@ pub fn assign_convoy_mission(
             }),
         )
         .expect("assign convoy mission");
+}
+
+/// Places a Task Force with a mission on the raided route and one ship, `<task_force>_ship`.
+pub fn place_convoy_force(
+    world: &mut WorldState,
+    (task_force, owner, ship_type): (&str, &str, &str),
+    sea_hex: HexCoord,
+    mission: ActiveConvoyMissionKind,
+) {
+    let ship = format!("{task_force}_ship");
+    place_task_force(world, task_force, owner, sea_hex, &[(&ship, ship_type)]);
+    assign_convoy_mission(world, task_force, RAIDED_ROUTE, mission);
 }
 
 /// Sets the hit points and experience of a ship at sea.

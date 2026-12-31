@@ -56,6 +56,9 @@ pub const fn at(column: u16, row: u16) -> HexCoord {
     HexCoord { x: column, y: row }
 }
 
+/// The convoy route that raiders and escorts meet on.
+pub const RAIDED_ROUTE: &str = "convoy_uk_usa";
+
 /// Converts a coordinate to its row-major identifier.
 pub const fn hex(coordinate: HexCoord) -> HexId {
     HexId(coordinate.y as u32 * MAP_WIDTH as u32 + coordinate.x as u32)
@@ -321,9 +324,10 @@ fn ship_type(ship_class: NavalShipClass, stats: ShipStats) -> NavalShipTypeDef {
     }
 }
 
-/// Builds the five ship types. Durability at full strength is `armor * max_hp / 100`:
-/// destroyer 20, battleship 100, carrier 20, submarine 10, transport 7.5.
-fn naval_types() -> [(&'static str, NavalShipTypeDef); 5] {
+/// Builds the six ship types. Durability at full strength is `armor * max_hp / 100`:
+/// destroyer 20, battleship 100, carrier 20, submarine 10, transport 7.5. The barge has no armor,
+/// which counts as 1.
+fn naval_types() -> [(&'static str, NavalShipTypeDef); 6] {
     let stats = |max_hp, surface_attack, anti_air, asw, armor| ShipStats {
         max_hp,
         surface_attack,
@@ -362,6 +366,10 @@ fn naval_types() -> [(&'static str, NavalShipTypeDef); 5] {
         ("carrier", ship_type(NavalShipClass::Carrier, carrier)),
         ("submarine", ship_type(NavalShipClass::Submarine, submarine)),
         ("transport", ship_type(NavalShipClass::Transport, transport)),
+        (
+            "barge",
+            ship_type(NavalShipClass::Transport, stats(100, 0, 0, 0, 0)),
+        ),
     ]
 }
 
@@ -392,7 +400,7 @@ fn wing_type(
     }
 }
 
-/// Builds the marine division, the five ship types and the three air wing types.
+/// Builds the marine division, the six ship types and the three air wing types.
 fn unit_types() -> UnitTypesSpec {
     UnitTypesSpec {
         ground: BTreeMap::from([(
@@ -512,10 +520,7 @@ fn economy() -> EconomySpec {
         },
         deposit_hexes: BTreeMap::new(),
         convoy_routes: BTreeMap::from([
-            (
-                slug("convoy_uk_usa"),
-                route(("uk", DOVER), ("usa", NORFOLK)),
-            ),
+            (slug(RAIDED_ROUTE), route(("uk", DOVER), ("usa", NORFOLK))),
             (
                 slug("convoy_usa_uk"),
                 route(("usa", NORFOLK), ("uk", DOVER)),

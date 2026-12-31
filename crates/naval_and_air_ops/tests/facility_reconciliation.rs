@@ -3,10 +3,12 @@
 mod common;
 
 use common::forces::{
-    capitulate, dock_ship, place_wing, set_owner, set_wing_strength_and_experience, wing_state,
+    capitulate, dock_ship, place_task_force, place_wing, set_owner,
+    set_wing_strength_and_experience, wing_state,
 };
 use common::scenario::{
-    BERLIN, DANZIG, DOVER, EMDEN, KIEL, NORFOLK, POSEN, hex, nation, slug, uk_turn, usa_enters_war,
+    BERLIN, DANZIG, DOVER, EMDEN, KIEL, NORFOLK, POSEN, at, hex, nation, slug, uk_turn,
+    usa_enters_war,
 };
 use fog_of_war::{AnnotatedDomainEvent, EventAttribution};
 use naval_and_air_ops::{NavalAirOutcome, reconcile_captured_facility};
@@ -85,6 +87,17 @@ fn ship_escapes_to_the_nearest_port_with_damage() {
         [kiel_event("axis", [&["z_1"], &[], &[], &[]])]
     );
     assert!(outcome.combat_reports.is_empty());
+}
+
+/// Checks that a hostile fleet across the way does not divert the ship from Danzig.
+#[test]
+fn ship_escapes_past_a_hostile_fleet() {
+    let mut world = world_with_captured_kiel();
+    dock_ship(&mut world, "z_1", "destroyer", "germany", KIEL);
+    let ships = [("frigate", "destroyer")];
+    place_task_force(&mut world, "blockade", "uk", at(27, 0), &ships);
+    reconcile(&mut world, KIEL, "uk");
+    assert_eq!(berth(&world, "z_1"), (hex(DANZIG), 8_000));
 }
 
 /// Checks that Emden, three sea hexes away, is chosen over Dover, which is 24 away but has the
@@ -213,6 +226,21 @@ fn forces_of_a_capitulated_power_are_destroyed() {
         outcome.events,
         [kiel_event("axis", [&[], &["z_1"], &[], &["jagd_1"]])]
     );
+}
+
+/// Checks that a capitulated minor nation's forces are destroyed even at a base that its own
+/// controlling power holds.
+#[test]
+fn forces_of_a_capitulated_minor_nation_are_destroyed_at_a_friendly_base() {
+    let mut world = world_with_captured_kiel();
+    dock_ship(&mut world, "haida", "destroyer", "canada", KIEL);
+    place_wing(&mut world, "canadian_wing", "fighter", "canada", KIEL);
+    capitulate(&mut world, "canada");
+    let outcome = reconcile(&mut world, KIEL, "uk");
+    let destroyed = [&[], &["haida"][..], &[], &["canadian_wing"]];
+    assert_eq!(outcome.events, [kiel_event("allies", destroyed)]);
+    assert!(!world.entities().port_ships.contains_key("haida"));
+    assert!(!world.entities().air_wings.contains_key("canadian_wing"));
 }
 
 /// Checks that a repeated call changes nothing.

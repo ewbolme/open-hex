@@ -7,17 +7,15 @@ use common::actions::{
     air_mission, assault, convoy_mission, disband, disembark, embark, naval_attack, rebase, sail,
 };
 use common::forces::{
-    place_embarked_unit, place_german_destroyer, place_landing_force, place_task_force, place_unit,
-    place_wing, place_wing_on_mission, set_fuel,
+    place_beach_support, place_embarked_unit, place_german_destroyer, place_interceptor,
+    place_landing_force, place_task_force, place_unit, place_wing, set_fuel,
 };
 use common::scenario::{
-    BERLIN, DOVER, GERMAN_BEACH, KIEL, LONDON, UK_BEACH, at, slug, uk_turn, usa_enters_war,
+    DOVER, GERMAN_BEACH, LONDON, RAIDED_ROUTE, UK_BEACH, at, slug, uk_turn, usa_enters_war,
 };
 use common::session::{RejectionCase, assert_rejected, unchanged, validate};
 use fog_of_war::ValidationErrorCode;
-use sim_core::{
-    ActiveAirDirectiveKind, AirDirectiveKind, ConvoyMissionKind, NavalAirAction, WorldState,
-};
+use sim_core::{AirDirectiveKind, ConvoyMissionKind, NavalAirAction, WorldState};
 
 /// Starts the UK turn with a transport group, a wing and marines ashore and afloat, all owned by
 /// `owner` and named after it.
@@ -65,7 +63,7 @@ fn one_action_of_each_kind(owner: &str) -> Vec<(&'static str, NavalAirAction)> {
         ("disband", disband(&fleet, DOVER)),
         ("sail", sail(&fleet, &[at(4, 2)])),
         ("attack", naval_attack(&fleet, at(4, 2))),
-        ("convoy", convoy_mission(&fleet, "convoy_uk_usa", escort)),
+        ("convoy", convoy_mission(&fleet, RAIDED_ROUTE, escort)),
         ("rebase", rebase(&wing, DOVER)),
         ("air mission", air_mission(&wing, cover, DOVER, 1)),
     ]);
@@ -167,9 +165,7 @@ fn worlds_without_and_with_hidden_forces() -> (WorldState, WorldState) {
     let mut hidden_world = open_world.clone();
     place_german_destroyer(&mut hidden_world, at(4, 2));
     place_unit(&mut hidden_world, "garrison", "germany", GERMAN_BEACH);
-    let defender = ("jagd_1", "fighter", "germany", KIEL);
-    let cover = ActiveAirDirectiveKind::AirSuperiority;
-    place_wing_on_mission(&mut hidden_world, defender, cover, (GERMAN_BEACH, 5));
+    place_interceptor(&mut hidden_world);
     (open_world, hidden_world)
 }
 
@@ -206,12 +202,8 @@ fn rejected_assault_with_close_air_support_changes_nothing() {
     let mut world = uk_turn();
     place_landing_force(&mut world, at(26, 4), &[("lst", "transport")]);
     place_unit(&mut world, "garrison", "germany", GERMAN_BEACH);
-    let support = ActiveAirDirectiveKind::CloseAirSupport;
-    let bomber = ("bomber_1", "bomber", "uk", DOVER);
-    place_wing_on_mission(&mut world, bomber, support, (GERMAN_BEACH, 0));
-    let interceptor = ("jagd_1", "fighter", "germany", BERLIN);
-    let cover = ActiveAirDirectiveKind::AirSuperiority;
-    place_wing_on_mission(&mut world, interceptor, cover, (GERMAN_BEACH, 1));
+    place_beach_support(&mut world, "bomber_1");
+    place_interceptor(&mut world);
     // The assault costs ceil(4 / 2) = 2 fuel.
     set_fuel(&mut world, "uk", 1);
     let landing = assault("marines", "landing_force", GERMAN_BEACH);

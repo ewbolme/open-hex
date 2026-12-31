@@ -4,8 +4,8 @@ mod common;
 
 use common::actions::{assault, disembark, embark};
 use common::forces::{
-    fuel, leave_stale_support, place_battery, place_embarked_unit, place_landing_force,
-    place_mixed_batteries, place_task_force, place_unit, place_wing_on_mission, readiness,
+    fuel, leave_stale_support, place_battery, place_beach_support, place_embarked_unit,
+    place_landing_force, place_mixed_batteries, place_task_force, place_unit, readiness,
     revealed_hexes, set_fuel, unit_state, wing_state,
 };
 use common::scenario::{
@@ -16,8 +16,8 @@ use fog_of_war::{CombatDomain, FowSession};
 use ground_and_supply::{GroundActionOutcome, GroundCombatRequest, resolve_ground_combat};
 use naval_and_air_ops::NavalAirOutcome;
 use sim_core::{
-    ActiveAirDirectiveKind, CombatSupportInput, DomainEvent, GroundUnitLocation, HexCoord,
-    PlayableSide, SimPhaseId, VeterancyXp, WorldState,
+    CombatSupportInput, DomainEvent, GroundUnitLocation, HexCoord, PlayableSide, SimPhaseId,
+    VeterancyXp, WorldState,
 };
 
 /// Starts the UK turn with `marines` aboard `landing_force` off the German beach.
@@ -198,9 +198,7 @@ fn successful_assault_captures_the_beach() {
 fn assault_applies_and_clears_its_own_support() {
     let mut world = world_with_landing_force(&[("lst", "transport"), ("warspite", "battleship")]);
     place_garrison(&mut world, 5);
-    let bomber = ("bomber_1", "bomber", "uk", DOVER);
-    let mission = ActiveAirDirectiveKind::CloseAirSupport;
-    place_wing_on_mission(&mut world, bomber, mission, (GERMAN_BEACH, 0));
+    place_beach_support(&mut world, "bomber_1");
 
     let mut supported_world = world.clone();
     supported_world
@@ -259,9 +257,7 @@ fn undefended_coast_is_captured_without_combat() {
 #[test]
 fn undefended_landing_uses_no_support() {
     let mut world = world_with_landing_force(&[("lst", "transport"), ("warspite", "battleship")]);
-    let bomber = ("bomber_1", "bomber", "uk", DOVER);
-    let mission = ActiveAirDirectiveKind::CloseAirSupport;
-    place_wing_on_mission(&mut world, bomber, mission, (GERMAN_BEACH, 0));
+    place_beach_support(&mut world, "bomber_1");
     place_battery(&mut world, "battery", "germany", GERMAN_BEACH, (10, 0));
     leave_stale_support(&mut world);
     let (after, outcome) = execute(&world, &assault("marines", "landing_force", GERMAN_BEACH));

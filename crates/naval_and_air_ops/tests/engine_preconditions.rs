@@ -5,19 +5,17 @@ mod common;
 
 use common::actions::sail;
 use common::forces::{
-    air_interdiction, capitulate, dock_ship, leave_stale_support, place_task_force,
-    place_wing_on_mission, set_owner, wing_state,
+    air_interdiction, capitulate, dock_ship, leave_stale_support, place_beach_support,
+    place_task_force, set_owner, wing_state,
 };
-use common::scenario::{
-    DANZIG, DOVER, GERMAN_BEACH, KIEL, UK_BEACH, at, hex, nation, slug, uk_turn,
-};
+use common::scenario::{DANZIG, GERMAN_BEACH, KIEL, UK_BEACH, at, hex, nation, slug, uk_turn};
 use common::session::assert_precondition_failure;
 use naval_and_air_ops::{
     clear_ground_attack_support, execute_naval_air_action, expire_air_interdiction,
     expire_power_missions, reconcile_captured_facility, resolve_convoy_operations,
     resolve_ground_attack_support,
 };
-use sim_core::{ActiveAirDirectiveKind, HexId, PlayableSide, WorldState};
+use sim_core::{HexId, PlayableSide, WorldState};
 
 /// Starts the UK turn with a rested destroyer Task Force that could sail.
 fn world_with_fleet() -> WorldState {
@@ -51,9 +49,7 @@ fn victory_closes_actions_support_and_convoys() {
 fn victory_leaves_clean_up_functions_working() {
     let mut world = uk_turn();
     leave_stale_support(&mut world);
-    let bomber = ("bomber_1", "bomber", "uk", DOVER);
-    let mission = ActiveAirDirectiveKind::CloseAirSupport;
-    place_wing_on_mission(&mut world, bomber, mission, (GERMAN_BEACH, 0));
+    place_beach_support(&mut world, "bomber_1");
     world
         .set_hex_air_interdiction(hex(UK_BEACH), 30)
         .expect("set interdiction");

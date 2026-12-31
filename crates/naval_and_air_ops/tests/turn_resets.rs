@@ -5,12 +5,12 @@ mod common;
 
 use common::actions::air_mission;
 use common::forces::{
-    air_interdiction, assign_convoy_mission, capitulate, place_task_force, place_wing,
-    place_wing_on_mission, readiness, route_interdiction, set_owner, task_force_state, wing_state,
+    air_interdiction, capitulate, place_convoy_force, place_wing, place_wing_on_mission, readiness,
+    route_interdiction, set_owner, task_force_state, wing_state,
 };
 use common::scenario::{
-    GERMAN_BEACH, ISLAND, KIEL, LONDON, NORFOLK, POSEN, UK_BEACH, at, hex, slug, uk_turn,
-    usa_enters_war,
+    GERMAN_BEACH, ISLAND, KIEL, LONDON, NORFOLK, POSEN, RAIDED_ROUTE, UK_BEACH, at, hex, slug,
+    uk_turn, usa_enters_war,
 };
 use common::session::execute;
 use naval_and_air_ops::{
@@ -24,7 +24,6 @@ use sim_core::{
 fn place_forces_on_missions(world: &mut WorldState, owner: &str, mission: ActiveConvoyMissionKind) {
     let wing = format!("{owner}_wing");
     let task_force = format!("{owner}_fleet");
-    let ship = format!("{owner}_ship");
     let patrol = ActiveAirDirectiveKind::ReconNavalPatrol;
     place_wing_on_mission(
         world,
@@ -32,8 +31,7 @@ fn place_forces_on_missions(world: &mut WorldState, owner: &str, mission: Active
         patrol,
         (at(8, 2), 1),
     );
-    place_task_force(world, &task_force, owner, at(5, 2), &[(&ship, "destroyer")]);
-    assign_convoy_mission(world, &task_force, "convoy_uk_usa", mission);
+    place_convoy_force(world, (&task_force, owner, "destroyer"), at(5, 2), mission);
 }
 
 /// Returns whether the wing and the Task Force of `owner` still have missions.
@@ -58,6 +56,17 @@ fn missions_expire_for_the_power_and_its_minor_nations() {
     assert_eq!(has_missions(&world, "uk"), (false, false));
     assert_eq!(has_missions(&world, "canada"), (false, false));
     assert_eq!(has_missions(&world, "usa"), (true, true));
+}
+
+/// Checks that missions of a capitulated minor nation expire with those of its controlling power.
+#[test]
+fn missions_of_a_capitulated_minor_nation_expire() {
+    let mut world = uk_turn();
+    usa_enters_war(&mut world);
+    place_forces_on_missions(&mut world, "canada", ActiveConvoyMissionKind::Escort);
+    capitulate(&mut world, "canada");
+    expire_power_missions(&mut world, &slug("uk")).expect("missions expire");
+    assert_eq!(has_missions(&world, "canada"), (false, false));
 }
 
 /// Checks that expiry neither restores nor spends readiness.
@@ -106,7 +115,7 @@ fn minor_nation_of_a_capitulated_power_does_not_raid() {
     let mut world = world_after_german_capitulation();
     let outcome = resolve_convoy_operations(&mut world).expect("convoy operations resolve");
     assert_eq!(outcome, NavalAirOutcome::default());
-    assert_eq!(route_interdiction(&world, "convoy_uk_usa"), Some(0));
+    assert_eq!(route_interdiction(&world, RAIDED_ROUTE), Some(0));
 }
 
 /// Checks that such a minor nation no longer intercepts.

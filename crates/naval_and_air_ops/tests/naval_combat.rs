@@ -116,6 +116,22 @@ fn losses_stay_within_their_limits() {
     assert_eq!(german_hp(&after, "bismarck"), 10_000 - 100);
 }
 
+/// Checks that a ship without armor is hit as if it had 1 armor.
+#[test]
+fn unarmored_ship_counts_as_having_one_armor() {
+    let mut world = world_with_fleets(&[("frigate", "destroyer")], &[("lighter", "barge")]);
+    set_ship_hp_and_experience(&mut world, "home_fleet", "frigate", 1_000, 0);
+    let (after, _) = execute(&world, &naval_attack("home_fleet", GERMAN_POSITION));
+    // Attack 20 x 1_000 on durability 1 x 100 / 100 x 10_000 stays below the limit of 8_000.
+    let loss = ship_loss(
+        &world,
+        NAVAL_COMBAT,
+        "lighter",
+        exchange(20 * 1_000, 10_000),
+    );
+    assert_eq!(german_hp(&after, "lighter"), 10_000 - loss);
+}
+
 /// Checks that an attack spends fuel and the attacker's turn but not the defender's readiness.
 #[test]
 fn attack_spends_the_attacker_and_leaves_the_defender_ready() {

@@ -5,21 +5,19 @@ mod common;
 
 use common::actions::{air_mission, assault, assemble, convoy_mission, naval_attack, sail};
 use common::forces::{
-    dock_ship, place_battery, place_landing_force, place_task_force, place_unit, place_wing,
-    place_wing_on_mission, set_owner,
+    dock_ship, place_battery, place_interceptor, place_landing_force, place_task_force, place_unit,
+    place_wing, set_owner,
 };
 use common::scenario::{
-    DOVER, GERMAN_BEACH, KIEL, at, give_turn_to_germany, hex, nation, slug, uk_turn, usa_enters_war,
+    DOVER, GERMAN_BEACH, KIEL, RAIDED_ROUTE, at, give_turn_to_germany, hex, nation, slug, uk_turn,
+    usa_enters_war,
 };
 use common::session::execute;
 use naval_and_air_ops::{
     NavalAirOutcome, expire_air_interdiction, expire_power_missions, reconcile_captured_facility,
     resolve_convoy_operations,
 };
-use sim_core::{
-    ActiveAirDirectiveKind, AirDirectiveKind, ConvoyMissionKind, NavalAirAction, PlayableSide,
-    WorldState,
-};
+use sim_core::{AirDirectiveKind, ConvoyMissionKind, NavalAirAction, PlayableSide, WorldState};
 
 /// State hash and outcome digest after each step of [`play_scenario`], one line per step.
 ///
@@ -87,9 +85,7 @@ fn starting_world() -> WorldState {
     dock_ship(&mut world, "z_1", "destroyer", "germany", KIEL);
     place_unit(&mut world, "garrison", "germany", GERMAN_BEACH);
     place_battery(&mut world, "battery", "germany", GERMAN_BEACH, (10, 15));
-    let fighter = ("jagd_1", "fighter", "germany", KIEL);
-    let cover = ActiveAirDirectiveKind::AirSuperiority;
-    place_wing_on_mission(&mut world, fighter, cover, (GERMAN_BEACH, 1));
+    place_interceptor(&mut world);
     world
 }
 
@@ -109,7 +105,7 @@ fn play_scenario() -> Playthrough {
     give_turn_to_germany(&mut game.world);
     game.act(&naval_attack("high_seas_fleet", at(11, 2)));
     let raid = ConvoyMissionKind::Raid;
-    game.act(&convoy_mission("wolfpack", "convoy_uk_usa", raid));
+    game.act(&convoy_mission("wolfpack", RAIDED_ROUTE, raid));
 
     let convoys = resolve_convoy_operations(&mut game.world).expect("convoys resolve");
     game.record(&convoys);
