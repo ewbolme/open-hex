@@ -1262,5 +1262,19 @@
 - **Affected Contracts / Cuts:** Completes Cut 9 (`campaign_and_events`); unblocks Cut 11 (`turn_engine`) once Machine 2's Cut 10 (`naval_and_air_ops`) is verified and merged into `goal-mode`.
 - **How to Revisit:** Machine 2 may post a bounded peer review in `docs/openspec/peer-notes/m2-review-of-campaign_and_events.md` on `origin/peer-notes-m2`, which Machine 1 will respond to with `## Owner Response` and at most one bounded revision pass if warranted.
 
+### DEC-087 — Cut 9 (`campaign_and_events`) Bounded Peer-Review Revision Pass (`m2-review-of-campaign_and_events.md`)
+- **Authority:** Elephant decision (delegated upfront by user — Cross-Machine Single-Pass Bounded Peer-Review Protocol)
+- **Cut:** `campaign_and_events` (`crates/campaign_and_events`, `docs/openspec/specs/campaign_and_events/design.md`, `docs/openspec/peer-notes/m2-review-of-campaign_and_events.md`)
+- **Impact:** Low-Medium (adds read-only `pub fn victory_points(&WorldState) -> Result<(i64, i64), CampaignError>` for mid-campaign/post-victory scoreboards without mutating or cloning `WorldState`, documents exact cross-cut orchestration/routing/cadence/victory-ordering obligations in crate and entrypoint rustdocs, and carries Items 1 and 3 cleanly into Cut 11 `turn_engine`)
+- **Related Findings:** `docs/openspec/peer-notes/m2-review-of-campaign_and_events.md` Items 1–6 (`4` ACCEPTED [Items 2, 4, 5, 6], `2` DEFERRED [Items 1, 3])
+- **Decision:**
+  1. **Accept Items 2, 4, 5, 6 in One Bounded Revision Pass:** Exposed existing pure helper as `pub fn victory_points(world: &WorldState) -> Result<(i64, i64), CampaignError>` in `victory.rs` & `lib.rs` (+ §2.2.3 in `design.md` + focused unit test in `tests/victory_engine.rs`), and added explicit rustdoc calling-sequence, event/decision cadence, and same-closure `HexCaptured`/`NationCapitulated` routing documentation across `lib.rs`, `actions.rs`, `events.rs`, `capitulation.rs`, and `victory.rs`.
+  2. **Defer Items 1 & 3 to Cut 11 (`turn_engine`):** Keep Cut 9's pinned `CapitulationReport` fields and `HexCaptured`-before-`NationCapitulated` canonical order intact; in Cut 11 `turn_engine`, prioritize headline events (`NationCapitulated`, `VictoryTriggered`, `FacilityReconciled`) ahead of bulk `HexCaptured` entries when appending to `FowSession`'s 4,096-entry log (Item 1) and handle any surviving-nation collateral-loss telemetry at the orchestrator layer (Item 3).
+- **Rationale:** Every accepted item directly improves downstream ergonomics for `turn_engine`, `wasm_bridge`, and `web_client` with zero breaking API changes and full test/clippy/`wasm32`/rustdoc/concordance re-verification.
+- **Main Alternative & Trade-off:** Defer Item 6 (`victory_points`) to `turn_engine` or change `CapitulationReport` fields in Cut 9. Exporting `victory_points` right in `campaign_and_events` avoids duplicating VP summation logic downstream while preserving `CapitulationReport` compatibility.
+- **Affected Contracts / Cuts:** `campaign_and_events` (additive `victory_points` helper), `turn_engine` (Cut 11 headline-event log ordering, phase cadence, victory/turn-advance ordering, same-closure reconciliation), `wasm_bridge` (Cut 14), `web_client` (Cut 16).
+- **How to Revisit:** Re-verified across native, `wasm32`, `clippy -D warnings`, `RUSTDOCFLAGS=-D warnings cargo doc`, `xtask check`, and `sdd_egm_concordance_lint.py` before pushing to `origin/goal-mode`.
+
+
 
 

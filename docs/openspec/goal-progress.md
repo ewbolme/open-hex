@@ -4,14 +4,14 @@
 - **Timestamp:** 2026-12-31T15:58:00-06:00 (`2026-12-31T21:58:00Z`)
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
-- **Last Completed Cut:** Cut 9 `campaign_and_events` (`VERIFIED`; `99/99` native + `2/2` `wasm32` bit-parity tests, `0` native/`wasm32` clippy/rustdoc warnings, `xtask check` PASS, Code Critic Iter 2 `APPROVED` `0/2/1` + 0-Blocker polish `b72f8c7`, `18/18` production/config files cleanly full-audited with `0` compactions)
+- **Last Completed Cut:** Cut 9 `campaign_and_events` (`VERIFIED` + bounded peer-review revision `DEC-087`; `100/100` native + `2/2` `wasm32` bit-parity tests, `0` native/`wasm32` clippy/rustdoc warnings, `xtask check` PASS, Code Critic Iter 2 `APPROVED` `0/2/1` + 0-Blocker polish `b72f8c7`, `18/18` production/config files cleanly full-audited with `0` compactions)
 - **Current Cut:** Awaiting Machine 2 `origin/cut-10-naval-and-air-ops` (`VERIFIED`) -> then **Cut 11 `turn_engine`** (depends on `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`)
 - **Current Phase:** Sync Gate (Machine 1 waiting on Machine 2's `VERIFIED` Cut 10 branch to merge, peer-review, and unblock Cut 11)
 - **Active Workers:** None (zero running subagents)
 - **Test Lock State:** UNLOCKED (`.test_lock.json` cleanly removed at Cut 9 Step 6 Finalization)
 - **Cut 9 Checkpoint History:** `6b9a7ce` (Step 2 wiring/stubs) -> `ce66c76` (Step 2 original Red) -> `7191ba5` (Test Audit Iter 1) -> `a60fcdc` (Step 3.5 Red repair) -> `f1a2cfa` (Test Audit Iter 2 `APPROVED`) -> `f042ee0` (Step 4 impl + 4c practical verification) -> `cbee14c` (Code Critic Iter 1 `CHANGES_REQUESTED`) -> `5d18fc8` (Step 5.3 additive tests) -> `907798e` (Step 5 round 1 repair `CODE-001..CODE-017`) -> `bec84f6` (Code Critic Iter 2 `APPROVED`) -> `b72f8c7` (Step 5 round 2 0-Blocker polish `CODE-018..CODE-020`) -> upcoming Step 6 Finalization commit
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-086`; next ID **`DEC-087`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-087`; next ID **`DEC-088`**)
 
 ---
 
@@ -37,7 +37,7 @@
 | 6 | `agent_prompts_and_memory` | `sim_core`, `fog_of_war`, `tactical_executor` | **Completed & Verified (`VERIFIED`)** | `packages/agent-prompts-and-memory` (`c87bc85`; `138/138` unit + `12/12` junction tests) |
 | 7 | `llm_orchestrator` | `sim_core`, `fog_of_war`, `tactical_executor`, `agent_prompts_and_memory` | **Completed & Verified (`VERIFIED`)** *(first playable CLI land-only vertical slice)* | `packages/llm-orchestrator` (`e8896e6`; `185/185` unit + `46/46` Windows NTFS junction tests + live offline CLI probe PASS, Code Critic Iter 3 `APPROVED` `0/0/3`, native Gemini `DEC-057`) |
 | 8 | `economy_and_production` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/economy_and_production` (`DEC-070`–`DEC-078`; `87/87` native + `2/2` `wasm32`, `0` clippy warnings, Code Critic Iter 2 `APPROVED` `0/0/1`, `15/15` files clean full-audited) |
-| 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/campaign_and_events` (`DEC-079`–`DEC-086`; `99/99` native + `2/2` `wasm32`, `0` clippy/rustdoc warnings, `xtask check` PASS, Code Critic Iter 2 `APPROVED` `0/2/1` + 0-Blocker polish `b72f8c7`, `18/18` files clean full-audited, Step 4c `256x128` + `1x65535` + `FowSession` replay + 2,000-day calendar probes PASS) |
+| 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/campaign_and_events` (`DEC-079`–`DEC-087`; `100/100` native + `2/2` `wasm32`, `0` clippy/rustdoc warnings, `xtask check` PASS, Code Critic Iter 2 `APPROVED` `0/2/1` + 0-Blocker polish `b72f8c7` + bounded peer-review pass `DEC-087`, `18/18` files clean full-audited) |
 | 10 | `naval_and_air_ops` | `sim_core`, `fog_of_war`, `ground_and_supply` | **Assigned to Machine 2** (`origin/cut-10-naval-and-air-ops`) | Merge & peer-review (`m1-review-of-naval_and_air_ops.md`) once `VERIFIED` |
 | 11 | `turn_engine` | `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops` | Pending **(Machine 1 — blocked on Cut 10 merge)** | `docs/openspec/specs/turn_engine/` *(unblocks Machine 2 Barrier A)* |
 | 12 | `match_protocol` | `turn_engine` | Pending **(Machine 1)** | `docs/openspec/specs/match_protocol/` *(unblocks Machine 2 Barrier B)* |
@@ -65,6 +65,6 @@
 
 ## Exact Next Action
 
-1. Verify `sdd_egm_concordance_lint.py` (`0` errors) and `sdd_egm_workspace_health.py` (`PASS`), commit Cut 9 Step 6 finalization records (`design.md`, `architecture_brief.md`, `elephant-decisions.md`, `goal-progress.md`), and push to `origin/goal-mode`.
-2. Recheck Quota Guard (restoring strict 10% floor once `2026-12-31T22:00:39Z` weekly refresh lands) and poll `git fetch origin` on a 10-minute `schedule` timer (never tight-loop) until Machine 2 pushes `VERIFIED` `origin/cut-10-naval-and-air-ops` (and check `origin/peer-notes-m2` for any Cut 9 review).
-3. Once `origin/cut-10-naval-and-air-ops` is `VERIFIED`: verify its tests/clippy/`wasm32`/`xtask check`, merge into `goal-mode`, fold `decisions-machine2-naval_and_air_ops.md`, write `docs/openspec/peer-notes/m1-review-of-naval_and_air_ops.md`, handle any `m2-review-of-campaign_and_events.md` (`## Owner Response` + at most 1 bounded revision pass), push `origin/goal-mode`, and immediately begin **Cut 11 (`turn_engine`)** (`/sdd-egm-design` -> `/sdd-egm-review` [strict design altitude!] -> `/sdd-egm-build`) -> **Cut 12 (`match_protocol`)**!
+1. Commit and push Cut 9's bounded peer-review revision pass (`DEC-087`, `m2-review-of-campaign_and_events.md` `## Owner Response`, `victory_points(&WorldState)`, rustdoc orchestration/routing notes) to `origin/goal-mode`.
+2. Recheck Quota Guard (strict 10% floor across all pools) and fetch `origin` every 15 minutes (never tight-loop) to inspect Machine 2's cut branches (`origin/cut-10-naval-and-air-ops`, `origin/cut-17-europe-atlantic-scenario`, `origin/cut-13-standard-ai`, `origin/cut-14-*`..`cut-16-*`, `origin/peer-fix-m2-*`) and `origin/peer-notes-m2`.
+3. As soon as Machine 2 completes ANY cut branch (`sdd_impl_status: VERIFIED`): verify it locally (`cargo test -j 8`, `wasm32`, `clippy`, `xtask check`), write `docs/openspec/peer-notes/m1-review-of-<cut>.md`, **add/push the peer note directly to Machine 2's cut branch (`origin/cut-*`)** AND merge the verified cut + peer note + `decisions-machine2-<cut>.md` into `origin/goal-mode`. Once Cut 10 (`naval_and_air_ops`) is merged, immediately start **Cut 11 (`turn_engine`)** (carrying `m2-review-of-campaign_and_events.md` Items 1–5) -> **Cut 12 (`match_protocol`)** with strict design altitude.

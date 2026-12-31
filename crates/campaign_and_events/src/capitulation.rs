@@ -32,6 +32,13 @@ struct CapitulationBatchEntry {
 /// cascade, entity/attachment/`FieldHq` disbandment, and three-sweep territory cleanup
 /// (`PHASE_CAPITULATION_CHECK`).
 ///
+/// # After This Call
+///
+/// In the same closure (before calling [`crate::evaluate_victory`]), reconcile every emitted
+/// `DomainEvent::HexCaptured` port/airfield using the hex's live post-pass owner, prune
+/// capitulated production queues for every emitted `DomainEvent::NationCapitulated`, and
+/// recompute supply.
+///
 /// # Errors
 ///
 /// Returns [`CampaignErrorCode::MatchEnded`] if a victor is already declared or

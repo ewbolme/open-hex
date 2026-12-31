@@ -32,6 +32,13 @@ const MAX_ALIGNMENT_SPAN_BPS: i128 = 20_000;
 /// exact deducted `ic_spent` for `InfluenceMinor`, and ground-truth `DomainEvent`s in canonical
 /// execution order.
 ///
+/// # After This Call
+///
+/// When `RespondDecision` emits `DomainEvent::HexCaptured` (via `EventEffect::TransferHexes`),
+/// reconcile captured ports/airfields inside the same `FowSession::execute_action` closure
+/// (reading each hex's live post-pass owner if multiple effects touched the same hex) and trigger
+/// a supply recomputation—`FowSession::mutate_world` is unavailable during `Stage2Strategic`.
+///
 /// # Errors
 ///
 /// Returns [`CampaignError`] with zero `WorldState` mutation if the match has ended, the active

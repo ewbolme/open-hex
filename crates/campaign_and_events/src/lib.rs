@@ -15,6 +15,28 @@
 //! nation alignment and mid-game spawning, declarative boolean-AST campaign events, pending
 //! decision timeout resolution, nation capitulation cleanup, and victory evaluation for
 //! `open-hex` (`CINV-1`, `CINV-2`, `CINV-4`, `CINV-6`).
+//!
+//! # Caller Orchestration & Routing Obligations (`turn_engine`)
+//!
+//! - **Same-closure reconciliation:** Whenever [`execute_campaign_action`],
+//!   [`evaluate_campaign_events`], [`resolve_expired_pending_decisions`], or
+//!   [`evaluate_capitulations`] emits `DomainEvent::HexCaptured` or
+//!   `DomainEvent::NationCapitulated`, the orchestrator must invoke facility reconciliation
+//!   (`reconcile_captured_facility`, reading each captured hex's live post-pass owner when
+//!   multiple effects touch the same hex) and capitulated-production pruning before the next
+//!   phase—and inside the same `FowSession::execute_action` closure for `RespondDecision`
+//!   (since `FowSession::mutate_world` is rejected during `Stage2Strategic`)—followed by a supply
+//!   recomputation.
+//! - **Event & decision cadence:** [`evaluate_campaign_events`] fires every matching
+//!   `one_shot == false` event on each invocation, and [`resolve_expired_pending_decisions`]
+//!   resolves all pending prompts for `power` without an age check. Call
+//!   [`evaluate_campaign_events`] at one deterministic cadence strictly *before* a power's
+//!   `Stage2Strategic` phase and [`resolve_expired_pending_decisions`] strictly *after* it.
+//! - **Victory & turn-advance ordering:** Run reconciliation and pruning before
+//!   [`evaluate_victory`], check `world.turn_meta().victor.is_none()` between phases inside
+//!   `FowSession::mutate_world` closures (because subsequent calls return `MatchEnded`), invoke
+//!   `evaluate_victory(world, true)` while `turn` is still the round just finished, and skip
+//!   `WorldState::advance_turn` once a victor is declared.
 
 mod actions;
 mod calendar;
@@ -46,7 +68,7 @@ pub use types::{
     annotate_campaign_events,
 };
 pub use validation::CampaignActionValidator;
-pub use victory::evaluate_victory;
+pub use victory::{evaluate_victory, victory_points};
 
 #[cfg(test)]
 pub(crate) use calendar::campaign_date_for_turn;

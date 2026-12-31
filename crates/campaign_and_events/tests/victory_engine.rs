@@ -6,7 +6,7 @@
 
 mod common;
 
-use campaign_and_events::evaluate_victory;
+use campaign_and_events::{evaluate_victory, victory_points};
 use common::{
     add_axis_italy, campaign_sandbox_bundle, campaign_sandbox_world, major_nation, minor_nation,
     sandbox_hex_id, slug, world_with_uk_active,
@@ -252,4 +252,31 @@ fn evaluate_victory_is_idempotent_once_victor_is_declared() {
     assert_eq!(outcome.axis_vp, 0);
     assert!(outcome.events.is_empty());
     assert_eq!(world.compute_hash(), hash_before);
+}
+
+/// Verifies read-only [`victory_points`] returns exact active Allies and Axis victory-point
+/// totals both mid-campaign and after a victor is declared without mutating `WorldState` (`G-6`,
+/// `INV-6`).
+#[test]
+fn victory_points_reads_active_side_totals_without_mutating_before_and_after_victory() {
+    let mut world = campaign_sandbox_world(612);
+    let initial_hash = world.compute_hash();
+
+    let (allies_vp_initial, axis_vp_initial) =
+        victory_points(&world).expect("read-only VP query mid-campaign");
+    assert_eq!((allies_vp_initial, axis_vp_initial), (25, 12));
+    assert_eq!(world.compute_hash(), initial_hash);
+
+    world
+        .capitulate_nation(&major_nation("germany"))
+        .expect("capitulate Germany");
+    world
+        .set_victor(PlayableSide::Allies)
+        .expect("set permanent Allies victor");
+    let post_victory_hash = world.compute_hash();
+
+    let (allies_vp_final, axis_vp_final) =
+        victory_points(&world).expect("read-only VP query after victory");
+    assert_eq!((allies_vp_final, axis_vp_final), (25, 0));
+    assert_eq!(world.compute_hash(), post_victory_hash);
 }
