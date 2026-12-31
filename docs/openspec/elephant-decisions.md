@@ -1201,21 +1201,28 @@
 - **Affected Contracts / Cuts:** Freezes Cut 9 (`campaign_and_events`) design contract for `/sdd-egm-build campaign_and_events` on resume; downstream consumers Cut 11 (`turn_engine`) and Cut 13 (`standard_ai`).
 - **How to Revisit:** On resume, run `/sdd-egm-build campaign_and_events` carrying the 4 implementation deferrals (`REV-026`, `REV-027`, `REV-028`, `REV-062`), `RepoRulesFiles: ["AGENTS.md"]`, and `CARGO_BUILD_JOBS=8` / `-j 8`.
 
+### DEC-083 — Cut 9 (`campaign_and_events`) Confirmation 1 Approval & SHA-256 Test Lock Seal (SDD-EGM v1.5)
+- **Authority:** Elephant decision (delegated upfront by user — `/sdd-egm-build` Step 3 Confirmation 1 gate under SDD-EGM v1.5 practical-verification workflow)
+- **Cut:** `campaign_and_events` (`crates/campaign_and_events/tests/**` + `crates/campaign_and_events/src/unit_tests/**` — `17` locked test/helper files, `81` tests across `12` binaries: `1` constant check passing + `80` True Red stub failures)
+- **Impact:** Medium (seals `.test_lock.json` over all 17 test/helper files after Test Audit Iteration 2 `APPROVED` with `0` Blockers and `test_fidelity: PASS`, and enters Step 4 direct Elephant implementation + Step 4c practical verification)
+- **Related Findings:** `campaign_and_events` `test_audit_report.md` Iteration 2 (`APPROVED`: `0` 🔴 Blockers, `10` non-blocking 🟡 Majors `TEST-001`–`TEST-010`, `6` 🟢 Nits `TEST-011`–`TEST-016`; `test_fidelity: PASS`, `practical_verification: 0/0/1`, `27` Iter 1 findings `RESOLVED`, `0` `OPEN`, `0` compactions, all `17/17` files cleanly full-audited)
+- **Decision:** Approved Confirmation 1 (`1. Proceed to Implementation & Practical Verification (Recommended)`) without entering a 3rd pre-Green Test Audit loop per v1.5 `procedural.md` Step 3.2 (*"When `Status == APPROVED`, do not automatically enter a Step 3.5 re-audit loop"*), snapshotted `.test_lock.json` over `--test-dir crates/campaign_and_events --test-glob "tests/**" --test-glob "src/unit_tests/**"`, and carried into Step 4 direct Elephant implementation: (a) all 4 Cut 9 design deferrals (`REV-026`, `REV-027`, `REV-028`, `REV-062`), and (b) every behavioral point noted in Iteration 2 `TEST-001`–`TEST-008` (runtime zero-material stripping & non-saturating `GrantResources`, all 5 `SetBelligerent` graceful no-ops, both `NationId` arms in `evaluate_condition`, `HexCaptured` `has_port`/`has_airfield`, intra-effect duplicate deduplication & exact `(hex_distance, HexId)` evacuation in `TransferHexes`, Conqueror Rule (iii) side isolation, full `AlignMinor`/`DeclareWar` events & mobilization, and `InvalidTarget` precedence over `RuleViolation`/`NotOwnedByActivePower`) so Step 4 implements every edge case cleanly and Step 4c / Step 5 Code Critic can independently verify them.
+- **Rationale:** Two Test Audit iterations drove Blockers `8 -> 0`, passed `test_fidelity` cleanly, split multi-job files into 12 cohesive single-job binaries with zero compactions, and pinned `EXPECTED_FINAL_WORLD_HASH_HEX` for cross-target native/`wasm32` parity. Locking now and implementing directly conserves pre-reset weekly quota (`7.25%` remaining before `22:00:39Z` reset) while preserving full independent Step 5 Code Critic verification.
+- **Main Alternative & Trade-off:** Run a 3rd pre-Green Red/Test-Audit loop for the 10 non-blocking Majors. Declined per `procedural.md` Step 3.2; any genuine regression gap identified by Step 5 Code Critic receives strictly-additive regression coverage.
+- **Affected Contracts / Cuts:** `campaign_and_events` Step 4 Implementation & Step 5 Code Critic.
+- **How to Revisit:** Step 5 Code Critic audits all authored Cut 9 production files blindly against `design.md` and `AGENTS.md`.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+### DEC-084 — Cut 9 (`campaign_and_events`) Step 4 Direct Implementation, Step 4c Practical Verification & Confirmation 2 Approval
+- **Authority:** Elephant decision (delegated upfront by user — `/sdd-egm-build` Step 4 Confirmation 2 gate under SDD-EGM v1.5)
+- **Cut:** `campaign_and_events` (`crates/campaign_and_events/src/{actions,calendar,capitulation,conditions,diplomacy,error,events,headroom,hex_search,hex_transfer,lib,spawning,types,validation,victory}.rs`)
+- **Impact:** Medium (delivers all 15 single-job production modules implementing Cut 9 end-to-end with zero-allocation axial/cube expanding-ring search [`hex_search.rs`], `O(N_hq + A)` pre-indexed `FieldHq`/attachment batch transfer [`hex_transfer.rs`], 3-sweep simultaneous-collapse capitulation [`capitulation.rs`], and all 4 design deferrals [`REV-026`, `REV-027`, `REV-028`, `REV-062`], passing `81/81` locked native tests, `2/2` `wasm32` bit-parity tests, `0` native/`wasm32` clippy/rustdoc warnings, workspace `default-members` + Windows junction tests, `xtask check`, and 3 disposable Step 4c practical verification trials, then advances to Step 5 blind Code Critic Swarm)
+- **Related Findings:** `TEST_LOCK_VERIFIED` (`17` files intact, `LOCK_DIGEST = e1a9ffbd6cd723c9cb341af2acf1b12b22a77baa470cf1c35778b58f703e82d5`); `81/81` native + `2/2` `wasm32` (`EXPECTED_FINAL_WORLD_HASH_HEX` bit-exact); `0` warnings native/`wasm32` clippy (`-D warnings`) & `RUSTDOCFLAGS=-D warnings cargo doc`; `xtask check` PASS (`151` protocol files + `protocol_abi.rs`); Step 4c practical probe PASS (`256x128` 12,800-hex transfer in `48 ms` debug matching brute-force oracle, multi-round `FowSession` replay parity, 2,000-day century-boundary Gregorian stepping oracle)
+- **Decision:**
+  1. **Zero-Allocation Cube-Ring Search (`hex_search.rs`) Over Pre-Partitioned Friendly Lists (`REV-085`):** Implemented `find_nearest_ring_hex` and `find_nearest_prioritized_ring_hex` using pure-integer axial/cube ring traversal bounded by exact 4-corner `max_ring_radius`, guaranteeing zero heap allocations and bit-identical `(hex_distance, HexId)` / `(has_field_hq, hex_distance, HexId)` selection even on `256x128` (32,768-hex) maps (`48 ms` debug for 12,800 transfers + unit/`FieldHq` evacuations).
+  2. **15 Cohesive Single-Job Production Modules:** Split `crates/campaign_and_events/src/` into 15 focused modules (`lib`, `error`, `types`, `calendar`, `conditions`, `headroom`, `diplomacy`, `hex_search`, `spawning`, `hex_transfer`, `validation`, `actions`, `events`, `capitulation`, `victory`) so each subsystem invariant lives in one readable file with zero duplicated helpers.
+  3. **Confirmation 2 Approval:** Approved Confirmation 2 (`1. Proceed to Code Critic Swarm (Recommended)`), removed the disposable Step 4c probe, verified `.test_lock.json` intact, checkpointed verified Step 4 production code (and pushed to `origin/goal-mode` now that all tests are green), and dispatched Step 5 blind 7-lens `sdd_egm_synthesizer_code_critic` Iteration 1.
+- **Rationale:** All 81 locked native tests, both `wasm32` canonical-hash parity tests, all static linters/docs, the entire workspace test suite, and all 3 Step 4c real-world trials passed 100% cleanly; independent blind Code Critic review is the mandatory next verification gate.
+- **Main Alternative & Trade-off:** Pre-partition friendly land hexes into a sorted `Vec<HexId>` per transfer batch instead of cube-ring traversal. Cube-ring traversal uses zero extra memory and terminates on the first populated ring (usually radius 1–3 in real play), while still finishing worst-case 90-ring displacements on `256x128` maps in milliseconds.
+- **Affected Contracts / Cuts:** `campaign_and_events` (Step 5 blind Code Critic starting now).
+- **How to Revisit:** Any finding surfaced by blind Step 5 Code Critic Iteration 1 will be triaged under the Code Review Policy and repaired before Confirmation 3.
 
