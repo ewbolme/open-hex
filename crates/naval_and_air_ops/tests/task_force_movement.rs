@@ -278,6 +278,32 @@ fn contact_fights_every_hostile_fleet_beside_a_neutral_one() {
     assert_eq!(ship_at_sea(&after, "americans", "reuben").hp_bps, 10_000);
 }
 
+/// Checks that a move halted by an enemy ahead still reports the neutral fleet it halts beside
+/// (INV-5).
+#[test]
+fn move_halted_beside_a_neutral_fleet_reports_combat_and_neutral_contact() {
+    let mut world = world_with_destroyer();
+    place_neutral_destroyer(&mut world, at(6, 2));
+    place_german_destroyer(&mut world, at(7, 2));
+    let (after, outcome) = execute(&world, &sail("squadron", &[at(6, 2), at(7, 2)]));
+
+    assert_eq!(task_force_state(&after, "squadron").sea_hex, hex(at(6, 2)));
+    only_report(&outcome.combat_reports, CombatDomain::Naval, at(7, 2));
+    let contact = AnnotatedDomainEvent {
+        event: DomainEvent::NonCombatSeaContact {
+            task_force_id: slug("squadron"),
+            halted_hex: at(6, 2),
+            neutral_hex: at(6, 2),
+        },
+        attribution: EventAttribution {
+            former_facility_owner_side: None,
+            moving_entity_side: Some(slug("allies")),
+            contacted_entity_side: None,
+        },
+    };
+    assert_eq!(outcome.events, [contact]);
+}
+
 /// Checks that contact reveals each side's hex to the other side.
 #[test]
 fn contact_reveals_both_fleets() {

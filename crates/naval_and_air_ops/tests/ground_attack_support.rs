@@ -10,7 +10,7 @@ use common::forces::{
     set_ship_hp_and_experience, set_weather, set_wing_strength_and_experience, wing_state,
 };
 use common::scenario::{
-    DANZIG, DOVER, EMDEN, GERMAN_BEACH, KIEL, at, hex, slug, uk_turn, usa_enters_war,
+    DANZIG, DOVER, EMDEN, GERMAN_BEACH, KIEL, UK_BEACH, at, hex, slug, uk_turn, usa_enters_war,
 };
 use fog_of_war::CombatDomain;
 use naval_and_air_ops::{
@@ -275,6 +275,23 @@ fn close_air_support_takes_fire_at_each_attack() {
         clear_ground_attack_support(&mut world);
         world.advance_action_seq().expect("the attack is over");
     }
+}
+
+/// Checks that a battery on a friendly hex holds its fire when a wing supports an attack there
+/// (INV-5).
+#[test]
+fn friendly_battery_does_not_fire_on_close_air_support() {
+    let mut world = uk_turn();
+    let bomber = ("bomber_1", "bomber", "uk", DOVER);
+    let mission = ActiveAirDirectiveKind::CloseAirSupport;
+    place_wing_on_mission(&mut world, bomber, mission, (UK_BEACH, 0));
+    place_battery(&mut world, "battery", "uk", UK_BEACH, (10, 0));
+    let outcome =
+        resolve_ground_attack_support(&mut world, hex(UK_BEACH)).expect("support resolves");
+    assert!(outcome.combat_reports.is_empty());
+    assert_eq!(wing_state(&world, "bomber_1").strength_bps, 10_000);
+    // Yield 40 x 100, and half of it.
+    assert_eq!(support_bonuses(&world), Some((4_000, 2_000, 0, 0)));
 }
 
 /// Checks that clearing removes support after an attack (INV-8).

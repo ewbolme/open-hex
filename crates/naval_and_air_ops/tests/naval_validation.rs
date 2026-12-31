@@ -134,6 +134,12 @@ fn invalid_assembly_is_rejected() {
                 assemble_as("germany_theater", "uk"),
                 InvalidCommandNode,
             ),
+            (
+                "allied command node",
+                unchanged,
+                assemble_as("usa_theater", "uk"),
+                InvalidCommandNode,
+            ),
         ],
     );
 }

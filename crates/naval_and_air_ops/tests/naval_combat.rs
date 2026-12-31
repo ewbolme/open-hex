@@ -8,7 +8,7 @@ use common::exchange::{NAVAL_COMBAT, exchange, ship_loss};
 use common::forces::{
     fuel, only_report, place_embarked_unit, place_german_submarine, place_neutral_destroyer,
     place_task_force, readiness, refit_ship, revealed_hexes, set_ship_hp_and_experience,
-    ship_at_sea,
+    ship_at_sea, task_force_state,
 };
 use common::scenario::{at, give_turn_to_germany, hex, nation, slug, uk_turn};
 use common::session::{execute, run_in_session};
@@ -282,6 +282,46 @@ fn sunk_fleet_is_removed_with_its_passengers() {
         assert!(destroyed.contains(&&lost_entity), "{lost_entity:?}");
     }
     assert_eq!(destroyed.len(), 3);
+}
+
+/// Checks that a fleet that loses one of two transports sails on with as many passengers as still
+/// fit, and that the report lists the ship and the drowned unit but not the fleet (INV-4).
+#[test]
+fn partly_sunk_fleet_keeps_the_passengers_that_still_fit() {
+    let transports = [("tanker_1", "transport"), ("tanker_2", "transport")];
+    let mut world = world_with_fleets(&[("frigate", "destroyer")], &transports);
+    let passengers = ["grenadiers", "jaegers", "pioneers"];
+    for unit in passengers {
+        place_embarked_unit(&mut world, unit, "germany", "high_seas_fleet");
+    }
+    // Attack 20 on durability 7.5 x 1.005 costs each transport between 4_500 and 6_200.
+    set_ship_hp_and_experience(&mut world, "high_seas_fleet", "tanker_1", 50, 0);
+    let (after, outcome) = execute(&world, &naval_attack("home_fleet", GERMAN_POSITION));
+
+    let fleet = task_force_state(&after, "high_seas_fleet");
+    let remaining_ships: Vec<_> = fleet.ships.keys().map(|ship| ship.as_str()).collect();
+    assert_eq!(remaining_ships, ["tanker_2"]);
+    // The remaining transport has two berths.
+    assert_eq!(fleet.embarked_ground_units.len(), 2);
+
+    let sunk_ship = CombatParticipantRef::Ship {
+        id: slug("tanker_1"),
+    };
+    let drowned_units = passengers
+        .into_iter()
+        .filter(|unit| !after.entities().ground_units.contains_key(*unit))
+        .map(|unit| CombatParticipantRef::GroundUnit { id: slug(unit) });
+    let expected: Vec<_> = std::iter::once(sunk_ship).chain(drowned_units).collect();
+    let report = only_report(
+        &outcome.combat_reports,
+        CombatDomain::Naval,
+        GERMAN_POSITION,
+    );
+    let destroyed = report
+        .defender_destroyed
+        .iter()
+        .map(|entry| entry.participant.clone());
+    assert_eq!(destroyed.collect::<Vec<_>>(), expected);
 }
 
 /// Checks sides, participants and losses of a naval combat report.
