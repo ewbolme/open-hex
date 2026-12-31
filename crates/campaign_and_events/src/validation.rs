@@ -6,12 +6,12 @@ use fog_of_war::{
     ValidationView,
 };
 use sim_core::{
-    CampaignAction, DecisionOptionId, EventId, MinorNationId, NationId, SafeI64, StaticScenario,
-    TurnAction,
+    CampaignAction, DecisionOptionId, EventId, MajorPowerId, MinorNationId, NationId, SafeI64,
+    StaticScenario, TurnAction,
 };
 
 use crate::diplomacy::{opposing_side, resolve_playable_side};
-use crate::headroom::validate_static_effects;
+use crate::effect_validation::validate_static_effects;
 
 /// Read-only Fog-of-War-safe validator for [`CampaignAction`] payloads mounted via
 /// `fog_of_war::CompositeActionValidator::with_campaign`.
@@ -84,94 +84,108 @@ fn validate_declare_war(
     target: &NationId,
 ) -> Result<(), ValidationError> {
     match target {
-        NationId::Major { id } => {
-            let Some(target_power) = view.major_power_view(id) else {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::InvalidTarget,
-                    "war target major power does not exist",
-                ));
-            };
-            if target_power.side_id == active_power.side_id {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::InvalidTarget,
-                    "cannot declare war on a same-side major power",
-                ));
-            }
-            if target_power.capitulated {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::RuleViolation,
-                    "cannot declare war on a capitulated major power",
-                ));
-            }
-            if active_power.belligerent && target_power.belligerent {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::RuleViolation,
-                    "active power and target major power are already mutually at war",
-                ));
-            }
-            Ok(())
-        }
-        NationId::Minor { id } => {
-            let Some(target_minor) = view.minor_nation_view(id) else {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::InvalidTarget,
-                    "war target minor nation does not exist",
-                ));
-            };
-            if target_minor.side_id == active_power.side_id {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::InvalidTarget,
-                    "cannot declare war on a same-side minor nation",
-                ));
-            }
-            if !target_minor.spawned || target_minor.capitulated {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::RuleViolation,
-                    "cannot declare war on an unspawned or capitulated minor nation",
-                ));
-            }
-            if let Some(controller_id) = &target_minor.controlling_major_power {
-                let controller_active = view
-                    .major_power_view(controller_id)
-                    .is_some_and(|controller| !controller.capitulated);
-                if !controller_active {
-                    return Err(ValidationError::new(
-                        ValidationErrorCode::RuleViolation,
-                        "cannot declare war on an aligned minor whose controlling power capitulated",
-                    ));
-                }
-                if active_power.belligerent && target_minor.belligerent {
-                    return Err(ValidationError::new(
-                        ValidationErrorCode::RuleViolation,
-                        "active power and target minor nation are already mutually at war",
-                    ));
-                }
-                return Ok(());
-            }
-
-            let Some(active_playable_side) = resolve_playable_side(scenario, &active_power.side_id)
-            else {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::RuleViolation,
-                    "active power side is not a playable side",
-                ));
-            };
-            let enemy_side = opposing_side(active_playable_side);
-            let has_surviving_opposing_major = scenario.major_power_defs().keys().any(|power_id| {
-                view.major_power_view(power_id).is_some_and(|power| {
-                    !power.capitulated
-                        && resolve_playable_side(scenario, &power.side_id) == Some(enemy_side)
-                })
-            });
-            if !has_surviving_opposing_major {
-                return Err(ValidationError::new(
-                    ValidationErrorCode::RuleViolation,
-                    "cannot declare war on an unaligned neutral when zero opposing majors survive",
-                ));
-            }
-            Ok(())
-        }
+        NationId::Major { id } => validate_declare_war_major(view, active_power, id),
+        NationId::Minor { id } => validate_declare_war_minor(view, scenario, active_power, id),
     }
+}
+
+/// Validates `CampaignAction::DeclareWar` targeting a major power.
+fn validate_declare_war_major(
+    view: &ValidationView<'_>,
+    active_power: &MajorPowerPublicView,
+    target_major_id: &MajorPowerId,
+) -> Result<(), ValidationError> {
+    let Some(target_power) = view.major_power_view(target_major_id) else {
+        return Err(ValidationError::new(
+            ValidationErrorCode::InvalidTarget,
+            "war target major power does not exist",
+        ));
+    };
+    if target_power.side_id == active_power.side_id {
+        return Err(ValidationError::new(
+            ValidationErrorCode::InvalidTarget,
+            "cannot declare war on a same-side major power",
+        ));
+    }
+    if target_power.capitulated {
+        return Err(ValidationError::new(
+            ValidationErrorCode::RuleViolation,
+            "cannot declare war on a capitulated major power",
+        ));
+    }
+    if active_power.belligerent && target_power.belligerent {
+        return Err(ValidationError::new(
+            ValidationErrorCode::RuleViolation,
+            "active power and target major power are already mutually at war",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates `CampaignAction::DeclareWar` targeting an aligned or unaligned minor nation.
+fn validate_declare_war_minor(
+    view: &ValidationView<'_>,
+    scenario: &StaticScenario,
+    active_power: &MajorPowerPublicView,
+    target_minor_id: &MinorNationId,
+) -> Result<(), ValidationError> {
+    let Some(target_minor) = view.minor_nation_view(target_minor_id) else {
+        return Err(ValidationError::new(
+            ValidationErrorCode::InvalidTarget,
+            "war target minor nation does not exist",
+        ));
+    };
+    if target_minor.side_id == active_power.side_id {
+        return Err(ValidationError::new(
+            ValidationErrorCode::InvalidTarget,
+            "cannot declare war on a same-side minor nation",
+        ));
+    }
+    if !target_minor.spawned || target_minor.capitulated {
+        return Err(ValidationError::new(
+            ValidationErrorCode::RuleViolation,
+            "cannot declare war on an unspawned or capitulated minor nation",
+        ));
+    }
+    if let Some(controller_id) = &target_minor.controlling_major_power {
+        let controller_active = view
+            .major_power_view(controller_id)
+            .is_some_and(|controller| !controller.capitulated);
+        if !controller_active {
+            return Err(ValidationError::new(
+                ValidationErrorCode::RuleViolation,
+                "cannot declare war on an aligned minor whose controlling power capitulated",
+            ));
+        }
+        if active_power.belligerent && target_minor.belligerent {
+            return Err(ValidationError::new(
+                ValidationErrorCode::RuleViolation,
+                "active power and target minor nation are already mutually at war",
+            ));
+        }
+        return Ok(());
+    }
+
+    let Some(active_playable_side) = resolve_playable_side(scenario, &active_power.side_id) else {
+        return Err(ValidationError::new(
+            ValidationErrorCode::RuleViolation,
+            "active power side is not a playable side",
+        ));
+    };
+    let enemy_side = opposing_side(active_playable_side);
+    let has_surviving_opposing_major = scenario.major_power_defs().keys().any(|power_id| {
+        view.major_power_view(power_id).is_some_and(|power| {
+            !power.capitulated
+                && resolve_playable_side(scenario, &power.side_id) == Some(enemy_side)
+        })
+    });
+    if !has_surviving_opposing_major {
+        return Err(ValidationError::new(
+            ValidationErrorCode::RuleViolation,
+            "cannot declare war on an unaligned neutral when zero opposing majors survive",
+        ));
+    }
+    Ok(())
 }
 
 /// Validates `CampaignAction::InfluenceMinor` strictly against `ValidationView` and `StaticScenario`.

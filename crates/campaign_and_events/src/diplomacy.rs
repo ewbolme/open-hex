@@ -1,5 +1,6 @@
-//! Shared diplomatic lifecycle transitions, playable-side queries, war-entry propagation,
-//! opposing-controller selection, and runtime minor alignment/spawning (`G-3`, `INV-2`, `REV-028`).
+//! Shared diplomatic lifecycle transitions, active-nation queries, playable-side resolution,
+//! war-entry propagation, opposing-controller selection, and runtime minor alignment/spawning
+//! (`G-3`, `INV-2`, `REV-028`).
 
 use sim_core::{
     CommandNodeId, CommandNodeKind, DiplomaticStatusView, DomainEvent, MAX_THEATERS_PER_POWER,
@@ -45,6 +46,27 @@ pub(crate) fn nation_status_or_error(
         })
 }
 
+/// Returns `true` iff `major_power` exists in diplomacy state and has not capitulated.
+pub(crate) fn is_major_power_active(world: &WorldState, major_power: &MajorPowerId) -> bool {
+    world
+        .diplomacy_weather()
+        .major_powers
+        .get(major_power)
+        .is_some_and(|power| !power.capitulated)
+}
+
+/// Returns `true` iff `nation` is spawned and non-capitulated.
+pub(crate) fn is_nation_active(world: &WorldState, nation: &NationId) -> bool {
+    match nation {
+        NationId::Major { id } => is_major_power_active(world, id),
+        NationId::Minor { id } => world
+            .diplomacy_weather()
+            .minor_nations
+            .get(id)
+            .is_some_and(|minor| minor.spawned && !minor.capitulated),
+    }
+}
+
 /// Returns `true` iff `nation` is spawned, non-capitulated, and (if an aligned minor) its
 /// controlling major power is also non-capitulated.
 pub(crate) fn is_nation_controller_active(
@@ -55,11 +77,7 @@ pub(crate) fn is_nation_controller_active(
         return false;
     }
     match &status.controlling_major_power {
-        Some(controller_id) => world
-            .diplomacy_weather()
-            .major_powers
-            .get(controller_id)
-            .is_some_and(|controller| !controller.capitulated),
+        Some(controller_id) => is_major_power_active(world, controller_id),
         None => true,
     }
 }
@@ -71,20 +89,14 @@ pub(crate) fn resolve_active_controller(
     nation: &NationId,
 ) -> Option<MajorPowerId> {
     match nation {
-        NationId::Major { id } => world
-            .diplomacy_weather()
-            .major_powers
-            .get(id)
-            .filter(|power| !power.capitulated)
-            .map(|_| id.clone()),
+        NationId::Major { id } => is_major_power_active(world, id).then(|| id.clone()),
         NationId::Minor { id } => {
             let minor = world.diplomacy_weather().minor_nations.get(id)?;
             if !minor.spawned || minor.capitulated {
                 return None;
             }
             let controller_id = minor.controlling_major_power.as_ref()?;
-            let controller = world.diplomacy_weather().major_powers.get(controller_id)?;
-            (!controller.capitulated).then(|| controller_id.clone())
+            is_major_power_active(world, controller_id).then(|| controller_id.clone())
         }
     }
 }
@@ -199,9 +211,34 @@ pub(crate) fn flip_major_belligerent_with_events(
     Ok(())
 }
 
+/// Escalates an active aligned minor to `belligerent = true`, flipping its active controller
+/// (and sibling minors) first when the controller is non-belligerent, or no-oping if the
+/// controller has capitulated.
+pub(crate) fn escalate_minor_belligerency_with_events(
+    world: &mut WorldState,
+    minor_id: &MinorNationId,
+    controller_id: &MajorPowerId,
+    events: &mut Vec<DomainEvent>,
+) -> Result<(), CampaignError> {
+    let Some(controller_belligerent) = world
+        .diplomacy_weather()
+        .major_powers
+        .get(controller_id)
+        .filter(|controller| !controller.capitulated)
+        .map(|controller| controller.belligerent)
+    else {
+        return Ok(());
+    };
+    if !controller_belligerent {
+        flip_major_belligerent_with_events(world, controller_id, events)
+    } else {
+        flip_minor_belligerent_with_events(world, minor_id, events)
+    }
+}
+
 /// Flips a single already-aligned active minor nation to `belligerent = true` when its controller
 /// is already belligerent and records its `DomainEvent::WarEntered`.
-pub(crate) fn flip_minor_belligerent_with_events(
+fn flip_minor_belligerent_with_events(
     world: &mut WorldState,
     minor_id: &MinorNationId,
     events: &mut Vec<DomainEvent>,
@@ -317,16 +354,7 @@ pub(crate) fn execute_declare_war_transition(
                 }
                 NationId::Minor { id } => {
                     if let Some(controller_id) = target_status.controlling_major_power {
-                        let controller_belligerent = world
-                            .diplomacy_weather()
-                            .major_powers
-                            .get(&controller_id)
-                            .is_some_and(|controller| controller.belligerent);
-                        if !controller_belligerent {
-                            flip_major_belligerent_with_events(world, &controller_id, events)?;
-                        } else {
-                            flip_minor_belligerent_with_events(world, id, events)?;
-                        }
+                        escalate_minor_belligerency_with_events(world, id, &controller_id, events)?;
                     }
                 }
             }

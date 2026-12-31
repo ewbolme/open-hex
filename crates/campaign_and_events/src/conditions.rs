@@ -1,11 +1,13 @@
 //! Pure trusted-host evaluator over all 10 [`ConditionExpr`] variants with full-AST
 //! pre-validation and 1-based depth bounding (`G-4`, `INV-1`, `INV-2`).
 
-use sim_core::{BPS_SCALE, ConditionExpr, DiplomaticStatusView, NationId, SideDef, WorldState};
+use sim_core::{BPS_SCALE, ConditionExpr, HexCoord, MinorNationId, NationId, SideId, WorldState};
 
 use crate::MAX_CONDITION_DEPTH;
 use crate::calendar::{campaign_date_for_turn, validate_proleptic_gregorian_date};
+use crate::diplomacy::{nation_status_or_error, resolve_playable_side};
 use crate::error::{CampaignError, CampaignErrorCode, map_sim_error};
+use crate::hex_transfer::resolve_hex_owner;
 
 /// Pure trusted-host evaluator over all 10 [`ConditionExpr`] variants with full-AST validation
 /// and `MAX_CONDITION_DEPTH` enforcement.
@@ -58,56 +60,75 @@ pub(crate) fn validate_condition_tree(
             validate_proleptic_gregorian_date(*year, *month, *day)
         }
         ConditionExpr::HexControlledBy { hex, side } => {
-            let scenario = world.static_scenario();
-            scenario.hex_id(*hex).map_err(|_| {
-                CampaignError::new(
-                    CampaignErrorCode::PreconditionFailed,
-                    "condition references out-of-bounds hex coordinate",
-                )
-            })?;
-            if !scenario.sides().contains_key(side) {
-                return Err(CampaignError::new(
-                    CampaignErrorCode::PreconditionFailed,
-                    "condition references unknown side identifier",
-                ));
-            }
-            Ok(())
+            validate_hex_controlled_by_condition(world, *hex, side)
         }
         ConditionExpr::NationBelligerent { nation }
         | ConditionExpr::NationCapitulated { nation } => validate_known_nation(world, nation),
-        ConditionExpr::DecisionFlagSet { flag } => {
-            if !scenario_schema::is_valid_key_string(flag) {
-                return Err(CampaignError::new(
-                    CampaignErrorCode::PreconditionFailed,
-                    "condition references invalid decision flag key",
-                ));
-            }
-            Ok(())
-        }
+        ConditionExpr::DecisionFlagSet { flag } => validate_decision_flag_key(flag),
         ConditionExpr::AlignmentAtLeast {
             minor_nation,
             threshold_bps,
             ..
-        } => {
-            if !world
-                .static_scenario()
-                .minor_nation_defs()
-                .contains_key(minor_nation)
-            {
-                return Err(CampaignError::new(
-                    CampaignErrorCode::PreconditionFailed,
-                    "condition references unknown minor nation identifier",
-                ));
-            }
-            if *threshold_bps > BPS_SCALE {
-                return Err(CampaignError::new(
-                    CampaignErrorCode::PreconditionFailed,
-                    "alignment threshold_bps exceeds BPS_SCALE",
-                ));
-            }
-            Ok(())
-        }
+        } => validate_alignment_condition(world, minor_nation, *threshold_bps),
     }
+}
+
+/// Validates `HexControlledBy` bounds and side registration.
+fn validate_hex_controlled_by_condition(
+    world: &WorldState,
+    hex: HexCoord,
+    side: &SideId,
+) -> Result<(), CampaignError> {
+    let scenario = world.static_scenario();
+    scenario.hex_id(hex).map_err(|_| {
+        CampaignError::new(
+            CampaignErrorCode::PreconditionFailed,
+            "condition references out-of-bounds hex coordinate",
+        )
+    })?;
+    if !scenario.sides().contains_key(side) {
+        return Err(CampaignError::new(
+            CampaignErrorCode::PreconditionFailed,
+            "condition references unknown side identifier",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates `DecisionFlagSet` key syntax against `scenario_schema::is_valid_key_string`.
+fn validate_decision_flag_key(flag: &str) -> Result<(), CampaignError> {
+    if !scenario_schema::is_valid_key_string(flag) {
+        return Err(CampaignError::new(
+            CampaignErrorCode::PreconditionFailed,
+            "condition references invalid decision flag key",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates `AlignmentAtLeast` minor registration and basis-point threshold bounds.
+fn validate_alignment_condition(
+    world: &WorldState,
+    minor_nation: &MinorNationId,
+    threshold_bps: u16,
+) -> Result<(), CampaignError> {
+    if !world
+        .static_scenario()
+        .minor_nation_defs()
+        .contains_key(minor_nation)
+    {
+        return Err(CampaignError::new(
+            CampaignErrorCode::PreconditionFailed,
+            "condition references unknown minor nation identifier",
+        ));
+    }
+    if threshold_bps > BPS_SCALE {
+        return Err(CampaignError::new(
+            CampaignErrorCode::PreconditionFailed,
+            "alignment threshold_bps exceeds BPS_SCALE",
+        ));
+    }
+    Ok(())
 }
 
 /// Validates that `TurnAtLeast.turn` is at least 1.
@@ -172,11 +193,11 @@ fn evaluate_validated_condition(
             evaluate_hex_controlled_by(world, *hex, side)
         }
         ConditionExpr::NationBelligerent { nation } => {
-            let status = nation_status_required(world, nation)?;
+            let status = nation_status_or_error(world, nation)?;
             Ok(status.spawned && status.belligerent)
         }
         ConditionExpr::NationCapitulated { nation } => {
-            let status = nation_status_required(world, nation)?;
+            let status = nation_status_or_error(world, nation)?;
             Ok(status.spawned && status.capitulated)
         }
         ConditionExpr::DecisionFlagSet { flag } => Ok(world
@@ -196,22 +217,21 @@ fn evaluate_validated_condition(
 /// Evaluates `ConditionExpr::HexControlledBy`, returning `Ok(false)` for unowned or sea hexes.
 fn evaluate_hex_controlled_by(
     world: &WorldState,
-    hex: sim_core::HexCoord,
-    side: &sim_core::SideId,
+    hex: HexCoord,
+    side: &SideId,
 ) -> Result<bool, CampaignError> {
     let hex_id = world.static_scenario().hex_id(hex).map_err(map_sim_error)?;
-    let Some(owner_slot) = world.hex_dynamic(hex_id).map_err(map_sim_error)?.owner else {
+    let Some(owner_nation) = resolve_hex_owner(world, hex_id)? else {
         return Ok(false);
     };
-    let owner_nation = world.nation_for_slot(owner_slot).map_err(map_sim_error)?;
-    let status = nation_status_required(world, owner_nation)?;
+    let status = nation_status_or_error(world, &owner_nation)?;
     Ok(status.spawned && !status.capitulated && &status.side_id == side)
 }
 
 /// Evaluates `ConditionExpr::AlignmentAtLeast` across unspawned, aligned, and unaligned minors.
 fn evaluate_alignment_at_least(
     world: &WorldState,
-    minor_nation: &sim_core::MinorNationId,
+    minor_nation: &MinorNationId,
     side: sim_core::PlayableSide,
     threshold_bps: u16,
 ) -> Result<bool, CampaignError> {
@@ -229,30 +249,11 @@ fn evaluate_alignment_at_least(
         return Ok(false);
     }
     if minor.controlling_major_power.is_some() {
-        return Ok(matches!(
-            world.static_scenario().sides().get(&minor.side_id),
-            Some(SideDef::Playable { side: minor_side }) if *minor_side == side
-        ));
+        return Ok(resolve_playable_side(world.static_scenario(), &minor.side_id) == Some(side));
     }
     Ok(threshold_bps == 0
         || minor
             .alignment
             .as_ref()
             .is_some_and(|alignment| alignment.side == side && alignment.bps >= threshold_bps))
-}
-
-/// Looks up runtime diplomatic status for a pre-validated nation identifier.
-fn nation_status_required(
-    world: &WorldState,
-    nation: &NationId,
-) -> Result<sim_core::NationDiplomaticStatus, CampaignError> {
-    world
-        .diplomacy_weather()
-        .nation_diplomatic_status(nation)
-        .ok_or_else(|| {
-            CampaignError::new(
-                CampaignErrorCode::PreconditionFailed,
-                "nation missing from runtime diplomacy state",
-            )
-        })
 }

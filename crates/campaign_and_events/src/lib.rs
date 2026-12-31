@@ -21,6 +21,7 @@ mod calendar;
 mod capitulation;
 mod conditions;
 mod diplomacy;
+mod effect_validation;
 mod error;
 mod events;
 mod headroom;
@@ -50,7 +51,9 @@ pub use victory::evaluate_victory;
 #[cfg(test)]
 pub(crate) use calendar::campaign_date_for_turn;
 #[cfg(test)]
-pub(crate) use headroom::{resolve_spawn_command_node, validate_static_effects};
+pub(crate) use effect_validation::validate_static_effects;
+#[cfg(test)]
+pub(crate) use spawning::resolve_spawn_command_node;
 #[cfg(test)]
 pub(crate) use types::CampaignCalendarDate;
 

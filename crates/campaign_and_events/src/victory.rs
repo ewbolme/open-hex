@@ -10,7 +10,13 @@ use crate::types::VictoryOutcome;
 /// Evaluates permanent campaign victory by total opposing major-power capitulation or end-of-round
 /// `max_rounds` victory-point tiebreak (`PHASE_VICTORY_CHECK`).
 ///
-/// Idempotent once `world.turn_meta().victor` is already declared, returning `VictoryOutcome` with
+/// The `max_rounds` victory-point check only triggers when `is_end_of_round` is `true` and
+/// `world.turn_meta().turn >= calendar.max_rounds`. Exact victory-point ties and double-extinction
+/// (zero surviving majors on both sides) both award victory to `PlayableSide::Allies`.
+///
+/// Returns [`VictoryOutcome`] containing `winner`, active `allies_vp` and `axis_vp` totals, and a
+/// single `DomainEvent::VictoryTriggered` in `events` iff this call transitioned `victor` from
+/// `None` to `Some`. Idempotent once `world.turn_meta().victor` is already declared, returning
 /// current active VP totals and an empty `events` vector without mutating `WorldState`.
 ///
 /// # Errors

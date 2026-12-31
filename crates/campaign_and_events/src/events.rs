@@ -9,18 +9,20 @@ use sim_core::{
 use crate::calendar::campaign_date_for_turn;
 use crate::conditions::{evaluate_condition, validate_condition_tree};
 use crate::diplomacy::{
-    align_or_spawn_minor_with_events, execute_declare_war_transition,
-    flip_major_belligerent_with_events, flip_minor_belligerent_with_events,
+    align_or_spawn_minor_with_events, escalate_minor_belligerency_with_events,
+    execute_declare_war_transition, flip_major_belligerent_with_events, is_major_power_active,
     is_nation_controller_active, nation_status_or_error, resolve_active_controller,
     resolve_playable_side, select_opposing_controller,
 };
+use crate::effect_validation::validate_static_effects;
 use crate::error::{CampaignError, CampaignErrorCode, map_sim_error};
 use crate::headroom::{
     checked_add_u128, count_effect_slice_max_spawns, ensure_next_entity_seq_headroom,
-    resolve_spawn_command_node, validate_static_effects,
 };
 use crate::hex_transfer::execute_transfer_hexes_effect;
-use crate::spawning::{spawn_mobilization_roster, spawn_mobilized_or_event_unit};
+use crate::spawning::{
+    resolve_spawn_command_node, spawn_mobilization_roster, spawn_mobilized_or_event_unit,
+};
 use crate::types::CampaignEventsReport;
 
 /// Deferred minor mobilization entry flushed in FIFO order at the end of `apply_event_effects`.
@@ -106,6 +108,10 @@ pub fn evaluate_campaign_events(
 
 /// Resolves all pending decisions targeting `power` in ascending `EventId` order via each prompt's
 /// `default_option_id` (`PHASE_PENDING_DECISION_TIMEOUT`).
+///
+/// Returns [`CampaignEventsReport`] with `triggered_events` and `registered_decisions` always
+/// empty, `resolved_decisions` listing resolved prompts in ascending `EventId` order, and
+/// `events` containing all ground-truth `DomainEvent`s emitted by their default options.
 ///
 /// # Errors
 ///
@@ -337,20 +343,7 @@ fn apply_set_belligerent_effect(
             let Some(controller_id) = status.controlling_major_power else {
                 return Ok(());
             };
-            let Some(controller_belligerent) = world
-                .diplomacy_weather()
-                .major_powers
-                .get(&controller_id)
-                .filter(|controller| !controller.capitulated)
-                .map(|controller| controller.belligerent)
-            else {
-                return Ok(());
-            };
-            if !controller_belligerent {
-                flip_major_belligerent_with_events(world, &controller_id, events)
-            } else {
-                flip_minor_belligerent_with_events(world, id, events)
-            }
+            escalate_minor_belligerency_with_events(world, id, &controller_id, events)
         }
     }
 }
@@ -608,15 +601,6 @@ fn apply_trigger_victory_effect(
         events.push(DomainEvent::VictoryTriggered { winner });
     }
     Ok(())
-}
-
-/// Returns `true` iff `major_power` exists and has not capitulated.
-fn is_major_power_active(world: &WorldState, major_power: &MajorPowerId) -> bool {
-    world
-        .diplomacy_weather()
-        .major_powers
-        .get(major_power)
-        .is_some_and(|power| !power.capitulated)
 }
 
 /// Adds two non-negative `i64` amounts clamped to `0..=MAX_JS_SAFE_INT` via `i128` arithmetic.

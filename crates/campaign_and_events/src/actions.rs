@@ -3,7 +3,7 @@
 
 use sim_core::{
     CampaignAction, DecisionOptionId, EventEffect, EventId, InitialAlignment, MajorPowerId,
-    MinorNationId, NationId, PlayableSide, SafeI64, WorldState,
+    MinorNationId, NationId, PlayableSide, PowerEconomyState, SafeI64, WorldState,
 };
 
 use crate::diplomacy::{
@@ -11,13 +11,13 @@ use crate::diplomacy::{
     nation_status_or_error, resolve_playable_side, select_minor_target_command_node,
     select_opposing_controller,
 };
+use crate::effect_validation::{validate_minor_mobilization_roster, validate_static_effects};
 use crate::error::{
     CampaignError, CampaignErrorCode, UNAVAILABLE_PENDING_DECISION_MESSAGE, map_sim_error,
 };
 use crate::events::apply_event_effects;
 use crate::headroom::{
-    count_effect_slice_max_spawns, count_minor_mobilization_spawns,
-    ensure_next_entity_seq_headroom, validate_static_effects,
+    count_effect_slice_max_spawns, count_minor_mobilization_spawns, ensure_next_entity_seq_headroom,
 };
 use crate::types::CampaignActionOutcome;
 use crate::{INFLUENCE_BPS_PER_IC, MINOR_ALIGNMENT_JOIN_THRESHOLD_BPS};
@@ -27,6 +27,10 @@ const MAX_ALIGNMENT_SPAN_BPS: i128 = 20_000;
 
 /// Atomically pre-validates and executes `action` for `world.turn_meta().active_power` without
 /// advancing `turn_meta.action_seq`.
+///
+/// Returns [`CampaignActionOutcome`] with `ic_spent == 0` for `DeclareWar` and `RespondDecision`,
+/// exact deducted `ic_spent` for `InfluenceMinor`, and ground-truth `DomainEvent`s in canonical
+/// execution order.
 ///
 /// # Errors
 ///
@@ -132,6 +136,7 @@ fn execute_declare_war_action(
             })?;
         select_minor_target_command_node(world, &opposing_controller)?;
         if let NationId::Minor { id } = target {
+            validate_minor_mobilization_roster(scenario, id)?;
             let max_spawns = count_minor_mobilization_spawns(scenario, id)?;
             ensure_next_entity_seq_headroom(world, max_spawns)?;
         }
@@ -153,15 +158,26 @@ fn execute_declare_war_action(
     })
 }
 
-/// Phase-1 validates and executes `CampaignAction::InfluenceMinor`.
-fn execute_influence_minor_action(
-    world: &mut WorldState,
-    active_power: &MajorPowerId,
+/// Validated Phase-1 plan for `CampaignAction::InfluenceMinor` computed before any mutation.
+struct InfluenceMinorPlan {
+    /// Positive IC amount deducted from `active_power`'s stockpile.
+    spend_amount: i64,
+    /// Updated stockpile with `spend_amount` subtracted from `available_ic`.
+    updated_economy: PowerEconomyState,
+    /// Whether the shift reaches `MINOR_ALIGNMENT_JOIN_THRESHOLD_BPS` and aligns immediately.
+    reaches_join_threshold: bool,
+    /// Normalized alignment value written when `reaches_join_threshold` is `false`.
+    updated_alignment: Option<InitialAlignment>,
+}
+
+/// Validates that `minor_nation_id` is a spawned, non-spawnable, unaligned, active minor and
+/// returns its current diplomatic alignment.
+fn validate_influence_minor_target(
+    world: &WorldState,
     minor_nation_id: &MinorNationId,
-    ic_spend: SafeI64,
-) -> Result<CampaignActionOutcome, CampaignError> {
-    let scenario = world.static_scenario();
-    let minor_def = scenario
+) -> Result<Option<InitialAlignment>, CampaignError> {
+    let minor_def = world
+        .static_scenario()
         .minor_nation_defs()
         .get(minor_nation_id)
         .ok_or_else(|| {
@@ -190,6 +206,19 @@ fn execute_influence_minor_action(
             "InfluenceMinor requires a spawned, non-spawnable, unaligned, active minor nation",
         ));
     }
+    Ok(minor_state.alignment)
+}
+
+/// Phase-1 validates `CampaignAction::InfluenceMinor` preconditions, alignment shift, mobilization
+/// roster, and `next_entity_seq` headroom before mutating `WorldState`.
+fn prepare_influence_minor_plan(
+    world: &WorldState,
+    active_power: &MajorPowerId,
+    minor_nation_id: &MinorNationId,
+    ic_spend: SafeI64,
+) -> Result<InfluenceMinorPlan, CampaignError> {
+    let scenario = world.static_scenario();
+    let current_alignment = validate_influence_minor_target(world, minor_nation_id)?;
 
     let spend_amount = ic_spend.get();
     if spend_amount < 1 {
@@ -237,24 +266,39 @@ fn execute_influence_minor_action(
         })?;
 
     let (reaches_join_threshold, updated_alignment) = compute_updated_alignment(
-        minor_state.alignment.as_ref(),
+        current_alignment.as_ref(),
         active_playable_side,
         spend_amount,
     );
 
     if reaches_join_threshold {
         select_minor_target_command_node(world, active_power)?;
+        validate_minor_mobilization_roster(scenario, minor_nation_id)?;
         let max_spawns = count_minor_mobilization_spawns(scenario, minor_nation_id)?;
         ensure_next_entity_seq_headroom(world, max_spawns)?;
     }
 
     updated_economy.available_ic -= spend_amount;
-    world
-        .set_power_economy(active_power, updated_economy)
-        .map_err(map_sim_error)?;
+    Ok(InfluenceMinorPlan {
+        spend_amount,
+        updated_economy,
+        reaches_join_threshold,
+        updated_alignment,
+    })
+}
+
+/// Phase-1 validates and executes `CampaignAction::InfluenceMinor`, committing diplomacy and
+/// mobilization mutations before deducting `available_ic` so errors never leak partial spend.
+fn execute_influence_minor_action(
+    world: &mut WorldState,
+    active_power: &MajorPowerId,
+    minor_nation_id: &MinorNationId,
+    ic_spend: SafeI64,
+) -> Result<CampaignActionOutcome, CampaignError> {
+    let plan = prepare_influence_minor_plan(world, active_power, minor_nation_id, ic_spend)?;
 
     let mut events = Vec::new();
-    if reaches_join_threshold {
+    if plan.reaches_join_threshold {
         align_or_spawn_minor_with_events(
             world,
             minor_nation_id,
@@ -265,12 +309,16 @@ fn execute_influence_minor_action(
         )?;
     } else {
         world
-            .set_minor_alignment(minor_nation_id, updated_alignment)
+            .set_minor_alignment(minor_nation_id, plan.updated_alignment)
             .map_err(map_sim_error)?;
     }
 
+    world
+        .set_power_economy(active_power, plan.updated_economy)
+        .map_err(map_sim_error)?;
+
     Ok(CampaignActionOutcome {
-        ic_spent: spend_amount,
+        ic_spent: plan.spend_amount,
         events,
     })
 }

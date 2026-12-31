@@ -1,4 +1,5 @@
-//! Pure-integer expanding-ring `odd-q` hex search bounded for global-scale maps (`INV-1`).
+//! Pure-integer bounded expanding-ring `odd-q` hex search with automatic `O(W * H)` linear
+//! fallback preventing quadratic blowup on arbitrary skewed `.openhex` aspect ratios (`INV-1`).
 
 use sim_core::{HexCoord, HexId, StaticScenario, hex_distance};
 
@@ -46,6 +47,18 @@ fn max_ring_radius(origin: HexCoord, map_width: u16, map_height: u16) -> u32 {
         .unwrap_or(0)
 }
 
+/// Returns `true` when stepping `radius` via virtual cube rings stays within strict `O(W * H)`
+/// worst-case bounds relative to the map's minor axis and half-map step budget.
+fn ring_step_within_budget(
+    radius: u32,
+    minor_axis: u32,
+    cumulative_steps: u64,
+    total_hexes: u64,
+) -> bool {
+    let ring_steps = 6_u64.saturating_mul(u64::from(radius));
+    radius <= minor_axis && cumulative_steps.saturating_add(ring_steps) <= total_hexes / 2
+}
+
 /// Visits every in-bounds [`HexId`] at exact `sim_core::hex_distance(origin, candidate) == radius`
 /// without heap allocations.
 fn visit_ring<F>(
@@ -86,8 +99,72 @@ where
     Ok(())
 }
 
+/// Finishes `find_nearest_ring_hex` in a single `O(W * H)` pass over all hexes with
+/// `hex_distance(origin, candidate) >= min_distance`, preserving exact `(distance, HexId)` order.
+fn scan_remaining_hexes_linear<F>(
+    scenario: &StaticScenario,
+    origin: HexCoord,
+    min_distance: u32,
+    predicate: &mut F,
+) -> Result<Option<HexId>, CampaignError>
+where
+    F: FnMut(HexId) -> Result<bool, CampaignError>,
+{
+    let total_hexes = u32::from(scenario.map_width()) * u32::from(scenario.map_height());
+    let mut best: Option<(u32, HexId)> = None;
+
+    for index in 0..total_hexes {
+        let hex_id = HexId(index);
+        let coordinate = scenario.hex_coord(hex_id).map_err(map_sim_error)?;
+        let distance = hex_distance(origin, coordinate);
+        if distance < min_distance || best.is_some_and(|(best_dist, _)| distance >= best_dist) {
+            continue;
+        }
+        if predicate(hex_id)? {
+            best = Some((distance, hex_id));
+        }
+    }
+    Ok(best.map(|(_, hex_id)| hex_id))
+}
+
+/// Finishes `find_nearest_prioritized_ring_hex` in a single `O(W * H)` pass over hexes with
+/// `hex_distance(origin, candidate) >= min_distance`, merging with any earlier secondary match.
+fn scan_remaining_prioritized_linear<F>(
+    scenario: &StaticScenario,
+    origin: HexCoord,
+    min_distance: u32,
+    mut best_secondary: Option<(u32, HexId)>,
+    classify_candidate: &mut F,
+) -> Result<Option<HexId>, CampaignError>
+where
+    F: FnMut(HexId) -> Result<Option<bool>, CampaignError>,
+{
+    let total_hexes = u32::from(scenario.map_width()) * u32::from(scenario.map_height());
+    let mut best_primary: Option<(u32, HexId)> = None;
+
+    for index in 0..total_hexes {
+        let hex_id = HexId(index);
+        let coordinate = scenario.hex_coord(hex_id).map_err(map_sim_error)?;
+        let distance = hex_distance(origin, coordinate);
+        if distance < min_distance
+            || best_primary.is_some_and(|(best_dist, _)| distance >= best_dist)
+        {
+            continue;
+        }
+        if let Some(has_field_hq) = classify_candidate(hex_id)? {
+            if !has_field_hq {
+                best_primary = Some((distance, hex_id));
+            } else if best_secondary.is_none_or(|(sec_dist, _)| distance < sec_dist) {
+                best_secondary = Some((distance, hex_id));
+            }
+        }
+    }
+    Ok(best_primary.or(best_secondary).map(|(_, hex_id)| hex_id))
+}
+
 /// Finds the nearest in-bounds hex at `radius >= 1` satisfying `predicate`, minimized
-/// lexicographically by `(sim_core::hex_distance(origin, candidate), candidate_hex_id)`.
+/// lexicographically by `(sim_core::hex_distance(origin, candidate), candidate_hex_id)` in
+/// strict `O(W * H)` worst-case time across all valid map dimensions.
 pub(crate) fn find_nearest_ring_hex<F>(
     scenario: &StaticScenario,
     origin: HexCoord,
@@ -96,8 +173,19 @@ pub(crate) fn find_nearest_ring_hex<F>(
 where
     F: FnMut(HexId) -> Result<bool, CampaignError>,
 {
-    let limit = max_ring_radius(origin, scenario.map_width(), scenario.map_height());
+    let map_width = scenario.map_width();
+    let map_height = scenario.map_height();
+    let limit = max_ring_radius(origin, map_width, map_height);
+    let minor_axis = u32::from(map_width.min(map_height));
+    let total_hexes = u64::from(map_width) * u64::from(map_height);
+    let mut cumulative_steps: u64 = 0;
+
     for radius in 1..=limit {
+        if !ring_step_within_budget(radius, minor_axis, cumulative_steps, total_hexes) {
+            return scan_remaining_hexes_linear(scenario, origin, radius, &mut predicate);
+        }
+        cumulative_steps = cumulative_steps.saturating_add(6_u64.saturating_mul(u64::from(radius)));
+
         let mut best_in_ring: Option<HexId> = None;
         visit_ring(scenario, origin, radius, &mut |hex_id| {
             if predicate(hex_id)? && best_in_ring.is_none_or(|current| hex_id < current) {
@@ -113,7 +201,8 @@ where
 }
 
 /// Finds the optimal `FieldHq` evacuation hex minimized lexicographically by
-/// `(has_field_hq [false < true], sim_core::hex_distance(origin, candidate), candidate_hex_id)`.
+/// `(has_field_hq [false < true], sim_core::hex_distance(origin, candidate), candidate_hex_id)`
+/// in strict `O(W * H)` worst-case time across all valid map dimensions.
 pub(crate) fn find_nearest_prioritized_ring_hex<F>(
     scenario: &StaticScenario,
     origin: HexCoord,
@@ -122,10 +211,26 @@ pub(crate) fn find_nearest_prioritized_ring_hex<F>(
 where
     F: FnMut(HexId) -> Result<Option<bool>, CampaignError>,
 {
-    let limit = max_ring_radius(origin, scenario.map_width(), scenario.map_height());
-    let mut best_secondary: Option<HexId> = None;
+    let map_width = scenario.map_width();
+    let map_height = scenario.map_height();
+    let limit = max_ring_radius(origin, map_width, map_height);
+    let minor_axis = u32::from(map_width.min(map_height));
+    let total_hexes = u64::from(map_width) * u64::from(map_height);
+    let mut cumulative_steps: u64 = 0;
+    let mut best_secondary: Option<(u32, HexId)> = None;
 
     for radius in 1..=limit {
+        if !ring_step_within_budget(radius, minor_axis, cumulative_steps, total_hexes) {
+            return scan_remaining_prioritized_linear(
+                scenario,
+                origin,
+                radius,
+                best_secondary,
+                &mut classify_candidate,
+            );
+        }
+        cumulative_steps = cumulative_steps.saturating_add(6_u64.saturating_mul(u64::from(radius)));
+
         let mut best_primary_in_ring: Option<HexId> = None;
         let mut best_secondary_in_ring: Option<HexId> = None;
 
@@ -147,10 +252,12 @@ where
         if best_primary_in_ring.is_some() {
             return Ok(best_primary_in_ring);
         }
-        if best_secondary.is_none() {
-            best_secondary = best_secondary_in_ring;
+        if best_secondary.is_none()
+            && let Some(secondary_hex) = best_secondary_in_ring
+        {
+            best_secondary = Some((radius, secondary_hex));
         }
     }
 
-    Ok(best_secondary)
+    Ok(best_secondary.map(|(_, hex_id)| hex_id))
 }

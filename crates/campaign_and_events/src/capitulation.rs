@@ -64,16 +64,24 @@ pub fn evaluate_capitulations(world: &mut WorldState) -> Result<CapitulationRepo
     let mut displaced = DisplacedEntities::default();
     let assets = PreindexedHexAssets::build(world)?;
 
-    // Phase 2b-i: Batch-wide Sub-pass A hex transfers across every nation with a conqueror power.
+    // Phase 2b-i: Single O(H) pre-bucket scan followed by batch-wide Sub-pass A hex transfers.
+    let conquered_nations: BTreeSet<NationId> = batch
+        .iter()
+        .filter(|entry| entry.conqueror_power.is_some())
+        .map(|entry| entry.nation.clone())
+        .collect();
+    let owned_hexes_by_nation = bucket_owned_land_hexes_for_batch(world, &conquered_nations)?;
+
     for entry in &batch {
-        if let Some(conqueror_power) = &entry.conqueror_power {
-            let owned_hexes = collect_owned_land_hexes(world, &entry.nation)?;
+        if let Some(conqueror_power) = &entry.conqueror_power
+            && let Some(owned_hexes) = owned_hexes_by_nation.get(&entry.nation)
+        {
             let conqueror_nation = NationId::Major {
                 id: conqueror_power.clone(),
             };
             apply_hex_transfer_subpass_a(
                 world,
-                &owned_hexes,
+                owned_hexes,
                 &conqueror_nation,
                 &assets,
                 &mut displaced,
@@ -109,11 +117,44 @@ pub fn evaluate_capitulations(world: &mut WorldState) -> Result<CapitulationRepo
 fn build_capitulation_batch(
     world: &WorldState,
 ) -> Result<Vec<CapitulationBatchEntry>, CampaignError> {
-    let scenario = world.static_scenario();
-    let diplomacy = world.diplomacy_weather();
+    let eligible_majors = collect_eligible_majors(world)?;
+    let eligible_minors = collect_eligible_minors(world, &eligible_majors)?;
 
-    let mut eligible_majors: BTreeMap<MajorPowerId, PlayableSide> = BTreeMap::new();
-    for (major_id, major_state) in &diplomacy.major_powers {
+    let surviving_majors: BTreeSet<MajorPowerId> = world
+        .diplomacy_weather()
+        .major_powers
+        .iter()
+        .filter(|(major_id, state)| !state.capitulated && !eligible_majors.contains_key(*major_id))
+        .map(|(major_id, _)| major_id.clone())
+        .collect();
+
+    let mut batch = Vec::with_capacity(eligible_minors.len() + eligible_majors.len());
+    for (minor_id, victor_side) in eligible_minors {
+        batch.push(build_batch_entry(
+            world,
+            NationId::Minor { id: minor_id },
+            victor_side,
+            &surviving_majors,
+        )?);
+    }
+    for (major_id, victor_side) in eligible_majors {
+        batch.push(build_batch_entry(
+            world,
+            NationId::Major { id: major_id },
+            victor_side,
+            &surviving_majors,
+        )?);
+    }
+    Ok(batch)
+}
+
+/// Collects all active major powers meeting direct capitulation eligibility against the snapshot.
+fn collect_eligible_majors(
+    world: &WorldState,
+) -> Result<BTreeMap<MajorPowerId, PlayableSide>, CampaignError> {
+    let scenario = world.static_scenario();
+    let mut eligible_majors = BTreeMap::new();
+    for (major_id, major_state) in &world.diplomacy_weather().major_powers {
         if major_state.capitulated {
             continue;
         }
@@ -131,8 +172,18 @@ fn build_capitulation_batch(
             eligible_majors.insert(major_id.clone(), victor_side);
         }
     }
+    Ok(eligible_majors)
+}
 
-    let mut eligible_minors: BTreeMap<MinorNationId, PlayableSide> = BTreeMap::new();
+/// Collects all active minor nations meeting direct eligibility or cascading from `eligible_majors`.
+fn collect_eligible_minors(
+    world: &WorldState,
+    eligible_majors: &BTreeMap<MajorPowerId, PlayableSide>,
+) -> Result<BTreeMap<MinorNationId, PlayableSide>, CampaignError> {
+    let scenario = world.static_scenario();
+    let diplomacy = world.diplomacy_weather();
+    let mut eligible_minors = BTreeMap::new();
+
     for (minor_id, minor_state) in &diplomacy.minor_nations {
         if !minor_state.spawned || minor_state.capitulated {
             continue;
@@ -152,7 +203,6 @@ fn build_capitulation_batch(
         }
     }
 
-    // Cascade controlling-major capitulation to all remaining active aligned minors.
     for (minor_id, minor_state) in &diplomacy.minor_nations {
         if !minor_state.spawned || minor_state.capitulated {
             continue;
@@ -165,85 +215,79 @@ fn build_capitulation_batch(
                 .or_insert(controller_victor_side);
         }
     }
+    Ok(eligible_minors)
+}
 
-    let surviving_majors: BTreeSet<MajorPowerId> = diplomacy
-        .major_powers
-        .iter()
-        .filter(|(major_id, state)| !state.capitulated && !eligible_majors.contains_key(*major_id))
-        .map(|(major_id, _)| major_id.clone())
-        .collect();
+/// Constructs one [`CapitulationBatchEntry`] by resolving `nation`'s capital, side, and conqueror.
+fn build_batch_entry(
+    world: &WorldState,
+    nation: NationId,
+    victor_side: PlayableSide,
+    surviving_majors: &BTreeSet<MajorPowerId>,
+) -> Result<CapitulationBatchEntry, CampaignError> {
+    let scenario = world.static_scenario();
+    let diplomacy = world.diplomacy_weather();
+    let (capital_coord, side_id) = match &nation {
+        NationId::Minor { id } => {
+            let capital_coord = scenario
+                .minor_nation_defs()
+                .get(id)
+                .map(|definition| definition.capital_hex)
+                .ok_or_else(|| {
+                    CampaignError::new(
+                        CampaignErrorCode::PreconditionFailed,
+                        "minor nation definition missing during capitulation",
+                    )
+                })?;
+            let side_id = diplomacy
+                .minor_nations
+                .get(id)
+                .map(|state| state.side_id.clone())
+                .ok_or_else(|| {
+                    CampaignError::new(
+                        CampaignErrorCode::PreconditionFailed,
+                        "minor nation state missing during capitulation",
+                    )
+                })?;
+            (capital_coord, side_id)
+        }
+        NationId::Major { id } => {
+            let capital_coord = scenario
+                .major_power_defs()
+                .get(id)
+                .map(|definition| definition.capital_hex)
+                .ok_or_else(|| {
+                    CampaignError::new(
+                        CampaignErrorCode::PreconditionFailed,
+                        "major power definition missing during capitulation",
+                    )
+                })?;
+            let side_id = diplomacy
+                .major_powers
+                .get(id)
+                .map(|state| state.side_id.clone())
+                .ok_or_else(|| {
+                    CampaignError::new(
+                        CampaignErrorCode::PreconditionFailed,
+                        "major power state missing during capitulation",
+                    )
+                })?;
+            (capital_coord, side_id)
+        }
+    };
 
-    let mut batch = Vec::with_capacity(eligible_minors.len() + eligible_majors.len());
-    for (minor_id, victor_side) in eligible_minors {
-        let capital_coord = scenario
-            .minor_nation_defs()
-            .get(&minor_id)
-            .map(|definition| definition.capital_hex)
-            .ok_or_else(|| {
-                CampaignError::new(
-                    CampaignErrorCode::PreconditionFailed,
-                    "minor nation definition missing during capitulation",
-                )
-            })?;
-        let minor_side_id = diplomacy
-            .minor_nations
-            .get(&minor_id)
-            .map(|state| state.side_id.clone())
-            .ok_or_else(|| {
-                CampaignError::new(
-                    CampaignErrorCode::PreconditionFailed,
-                    "minor nation state missing during capitulation",
-                )
-            })?;
-        let conqueror_power = select_conqueror_power(
-            world,
-            capital_coord,
-            &minor_side_id,
-            victor_side,
-            &surviving_majors,
-        )?;
-        batch.push(CapitulationBatchEntry {
-            nation: NationId::Minor { id: minor_id },
-            victor_side,
-            conqueror_power,
-        });
-    }
-    for (major_id, victor_side) in eligible_majors {
-        let capital_coord = scenario
-            .major_power_defs()
-            .get(&major_id)
-            .map(|definition| definition.capital_hex)
-            .ok_or_else(|| {
-                CampaignError::new(
-                    CampaignErrorCode::PreconditionFailed,
-                    "major power definition missing during capitulation",
-                )
-            })?;
-        let major_side_id = diplomacy
-            .major_powers
-            .get(&major_id)
-            .map(|state| state.side_id.clone())
-            .ok_or_else(|| {
-                CampaignError::new(
-                    CampaignErrorCode::PreconditionFailed,
-                    "major power state missing during capitulation",
-                )
-            })?;
-        let conqueror_power = select_conqueror_power(
-            world,
-            capital_coord,
-            &major_side_id,
-            victor_side,
-            &surviving_majors,
-        )?;
-        batch.push(CapitulationBatchEntry {
-            nation: NationId::Major { id: major_id },
-            victor_side,
-            conqueror_power,
-        });
-    }
-
-    Ok(batch)
+    let conqueror_power = select_conqueror_power(
+        world,
+        capital_coord,
+        &side_id,
+        victor_side,
+        surviving_majors,
+    )?;
+    Ok(CapitulationBatchEntry {
+        nation,
+        victor_side,
+        conqueror_power,
+    })
 }
 
 /// Evaluates Rule (a) capital occupation + morale threshold and Rule (b) belligerent zero-morale
@@ -325,7 +369,7 @@ fn select_conqueror_power(
         return Ok(Some(opposing_major));
     }
 
-    // (iii) Lowest surviving allied major on C's own side (neutral minors match no major power).
+    // (iii) Lowest surviving allied major on the capitulating nation's own side (neutral minors match none).
     if let Some(allied_major) = surviving_majors.iter().find(|major_id| {
         diplomacy
             .major_powers
@@ -339,7 +383,7 @@ fn select_conqueror_power(
     Ok(None)
 }
 
-/// Phase 2a Steps 1–4: Dynamically queries and removes all entities, surviving-TF ships
+/// Phase 2a Steps 1–4: Dynamically queries and removes all entities, surviving task-force ships
 /// (`REV-062`), attachments, `FieldHq`s, and pending decisions belonging to `nation`.
 fn disband_capitulating_nation_entities(
     world: &mut WorldState,
@@ -464,15 +508,18 @@ fn disband_major_power_structures_and_decisions(
     Ok(())
 }
 
-/// Collects every land [`HexId`] currently owned by `nation` in canonical ascending `HexId` order.
-fn collect_owned_land_hexes(
+/// Buckets every land [`HexId`] owned by any nation in `conquered_nations` in one `O(H)` pass
+/// preserving canonical ascending `HexId` order within each nation bucket.
+fn bucket_owned_land_hexes_for_batch(
     world: &WorldState,
-    nation: &NationId,
-) -> Result<Vec<HexId>, CampaignError> {
-    let scenario = world.static_scenario();
-    let static_hexes = scenario.static_hexes();
-    let mut owned_hexes = Vec::new();
+    conquered_nations: &BTreeSet<NationId>,
+) -> Result<BTreeMap<NationId, Vec<HexId>>, CampaignError> {
+    let mut owned_by_nation: BTreeMap<NationId, Vec<HexId>> = BTreeMap::new();
+    if conquered_nations.is_empty() {
+        return Ok(owned_by_nation);
+    }
 
+    let static_hexes = world.static_scenario().static_hexes();
     for (index, dynamic_hex) in world.hexes().iter().enumerate() {
         let Some(owner_slot) = dynamic_hex.owner else {
             continue;
@@ -484,15 +531,18 @@ fn collect_owned_land_hexes(
             continue;
         }
         let owner_nation = world.nation_for_slot(owner_slot).map_err(map_sim_error)?;
-        if owner_nation == nation {
+        if conquered_nations.contains(owner_nation) {
             let hex_index = u32::try_from(index).map_err(|_| {
                 CampaignError::new(
                     CampaignErrorCode::IntegerOverflow,
                     "hex index exceeded u32 bounds",
                 )
             })?;
-            owned_hexes.push(HexId(hex_index));
+            owned_by_nation
+                .entry(owner_nation.clone())
+                .or_default()
+                .push(HexId(hex_index));
         }
     }
-    Ok(owned_hexes)
+    Ok(owned_by_nation)
 }

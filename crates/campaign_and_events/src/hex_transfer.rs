@@ -9,7 +9,10 @@ use sim_core::{
     HexId, MajorPowerId, NationId, UnitId, WorldState, can_share_friendly_access,
 };
 
-use crate::diplomacy::resolve_active_controller;
+use crate::diplomacy::{
+    is_nation_active, is_nation_controller_active, nation_status_or_error,
+    resolve_active_controller,
+};
 use crate::error::{CampaignError, CampaignErrorCode, map_sim_error};
 use crate::hex_search::{find_nearest_prioritized_ring_hex, find_nearest_ring_hex};
 
@@ -67,7 +70,7 @@ pub(crate) fn execute_transfer_hexes_effect(
     new_owner: &NationId,
     events: &mut Vec<DomainEvent>,
 ) -> Result<(), CampaignError> {
-    if !is_transfer_recipient_active(world, new_owner) {
+    if !is_nation_active(world, new_owner) {
         return Ok(());
     }
 
@@ -169,22 +172,6 @@ pub(crate) fn apply_hex_transfer_subpass_b(
         )?;
     }
     Ok(())
-}
-
-/// Returns `true` iff `recipient` is spawned and non-capitulated.
-fn is_transfer_recipient_active(world: &WorldState, recipient: &NationId) -> bool {
-    match recipient {
-        NationId::Major { id } => world
-            .diplomacy_weather()
-            .major_powers
-            .get(id)
-            .is_some_and(|power| !power.capitulated),
-        NationId::Minor { id } => world
-            .diplomacy_weather()
-            .minor_nations
-            .get(id)
-            .is_some_and(|minor| minor.spawned && !minor.capitulated),
-    }
 }
 
 /// Resolves the current [`NationId`] owning `hex_id` via `world.nation_for_slot`.
@@ -330,7 +317,14 @@ fn evacuate_ground_unit(
     else {
         return Ok(());
     };
-    let controller = resolve_active_controller(world, &owner_nation);
+    let owner_status = nation_status_or_error(world, &owner_nation)?;
+    if !is_nation_controller_active(world, &owner_status) {
+        return world.destroy_ground_unit(unit_id).map_err(map_sim_error);
+    }
+
+    let controller = world
+        .controlling_major_power(&owner_nation)
+        .map_err(map_sim_error)?;
     let destination = find_nearest_ring_hex(world.static_scenario(), origin_coord, |candidate| {
         is_ground_evacuation_hex_legal(
             world,
@@ -367,7 +361,7 @@ fn is_ground_evacuation_hex_legal(
     let Some(hex_owner) = resolve_hex_owner(world, candidate_hex)? else {
         return Ok(false);
     };
-    if excluded_nations.contains(&hex_owner) {
+    if excluded_nations.contains(&hex_owner) || !is_nation_active(world, &hex_owner) {
         return Ok(false);
     }
     match unit_controller {
