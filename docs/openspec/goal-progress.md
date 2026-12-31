@@ -1,12 +1,12 @@
 # Open-Hex Goal Progress
 
-- **Status:** PAUSED (USER-REQUESTED) — Cut 9 (`campaign_and_events`) `/sdd-egm-draft-and-discuss` and 3-iteration 7-lens Goldfish Design Review (`/sdd-egm-review`, `REV-001`–`REV-106`, `DEC-079`–`DEC-082`, `review_triage_log.md` 106 decisions, `0` unresolved blockers, concordance lint `0`, workspace health `PASS`) completed. Paused cleanly before `/sdd-egm-build campaign_and_events` per explicit user request (*"lets stop after we finish our design review of cut 9 as quota is getting a bit low"*); no auto-resume timer scheduled.
-- **Timestamp:** 2026-12-29T18:05:00-06:00 (`2026-12-30T00:05:00Z`)
+- **Status:** ACTIVE — Resumed per user (*"lets go ahead and try to finish cut 9 - I will be monitoring quota and usage"*). Running `/sdd-egm-build campaign_and_events` under SDD-EGM `feat/build-v1.5-practical-verification` (plugin.json `1.4.1`): the Elephant now implements production code directly; `sdd_egm_red_implementer` owns all tests; Test Audit and Code Critic swarms audit blindly.
+- **Timestamp:** 2026-12-31T13:50:00-06:00 (`2026-12-31T19:50:00Z`)
 - **Branch:** `goal-mode`
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Last Completed Cut:** Cut 8 `economy_and_production` (`VERIFIED` @ `0bf3425`; `87/87` native + `2/2` `wasm32` tests, `0` clippy warnings native/`wasm32`, `xtask check` PASS, Code Critic Iter 2 `APPROVED` `0/0/1`, `15/15` files clean full-audited)
 - **Current Cut:** Cut 9 `campaign_and_events` (starting revision `0bf3425`; depends on `sim_core`, `fog_of_war` — both `VERIFIED`)
-- **Current Phase:** Ready for `/sdd-egm-build campaign_and_events` (Design Review Iterations 1–3 converged and remediated; awaiting user instruction to resume)
+- **Current Phase:** `/sdd-egm-build campaign_and_events` — Step 2 Red (CutBase `38bea4833708deab6eea6e9ee7c7239b65139853`)
 - **Active Workers:** None
 - **Test Lock State:** UNLOCKED (no active test lock)
 - **Last Local Commit:** Pending Cut 9 Iter 3 design-review completion commit (prior `87ae71f` synced to `origin/goal-mode`)
@@ -17,11 +17,11 @@
 
 ## Latest Quota Guard Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-29T18:04:54-06:00` (`2026-12-30T00:04:54Z`) — **OK (ALL POOLS > 10%; USER-PAUSED TO CONSERVE WEEKLY QUOTA)**
-  - `gemini-5h`: **`23.44%` remaining** (`0.23437`), resets `2026-12-30T01:38:26Z`
-  - `gemini-weekly`: **`13.16%` remaining** (`0.13158`), resets `2026-12-31T22:00:39Z`
-  - `3p-weekly`: `100.0%` remaining
-  - `3p-5h`: `100.0%` remaining
+- **Checked At:** `2026-12-31T13:47:30-06:00` (`2026-12-31T19:47:30Z`) — **OK (ALL POOLS > 10%; `gemini-weekly` close to floor, resets in ~2h13m)**
+  - `gemini-5h`: **`99.20%` remaining**, resets `2027-01-01T00:45:28Z`
+  - `gemini-weekly`: **`13.28%` remaining**, resets `2026-12-31T22:00:39Z`
+  - `3p-weekly`: `69.16%` remaining, resets `2027-01-06T00:21:23Z`
+  - `3p-5h`: `82.08%` remaining, resets `2027-01-01T00:45:19Z`
 
 ---
 
@@ -53,7 +53,7 @@
 
 1. **Workspace `serde_json` Pin (`DEC-016`, `DEC-033`, `DEC-037`, `CODE-003`):** Root `Cargo.toml:13` pins `serde_json = "1.0.154"`. Upgrade to `>= 1.0.157` in a dedicated cross-cut dependency maintenance commit when ready.
 2. **Cut 14 Prerequisite (`wasm-pack`):** Verify/install `wasm-pack` on `PATH` before `/sdd-egm-build wasm_bridge`.
-3. **SDD-EGM Plugin Upgraded to v1.4.0 (`2026-12-29`, user-requested):** Installed plugin at `~/.gemini/config/plugins/sdd-egm` replaced v1.3.1 -> v1.4.0 (`google/sdd-egm` `01e8a8f`; v1.3.1 backup kept in the conversation scratch dir). `/sdd-egm-draft-and-discuss` is renamed **`/sdd-egm-design`** — use `/sdd-egm-design <cut>` -> `/sdd-egm-review <cut>` -> `/sdd-egm-build <cut>` for Cuts 10–17. v1.4.0 also adds a reviewer-capacity preflight (`skills/sdd-egm-guide/references/review-capacity.md`, `ReviewSlots`), batched `batch_id` remediation ACKs in `/sdd-egm-review`, and `skills/sdd-egm-build/references/checkpoints.md`; re-read each SKILL.md before use on resume.
+3. **SDD-EGM Plugin Upgraded to v1.4.0, then to branch `feat/build-v1.5-practical-verification` (`c4f4f6b`, plugin.json `1.4.1`, `2026-12-31`, both user-requested):** Installed plugin at `~/.gemini/config/plugins/sdd-egm` (v1.3.1 and v1.4.0 copies kept in the conversation scratch dir for rollback). `/sdd-egm-draft-and-discuss` is renamed **`/sdd-egm-design`**. In the v1.5 build flow the Elephant writes and repairs production code directly (no `sdd_egm_green_implementer`), runs a Step 4c practical-verification loop, and a new `sdd_egm_code_auditor_practical_verification` lens joins Code Critic. Re-read each SKILL.md before use.
 4. **Cut 7 Human Playtest Checklist Pending:** Manual opt-in live cloud/local LLM playtests in `docs/openspec/specs/llm_orchestrator/design.md` §4.3.3 #2 remain pending human acceptance (no unapproved paid calls).
 5. **User Session Directives & Windows Tooling:**
    - **Rust Build Parallelism Cap (`-j 8`):** Always set `CARGO_BUILD_JOBS=8` and pass `-j 8` on every `cargo` command (wrapped with VS BuildTools `vcvars64.bat` in sandboxed native calls).
