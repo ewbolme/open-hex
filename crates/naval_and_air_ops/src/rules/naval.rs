@@ -46,7 +46,9 @@ pub(super) fn ship_stats(
         .collect()
 }
 
-/// Checks `AssembleTaskForce`.
+/// Checks `AssembleTaskForce`: a friendly port next to the sea hex, a non-empty list of distinct
+/// controlled ships docked there, a controlled owner nation, and an operational command node of
+/// the active power.
 pub(super) fn check_assembly(facts: &impl RuleFacts, assembly: &Assembly<'_>) -> RuleResult {
     let mut docked_ships = Vec::new();
     for ship_id in assembly.ship_ids {
@@ -124,7 +126,8 @@ fn require_operational_node(facts: &impl RuleFacts, command_node_id: &CommandNod
     }
 }
 
-/// Checks `DisbandTaskForce`.
+/// Checks `DisbandTaskForce`: a friendly port next to the Task Force and nobody embarked. No
+/// movement points are needed.
 pub(super) fn check_disbanding(
     facts: &impl RuleFacts,
     task_force_id: &TaskForceId,
@@ -149,7 +152,9 @@ pub(super) fn check_disbanding(
     }
 }
 
-/// Checks `MoveTaskForce`.
+/// Checks `MoveTaskForce`: a non-empty path of adjacent sea hexes without a repeat, no longer
+/// than the movement points left, and fuel for the whole path. Hidden fleets on the path are not
+/// looked at.
 pub(super) fn check_move(
     facts: &impl RuleFacts,
     task_force_id: &TaskForceId,
@@ -198,7 +203,8 @@ fn require_connected_path(start: HexCoord, path: &[HexCoord]) -> RuleResult {
     Ok(())
 }
 
-/// Checks `NavalAttack`.
+/// Checks `NavalAttack`: a sea target at distance `0` or `1`, or up to the carrier strike range
+/// with a carrier and no storm at either hex, and fuel. Whether a target is there is not checked.
 pub(super) fn check_attack(
     facts: &impl RuleFacts,
     task_force_id: &TaskForceId,

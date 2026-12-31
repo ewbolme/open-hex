@@ -42,6 +42,7 @@ mod resets;
 mod rules;
 mod sea;
 mod sea_battle;
+mod sides;
 mod sortie;
 mod support;
 mod task_force_actions;

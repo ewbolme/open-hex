@@ -1,7 +1,10 @@
 //! Rules of convoy missions and the test for an active route.
 
 use fog_of_war::ValidationErrorCode;
-use sim_core::{ConvoyMissionKind, ConvoyRouteDef, ConvoyRouteId, HexId, NationId, TaskForceId};
+use sim_core::{
+    ActiveConvoyMissionKind, ConvoyMissionKind, ConvoyRouteDef, ConvoyRouteId, HexId, NationId,
+    TaskForceId,
+};
 
 use super::naval::ship_stats;
 use super::{RuleBreach, RuleResult, acting_task_force, on_map, require_fuel};
@@ -104,13 +107,11 @@ fn require_active_route(facts: &impl RuleFacts, route: &ConvoyRouteDef) -> RuleR
 fn require_permitted_mission(
     facts: &impl RuleFacts,
     route: &ConvoyRouteDef,
-    mission: ConvoyMissionKind,
+    mission: ActiveConvoyMissionKind,
 ) -> RuleResult {
     let is_permitted = match mission {
-        ConvoyMissionKind::Raid => may_raid(facts, facts.active_power(), route),
-        ConvoyMissionKind::Escort | ConvoyMissionKind::Clear => {
-            may_escort(facts, facts.active_power(), route)
-        }
+        ActiveConvoyMissionKind::Raid => may_raid(facts, facts.active_power(), route),
+        ActiveConvoyMissionKind::Escort => may_escort(facts, facts.active_power(), route),
     };
     if is_permitted {
         Ok(())
@@ -122,15 +123,21 @@ fn require_permitted_mission(
     }
 }
 
-/// Checks `SetConvoyMission`.
+/// Checks `SetConvoyMission`: the route exists; clearing needs nothing more and may be ordered to
+/// a spent Task Force. A raid or escort needs an unspent Task Force in a sea zone of an active
+/// route, the matching relations with the route's powers, and fuel.
 pub(super) fn check_convoy_mission(
     facts: &impl RuleFacts,
     task_force_id: &TaskForceId,
     route_id: &ConvoyRouteId,
     mission: ConvoyMissionKind,
 ) -> RuleResult {
-    let is_clear = mission == ConvoyMissionKind::Clear;
-    let task_force = acting_task_force(facts, task_force_id, !is_clear)?;
+    let active_mission = match mission {
+        ConvoyMissionKind::Clear => None,
+        ConvoyMissionKind::Raid => Some(ActiveConvoyMissionKind::Raid),
+        ConvoyMissionKind::Escort => Some(ActiveConvoyMissionKind::Escort),
+    };
+    let task_force = acting_task_force(facts, task_force_id, active_mission.is_some())?;
     let route = facts
         .scenario()
         .convoy_routes()
@@ -139,9 +146,9 @@ pub(super) fn check_convoy_mission(
             ValidationErrorCode::InvalidTarget,
             "the convoy route does not exist",
         ))?;
-    if is_clear {
+    let Some(active_mission) = active_mission else {
         return Ok(());
-    }
+    };
     require_active_route(facts, route)?;
     let sea_hex = on_map(facts, task_force.sea_hex)?;
     if facts.scenario().static_hex(sea_hex)?.sea_zone.is_none() {
@@ -156,7 +163,7 @@ pub(super) fn check_convoy_mission(
             "the task force is not in a sea zone of the route",
         ));
     }
-    require_permitted_mission(facts, route, mission)?;
+    require_permitted_mission(facts, route, active_mission)?;
     let stats = ship_stats(facts, &task_force.ships)?;
     require_fuel(facts, task_force_attack_fuel(&stats))
 }

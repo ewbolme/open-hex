@@ -14,8 +14,9 @@ use crate::error::{NavalAirError, map_sim_error};
 use crate::exchange::DrawContext;
 use crate::fleet::Squadron;
 use crate::fuel::{fuel_of, spend_fuel, task_force_attack_fuel, task_force_move_fuel};
-use crate::sea::{active_side_id, contacts_at, opposing_side_id, reveal};
+use crate::sea::{contacts_at, reveal};
 use crate::sea_battle::{PlannedSeaBattle, SeaBattleSetting, commit_sea_battle, plan_sea_battle};
+use crate::sides::{active_side_id, opposing_side_id};
 use crate::types::NavalAirOutcome;
 
 /// The two playable sides as a player action sees them.
@@ -114,6 +115,7 @@ pub(crate) fn assemble_task_force(
     let power = world.active_power().clone();
     let sides = ActionSides::of(world)?;
     let planned_battle = plan_blockade_battle(world, &sides, order, sea_hex)?;
+    let fuel_before = fuel_of(world, &power)?.max(0);
 
     let task_force_id = world.allocate_task_force_id().map_err(map_sim_error)?;
     world
@@ -136,7 +138,7 @@ pub(crate) fn assemble_task_force(
         newcomer.task_force_id = Some(task_force_id.clone());
         attack_fuel += task_force_attack_fuel(&stats_of(newcomer));
     }
-    let affordable_fuel = attack_fuel.min(fuel_of(world, &power)?.max(0));
+    let affordable_fuel = attack_fuel.min(fuel_before);
     spend_fuel(world, &power, affordable_fuel)?;
     reveal(world, &sides.own, &[sea_hex])?;
     reveal(world, &sides.opposing, &[sea_hex])?;
@@ -192,7 +194,8 @@ fn walk_path(world: &WorldState, start: HexId, path: &[HexCoord]) -> Result<Voya
 }
 
 /// Sails a Task Force along its path, and fights a meeting engagement at distance `1` when a
-/// hostile Task Force bars the way.
+/// hostile Task Force bars the way. A Task Force that survives the engagement beside a neutral
+/// fleet it sailed up to also reports that contact.
 ///
 /// # Errors
 ///
@@ -218,6 +221,8 @@ pub(crate) fn move_task_force(
     let battle = plan_sea_battle(world, &setting, vec![squadron], &hostile)?;
     let fuel_left_after_move = fuel_of(world, &power)?.saturating_sub(move_fuel).max(0);
     let attack_fuel = task_force_attack_fuel(&stats).min(fuel_left_after_move);
+    let halts_beside_neutral =
+        voyage.steps > 0 && contacts_at(world, &power, voyage.position).has_neutral;
 
     spend_fuel(world, &power, move_fuel.saturating_add(attack_fuel))?;
     world
@@ -225,27 +230,37 @@ pub(crate) fn move_task_force(
         .map_err(map_sim_error)?;
     reveal(world, &sides.own, &[contact_hex])?;
     reveal(world, &sides.opposing, &[voyage.position])?;
-    fight(world, battle)
+    let mut outcome = fight(world, battle)?;
+    let is_afloat = world.entities().task_forces.contains_key(task_force_id);
+    if halts_beside_neutral && is_afloat {
+        let contact = meet_neutral_fleet(world, task_force_id, voyage.position, &sides.own)?;
+        outcome.events.push(contact);
+    }
+    Ok(outcome)
 }
 
-/// Builds the event for a move that ended beside a neutral Task Force in `halted_hex`.
-fn sea_contact_event(
+/// Ends a move beside a neutral Task Force in `halted_hex`: the moving side sees the hex, and the
+/// returned event reports the contact.
+fn meet_neutral_fleet(
+    world: &mut WorldState,
     task_force_id: &TaskForceId,
-    halted_hex: HexCoord,
-    own_side: SideId,
-) -> AnnotatedDomainEvent {
-    AnnotatedDomainEvent {
+    halted_hex: HexId,
+    own_side: &SideId,
+) -> Result<AnnotatedDomainEvent, NavalAirError> {
+    let halted_coordinate = world.hex_coord(halted_hex).map_err(map_sim_error)?;
+    reveal(world, own_side, &[halted_hex])?;
+    Ok(AnnotatedDomainEvent {
         event: DomainEvent::NonCombatSeaContact {
             task_force_id: task_force_id.clone(),
-            halted_hex,
-            neutral_hex: halted_hex,
+            halted_hex: halted_coordinate,
+            neutral_hex: halted_coordinate,
         },
         attribution: EventAttribution {
             former_facility_owner_side: None,
-            moving_entity_side: Some(own_side),
+            moving_entity_side: Some(own_side.clone()),
             contacted_entity_side: None,
         },
-    }
+    })
 }
 
 /// Ends a voyage that met no hostile Task Force.
@@ -267,7 +282,6 @@ fn finish_voyage(
     let has_acted = task_force.has_acted;
     let meets_neutral = contacts_at(world, &power, voyage.position).has_neutral;
     let own_side = active_side_id(world)?;
-    let halted_hex = world.hex_coord(voyage.position).map_err(map_sim_error)?;
 
     spend_fuel(world, &power, move_fuel)?;
     world
@@ -281,8 +295,7 @@ fn finish_voyage(
     if !meets_neutral {
         return Ok(NavalAirOutcome::default());
     }
-    reveal(world, &own_side, &[voyage.position])?;
-    let contact = sea_contact_event(task_force_id, halted_hex, own_side);
+    let contact = meet_neutral_fleet(world, task_force_id, voyage.position, &own_side)?;
     Ok(NavalAirOutcome {
         events: vec![contact],
         combat_reports: Vec::new(),

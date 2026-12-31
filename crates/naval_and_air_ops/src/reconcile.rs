@@ -6,14 +6,15 @@ use std::collections::BTreeMap;
 use fog_of_war::{AnnotatedDomainEvent, EventAttribution};
 use sim_core::{
     AirWingId, DiplomaticStatusView, DomainEvent, HexCoord, HexId, NationId, ShipId, SideId,
-    VeterancyXp, WorldState,
+    VeterancyXp, WorldState, can_share_friendly_access,
 };
 
 use crate::FACILITY_EVACUATION_LOSS_BPS;
-use crate::diplomacy::{controlling_power, is_friendly, side_of_nation};
+use crate::diplomacy::controlling_power;
 use crate::error::{NavalAirError, map_sim_error};
 use crate::evacuation::{nearest_airfield, nearest_port_by_sea};
 use crate::facts_world::hex_owner;
+use crate::sides::side_id_of_nation;
 use crate::types::NavalAirOutcome;
 
 /// What happens to one ship or wing at the captured base.
@@ -51,7 +52,8 @@ fn fate_of(
     let Some(power) = controlling_power(world, resident.owner_nation) else {
         return Ok(Fate::Lost);
     };
-    if is_friendly(world, &power, new_owner) {
+    // An unreadable relation is an internal fault: guessing "not friendly" would evacuate a base.
+    if can_share_friendly_access(world, &power, new_owner).map_err(map_sim_error)? {
         return Ok(Fate::Stays);
     }
     let strength_left = resident
@@ -88,8 +90,12 @@ struct Evacuation {
 }
 
 impl Evacuation {
-    /// Returns the list of `owner`'s side that a fate belongs to; `lists` picks the relocated
-    /// and the destroyed list.
+    /// Adds a ship or wing to what its owner's side is told: `lists` picks that side's relocated
+    /// and destroyed lists, and the fate picks between them.
+    ///
+    /// # Errors
+    ///
+    /// Returns `SimCoreError` when the owner's side is unknown.
     fn record<Identifier: Clone>(
         &mut self,
         world: &WorldState,
@@ -97,16 +103,15 @@ impl Evacuation {
         fate: Fate,
         identifier: &Identifier,
         lists: fn(&mut SideLosses) -> (&mut Vec<Identifier>, &mut Vec<Identifier>),
-    ) {
-        let Some(side_id) = side_of_nation(world, owner) else {
-            return;
-        };
+    ) -> Result<(), NavalAirError> {
+        let side_id = side_id_of_nation(world, owner)?;
         let (relocated, destroyed) = lists(self.by_side.entry(side_id).or_default());
         match fate {
             Fate::Flees(..) => relocated.push(identifier.clone()),
             Fate::Lost => destroyed.push(identifier.clone()),
             Fate::Stays => {}
         }
+        Ok(())
     }
 }
 
@@ -133,7 +138,7 @@ impl Evacuation {
                 self.ships.push((ship_id.clone(), fate, ship.veterancy));
                 self.record(world, &ship.owner_nation, fate, ship_id, |losses| {
                     (&mut losses.relocated_ships, &mut losses.destroyed_ships)
-                });
+                })?;
             }
         }
         Ok(())
@@ -170,7 +175,7 @@ impl Evacuation {
                         &mut losses.relocated_air_wings,
                         &mut losses.destroyed_air_wings,
                     )
-                });
+                })?;
             }
         }
         Ok(())

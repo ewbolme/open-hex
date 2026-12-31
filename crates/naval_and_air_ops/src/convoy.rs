@@ -3,7 +3,7 @@
 
 use sim_core::{
     ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirWingId, ConvoyRouteDef, ConvoyRouteId,
-    MajorPowerId, NationId, TaskForceId, WorldState,
+    HexId, MajorPowerId, NationId, TaskForceId, WorldState,
 };
 
 use crate::diplomacy::{controlling_power, is_active_nation};
@@ -12,8 +12,8 @@ use crate::exchange::{DrawContext, FULL_BPS};
 use crate::facts_world::WorldFacts;
 use crate::fleet::{Squadron, muster};
 use crate::rules::{RouteState, is_on_route, may_escort, may_raid, route_state};
-use crate::sea::side_id_of_nation;
 use crate::sea_battle::{PlannedSeaBattle, SeaBattleSetting, commit_sea_battle, plan_sea_battle};
+use crate::sides::side_id_of_nation;
 use crate::types::NavalAirOutcome;
 use crate::weather::is_storm_at;
 use crate::{
@@ -44,12 +44,16 @@ fn active_controller(world: &WorldState, owner: &NationId) -> Option<MajorPowerI
 
 /// Collects the Task Forces and patrol wings that still meet the rules of their mission on
 /// `route`.
+///
+/// # Errors
+///
+/// Returns `SimCoreError` when a scenario lookup fails.
 fn route_forces(
     facts: &WorldFacts<'_>,
     world: &WorldState,
     route_id: &ConvoyRouteId,
     route: &ConvoyRouteDef,
-) -> RouteForces {
+) -> Result<RouteForces, NavalAirError> {
     let mut forces = RouteForces::default();
     for (task_force_id, task_force) in &world.entities().task_forces {
         let Some(assignment) = &task_force.convoy_mission else {
@@ -58,8 +62,8 @@ fn route_forces(
         let Some(power) = active_controller(world, &task_force.owner_nation) else {
             continue;
         };
-        let is_in_place = &assignment.route_id == route_id
-            && is_on_route(facts, route_id, task_force.sea_hex).unwrap_or(false);
+        let is_in_place =
+            &assignment.route_id == route_id && lies_on_route(facts, route_id, task_force.sea_hex)?;
         match assignment.mission {
             ActiveConvoyMissionKind::Raid if is_in_place && may_raid(facts, &power, route) => {
                 forces.raiders.push(task_force_id.clone());
@@ -71,10 +75,14 @@ fn route_forces(
         }
     }
     for (air_wing_id, wing) in &world.entities().air_wings {
-        let patrols_route = wing.directive.as_ref().is_some_and(|directive| {
-            directive.directive == ActiveAirDirectiveKind::ReconNavalPatrol
-                && is_on_route(facts, route_id, directive.target_hex).unwrap_or(false)
+        let patrol_target = wing.directive.as_ref().and_then(|directive| {
+            (directive.directive == ActiveAirDirectiveKind::ReconNavalPatrol)
+                .then_some(directive.target_hex)
         });
+        let patrols_route = match patrol_target {
+            Some(target_hex) => lies_on_route(facts, route_id, target_hex)?,
+            None => false,
+        };
         if !patrols_route || is_storm_at(world, wing.airfield_hex) {
             continue;
         }
@@ -87,7 +95,19 @@ fn route_forces(
             forces.escorting_wings.push(air_wing_id.clone());
         }
     }
-    forces
+    Ok(forces)
+}
+
+/// Returns `true` when `sea_hex` lies in a sea zone of the route. A failed scenario lookup is an
+/// internal fault here, where the rule check would only refuse the action.
+fn lies_on_route(
+    facts: &WorldFacts<'_>,
+    route_id: &ConvoyRouteId,
+    sea_hex: HexId,
+) -> Result<bool, NavalAirError> {
+    is_on_route(facts, route_id, sea_hex).map_err(|breach| {
+        NavalAirError::new(crate::NavalAirErrorCode::SimCoreError, breach.message)
+    })
 }
 
 /// One route's part of the step, drawn before the first write.
@@ -199,7 +219,7 @@ pub(crate) fn resolve_routes(world: &mut WorldState) -> Result<NavalAirOutcome, 
     for (route_id, route) in scenario.convoy_routes() {
         let facts = WorldFacts::new(world);
         let forces = if route_state(&facts, route) == RouteState::Active {
-            route_forces(&facts, world, route_id, route)
+            route_forces(&facts, world, route_id, route)?
         } else {
             RouteForces::default()
         };

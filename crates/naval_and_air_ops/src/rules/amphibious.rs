@@ -8,11 +8,12 @@ use super::{
     RuleBreach, RuleResult, acting_ground_unit, acting_task_force, has_friendly_owner, on_map,
     require_adjacent, require_fuel, require_land, require_no_storm,
 };
-use crate::diplomacy::{Stance, is_hostile, stance};
+use crate::diplomacy::{Stance, can_be_fought, stance};
 use crate::facts::{GroundUnitFacts, RuleFacts, UnitPlace};
 use ground_and_supply::attack_fuel_cost;
 
-/// Checks `EmbarkGroundUnit`.
+/// Checks `EmbarkGroundUnit`: a controlled, unspent unit on land next to the Task Force, no storm
+/// at either hex, and a spare berth.
 pub(super) fn check_embarkation(
     facts: &impl RuleFacts,
     unit_id: &UnitId,
@@ -84,7 +85,8 @@ fn check_landing(
     Ok(Landing { unit, target })
 }
 
-/// Checks `DisembarkGroundUnit`.
+/// Checks `DisembarkGroundUnit`: the shared landing rules, a friendly coast, and no unit that the
+/// active side can see on the target.
 pub(super) fn check_disembarkation(
     facts: &impl RuleFacts,
     task_force_id: &TaskForceId,
@@ -107,7 +109,9 @@ pub(super) fn check_disembarkation(
     Ok(())
 }
 
-/// Checks `AmphibiousAssault`.
+/// Checks `AmphibiousAssault`: the shared landing rules, a coast that is hostile or unowned, no
+/// visible unit that cannot be fought (non-hostile, or hostile under a controlling power that is
+/// not active), and fuel for the unit's attack.
 pub(super) fn check_assault(
     facts: &impl RuleFacts,
     task_force_id: &TaskForceId,
@@ -134,13 +138,13 @@ pub(super) fn check_assault(
             ));
         }
     }
-    let has_visible_bystander = facts
+    let is_blocked_by_visible_unit = facts
         .seen_ground_unit_owner_at(landing.target)
-        .is_some_and(|owner| !is_hostile(facts, active_power, &owner));
-    if has_visible_bystander {
+        .is_some_and(|owner| !can_be_fought(facts, active_power, &owner));
+    if is_blocked_by_visible_unit {
         return Err(RuleBreach::new(
             ValidationErrorCode::TargetOccupied,
-            "a unit that is not hostile holds the target hex",
+            "a unit that cannot be fought holds the target hex",
         ));
     }
     let unit_stats = facts

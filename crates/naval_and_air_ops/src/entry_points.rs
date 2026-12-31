@@ -200,7 +200,7 @@ pub fn resolve_convoy_operations(world: &mut WorldState) -> Result<NavalAirOutco
 /// # Errors
 ///
 /// Returns `PreconditionFailed` without mutation when `power` is not a major power of the
-/// scenario.
+/// scenario. Any other code is an internal fault.
 pub fn expire_power_missions(
     world: &mut WorldState,
     power: &MajorPowerId,
@@ -214,7 +214,7 @@ pub fn expire_power_missions(
 ///
 /// # Errors
 ///
-/// Returns `SimCoreError` only on an internal fault.
+/// It has no precondition. Any error, `SimCoreError` or `IntegerOverflow`, is an internal fault.
 pub fn expire_air_interdiction(
     world: &mut WorldState,
     starting_side: PlayableSide,

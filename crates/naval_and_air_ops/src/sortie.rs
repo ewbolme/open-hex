@@ -153,7 +153,7 @@ impl Sortie {
             return Ok(());
         }
         let coordinate = world.hex_coord(self.target).map_err(map_sim_error)?;
-        let mut rating_total: u16 = 0;
+        let mut battery_attack: u128 = 0;
         for (attachment_id, attachment) in &world.entities().fixed_attachments {
             let fires = attachment.hex == self.target
                 && attachment.aa_rating > 0
@@ -161,7 +161,7 @@ impl Sortie {
             if !fires {
                 continue;
             }
-            rating_total = rating_total.saturating_add(attachment.aa_rating);
+            battery_attack += attachment_attack_weight(attachment.aa_rating);
             let battery = CombatParticipantRef::FixedAttachment {
                 id: attachment_id.clone(),
             };
@@ -171,7 +171,7 @@ impl Sortie {
             self.batteries
                 .push(participant(battery, &battery_owner, coordinate));
         }
-        self.take_anti_aircraft_fire(attachment_attack_weight(rating_total))
+        self.take_anti_aircraft_fire(battery_attack)
     }
 
     /// Takes the anti-aircraft fire of the ships of `fleet`.

@@ -53,6 +53,18 @@ pub(crate) fn is_hostile(
     can_attack_or_raid(diplomacy, power, owner).unwrap_or(false)
 }
 
+/// Returns `true` when a ground unit of `owner` is fought by a landing of `power`: the owner is
+/// hostile and its controlling power is active, which `ground_and_supply` requires of a defender.
+pub(crate) fn can_be_fought(
+    diplomacy: &impl DiplomaticStatusView,
+    power: &MajorPowerId,
+    owner: &NationId,
+) -> bool {
+    let has_active_controller = controlling_power(diplomacy, owner)
+        .is_some_and(|controller| is_active_nation(diplomacy, &NationId::Major { id: controller }));
+    is_hostile(diplomacy, power, owner) && has_active_controller
+}
+
 /// Returns `true` when `power` may use bases and coasts of `owner`.
 pub(crate) fn is_friendly(
     diplomacy: &impl DiplomaticStatusView,

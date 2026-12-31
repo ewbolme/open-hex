@@ -12,7 +12,7 @@ use crate::diplomacy::is_hostile;
 use crate::facts::RuleFacts;
 use crate::{FERRY_RANGE_MULTIPLIER, MAX_AIR_DIRECTIVE_RADIUS_HEXES};
 
-/// Checks `RebaseAirWing`.
+/// Checks `RebaseAirWing`: a different friendly airfield within the ferry range, and fuel.
 pub(super) fn check_rebase(
     facts: &impl RuleFacts,
     air_wing_id: &AirWingId,
@@ -62,7 +62,10 @@ fn require_hostile_target(
     }
 }
 
-/// Checks `SetAirDirective`.
+/// Checks `SetAirDirective`. `StandDown` needs only a controlled wing, spent or not. Any other
+/// mission needs an unspent wing, a target in range with a permitted radius, no storm at the
+/// airfield or target, land for missions against the ground, a hostile owner for interdiction
+/// and bombing, and fuel.
 pub(super) fn check_directive(
     facts: &impl RuleFacts,
     air_wing_id: &AirWingId,

@@ -171,11 +171,17 @@ impl RuleFacts for WorldFacts<'_> {
             .ground_units
             .get(unit_id)?
             .owner_nation;
+        if !is_active_nation(self.world, owner) {
+            // No view lists a unit of a non-active nation, so the rules must not see it either.
+            return None;
+        }
         if self.is_own_side(owner) {
             return Some(owner.clone());
         }
-        let visibility = derive_side_visibility(self.world, self.active_side_id.as_ref()?).ok()?;
-        visibility.is_visible(hex).then(|| owner.clone())
+        // A failed visibility lookup reads as "seen", which makes the landing rules refuse.
+        let is_seen = derive_side_visibility(self.world, self.active_side_id.as_ref()?)
+            .map_or(true, |visibility| visibility.is_visible(hex));
+        is_seen.then(|| owner.clone())
     }
 }
 

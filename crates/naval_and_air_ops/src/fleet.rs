@@ -1,11 +1,11 @@
-//! Task Forces in an engagement: a working copy of their ships, the naval exchange of design
-//! section 2.5, and the commit of its losses.
+//! Task Forces in an engagement: a working copy of their ships and the plan of the naval
+//! exchange of design section 2.5. `fleet_losses` commits the planned losses.
 
 use std::collections::BTreeSet;
 
 use sim_core::{
-    EffectiveNavalStats, EntityRngKey, HexId, NationId, NavalShipClass, ShipId, SimPhaseId,
-    TaskForceId, VeterancyXp, WorldState,
+    EffectiveNavalStats, EntityRngKey, HexId, NationId, NavalShipClass, PortShipState, ShipId,
+    ShipRecord, SimPhaseId, TaskForceId, UnitTypeId, VeterancyXp, WorldState,
 };
 
 use crate::error::{NavalAirError, map_sim_error};
@@ -28,28 +28,78 @@ pub(crate) struct ShipInBattle {
     pub loss_bps: u16,
 }
 
+/// What a ship at sea and a docked ship have in common, read from either record.
+struct ShipSheet<'world> {
+    /// Ship template.
+    unit_type_id: &'world UnitTypeId,
+    /// Nation that owns the ship.
+    owner_nation: &'world NationId,
+    /// Hit points.
+    hp_bps: u16,
+    /// Experience.
+    veterancy: VeterancyXp,
+    /// Refit tier, which selects the template's statistics.
+    refit_tier: u8,
+}
+
+impl<'world> From<&'world ShipRecord> for ShipSheet<'world> {
+    /// Reads a ship that sails in a Task Force.
+    fn from(ship: &'world ShipRecord) -> Self {
+        Self {
+            unit_type_id: &ship.unit_type_id,
+            owner_nation: &ship.owner_nation,
+            hp_bps: ship.hp_bps,
+            veterancy: ship.veterancy,
+            refit_tier: ship.refit_tier,
+        }
+    }
+}
+
+impl<'world> From<&'world PortShipState> for ShipSheet<'world> {
+    /// Reads a docked ship.
+    fn from(ship: &'world PortShipState) -> Self {
+        Self {
+            unit_type_id: &ship.unit_type_id,
+            owner_nation: &ship.owner_nation,
+            hp_bps: ship.hp_bps,
+            veterancy: ship.veterancy,
+            refit_tier: ship.refit_tier,
+        }
+    }
+}
+
 impl ShipInBattle {
     /// Builds the working copy of one ship.
     fn new(
         world: &WorldState,
         ship_id: &ShipId,
-        owner_nation: &NationId,
-        unit_type_id: &sim_core::UnitTypeId,
-        strength: (u16, VeterancyXp, u8),
+        sheet: ShipSheet<'_>,
     ) -> Result<Self, NavalAirError> {
-        let (hp_bps, veterancy, refit_tier) = strength;
         let stats = world
             .static_scenario()
-            .effective_naval_stats(unit_type_id, refit_tier)
+            .effective_naval_stats(sheet.unit_type_id, sheet.refit_tier)
             .map_err(map_sim_error)?;
         Ok(Self {
             ship_id: ship_id.clone(),
-            owner_nation: owner_nation.clone(),
+            owner_nation: sheet.owner_nation.clone(),
             stats,
-            hp_bps,
-            veterancy,
+            hp_bps: sheet.hp_bps,
+            veterancy: sheet.veterancy,
             loss_bps: 0,
         })
+    }
+
+    /// Draws the loss that `fire` causes to this ship and adds it to the planned loss.
+    fn take_fire(
+        &mut self,
+        context: &DrawContext,
+        phase_id: SimPhaseId,
+        fire: Fire,
+    ) -> Result<(), NavalAirError> {
+        let entity_key = EntityRngKey::Ship(self.ship_id.clone());
+        let loss_bps = exchange_loss_bps(context, phase_id, entity_key, fire)?;
+        self.loss_bps = self.loss_bps.saturating_add(loss_bps);
+        Ok(())
     }
 
     /// Returns `true` for a submarine, which only `asw` can hit.
@@ -106,16 +156,10 @@ impl Squadron {
             .task_forces
             .get(task_force_id)
             .ok_or(NavalAirError::precondition("the task force does not exist"))?;
-        let ships = task_force.ships.iter().map(|(ship_id, ship)| {
-            let strength = (ship.hp_bps, ship.veterancy, ship.refit_tier);
-            ShipInBattle::new(
-                world,
-                ship_id,
-                &ship.owner_nation,
-                &ship.unit_type_id,
-                strength,
-            )
-        });
+        let ships = task_force
+            .ships
+            .iter()
+            .map(|(ship_id, ship)| ShipInBattle::new(world, ship_id, ship.into()));
         Ok(Self {
             task_force_id: Some(task_force_id.clone()),
             owner_nation: task_force.owner_nation.clone(),
@@ -141,14 +185,7 @@ impl Squadron {
                 .port_ships
                 .get(ship_id)
                 .ok_or(NavalAirError::precondition("a ship is not docked"))?;
-            let strength = (ship.hp_bps, ship.veterancy, ship.refit_tier);
-            ShipInBattle::new(
-                world,
-                ship_id,
-                &ship.owner_nation,
-                &ship.unit_type_id,
-                strength,
-            )
+            ShipInBattle::new(world, ship_id, ship.into())
         });
         Ok(Self {
             task_force_id: None,
@@ -228,9 +265,7 @@ fn take_broadside(
             durability,
             attack_divisor: 1,
         };
-        let entity_key = EntityRngKey::Ship(ship.ship_id.clone());
-        let loss_bps = exchange_loss_bps(context, phase_id, entity_key, fire)?;
-        ship.loss_bps = ship.loss_bps.saturating_add(loss_bps);
+        ship.take_fire(context, phase_id, fire)?;
     }
     Ok(())
 }
@@ -285,9 +320,7 @@ pub(crate) fn plan_air_strike(
             durability,
             attack_divisor,
         };
-        let entity_key = EntityRngKey::Ship(ship.ship_id.clone());
-        let loss_bps = exchange_loss_bps(context, phase_id, entity_key, fire)?;
-        ship.loss_bps = ship.loss_bps.saturating_add(loss_bps);
+        ship.take_fire(context, phase_id, fire)?;
     }
     Ok(())
 }

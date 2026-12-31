@@ -1,4 +1,5 @@
-//! Hex geometry shared by missions and support: sectors and neighbours.
+//! Hex geometry shared by missions and support: the sector of a mission and the hexes within
+//! reach of a hex.
 
 use sim_core::{HexCoord, HexId, StaticScenario, hex_distance};
 

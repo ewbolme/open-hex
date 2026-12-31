@@ -6,10 +6,11 @@ use ground_and_supply::{
 };
 use sim_core::{HexCoord, HexId, NationId, TaskForceId, UnitId, WorldState};
 
-use crate::diplomacy::is_hostile;
+use crate::diplomacy::can_be_fought;
 use crate::error::{NavalAirError, map_ground_error, map_sim_error};
 use crate::fuel::spend_fuel;
-use crate::sea::{active_side_id, reveal};
+use crate::sea::reveal;
+use crate::sides::active_side_id;
 use crate::support::{coastal_battery_total, support_ground_attack};
 use crate::types::NavalAirOutcome;
 use crate::{
@@ -58,7 +59,8 @@ pub(crate) fn embark_ground_unit(
     Ok(NavalAirOutcome::default())
 }
 
-/// Lands a unit on a friendly coast; it is spent for the turn.
+/// Lands a unit on a friendly coast; it is spent for the turn. A unit of a non-active nation on
+/// the target, which the validator cannot see, stops the landing and the unit stays aboard.
 ///
 /// # Errors
 ///
@@ -70,20 +72,32 @@ pub(crate) fn disembark_ground_unit(
     target_hex: HexCoord,
 ) -> Result<NavalAirOutcome, NavalAirError> {
     let target = world.hex_id(target_hex).map_err(map_sim_error)?;
-    world
-        .disembark_ground_unit(unit_id, target)
-        .map_err(map_sim_error)?;
+    if world.ground_unit_at(target).is_some() {
+        // Only a unit of a non-active nation, which no view lists, can stand here unrefused.
+        keep_unit_aboard(world, unit_id)?;
+    } else {
+        world
+            .disembark_ground_unit(unit_id, target)
+            .map_err(map_sim_error)?;
+    }
     anchor_task_force(world, task_force_id)?;
     Ok(NavalAirOutcome::default())
+}
+
+/// Spends a unit whose landing was stopped: it stays aboard and cannot act again this turn.
+fn keep_unit_aboard(world: &mut WorldState, unit_id: &UnitId) -> Result<(), NavalAirError> {
+    world
+        .set_ground_unit_mp_and_acted(unit_id, 0, true)
+        .map_err(map_sim_error)
 }
 
 /// What the landing unit finds on the target hex.
 enum Shore {
     /// No unit holds the hex.
     Empty,
-    /// A hostile unit holds the hex and is fought.
+    /// A hostile unit under an active controlling power holds the hex and is fought.
     Defended(UnitId),
-    /// A unit that is not hostile holds the hex, which the active side could not see.
+    /// A unit that cannot be fought holds the hex, which the active side could not see.
     HeldByBystander,
 }
 
@@ -92,12 +106,12 @@ fn shore_at(world: &WorldState, target: HexId) -> Shore {
     let Some(occupant_id) = world.ground_unit_at(target) else {
         return Shore::Empty;
     };
-    let is_hostile_occupant = world
+    let is_fought = world
         .entities()
         .ground_units
         .get(occupant_id)
-        .is_some_and(|occupant| is_hostile(world, world.active_power(), &occupant.owner_nation));
-    if is_hostile_occupant {
+        .is_some_and(|occupant| can_be_fought(world, world.active_power(), &occupant.owner_nation));
+    if is_fought {
         Shore::Defended(occupant_id.clone())
     } else {
         Shore::HeldByBystander
@@ -115,7 +129,8 @@ pub(crate) struct AssaultOrder<'action> {
 }
 
 /// Lands a unit on a coast that is hostile or unowned: fights its defender with support, takes
-/// it without combat when empty, or stays aboard when an unseen bystander holds it.
+/// it without combat when empty, or stays aboard when an unseen unit that cannot be fought holds
+/// it.
 ///
 /// # Errors
 ///
@@ -147,20 +162,17 @@ pub(crate) fn amphibious_assault(
     spend_fuel(world, &power, attack_fuel_cost(fuel_use))?;
     let sea_hex = anchor_task_force(world, order.task_force_id)?;
     let outcome = match shore {
-        Shore::Empty => take_empty_shore(world, order.unit_id, target, &owner_nation)?,
+        Shore::Empty => take_empty_shore(world, order.unit_id, target, &owner_nation),
         Shore::Defended(defender_id) => {
-            storm_shore(world, order.unit_id, sea_hex, &defender_id, target)?
+            storm_shore(world, order.unit_id, sea_hex, &defender_id, target)
         }
-        Shore::HeldByBystander => {
-            world
-                .set_ground_unit_mp_and_acted(order.unit_id, 0, true)
-                .map_err(map_sim_error)?;
-            reveal(world, &own_side, &[target])?;
-            NavalAirOutcome::default()
-        }
+        Shore::HeldByBystander => keep_unit_aboard(world, order.unit_id)
+            .and_then(|()| reveal(world, &own_side, &[target]))
+            .map(|()| NavalAirOutcome::default()),
     };
+    // Support never outlives the assault, also when a later step failed.
     world.clear_combat_support();
-    Ok(outcome)
+    outcome
 }
 
 /// Lands on an empty hex and captures it.

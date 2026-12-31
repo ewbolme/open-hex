@@ -15,7 +15,7 @@ use crate::facts_world::hex_owner;
 use crate::fleet::Squadron;
 use crate::geometry::sector_covers;
 use crate::reports::{ReportSide, engagement_report};
-use crate::sea::{active_side_id, opposing_side_id};
+use crate::sides::{active_side_id, opposing_side_id};
 use crate::sortie::Sortie;
 use crate::types::NavalAirOutcome;
 use crate::weather::is_storm_at;
@@ -188,8 +188,9 @@ pub(crate) fn support_ground_attack(
         sortie.take_ground_fire(world, &power)?;
         Some(sortie)
     };
-    let ships = bombardment(world, &power, target)?;
-    let ship_bonus = bombardment_bonus_bps(ships.gun_total, coastal_battery_total(world, target));
+    let shore_fire = bombardment(world, &power, target)?;
+    let ship_bonus =
+        bombardment_bonus_bps(shore_fire.gun_total, coastal_battery_total(world, target));
     let air_bonus = sortie.as_ref().map_or(0, |sortie| {
         close_air_support_bonus_bps(sortie.mission_yield(|stats| stats.ground_attack))
     });
@@ -209,7 +210,7 @@ pub(crate) fn support_ground_attack(
         BTreeSet::new()
     };
     let supporting_task_forces = if ship_bonus > 0 {
-        ships.task_forces
+        shore_fire.task_forces
     } else {
         BTreeSet::new()
     };
