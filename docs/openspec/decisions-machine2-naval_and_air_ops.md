@@ -74,3 +74,14 @@
 - **Affected Contracts / Cuts:** `turn_engine` (hook renamed `expire_power_missions`), `standard_ai`.
 - **How to Revisit:** Design §2.4 and §2.8. These changes are material, so a second review follows.
 - **Note on blindness:** Three reviewers opened this ledger in iteration 1. Later dispatches tell reviewers not to.
+
+### DEC-M2-007 — Design review iteration 2 triage (`REV-054`–`REV-082`) and review completion
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium (0 Blockers, 8 Majors, 21 Nits; 28 accepted, 1 deferred to the build)
+- **Related Findings:** `REV-054`–`REV-082`; deferred `REV-076`
+- **Decision:** A convoy route is active exactly when the economy ships goods, including port access. Mission expiry covers capitulated powers and their minors, and forces of capitulated nations are ignored everywhere. Formulas round once at the end. Support function renamed `resolve_ground_attack_support`. No third review.
+- **Rationale:** The changes correct mismatches and missing cases without changing the design's structure. The build's test and code audits check them against real code.
+- **Main Alternative & Trade-off:** A third review might find more wording issues, at the cost of another full reviewer run.
+- **Affected Contracts / Cuts:** `turn_engine` must call `expire_power_missions` after a major power capitulates and reconcile captured bases inside the capturing closure.
+- **How to Revisit:** Design §2.2.3 and §2.8.
