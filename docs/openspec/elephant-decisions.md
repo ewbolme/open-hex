@@ -1382,6 +1382,30 @@
 - **Affected Contracts / Cuts:** `turn_engine` (Step 5 Code Critic starting now).
 - **How to Revisit:** Any finding surfaced by Code Critic Iteration 1 will be triaged under Code Review Policy before Confirmation 3.
 
+### DEC-096 — Cut 11 (`turn_engine`) Step 5 Code Critic Iteration 1 Triage & Repairs (`CODE-001`–`CODE-010`)
+- **Authority:** Elephant decision (delegated upfront by user — Step 5 Executive Triage under Code Review Policy)
+- **Cut:** `turn_engine` (`crates/turn_engine/src/{lib,engine,lifecycle,reconciliation}.rs`, `crates/turn_engine/src/unit_tests/attack_and_reconciliation.rs`, `crates/turn_engine/tests/init_and_conformance.rs`)
+- **Impact:** Medium (closes all 5 Majors and 5 Nits from first-pass `APPROVED` Code Critic Iteration 1 [`3486871`], tightening fail-closed facility lookup errors, adding focused regression coverage for `CODE-001`–`CODE-003`, deduplicating lifecycle/reconciliation helpers, bounding capitulated-power skip loops, and documenting `# Poisoned Sessions` on `TurnEngine`)
+- **Related Findings:** `turn_engine` `code_critic_report.md` Iteration 1 (`APPROVED`: `0` Blockers, `5` Majors `CODE-001`–`CODE-005`, `5` Nits `CODE-006`–`CODE-010`, `0` compactions, all `7/7` production files cleanly full-audited; commits `f6f6b64`, `e164a4f`, `590d49f`)
+- **Decision:** Accepted all 10 findings:
+  1. Re-exported `execute_attack_hex_fenced` under `#[cfg(test)]` (`f6f6b64`) and spawned a fresh Step 5.3 `sdd_egm_red_implementer` (`37c577c9-a39c-453a-8cc4-f7f5e2e5f169`) to append strictly 3 regression tests (`+90/-0` lines, zero edits to existing 72 tests): `CODE-001` True Red out-of-bounds `HexCaptured`, `CODE-002` `execute_attack_hex_fenced` `PreconditionFailed` clearing `combat_support` with `should_poison == false`, and `CODE-003` `TurnEngine::from_scenario` mapping `SimErrorCode::IntegerOverflow` -> `TurnEngineErrorCode::IntegerOverflow` (`e164a4f`).
+  2. Applied all production repairs (`590d49f`): fail-closed `hex_id`/`static_hex` lookup in `reconcile_captured_facilities` (`CODE-001`), extracted `evaluate_capitulations_and_victory` (`CODE-004`), added `# Poisoned Sessions` rustdoc section on `TurnEngine` (`CODE-005`), bounded both capitulated-power skip loops with fail-closed checks (`CODE-006`), extracted `advance_to_turn_cursor` (`CODE-007`), extracted `reconcile_annotated_facilities` (`CODE-008`), removed unused `run_supply_refresh` flag (`CODE-009`), and removed redundant `allow(dead_code)` on `TurnEngine::session` (`CODE-010`).
+- **Rationale:** Every finding was surgical, genuine, and improved fail-closed safety, test coverage, or `AGENTS.md` readability with zero bloat or churn.
+- **Main Alternative & Trade-off:** Defer Majors/Nits after first-pass `APPROVED`. Declined under Code Review Policy (*"accept all code-review requests except demands for excessive additional tests"*).
+- **Affected Contracts / Cuts:** `turn_engine` (Cut 11).
+- **How to Revisit:** Re-verified via adversarial diff self-check, `.test_lock.json` (`b48782881cd6a7c6b5fd73139585fe09b473987ae16fcb6a5a540370ff4d418e`), `75/75` native, `2/2` `wasm32`, `830/830` workspace, `2/2` Windows NTFS junctions, and `xtask check`.
+
+### DEC-097 — Cut 11 (`turn_engine`) Confirmation 3 Approval & Step 6 Finalization (`VERIFIED`)
+- **Authority:** Elephant decision (delegated upfront by user — Confirmation 3 gate & Step 6 Finalization)
+- **Cut:** `turn_engine` (`crates/turn_engine`, `docs/openspec/specs/turn_engine/design.md`)
+- **Impact:** High (completes Cut 11 — the pure-Rust four-domain match orchestrator and action-only replay runner — at `sdd_impl_status: VERIFIED`, unblocking Cut 12 `match_protocol` and Machine 2's Cut 13 `standard_ai` once peer-reviewed and owner-merged into `origin/goal-mode`)
+- **Related Findings:** `turn_engine` `code_critic_report.md` Iteration 1 (`APPROVED`, `0` Blockers; all 10 findings repaired and verified); `75/75` native tests, `2/2` `wasm32-unknown-unknown` `wasm_parity` tests (`0.20s`, bit-identical SHA-256 digests), `830/830` workspace tests (`104` binaries), `2/2` `scenario_schema` Windows NTFS junction tests, `xtask check` (`151` files, `PROTOCOL_ABI_VERSION` unchanged), `fmt`, native & `wasm32` `clippy -D warnings`, `RUSTDOCFLAGS=-D warnings cargo doc`
+- **Decision:** Approved Confirmation 3 (`1. Proceed to Finalization (Recommended)` — no Code Critic Iteration 2 required since Iteration 1 reported `BlockerCount == 0` and the Elephant completed the adversarial diff self-check over `590d49f`), marked all 6 §4.1 deliverables `[x]` and `sdd_impl_status: VERIFIED`, unlocked `.test_lock.json`, retained `code_critic_report.md`, and pushed `origin/cut-11-turn-engine` for Machine 2 peer review (without merging into `goal-mode` yet per the symmetric owner-merge rule).
+- **Rationale:** All 72 original + 3 Step 5.3 tests, `wasm32` parity, full workspace regression suite, `xtask check`, and SDD-EGM lint/health pass cleanly with zero Blockers and zero upstream modifications.
+- **Main Alternative & Trade-off:** Run a second Code Critic swarm over `590d49f`. Declined per `SKILL.md` Step 5.3 (`BlockerCount == 0` uses adversarial diff self-check + Confirmation 3) to conserve quota for Cut 12 (`match_protocol`) and remaining peer reviews.
+- **Affected Contracts / Cuts:** `turn_engine` (Cut 11 complete; pushed for Machine 2 review), `match_protocol` (Cut 12 next after Cut 11 owner-merge), `standard_ai` (Cut 13), `wasm_bridge` (Cut 14).
+- **How to Revisit:** Address any feedback from Machine 2's `m2-review-of-turn_engine.md` in at most one bounded revision pass before owner-merging `cut-11-turn-engine` (incorporating `origin/goal-mode` @ `67a5bc4`) into `origin/goal-mode`.
+
 
 
 

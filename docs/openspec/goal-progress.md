@@ -1,31 +1,31 @@
 # Open-Hex Goal Progress
 
-- **Status:** IN PROGRESS — Cut 11 (`turn_engine`) Step 4 Green implementation verified & committed (`608d7df`, `DEC-095`). Executing **`/sdd-egm-build turn_engine` Step 5 (7-lens Code Critic Swarm Iteration 1)**. Machine 2 owner-merged Cut 17 (`europe_atlantic_scenario`) to `origin/goal-mode` @ `67a5bc4` (deferred merge until Cut 11's owner-merge).
-- **Timestamp:** 2026-12-31T21:38:00-06:00 (`2027-01-01T03:38:00Z`)
+- **Status:** CUT 11 (`turn_engine`) **`VERIFIED`** & pushed on `origin/cut-11-turn-engine` for Machine 2 peer review! (Machine 2 owner-merged Cut 17 `europe_atlantic_scenario` @ `67a5bc4` into `origin/goal-mode`.) Ready to await Machine 2's `m2-review-of-turn_engine.md`, owner-merge Cut 11 (incorporating `67a5bc4`), and start Cut 12 (`match_protocol`).
+- **Timestamp:** 2026-12-31T21:54:00-06:00 (`2027-01-01T03:54:00Z`)
 - **Branch:** `cut-11-turn-engine` (merged `origin/goal-mode` @ `376720d`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 11 Starting Revision:** `9992cb9` (`CutBase = 6f6f8a864e3719e30333641211674960707b37d8`)
-- **Last Completed Cut:** Cut 10 `naval_and_air_ops` (`9992cb9` on `origin/goal-mode`); Track A Cut 2/9 fix `DEC-088` pushed (`376720d`); Machine 2 owner-merged Cut 17 `europe_atlantic_scenario` (`67a5bc4` on `origin/goal-mode`)
-- **Current Cut:** **Cut 11 `turn_engine`** (depends on `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`)
-- **Current Phase:** `/sdd-egm-build turn_engine` — Step 5 Code Critic Swarm Iteration 1 (Confirmation 2 approved via `DEC-095`)
-- **Active Workers:** Launching `sdd_egm_synthesizer_code_critic` Iter 1 (`reusable red_worker_id`: `410027c4-a456-48b2-848b-8bd9044a0c45`)
-- **Test Lock State:** LOCKED (`16` files intact; `LOCK_DIGEST = 068aea34238116c653cf42102d52215f688c8458c7dafc24d1f0febee0053a57`; `LOCK_COMMIT = 6777100`)
+- **Last Completed Cut:** **Cut 11 `turn_engine` (`VERIFIED` on `cut-11-turn-engine`, awaiting Machine 2 peer review)**; Machine 2 owner-merged Cut 17 `europe_atlantic_scenario` (`67a5bc4` on `origin/goal-mode`)
+- **Current Cut:** Cut 11 `turn_engine` (peer-review hand-off) -> Cut 12 `match_protocol` (after Cut 11 owner-merge)
+- **Current Phase:** Step 6 Finalization complete (`DEC-096`, `DEC-097`) — pushing `origin/cut-11-turn-engine`
+- **Active Workers:** None (zero running subagents)
+- **Test Lock State:** UNLOCKED (Step 6 finalized; `.test_lock.json` removed)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-095`; next ID **`DEC-096`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-097`; next ID **`DEC-098`**)
 
 ---
 
 ## Latest Quota Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-31T21:38:00-06:00` (`2027-01-01T03:38:00Z`) — **STRICT 10% QUOTA GUARD ACTIVE ACROSS ALL POOLS**
-  - `gemini-weekly`: **`78.67%` remaining**, resets `2027-01-07T22:00:39Z`
-  - `gemini-5h`: **`39.12%` remaining**, resets `2027-01-01T05:45:28Z`
+- **Checked At:** `2026-12-31T21:51:00-06:00` (`2027-01-01T03:51:00Z`) — **STRICT 10% QUOTA GUARD ACTIVE ACROSS ALL POOLS**
+  - `gemini-weekly`: **`76.73%` remaining**, resets `2027-01-07T22:00:39Z`
+  - `gemini-5h`: **`33.60%` remaining**, resets `2027-01-01T05:45:28Z`
   - `3p-weekly`: `60.53%` remaining, resets `2027-01-06T00:21:23Z`
-  - `3p-5h`: `100.00%` remaining, resets `2027-01-01T08:38:34Z`
+  - `3p-5h`: `100.00%` remaining, resets `2027-01-01T08:51:02Z`
 
 ---
 
-## Reconciled Section 5 Dependency-Ordered Checklist (10 / 17 Completed)
+## Reconciled Section 5 Dependency-Ordered Checklist (12 / 17 Completed or Pushed for Review)
 
 | # | Cut Slug | Depends On | Reconciled Status | Key Paths / Verification Notes |
 | :-: | :--- | :--- | :--- | :--- |
@@ -39,7 +39,7 @@
 | 8 | `economy_and_production` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/economy_and_production` (`0bf3425`; `87/87` native + `2/2` `wasm32`) |
 | 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/campaign_and_events` (`1010cbf` -> `c506cfa`; `100/100` native + `2/2` `wasm32`, Machine 2 peer review addressed `DEC-087`) |
 | 10 | `naval_and_air_ops` | `sim_core`, `fog_of_war`, `ground_and_supply` | **Completed & Verified (`VERIFIED`)** *(Machine 2 owner-merged @ `9992cb9`)* | `crates/naval_and_air_ops` (`8f62e6e` -> peer note `15de632`/`f96c72f` -> Machine 2 revision `2f4869b`/`28e2aef` -> merged `9992cb9`; `173/173` native + `2/2` `wasm32`) |
-| 11 | `turn_engine` | `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops` | **In Progress (Machine 1 on `cut-11-turn-engine`)** | `docs/openspec/specs/turn_engine/` *(push branch for Machine 2 review, then Machine 1 merges into `origin/goal-mode`)* |
+| 11 | `turn_engine` | `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops` | **Completed & Verified (`VERIFIED`), Pushed for M2 Review** (`origin/cut-11-turn-engine`) | `crates/turn_engine` (`590d49f`; `75/75` native + `2/2` `wasm32` + `830/830` workspace + `2/2` NTFS junctions + `xtask check`; `0` Code Critic Blockers) |
 | 12 | `match_protocol` | `turn_engine` | Pending **(Machine 1 on `cut-12-match-protocol`)** | `docs/openspec/specs/match_protocol/` *(branch after Cut 11 merges into `origin/goal-mode`)* |
 | 13 | `standard_ai` | `turn_engine`, `tactical_executor` | **Assigned to Machine 2** (`origin/cut-13-standard-ai`) | Review & push `m1-review-of-standard_ai.md` to branch; Machine 2 merges |
 | 14 | `wasm_bridge` | `scenario_schema`, `turn_engine`, `match_protocol`, `tactical_executor`, `standard_ai` | **Assigned to Machine 2** (`origin/cut-14-wasm-bridge`) | Review & push `m1-review-of-wasm_bridge.md` to branch; Machine 2 merges |
@@ -64,6 +64,6 @@
 
 ## Exact Next Action
 
-1. Complete Step 5 Code Critic Swarm Iteration 1 over `crates/turn_engine/{Cargo.toml,src/*.rs}`, triage findings, apply any accepted repairs, confirm Confirmation 3, and finalize Step 6 (`VERIFIED`).
-2. Push `origin/cut-11-turn-engine` for Machine 2 peer review, respond/revise once if needed, then owner-merge Cut 11 (incorporating `origin/goal-mode` @ `67a5bc4`) into `origin/goal-mode`.
-3. Watch `origin` for Machine 2's next cut branch (`cut-13-standard-ai`, etc.) and start Cut 12 (`match_protocol`) once Cut 11 merges.
+1. Watch `origin/cut-11-turn-engine` for Machine 2's `docs/openspec/peer-notes/m2-review-of-turn_engine.md`.
+2. Address any accepted notes under `## Owner Response` (at most one bounded revision pass), then owner-merge `cut-11-turn-engine` (incorporating `origin/goal-mode` @ `67a5bc4`, and soak `scenarios/europe_atlantic` against `TurnEngine`!) into `origin/goal-mode`.
+3. Immediately start Cut 12 (`match_protocol`) on `cut-12-match-protocol` once Cut 11 lands on `origin/goal-mode`. Watch `origin` for Machine 2's subsequent cut branches (`cut-13-standard-ai`, etc.).

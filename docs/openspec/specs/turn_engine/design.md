@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-turn_engine
 sdd_level: COMPONENT
 sdd_implements: turn_engine
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # Design Specification: `turn_engine`
@@ -277,12 +277,12 @@ Pinned to the local workspace `rust-toolchain.toml` (`1.100.1`, Edition `2024`, 
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `crates/turn_engine/Cargo.toml` | unit, linter |
-| [ ] | `TurnEngine` | unit, linter |
-| [ ] | `SimulationEngine` implementation for `TurnEngine` | unit, linter |
-| [ ] | Action-only replay API (`ReplayStep`, `ReplayOutcome`, `replay_steps`, `replay_from_static_scenario`) | unit, linter |
-| [ ] | Error taxonomy (`TurnEngineError`, `TurnEngineErrorCode`, `ReplayError`, `ReplayStepError`) | unit, linter |
-| [ ] | Root `Cargo.toml` workspace registration | linter |
+| [x] | `crates/turn_engine/Cargo.toml` | unit, linter |
+| [x] | `TurnEngine` | unit, linter |
+| [x] | `SimulationEngine` implementation for `TurnEngine` | unit, linter |
+| [x] | Action-only replay API (`ReplayStep`, `ReplayOutcome`, `replay_steps`, `replay_from_static_scenario`) | unit, linter |
+| [x] | Error taxonomy (`TurnEngineError`, `TurnEngineErrorCode`, `ReplayError`, `ReplayStepError`) | unit, linter |
+| [x] | Root `Cargo.toml` workspace registration | linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 
