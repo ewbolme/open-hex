@@ -36,3 +36,27 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Decision:** The north edge moves down from beyond the North Cape to about the Arctic Circle. A straight map edge cannot follow a curved parallel, so the edge sits two to three hexes north of Arkhangelsk: it reaches about 67.3° N in mid-Scandinavia and lies south of the circle over Russia and the Atlantic. Frame: `160 × 92` hexes (14,720), twelve rows fewer than before.
 - **Consequences:** Murmansk, Narvik, Kiruna, Petsamo and the North Cape are off the map. Arkhangelsk replaces Murmansk as the northern Soviet port and convoy end. The Gällivare ore field and Luleå stay on the map, so Swedish ore ships through the Baltic only; the Narvik ore route is not modelled.
 - **How to Revisit:** `design.md` §2.3.1.
+
+### DEC-M2-104 — The north edge keeps Murmansk and Narvik (reverses `DEC-M2-103`)
+- **Authority:** User decision on 2026-12-31 ("leave murmansk and narvik they are important"; "convoys are important going to russia in the north - but we dont need the large mostly ice covered areas of the north pole")
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Medium
+- **Decision:** The frame is `160 × 104` hexes (16,640) again. The north edge lies two to three hexes north of the North Cape, so a convoy can round it to Murmansk. Nothing further north (Svalbard, the polar ice) is on the map. `DEC-M2-103` was a misreading of the user's message and is void.
+- **How to Revisit:** `design.md` §2.3.1.
+
+### DEC-M2-105 — Flat grid at H3 cell size, not H3's own cells
+- **Authority:** Elephant decision; the user left it to the Elephant's judgement for the MVP ("i'll trust your judgement for this mvp")
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Medium
+- **Question:** The user suggested that, without the polar region, the map could use H3's real resolution-4 cells with minor changes.
+- **Decision:** Keep the projected flat-top `odd-q` grid at H3 resolution-4 cell size. The harness keeps the projection constants, so each hex can be matched to a latitude, a longitude and so an H3 cell later.
+- **Reasoning:** The idea is probably workable: as far as the Elephant recalls H3's layout, Europe lies on three faces of its base shape, which unfold into one flat hex lattice. It was not verified (no H3 library is installed here). It would tilt and bend the map's look and vary hex size by roughly a fifth, and it gains little for a single-theatre game. It is the right question for a later whole-world map, as an architecture decision for both machines.
+
+### DEC-M2-106 — Design review iteration 1 triage
+- **Authority:** Elephant decision, never human approval
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** High
+- **Review:** `BLOCKED`: 1 blocker, 30 majors, 24 nits (55 findings; 7 of 7 reviewers; `ReviewDispatch: batch; peak 4/4; eligible 7`).
+- **Dispositions:** `REV-001` (blocker: the map source could not describe rail and road lines) accepted: a line table of waypoints. `REV-002`..`REV-038` accepted, six of them modified (`REV-002`, `REV-008`, `REV-012`, `REV-021`, `REV-029`, and `REV-013` as written). `REV-029` carries the new map frame of `DEC-M2-102` and `DEC-M2-104`, the added North African and Levant places, and the raised minimum counts (400 ground units, 100 ships, 50 air wings). `REV-039`..`REV-051` deferred to implementation. `REV-052`..`REV-055` accepted.
+- **Judgement calls:** no breakaway nation in this release (`REV-025`): Vichy France is a deferred option, so France's fall hands French North Africa to the conqueror (`REV-027`, stated as accepted). Victory: the engine's two routes only, with a check that a named list of Axis objectives out-scores the Allies (`REV-003`). A calendar sweep through every round without orders exercises events, decisions and first-winter supply (`REV-008`, `REV-013`); it hand-rolls a minimal round loop until `turn_engine` and `standard_ai` replace it.
+- **Next:** the frame change is material, so the review swarm runs again (iteration 2 of at most 3).
