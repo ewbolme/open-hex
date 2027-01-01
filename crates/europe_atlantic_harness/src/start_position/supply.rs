@@ -123,6 +123,7 @@ fn ground_units_in_supply(
             is_in_supply(world, *hex).map_err(|source| StartPositionError::UnitHex {
                 unit: unit.clone(),
                 hex: *hex,
+                map_width: world.static_scenario().map_width(),
                 source,
             })?;
         let count = counts.entry(power.clone()).or_default();

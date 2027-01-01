@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 
 use scenario_schema::HexCoord;
 
-use super::legend::MapSize;
+use super::grids::HexGrid;
 use super::table_rows::{NONE, TableRow, table_rows};
 use super::{MalformedSource, SourceTable};
+use crate::hex_label::hex_label;
 
 /// Columns of the sites table.
 const COLUMNS: &str = "name | x | y | victory points | civilian factories | \
@@ -35,17 +36,17 @@ pub(crate) struct Site {
     pub(crate) fort_level: u8,
 }
 
-/// Parses the sites table and refuses a second site with the same hex or name.
-pub(super) fn parse_sites(text: &str, size: MapSize) -> Result<Vec<Site>, MalformedSource> {
+/// Parses the sites table and refuses a site at sea and a second site with the same hex or name.
+pub(super) fn parse_sites(text: &str, grid: HexGrid<'_>) -> Result<Vec<Site>, MalformedSource> {
     let mut sites = Vec::new();
     let mut occupied_hexes = BTreeSet::new();
     let mut names = BTreeSet::new();
     for row in table_rows(SourceTable::Sites, text) {
-        let site = parse_site(&row, size)?;
+        let site = parse_site(&row, grid)?;
         if !occupied_hexes.insert(site.coord) {
             return Err(row.malformed(format!(
-                "hex ({}, {}) already has a site; merge the two rows",
-                site.coord.x, site.coord.y
+                "hex {} already has a site; merge the two rows",
+                hex_label(site.coord)
             )));
         }
         if let Some(name) = &site.name
@@ -59,7 +60,7 @@ pub(super) fn parse_sites(text: &str, size: MapSize) -> Result<Vec<Site>, Malfor
 }
 
 /// Parses one row of the sites table.
-fn parse_site(row: &TableRow<'_>, size: MapSize) -> Result<Site, MalformedSource> {
+fn parse_site(row: &TableRow<'_>, grid: HexGrid<'_>) -> Result<Site, MalformedSource> {
     let [
         name,
         x,
@@ -77,7 +78,7 @@ fn parse_site(row: &TableRow<'_>, size: MapSize) -> Result<Site, MalformedSource
             NONE => None,
             name => Some(row.text_field("name", name)?),
         },
-        coord: row.coordinate(size, x, y)?,
+        coord: row.coordinate(grid.size, x, y)?,
         victory_points: row.parse_field("number of victory points", victory_points)?,
         civilian_factories: row.parse_field("number of civilian factories", civilian_factories)?,
         military_factories: row.parse_field("number of military factories", military_factories)?,
@@ -86,6 +87,7 @@ fn parse_site(row: &TableRow<'_>, size: MapSize) -> Result<Site, MalformedSource
         depot_level: row.parse_field("depot level", depot_level)?,
         fort_level: row.parse_field("fort level", fort_level)?,
     };
+    row.require_land(grid, site.coord, "a site")?;
     if site.name.is_none() && site.victory_points > 0 {
         return Err(row.malformed("an unnamed site cannot have victory points; name it"));
     }

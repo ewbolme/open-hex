@@ -11,13 +11,16 @@ use economy_and_production::{EconomyError, start_power_economy_turn};
 use fog_of_war::{FowError, FowSession};
 use ground_and_supply::GroundError;
 use scenario_schema::{
-    EventId, HexId, MajorPowerId, NationId, PlayableSide, SideDef, SideId, UnitId, WeatherZoneId,
+    EventId, HexCoord, HexId, MajorPowerId, NationId, PlayableSide, SideDef, SideId, UnitId,
+    WeatherZoneId,
 };
 use sim_core::{SimError, WorldState};
 
 pub use self::supply::{SupplyReport, UnitsInSupply};
 use self::supply::{examine_initial_supply, examine_snow_supply};
+use crate::hex_label::{hex_id_label, hex_label};
 use crate::loaded_pack::LoadedPack;
+use crate::nation_identifier::nation_identifier;
 use crate::world_setup::build_start_world;
 
 /// A rule crate refused the start position.
@@ -53,8 +56,10 @@ pub enum StartPositionError {
     },
     /// The hex of a capital could not be read.
     #[error(
-        "cannot read the supply of the capital of {nation:?} at hex ({column}, {row}): {source}; \
-         correct the nation's capital_hex"
+        "cannot read the supply of the capital of {} at hex {}: {source}; \
+         correct the nation's capital_hex",
+        nation_identifier(nation),
+        hex_label(HexCoord::new(*column, *row))
     )]
     CapitalHex {
         /// Nation whose capital was examined.
@@ -68,14 +73,17 @@ pub enum StartPositionError {
     },
     /// The hex of a ground unit could not be read.
     #[error(
-        "cannot read the supply of ground unit {unit} at hex number {hex}: {source}; correct the \
-         unit's hex in data/oob.toml"
+        "cannot read the supply of ground unit {unit} at hex {}: {source}; correct the \
+         unit's hex in data/oob.toml",
+        hex_id_label(*hex, *map_width)
     )]
     UnitHex {
         /// Ground unit that was examined.
         unit: UnitId,
         /// Hex the unit stands on.
         hex: HexId,
+        /// Width of the map, from which the message gives the hex as `(x, y)`.
+        map_width: u16,
         /// Error of `sim_core`.
         source: SimError,
     },

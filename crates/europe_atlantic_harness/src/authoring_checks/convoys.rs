@@ -6,8 +6,9 @@ use scenario_schema::{ConvoyRouteDef, HexCoord, MajorPowerId, NationId, SeaZoneI
 
 use super::Fault;
 use super::map_grid::MapGrid;
-use super::nations::nation_identifier;
+use crate::hex_label::hex_label;
 use crate::loaded_pack::LoadedPack;
+use crate::nation_identifier::nation_identifier;
 
 /// Finds the routes with a port of another nation or a step between zones that do not touch.
 pub(super) fn find_faults(pack: &LoadedPack) -> Vec<Fault> {
@@ -39,9 +40,9 @@ fn describe_foreign_port(
     }
     let owner_text = owner.map_or("no nation", nation_identifier);
     Some(format!(
-        "the {end} port ({}, {}) belongs to {owner_text} and must belong to {power}; \
+        "the {end} port {} belongs to {owner_text} and must belong to {power}; \
          choose a port of {power}",
-        port.x, port.y
+        hex_label(port)
     ))
 }
 

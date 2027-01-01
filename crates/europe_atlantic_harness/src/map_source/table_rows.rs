@@ -4,8 +4,10 @@ use std::str::FromStr;
 
 use scenario_schema::HexCoord;
 
+use super::grids::HexGrid;
 use super::legend::MapSize;
 use super::{MalformedSource, SourceTable};
+use crate::hex_label::hex_label;
 
 /// Text of a field that stands for "none".
 pub(super) const NONE: &str = "-";
@@ -88,10 +90,29 @@ impl<'text> TableRow<'text> {
         );
         if coord.checked_to_hex_id(size.width, size.height).is_none() {
             return Err(self.malformed(format!(
-                "hex ({}, {}) is off the map of {} columns and {} rows",
-                coord.x, coord.y, size.width, size.height
+                "hex {} is off the map of {} columns and {} rows",
+                hex_label(coord),
+                size.width,
+                size.height
             )));
         }
         Ok(coord)
+    }
+
+    /// Refuses a hex that is not land; `content` names what the row places on it.
+    pub(super) fn require_land(
+        &self,
+        grid: HexGrid<'_>,
+        coord: HexCoord,
+        content: &str,
+    ) -> Result<(), MalformedSource> {
+        if grid.is_land(coord) {
+            return Ok(());
+        }
+        Err(self.malformed(format!(
+            "{content} needs land, but hex {} is sea; \
+             move the row onto land or correct the terrain grid",
+            hex_label(coord)
+        )))
     }
 }

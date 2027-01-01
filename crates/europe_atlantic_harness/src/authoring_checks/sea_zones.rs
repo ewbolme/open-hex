@@ -7,6 +7,7 @@ use scenario_schema::{HexCoord, SeaZoneDef, SeaZoneId};
 use super::Fault;
 use super::map_grid::MapGrid;
 use super::straits::find_closed_straits;
+use crate::hex_label::hex_label;
 use crate::loaded_pack::LoadedPack;
 
 /// Finds empty and divided zones, wrong adjacencies and closed straits.
@@ -48,9 +49,10 @@ fn describe_zone_shape(grid: &MapGrid, zone: &SeaZoneId, hexes: &[HexCoord]) -> 
         grid.connected_from([first_hex], |_, hex| hex.sea_zone_id.as_ref() == Some(zone));
     let separate_hex = hexes.iter().find(|coord| !first_piece.contains(coord))?;
     Some(format!(
-        "the sea zone is in pieces: no path inside it joins ({}, {}) to ({}, {}); \
+        "the sea zone is in pieces: no path inside it joins {} to {}; \
          join the pieces or give one of them to another zone",
-        first_hex.x, first_hex.y, separate_hex.x, separate_hex.y
+        hex_label(first_hex),
+        hex_label(*separate_hex)
     ))
 }
 

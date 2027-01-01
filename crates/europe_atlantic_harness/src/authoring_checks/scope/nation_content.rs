@@ -6,18 +6,16 @@ use scenario_schema::{CommandNodeKind, ConvoyRouteDef, HexCoord, NationId, Scena
 
 use super::super::Fault;
 use super::super::map_grid::MapGrid;
-use super::super::nations::nation_identifier;
 use super::counts::{at_least, check_count, count_ships};
 use super::roster::{MAJOR_POWERS, RosterPower, UNALIGNED_MINORS};
+use crate::map_frame::LAST_AMERICAN_COLUMN;
+use crate::nation_identifier::nation_identifier;
 
 /// The unaligned minor nation that mobilizes no force.
 const NATION_WITHOUT_ARMY: &str = "iceland";
 
 /// Number of theatres that each major power may have.
 const THEATRES: RangeInclusive<usize> = 3..=8;
-
-/// Last column of the American coast block.
-const LAST_AMERICAN_COLUMN: u16 = 35;
 
 /// Soviet ports that a convoy round the North Cape can reach.
 const ARCTIC_PORTS: [&str; 2] = ["Murmansk", "Arkhangelsk"];

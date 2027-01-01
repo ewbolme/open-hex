@@ -6,6 +6,7 @@ use scenario_schema::{HexCoord, NationId, SeaZoneId, TerrainType, WeatherZoneId}
 
 use super::legend::{Legend, MapSize};
 use super::{MalformedSource, MapSourceText, SourceTable};
+use crate::hex_label::hex_label;
 
 /// What the four grids say about one hex.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +21,28 @@ pub(crate) struct HexLayers {
     pub(crate) sea_zone: Option<SeaZoneId>,
     /// Weather zone of the hex.
     pub(crate) weather_zone: WeatherZoneId,
+}
+
+/// The parsed grids as a map that can be asked about a coordinate.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct HexGrid<'layers> {
+    /// Size of the map.
+    pub(super) size: MapSize,
+    /// One record per hex in row-major order.
+    pub(super) hexes: &'layers [HexLayers],
+}
+
+impl<'layers> HexGrid<'layers> {
+    /// Returns what the grids say about a hex, or `None` when it is off the map.
+    pub(super) fn hex_at(self, coord: HexCoord) -> Option<&'layers HexLayers> {
+        let hex_id = coord.checked_to_hex_id(self.size.width, self.size.height)?;
+        self.hexes.get(usize::try_from(hex_id.0).ok()?)
+    }
+
+    /// Returns whether a hex is land of the map.
+    pub(super) fn is_land(self, coord: HexCoord) -> bool {
+        self.hex_at(coord).is_some_and(|hex| hex.terrain.is_land())
+    }
 }
 
 /// Parses the four grids into one record per hex, row by row from the north-west corner.
@@ -118,6 +141,6 @@ fn check_layers_agree(hex: &HexLayers) -> Result<(), MalformedSource> {
     Err(MalformedSource {
         table,
         line: usize::from(hex.coord.y) + 1,
-        reason: format!("hex ({}, {}) {fault}", hex.coord.x, hex.coord.y),
+        reason: format!("hex {} {fault}", hex_label(hex.coord)),
     })
 }

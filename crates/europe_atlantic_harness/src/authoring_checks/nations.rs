@@ -1,14 +1,6 @@
-//! Names and sides of nations.
+//! Sides of nations.
 
 use scenario_schema::{FactionsSpec, NationId, PlayableSide, SideDef, SideId};
-
-/// Returns the identifier of a major power or a minor nation.
-pub(super) fn nation_identifier(nation: &NationId) -> &str {
-    match nation {
-        NationId::Major { id } => id.as_str(),
-        NationId::Minor { id } => id.as_str(),
-    }
-}
 
 /// Returns the playable side behind a side identifier, or `None` for a neutral or unknown side.
 pub(super) fn playable_side(factions: &FactionsSpec, side: &SideId) -> Option<PlayableSide> {

@@ -11,13 +11,14 @@ use scenario_schema::{HexCoord, RawMapSpec};
 
 use self::hex_records::HexRecords;
 use self::map_defaults::MapDefaults;
+use crate::hex_label::hex_label;
 use crate::map_source::MapSource;
 
 /// A sound map source describes a map that cannot be derived.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MapDerivationError {
     /// A waypoint of a line lies on a sea hex.
-    #[error("line {line_name}: waypoint ({}, {}) lies on a sea hex; move the waypoint onto land or correct the terrain grid", waypoint.x, waypoint.y)]
+    #[error("line {line_name}: waypoint {} lies on a sea hex; move the waypoint onto land or correct the terrain grid", hex_label(*waypoint))]
     WaypointOnSea {
         /// Name of the rail or road line.
         line_name: String,
@@ -25,7 +26,7 @@ pub enum MapDerivationError {
         waypoint: HexCoord,
     },
     /// No land path joins two consecutive waypoints of a line.
-    #[error("line {line_name}: no land path from ({}, {}) to ({}, {}); add a waypoint on land between them or correct the terrain grid", from.x, from.y, to.x, to.y)]
+    #[error("line {line_name}: no land path from {} to {}; add a waypoint on land between them or correct the terrain grid", hex_label(*from), hex_label(*to))]
     NoLandPath {
         /// Name of the rail or road line.
         line_name: String,
@@ -43,7 +44,12 @@ pub enum MapDerivationError {
         place: String,
     },
     /// The source has no hex, so there is no map to derive.
-    #[error("the map source has no hex")]
+    ///
+    /// This is a defensive branch: [`MapSource::parse`] already refuses a map without a column or
+    /// a row, so a caller never receives it.
+    #[error(
+        "the map source has no hex; state a width and height of at least 1 in the legend's size row"
+    )]
     EmptyMap,
     /// The derived map could not be turned into JSON.
     #[error("cannot write the derived map as JSON: {reason}")]

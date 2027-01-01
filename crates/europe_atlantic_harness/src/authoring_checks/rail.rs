@@ -1,7 +1,8 @@
 //! The Rail check: no rail hex stands alone, and every capital of a major power lies on rail.
 
 use super::Fault;
-use super::map_grid::{MapGrid, city_suffix, hex_label};
+use super::map_grid::{MapGrid, city_suffix};
+use crate::hex_label::hex_label;
 use crate::loaded_pack::LoadedPack;
 
 /// Finds lonely rail hexes and capitals of major powers away from the rail.

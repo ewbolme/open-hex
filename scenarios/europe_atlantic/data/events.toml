@@ -76,6 +76,8 @@ default_option_id = "enter_the_war"
 label_key = "Italy declares war beside Germany. This happens if Italy does not answer."
 effects = [
     { kind = "declare_war", aggressor = "italy", target = { kind = "major", id = "france" } },
+    # The declaration on France does nothing once France has capitulated; this one still counts.
+    { kind = "declare_war", aggressor = "italy", target = { kind = "major", id = "uk" } },
     { kind = "adjust_mobilization", nation = { kind = "major", id = "italy" }, delta_bps = 2000 },
     { kind = "set_decision_flag", flag = "italy_entered_the_war", value = true },
 ]

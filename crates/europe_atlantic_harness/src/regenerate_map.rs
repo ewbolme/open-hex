@@ -1,6 +1,6 @@
 //! The library side of the `regenerate-map` command.
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -39,15 +39,36 @@ pub fn regenerate_map(
 }
 
 /// Replaces a file in one step, so that a failed write cannot leave half of the new content.
+///
+/// The unfinished file is always created new, so that the content never goes through a link or into
+/// a file that is already there.
 fn replace_file(path: &Path, content: &[u8]) -> io::Result<()> {
     let unfinished_path = path.with_extension("json.unfinished");
+    remove_leftover(&unfinished_path)?;
+    let unfinished_file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&unfinished_path)?;
     let outcome =
-        fs::write(&unfinished_path, content).and_then(|()| fs::rename(&unfinished_path, path));
+        write_and_close(unfinished_file, content).and_then(|()| fs::rename(&unfinished_path, path));
     if outcome.is_err() {
         // The first failure is the one to report, not a leftover that cannot be removed.
         let _ = fs::remove_file(&unfinished_path);
     }
     outcome
+}
+
+/// Removes the unfinished file of an interrupted run, if there is one.
+fn remove_leftover(unfinished_path: &Path) -> io::Result<()> {
+    match fs::remove_file(unfinished_path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Writes the whole content and closes the file, which some systems require before a rename.
+fn write_and_close(mut file: File, content: &[u8]) -> io::Result<()> {
+    file.write_all(content)
 }
 
 /// Runs the `regenerate-map` command on `pack_directory` and returns its exit status: `0` on

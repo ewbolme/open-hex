@@ -5,6 +5,7 @@ use scenario_schema::NationId;
 use super::legend::Legend;
 use super::table_rows::{NONE, TableRow, table_rows};
 use super::{MalformedSource, ReferencePlace, SourceTable};
+use crate::nation_identifier::nation_identifier;
 
 /// Parses the reference table; every owner must be a nation of the legend.
 pub(super) fn parse_reference_places(
@@ -63,9 +64,6 @@ fn find_nation(legend: &Legend, identifier: &str) -> Option<NationId> {
         .owners
         .values()
         .flatten()
-        .find(|nation| match nation {
-            NationId::Major { id } => id.as_str() == identifier,
-            NationId::Minor { id } => id.as_str() == identifier,
-        })
+        .find(|nation| nation_identifier(nation) == identifier)
         .cloned()
 }

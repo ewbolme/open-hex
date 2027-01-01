@@ -9,8 +9,10 @@ use scenario_schema::{
 use super::super::Fault;
 use super::super::embedded_source::embedded_source;
 use super::super::map_grid::MapGrid;
-use super::super::nations::{nation_identifier, playable_side};
+use super::super::nations::playable_side;
+use crate::hex_label::hex_label;
 use crate::map_source::ReferencePlace;
+use crate::nation_identifier::nation_identifier;
 
 /// A major power of the release.
 pub(super) struct RosterPower {
@@ -221,8 +223,8 @@ fn describe_place_fault(
     }
     (place.capital && capital_of(factions, &place.owner) != Some(coord)).then(|| {
         format!(
-            "the city must be the capital of {owner}; set capital_hex to ({}, {})",
-            coord.x, coord.y
+            "the city must be the capital of {owner}; set capital_hex to {}",
+            hex_label(coord)
         )
     })
 }

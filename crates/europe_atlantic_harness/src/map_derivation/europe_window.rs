@@ -3,13 +3,14 @@
 use std::ops::RangeInclusive;
 
 use super::MapDerivationError;
+use crate::map_frame::{FIRST_EUROPE_COLUMN, MAP_HEIGHT, MAP_WIDTH};
 use crate::map_source::ReferencePlace;
 use crate::projection::project;
 
 /// Columns of the Europe window.
-const COLUMNS: RangeInclusive<i32> = 40..=191;
+const COLUMNS: RangeInclusive<i32> = FIRST_EUROPE_COLUMN as i32..=MAP_WIDTH as i32 - 1;
 /// Rows of the Europe window.
-const ROWS: RangeInclusive<i32> = 0..=107;
+const ROWS: RangeInclusive<i32> = 0..=MAP_HEIGHT as i32 - 1;
 /// Named places of the American coast block, which has its own frame.
 const AMERICAN_PORTS: [&str; 4] = ["Halifax", "New York", "Washington", "Norfolk"];
 

@@ -2,6 +2,8 @@
 
 use std::f64::consts::FRAC_PI_4;
 
+use crate::map_frame::LAST_AMERICAN_COLUMN;
+
 /// Radius of the sphere that stands for the Earth.
 const EARTH_RADIUS_KM: f64 = 6371.0;
 /// Latitudes, in degrees north, at which the projection keeps true scale.
@@ -23,7 +25,7 @@ const BASE_COLUMN_EAST_KM: f64 = -2200.0;
 const TOP_ROW_NORTH_KM: f64 = 2300.0;
 
 /// Column that the American coast block gives to its base longitude.
-const AMERICAN_BASE_COLUMN: f64 = 35.0;
+const AMERICAN_BASE_COLUMN: f64 = LAST_AMERICAN_COLUMN as f64;
 /// Base longitude of the American coast block, in degrees east.
 const AMERICAN_BASE_LONGITUDE: f64 = -52.0;
 /// Columns per degree of longitude in the American coast block.

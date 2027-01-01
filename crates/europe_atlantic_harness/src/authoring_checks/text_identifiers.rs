@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use scenario_schema::ScenarioBundle;
 
-use super::materials::places_by_material;
+use super::material_places::places_by_material;
 
 /// Returns every identifier that the pack gives to something.
 pub(super) fn collect_identifiers(bundle: &ScenarioBundle) -> BTreeSet<&str> {

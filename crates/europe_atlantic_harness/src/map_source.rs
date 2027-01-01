@@ -13,8 +13,9 @@ use std::fmt;
 
 use scenario_schema::{HexCoord, NationId, SeaZoneId, WeatherZoneId};
 
+use self::grids::HexGrid;
 pub(crate) use self::grids::HexLayers;
-use self::legend::Legend;
+use self::legend::{Legend, MapSize};
 pub(crate) use self::lines::{LineDepots, LineKind, TransportLine};
 pub(crate) use self::rivers::RiverEdge;
 pub(crate) use self::sites::Site;
@@ -172,19 +173,36 @@ impl MapSource {
     ///
     /// # Errors
     ///
-    /// Returns [`MalformedSource`] for the first fault: a grid of the wrong size, an unknown
-    /// character or word, a missing or unreadable field, a coordinate off the map, an unnamed
-    /// site with victory points, or a waypoint that names no site. A grid with too few rows is
-    /// reported at the line of its first missing row, one with too many at its first extra row.
-    /// Contradictions are faults too: a sea zone or owner that does not fit the terrain, a
-    /// character, zone, hex or site name that is defined twice, a line with a single waypoint, and
-    /// a reference place whose owner the legend does not list.
+    /// Returns [`MalformedSource`] for the first of these faults:
+    ///
+    /// - **Any table:** a missing or surplus field, an empty name, an unreadable number or
+    ///   identifier, or a coordinate off the map.
+    /// - **Legend:** a size that is missing, stated twice or zero; an unknown kind of row, terrain
+    ///   type or kind of owner; a sea zone that is neither open nor closed; or a character or zone
+    ///   that is defined twice.
+    /// - **Grids:** a grid of the wrong size, a character that the legend lacks, a sea hex without
+    ///   a sea zone or with an owner, or a land hex with a sea zone. A grid with too few rows is
+    ///   reported at the line of its first missing row, one with too many at its first extra row.
+    /// - **Sites:** a site on a hex that is not land, a second site with the same hex or name, or
+    ///   an unnamed site with victory points.
+    /// - **Lines:** a line that is neither rail nor road, a road with depots, a depot spacing
+    ///   without a depot level or the reverse, a single waypoint, or a waypoint that is neither a
+    ///   named site nor a coordinate.
+    /// - **Rivers:** an unknown direction, an edge on the border of the map, or an edge with a hex
+    ///   on either side that is not land.
+    /// - **Reference places:** an owner that the legend lacks, a capital field that is neither
+    ///   `capital` nor `-`, a latitude outside -90 to 90 degrees, or a longitude outside -180 to
+    ///   180 degrees.
     pub fn parse(text: &MapSourceText) -> Result<Self, MalformedSource> {
         let legend = Legend::parse(&text.legend)?;
         let hexes = grids::parse_hex_layers(text, &legend)?;
-        let sites = sites::parse_sites(&text.sites, legend.size)?;
+        let grid = HexGrid {
+            size: legend.size,
+            hexes: &hexes,
+        };
+        let sites = sites::parse_sites(&text.sites, grid)?;
         let lines = lines::parse_lines(&text.lines, legend.size, &sites)?;
-        let river_edges = rivers::parse_rivers(&text.rivers, legend.size)?;
+        let river_edges = rivers::parse_rivers(&text.rivers, grid)?;
         let reference_places =
             reference_places::parse_reference_places(&text.reference_places, &legend)?;
         Ok(Self {
@@ -203,12 +221,22 @@ impl MapSource {
 
     /// Returns what the grids say about a hex, or `None` when it is off the map.
     pub(crate) fn hex_at(&self, coord: HexCoord) -> Option<&HexLayers> {
-        let hex_id = coord.checked_to_hex_id(self.width, self.height)?;
-        self.hexes.get(usize::try_from(hex_id.0).ok()?)
+        self.grid().hex_at(coord)
     }
 
     /// Returns whether a hex is land of the map.
     pub(crate) fn is_land(&self, coord: HexCoord) -> bool {
-        self.hex_at(coord).is_some_and(|hex| hex.terrain.is_land())
+        self.grid().is_land(coord)
+    }
+
+    /// Returns the grids for a search by coordinate.
+    fn grid(&self) -> HexGrid<'_> {
+        HexGrid {
+            size: MapSize {
+                width: self.width,
+                height: self.height,
+            },
+            hexes: &self.hexes,
+        }
     }
 }

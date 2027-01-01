@@ -6,8 +6,9 @@ use scenario_schema::{DecisionSpec, WeatherZoneDef, WeatherZoneId};
 
 use super::Fault;
 use super::embedded_source::embedded_source;
-use super::map_grid::{MapGrid, hex_label};
+use super::map_grid::MapGrid;
 use super::text_identifiers::collect_identifiers;
+use crate::hex_label::hex_label;
 use crate::loaded_pack::LoadedPack;
 
 /// Largest length of a name in bytes.

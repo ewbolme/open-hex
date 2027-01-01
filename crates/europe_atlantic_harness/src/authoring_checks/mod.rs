@@ -6,12 +6,14 @@
 mod coast;
 mod command;
 mod convoys;
+mod date_text;
 mod embedded_source;
 mod event_conditions;
 mod event_effects;
 mod events;
 mod licence;
 mod map_grid;
+mod material_places;
 mod materials;
 mod nations;
 mod rail;
@@ -49,7 +51,9 @@ pub enum AuthoringCheck {
     Text,
     /// The pack is under CC0 1.0.
     Licence,
-    /// The pack has the required content and calendar.
+    /// The pack has the calendar, map size, counts, ship classes, nations, named places, routes and
+    /// staff of design §2.3, but not every member that §2.3 requires by name; see
+    /// [`run_authoring_check`].
     Scope,
 }
 
@@ -121,7 +125,11 @@ impl Fault {
 ///   name), a city by its name, the scenario's name as `display_name`, and a prompt or label by
 ///   the event of its decision. A zone that only the legend has is named too.
 /// - **Licence:** the manifest field `license` or the file `LICENSE`.
-/// - **Scope**, where the item is exactly one of these:
+/// - **Scope** covers the counts, ship classes, nations, named places, routes and staff of design
+///   §2.3. It does not check the members that §2.3 requires by name: the kinds of ground and air
+///   unit, the Ploesti, Baku and northern Swedish deposits, and the required events. The test file
+///   `tests/released_content.rs` asserts those on the released pack. The item is exactly one of
+///   these:
 ///   - `calendar` or `map size`;
 ///   - for a count over the whole pack: `sea zones`, `weather zones`, `ground unit types`,
 ///     `naval unit types`, `air unit types`, `ground units`, `ships`, `air wings`, `materials`,

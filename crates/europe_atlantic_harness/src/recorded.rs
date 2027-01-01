@@ -8,12 +8,12 @@
 
 /// Canonical bundle hash of the released pack, as 64 lower-case hexadecimal digits.
 pub const RECORDED_BUNDLE_HASH: &str =
-    "4c4870a3d9aa56f46a573d9dcb7b8eadbb3d8b257fef5efc6201117e81685d02";
+    "bda30f9503ce04afaf9e2162c58c70f0762b62b1ba5b7f166878e8baf0e96052";
 
 /// Hash of the initial world state built from the released pack with [`RECORDED_MATCH_SEED`], as
 /// 64 lower-case hexadecimal digits.
 pub const RECORDED_INITIAL_WORLD_HASH: &str =
-    "5d39bdf123ecb6092c7a96e94cc4e884ad606848f0ecd940e0810f7087005097";
+    "8069c4ba9530655c3196209ab621930f5b7453a471a13b108422713305b85a99";
 
 /// Match seed of the world whose hash is [`RECORDED_INITIAL_WORLD_HASH`].
 pub const RECORDED_MATCH_SEED: u64 = 1939;
@@ -22,5 +22,9 @@ pub const RECORDED_MATCH_SEED: u64 = 1939;
 ///
 /// The build script packs `scenarios/europe_atlantic` on every build in which the pack changed,
 /// so the archive is never older than the pack on disk.
+///
+/// An empty archive means that the pack did not validate when the crate was built. Run
+/// `cargo run -p europe_atlantic_harness --bin regenerate-map` when `data/map.json` is at fault;
+/// otherwise run `open-hex-scenario validate` on the pack, correct what it names and build again.
 pub const PACK_ARCHIVE: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/europe_atlantic.openhex"));

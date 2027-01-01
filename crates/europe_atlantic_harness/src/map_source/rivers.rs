@@ -2,7 +2,7 @@
 
 use scenario_schema::{HexCoord, HexDir};
 
-use super::legend::MapSize;
+use super::grids::HexGrid;
 use super::table_rows::{TableRow, table_rows};
 use super::{MalformedSource, SourceTable};
 
@@ -17,17 +17,20 @@ pub(crate) struct RiverEdge {
     pub(crate) opposite_hex: HexCoord,
 }
 
-/// Parses the river table.
-pub(super) fn parse_rivers(text: &str, size: MapSize) -> Result<Vec<RiverEdge>, MalformedSource> {
+/// Parses the river table and refuses an edge that does not lie between two land hexes.
+pub(super) fn parse_rivers(
+    text: &str,
+    grid: HexGrid<'_>,
+) -> Result<Vec<RiverEdge>, MalformedSource> {
     table_rows(SourceTable::Rivers, text)
-        .map(|row| parse_river_edge(&row, size))
+        .map(|row| parse_river_edge(&row, grid))
         .collect()
 }
 
 /// Parses one row of the river table.
-fn parse_river_edge(row: &TableRow<'_>, size: MapSize) -> Result<RiverEdge, MalformedSource> {
+fn parse_river_edge(row: &TableRow<'_>, grid: HexGrid<'_>) -> Result<RiverEdge, MalformedSource> {
     let [x, y, direction_name] = row.exact_fields("x | y | direction")?;
-    let hex = row.coordinate(size, x, y)?;
+    let hex = row.coordinate(grid.size, x, y)?;
     // The schema states the spelling of a direction only through its deserialization.
     let direction: HexDir = serde_json::from_value(direction_name.into()).map_err(|_| {
         row.malformed(format!(
@@ -35,8 +38,11 @@ fn parse_river_edge(row: &TableRow<'_>, size: MapSize) -> Result<RiverEdge, Malf
         ))
     })?;
     let opposite_hex = direction
-        .neighbor(hex, size.width, size.height)
+        .neighbor(hex, grid.size.width, grid.size.height)
         .ok_or_else(|| row.malformed("the river edge lies on the border of the map"))?;
+    for bank in [hex, opposite_hex] {
+        row.require_land(grid, bank, "each side of a river edge")?;
+    }
     Ok(RiverEdge {
         hex,
         direction,

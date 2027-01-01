@@ -1,4 +1,5 @@
-# Technology tracks, national affinities (10000 is average) and starting tiers.
+# Technology tracks, national affinities and starting tiers. An affinity of 10000 is average. A
+# track that a power does not list would get no passive research, so every power lists every track.
 
 [tracks.infantry_weapons]
 max_tier = 3
@@ -171,29 +172,50 @@ ic_efficiency_bps = 1600
 [national_affinities.france]
 infantry_weapons = 11000
 armored_warfare = 10500
+aviation = 10000
+naval_construction = 10000
+submarine_warfare = 10000
+industry = 10000
 
 [national_affinities.germany]
 armored_warfare = 12500
 submarine_warfare = 12500
 aviation = 11000
+infantry_weapons = 10000
+naval_construction = 10000
+industry = 10000
 
 [national_affinities.italy]
 naval_construction = 11000
 submarine_warfare = 10500
+infantry_weapons = 10000
+armored_warfare = 10000
+aviation = 10000
+industry = 10000
 
 [national_affinities.uk]
 naval_construction = 12000
 aviation = 12000
+infantry_weapons = 10000
+armored_warfare = 10000
+submarine_warfare = 10000
+industry = 10000
 
 [national_affinities.usa]
 industry = 13000
 aviation = 12000
 naval_construction = 12000
+infantry_weapons = 10000
+armored_warfare = 10000
+submarine_warfare = 10000
 
 [national_affinities.ussr]
 armored_warfare = 12000
 infantry_weapons = 11500
 industry = 11000
+aviation = 10000
+naval_construction = 10000
+submarine_warfare = 10000
 
 [initial_tech_tiers.france]
 infantry_weapons = 1

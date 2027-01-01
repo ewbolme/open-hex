@@ -1,17 +1,15 @@
 //! The Coast check: every port reaches the open sea, and every sea zone is reached by a port.
 
 use std::collections::BTreeSet;
-use std::ops::RangeInclusive;
 
 use scenario_schema::{HexCoord, HexDef, SeaZoneId};
 
 use super::Fault;
 use super::embedded_source::embedded_source;
-use super::map_grid::{MapGrid, city_suffix, hex_label};
+use super::map_grid::{MapGrid, city_suffix};
+use crate::hex_label::hex_label;
 use crate::loaded_pack::LoadedPack;
-
-/// Ocean columns between the American coast block and the Europe window.
-const OCEAN_COLUMNS: RangeInclusive<u16> = 36..=39;
+use crate::map_frame::OCEAN_COLUMNS;
 
 /// The map with the waters that decide which ports are open-sea ports.
 struct Waters<'pack> {

@@ -96,11 +96,6 @@ fn coordinates(width: u16, height: u16) -> impl Iterator<Item = HexCoord> {
     (0..height).flat_map(move |y| (0..width).map(move |x| HexCoord::new(x, y)))
 }
 
-/// Writes a coordinate as the item of a fault.
-pub(super) fn hex_label(coord: HexCoord) -> String {
-    format!("({}, {})", coord.x, coord.y)
-}
-
 /// Writes " at" and the city of a hex for a reason, or nothing when the hex has no city.
 pub(super) fn city_suffix(hex: &HexDef) -> String {
     hex.city_name

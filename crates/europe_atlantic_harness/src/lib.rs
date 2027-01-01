@@ -22,11 +22,17 @@ mod authoring_checks;
 #[cfg(not(target_arch = "wasm32"))]
 mod calendar_sweep;
 #[cfg(not(target_arch = "wasm32"))]
+mod hex_label;
+#[cfg(not(target_arch = "wasm32"))]
 mod loaded_pack;
 #[cfg(not(target_arch = "wasm32"))]
 mod map_derivation;
 #[cfg(not(target_arch = "wasm32"))]
+mod map_frame;
+#[cfg(not(target_arch = "wasm32"))]
 mod map_source;
+#[cfg(not(target_arch = "wasm32"))]
+mod nation_identifier;
 #[cfg(not(target_arch = "wasm32"))]
 mod projection;
 pub mod recorded;

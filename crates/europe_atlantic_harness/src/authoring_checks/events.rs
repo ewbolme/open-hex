@@ -6,6 +6,7 @@ use ground_and_supply::{CalendarDate, calendar_date_for_turn};
 use scenario_schema::{DeclarativeEventDef, EventEffect, EventId, EventsSpec};
 
 use super::Fault;
+use super::date_text::date_text;
 use super::event_conditions::{can_hold_without, flags_read, latest_required_date};
 use super::event_effects::option_effects;
 use crate::loaded_pack::LoadedPack;
@@ -235,9 +236,4 @@ fn describe_date_mismatch(row: &HistoryEvent, event: &DeclarativeEventDef) -> Op
          give it a date_at_least condition of the listed date",
         date_text(row.date)
     ))
-}
-
-/// Writes a date as year, month and day.
-fn date_text(date: CalendarDate) -> String {
-    format!("{}-{:02}-{:02}", date.year, date.month, date.day)
 }

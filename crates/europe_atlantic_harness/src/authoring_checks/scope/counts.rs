@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use scenario_schema::{NationId, NavalShipClass, OobSpec, ScenarioBundle};
 
 use super::super::Fault;
-use super::super::materials::places_by_material;
+use super::super::material_places::places_by_material;
 
 /// Ship classes as the pack writes them, each with the number of unit types it needs.
 const SHIP_CLASSES: [(NavalShipClass, &str, usize); 5] = [
@@ -22,16 +22,30 @@ pub(super) fn find_faults(bundle: &ScenarioBundle) -> Vec<Fault> {
         .into_iter()
         .chain(economy_and_event_counts(bundle))
         .filter_map(|(item, count, bounds)| check_count(item, count, &bounds));
-    let ship_class_counts = SHIP_CLASSES
+    content_counts
+        .chain(find_ship_class_shortfalls(bundle))
+        .collect()
+}
+
+/// Finds the ship classes with too few naval unit types.
+fn find_ship_class_shortfalls(bundle: &ScenarioBundle) -> impl Iterator<Item = Fault> {
+    SHIP_CLASSES
         .iter()
         .filter_map(|(ship_class, name, minimum)| {
             let ship_types = bundle.unit_types.naval.values();
             let count = ship_types
                 .filter(|ship_type| ship_type.ship_class == *ship_class)
                 .count();
-            check_count(*name, count, &at_least(*minimum))
-        });
-    content_counts.chain(ship_class_counts).collect()
+            (count < *minimum).then(|| {
+                Fault::new(
+                    *name,
+                    format!(
+                        "data/unit_types.toml has {count} naval unit types of ship_class \"{name}\" \
+                         and needs at least {minimum}; add a naval unit type of that class"
+                    ),
+                )
+            })
+        })
 }
 
 /// An item with its count and the bounds of that count.
