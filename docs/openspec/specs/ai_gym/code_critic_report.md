@@ -2,339 +2,177 @@
 sdd_report_id: CCR-ai_gym
 sdd_subsystem_id: ai_gym
 sdd_status: OK
-review_dispatch: "batch; peak 4/4; eligible 5; delivery (results of the first four arrived together, so the fifth waited for them)"
-sdd_code_verdict: CHANGES_REQUESTED
+review_dispatch: "batch; peak 4/4; eligible 5; delivery (the first four reviewers returned together, so the fifth waited for them)"
+sdd_code_verdict: APPROVED
 active_agents: [sdd-egm-code-auditor-authenticity, sdd-egm-code-auditor-runtime-resilience, sdd-egm-code-auditor-general, sdd-egm-code-auditor-security, sdd-egm-code-auditor-contract-readability]
 dropped_agents: []
 compacted_agents: []
 unknown_compaction_agents: []
 clean_full_audited_files:
-  - crates/ai_gym/Cargo.toml
-  - crates/ai_gym/src/bin/ai-gym.rs
-  - crates/ai_gym/src/cli.rs
-  - crates/ai_gym/src/cli/arguments.rs
-  - crates/ai_gym/src/cli/entry_argument.rs
-  - crates/ai_gym/src/cli/game_report.rs
-  - crates/ai_gym/src/cli/play_command.rs
-  - crates/ai_gym/src/cli/report.rs
+  - crates/ai_gym/src/child_program.rs
+  - crates/ai_gym/src/cli/play_report.rs
+  - crates/ai_gym/src/cli/report_parts.rs
   - crates/ai_gym/src/cli/score_command.rs
   - crates/ai_gym/src/cli/score_report.rs
-  - crates/ai_gym/src/cli/seat_command.rs
-  - crates/ai_gym/src/cli/seed_list.rs
   - crates/ai_gym/src/cli/tournament_command.rs
-  - crates/ai_gym/src/cli/tournament_report.rs
-  - crates/ai_gym/src/competence.rs
-  - crates/ai_gym/src/competence/checks.rs
-  - crates/ai_gym/src/competence/measures.rs
-  - crates/ai_gym/src/contestant.rs
+  - crates/ai_gym/src/count.rs
   - crates/ai_gym/src/entry.rs
-  - crates/ai_gym/src/error.rs
-  - crates/ai_gym/src/expectations.rs
-  - crates/ai_gym/src/game.rs
-  - crates/ai_gym/src/history.rs
-  - crates/ai_gym/src/history/game_story.rs
-  - crates/ai_gym/src/history/verdict.rs
-  - crates/ai_gym/src/identity.rs
-  - crates/ai_gym/src/in_process_seat.rs
-  - crates/ai_gym/src/lib.rs
-  - crates/ai_gym/src/playable_scenario.rs
-  - crates/ai_gym/src/process_seat.rs
-  - crates/ai_gym/src/process_seat/process.rs
-  - crates/ai_gym/src/protocol.rs
-  - crates/ai_gym/src/record.rs
-  - crates/ai_gym/src/referee.rs
-  - crates/ai_gym/src/referee/air_support.rs
-  - crates/ai_gym/src/referee/allegiance.rs
-  - crates/ai_gym/src/referee/position.rs
-  - crates/ai_gym/src/referee/record_keeper.rs
+  - crates/ai_gym/src/panic_guard.rs
   - crates/ai_gym/src/referee/seats.rs
-  - crates/ai_gym/src/referee/snapshot.rs
-  - crates/ai_gym/src/referee/turn_effects.rs
-  - crates/ai_gym/src/referee/victory_hexes.rs
-  - crates/ai_gym/src/restricted_engine.rs
   - crates/ai_gym/src/results.rs
   - crates/ai_gym/src/run.rs
-  - crates/ai_gym/src/seat.rs
-  - crates/ai_gym/src/seat_builder.rs
   - crates/ai_gym/src/seat_builder/command.rs
   - crates/ai_gym/src/seat_builder/compile.rs
   - crates/ai_gym/src/seat_builder/repository.rs
-  - crates/ai_gym/src/seat_server.rs
-  - crates/ai_gym/src/sides.rs
-  - crates/ai_gym/src/standard_ai_adapter.rs
-  - crates/ai_gym/src/standard_error.rs
-  - crates/ai_gym/src/step_form.rs
-  - crates/ai_gym/src/tournament.rs
-  - crates/ai_gym/src/tournament/pairing.rs
-  - crates/ai_gym/src/tournament/schedule.rs
-  - crates/ai_gym/src/tournament/self_play.rs
-  - crates/ai_gym/src/tournament/table.rs
-  - crates/ai_gym/src/wording.rs
-  - crates/ai_gym/src/worker_pool.rs
-iteration: 1
+  - crates/ai_gym/src/whole_file.rs
+iteration: 2
 ---
 
-# Code Critic Report: `ai_gym`, Iteration 1
+# Code Critic Report: `ai_gym`, Iteration 2
 
 ## 1. Executive Summary
 
-**Verdict: CHANGES_REQUESTED.** 1 Blocker, 9 Major, 14 Nit. Status is OK: no reviewer dropped out.
+**Verdict: APPROVED.** 0 Blockers, 2 Majors, 11 Nits. Status is OK: no reviewer dropped out. Only Blockers block the verdict, so the two Majors are still open work.
 
-The one Blocker is that the seat builder and baseline resolution run `git`, `tar` and `cargo` with no time limit (CODE-001). The reviewer who raised it says it is unlikely in normal use, and fixing it runs into the wording of design invariant INV-1 (see "Conflicts to Decide" below).
+All 24 findings of iteration 1 are resolved as their dispositions say. The two rejected test requests (parts of CODE-004 and CODE-008) are honoured.
 
-The Majors that bear on the trustworthiness of results are CODE-002 (a configured Cargo build directory can put another baseline's rule crates into a seat) and CODE-003 (an engine failure leaves the record without its final state hash).
+The two Majors:
 
-* **Scope**: first full audit of 62 production files, all new in this cut. The review was static; no reviewer ran code. The figure of 277 passing tests comes from the caller.
+* **CODE-025** is a side effect of the CODE-001 repair. The builder's programs now lead their own process groups, so Ctrl-C ends the gym but not `cargo`, `git` or `tar`. The build lock is released while they may still run.
+* **CODE-026** `[EARLIER-ROUND MISS]`: a failed `git status` throws away a baseline commit that was already resolved, against design §2.2.1 and INV-5.
+
+Round facts:
+
+* **Scope**: repair re-audit of the 38 production files modified or new in the repair, 16 read in full and 22 by their changes. The review was static; no reviewer ran the gym, its tests or clippy. The figure of 293 passing tests comes from the caller.
 * **Reviewers**: authenticity, runtime resilience, general, security and contract/readability. The authenticity, general and security reviewers were requested with model `opus` and effort `medium`; the host reported no substitution.
-* **Pruned lenses**: `agentic_security` and `prompt_governance`. `🟢 FAST_PASS: No prompts or GenAI SDK integrations detected` (design declares `Eval Scope: None` and no target file is a prompt or skill blueprint).
-* **Findings by origin**: all 24 come from this first round. There are no `[EARLIER-ROUND MISS]` or `[PRE-EXISTING]` items.
-* **Compaction**: `CompactedAgents`: none. `UnknownCompactionAgents`: none. `CleanFullAuditedFiles`: all 62 target files (listed in the frontmatter).
-* **ReviewDispatch**: `batch; peak 4/4; eligible 5; delivery (results of the first four arrived together, so the fifth waited for them)`.
+* **Pruned lenses**: `agentic_security` and `prompt_governance`. `🟢 FAST_PASS: No prompts or GenAI SDK integrations detected`.
+* **Findings by origin**: 12 active findings come from the repair; 1 is an `[EARLIER-ROUND MISS]` (CODE-026). There are no `[PRE-EXISTING]` items.
+* **Test changes**: the authenticity reviewer found only added tests and helpers apart from import lines, with no assertion removed, weakened or skipped.
+* **To check**: CODE-036 names a closure that clippy may reject. If it does, the `-D warnings` gate of design §4.3.1 fails. This was not verified.
+* **Compaction**: `CompactedAgents`: none. `UnknownCompactionAgents`: none. `CleanFullAuditedFiles`: the 16 files read in full (listed in the frontmatter).
+* **ReviewDispatch**: `batch; peak 4/4; eligible 5; delivery (the first four reviewers returned together, so the fifth waited for them)`.
 
 ### Conflicts to Decide
 
-1. **CODE-001 against INV-1.** The design says "The gym reads the clock only for the seat time limit and for timings printed to standard error." A deadline on build subprocesses needs the clock for a third purpose. INV-9 bounds seat exchanges only, and the design names no build time limit. Fixing the finding therefore needs a design amendment; the alternative is a `REJECTED` or `DEFERRED` disposition with a rationale.
-2. **CODE-007 against §3.1 and INV-7.** Raising the `serde_json` requirement in the root `Cargo.toml` changes more than the member lines this cut may change there. Updating only `Cargo.lock` stays inside §3.1, although it affects every crate.
+1. **CODE-026 against the output wording of §2.2.5.** The proposed fix returns `clean: false` when the state of the tree could not be checked. The design has no value for "not checked": `baseline_clean` is absent only when there is no baseline commit, and a tournament header prints "baseline has uncommitted changes" beside a false one. Either accept that wording for an unchecked baseline, or amend the design. (This point is the synthesizer's; the general reviewer mentioned only the refusal text of `build_seat`.)
 
 ## 2. Findings Matrix
 
 | ID | Severity | Contributing Lenses | Location | One-Line Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| CODE-001 | 🔴 Blocker | runtime_resilience | `seat_builder/command.rs:44-49` | Git, tar, cargo and the build lock wait without limit |
-| CODE-002 | 🟡 Major | general | `seat_builder/compile.rs:62-72` | Cargo build-dir setting can share rule crates across baselines |
-| CODE-003 | 🟡 Major | general | `referee/record_keeper.rs:216-221` | Engine failure during play leaves the final state hash null |
-| CODE-004 | 🟡 Major | runtime_resilience | `run.rs:248-255` | Record written in place can destroy the earlier good record |
-| CODE-005 | 🟡 Major | runtime_resilience / authenticity | `cli/report.rs:42-43`, `tournament.rs:140-142` | Serialization and check refusals silently become empty results |
-| CODE-006 | 🟡 Major | authenticity | `record.rs:78-100` | Strict record reader accepts unknown and missing fields |
-| CODE-007 | 🟡 Major | security | `Cargo.toml:21` | Locked serde_json version falls in three published advisories |
-| CODE-008 | 🟡 Major | authenticity | `run.rs:177-183`, `referee.rs:95-100` | No test reaches the three panic-recovery branches |
-| CODE-009 | 🟡 Major | authenticity | `playable_scenario.rs:59-79` | Archive scenarios, seed cap and some action arms are untested |
-| CODE-010 | 🟡 Major | contract_readability | `competence/measures.rs:19-22` | The count helper is copied into three modules |
-| CODE-011 | 🟢 Nit | security | `entry.rs:86-88` | Off-pattern revision names can be built and played |
-| CODE-012 | 🟢 Nit | security | `referee/seats.rs:166-174` | Missing run baseline is compared as the string "unknown" |
-| CODE-013 | 🟢 Nit | security | `contestant.rs:120` | Unreadable identity file skips the baseline check silently |
-| CODE-014 | 🟢 Nit | security | `process_seat/process.rs:163-164` | Seat standard error passes control characters to the terminal |
-| CODE-015 | 🟢 Nit | runtime_resilience | `run.rs:77-100` | Failed baseline resolution is dropped without a message |
-| CODE-016 | 🟢 Nit | authenticity / runtime_resilience | `referee.rs:63-102`, `run.rs:142-168` | Panic guards do not cover all the promised calls |
-| CODE-017 | 🟢 Nit | contract_readability | `cli/game_report.rs:1`, `cli/score_report.rs:1` | Shared report parts live in single-command report files |
-| CODE-018 | 🟢 Nit | contract_readability | `cli/score_command.rs:52-88` | Record scoring is implemented inside the command module |
-| CODE-019 | 🟢 Nit | contract_readability | `cli/report.rs:153` | No-value marker is one constant and two literals |
-| CODE-020 | 🟢 Nit | contract_readability | `history/game_story.rs:23-29` | `is_broken_off` restates the negation of `is_complete` |
-| CODE-021 | 🟢 Nit | contract_readability | `cli/score_report.rs:21-35` | Failed land-contact check reads as value "none" |
-| CODE-022 | 🟢 Nit | contract_readability | `competence/checks.rs:111-122` | Names `without` and `with` do not say rounds |
-| CODE-023 | 🟢 Nit | contract_readability | `competence/measures.rs:120-121` | A capacity pair is named `turn` |
-| CODE-024 | 🟢 Nit | contract_readability | `expectations.rs:253-255` | Generic parameter `Entry` reuses the contestant term |
+| CODE-025 | 🟡 Major | authenticity / general / runtime_resilience / security | `child_program.rs:38-51` | Interrupted gym leaves builder programs running outside the build lock |
+| CODE-026 | 🟡 Major | general | `seat_builder.rs:53-59` | Failed `git status` discards the resolved baseline commit |
+| CODE-027 | 🟢 Nit | security | `run.rs:86-88` | Any git failure exempts a revision's name from the check |
+| CODE-028 | 🟢 Nit | authenticity / security | `child_program.rs:62-73,119-123` | Process group may be killed after its leader was reaped |
+| CODE-029 | 🟢 Nit | runtime_resilience | `run.rs:164-167` | Panic in scoring can leave `repeatable: false` on engine failure |
+| CODE-030 | 🟢 Nit | runtime_resilience | `referee/seats.rs:114-119` | Message for a panic in `describe` names no side |
+| CODE-031 | 🟢 Nit | authenticity | `record.rs:73-74` | Three small behaviours of the repair have no test |
+| CODE-032 | 🟢 Nit | contract_readability | `seat_builder/repository.rs:12-13` | `EXPORT_TIME_LIMIT` also limits calls that export nothing |
+| CODE-033 | 🟢 Nit | contract_readability | `seat_builder.rs:154-155` | `take_turn` uses the game's word "turn" for a lock |
+| CODE-034 | 🟢 Nit | contract_readability | `seat_builder.rs:48-53,79-89` | Public builder docs omit time limits and the lock wait |
+| CODE-035 | 🟢 Nit | contract_readability | `child_program.rs:133-136` | `start_thread` does not document its error |
+| CODE-036 | 🟢 Nit | contract_readability | `tournament.rs:85-87` | Closure around `FinishedGame::new` is redundant |
+| CODE-037 | 🟢 Nit | contract_readability | `run.rs:194-201` | "Checks were not run" message does not identify the game |
 
-Paths in the tables are under `crates/ai_gym/src/`, except `Cargo.toml`, which is `crates/ai_gym/Cargo.toml`.
+Paths in the tables are under `crates/ai_gym/src/`.
 
-### [🔴 Blocker] CODE-001: Build and git subprocesses can hang a run forever
+### Prior-Finding Closure
 
-* **Location**: `crates/ai_gym/src/seat_builder/command.rs:44-49` (`run`); also `crates/ai_gym/src/seat_builder.rs:173` (`Workshop::open`) and `crates/ai_gym/src/process_seat/process.rs:181-188` (`end_group`)
-* **Contributing Lenses**: `runtime_resilience`
+Iteration 1 ended `CHANGES_REQUESTED` with 1 Blocker, 9 Major and 14 Nit findings.
+
+| Prior ID | Disposition | Status | Evidence |
+| :--- | :--- | :--- | :--- |
+| CODE-001 (Blocker): builder programs and lock wait without limit | ACCEPTED, design amended | RESOLVED | `child_program.rs:38-110`; `seat_builder/compile.rs:13,39,61-65`; every call in `seat_builder/repository.rs`; waiting line `seat_builder.rs:155-167`; tests in `seat_builder/command.rs:75-136` and `tests/tool_build_lock.rs`. Side effect filed as CODE-025. |
+| CODE-002 (Major): Cargo build directory shared across baselines | ACCEPTED | RESOLVED | `seat_builder/compile.rs:75-76`; test `build_directory_of_the_environment_is_not_used` |
+| CODE-003 (Major): engine failure leaves final state hash null | ACCEPTED | RESOLVED | `referee/record_keeper.rs:116,122-124,217-224`; `referee.rs:266,276-280,302`; `tests/engine_failures.rs:44-56` |
+| CODE-004 (Major): record written in place | Fix ACCEPTED; failing-write test REJECTED (honoured) | RESOLVED | `whole_file.rs:13-24`; `run.rs:293-299` |
+| CODE-005 (Major): refusals become empty results | ACCEPTED, no test | RESOLVED | `cli/report.rs:43-53`; `cli.rs:110-118`; `run.rs:194-203`; `tournament.rs:127-144` |
+| CODE-006 (Major): record reader not strict | ACCEPTED (MODIFIED) | RESOLVED | `record.rs:13-14,73,81`; test `unknown_field_in_the_outcome_is_refused`. The missing-key half has no test (CODE-031). |
+| CODE-007 (Major): vulnerable `serde_json` | ACCEPTED (MODIFIED): lock file only | RESOLVED | `Cargo.lock:665-666` has 1.0.158; root `Cargo.toml:13` still says 1.0.154, as required |
+| CODE-008 (Major): panic branches untested | ACCEPTED (MODIFIED); worker-thread test REJECTED (honoured) | RESOLVED | `tests/engine_failures.rs:81-93` (panicking seat); `tests/in_process_seat.rs:153-155` (panicking player) |
+| CODE-009 (Major): input and measurement branches untested | ACCEPTED | RESOLVED | Tests `archive_is_played_like_its_directory`, `endless_seed_range_is_refused`, `unit_used_by_any_order_is_not_idle` (four arms, `tests/record_position.rs:275`) |
+| CODE-010 (Major): `count` helper copied | ACCEPTED | RESOLVED | `count.rs:4-6` is the only definition |
+| CODE-011 (Nit): off-pattern revision names | ACCEPTED | RESOLVED | `entry.rs:76-99`; `cli/entry_argument.rs:26-28`; test `resolved_revision_may_not_be_named_as_written`. A remaining edge is CODE-027. |
+| CODE-012 (Nit): missing baseline compared as "unknown" | ACCEPTED | RESOLVED | `referee/seats.rs:183-189` |
+| CODE-013 (Nit): unreadable identity file skips check | ACCEPTED | RESOLVED | `contestant.rs:121,135-138` |
+| CODE-014 (Nit): control characters from seats | ACCEPTED | RESOLVED | `process_seat/process.rs:148,154-159` |
+| CODE-015 (Nit): baseline failure dropped silently | ACCEPTED | RESOLVED | `run.rs:93-95` |
+| CODE-016 (Nit): panic guards incomplete | ACCEPTED, no tests | RESOLVED | `referee.rs:87-91,96`; `referee/seats.rs:55,148`; `run.rs:164,217,293` |
+| CODE-017 (Nit): shared report parts misplaced | ACCEPTED | RESOLVED | `cli/report_parts.rs` and `cli/play_report.rs`; no `game_report` reference remains |
+| CODE-018 (Nit): scoring inside command module | ACCEPTED | RESOLVED | `results.rs:51-96`; `cli/score_command.rs:35-48` |
+| CODE-019 (Nit): no-value marker literals | ACCEPTED | RESOLVED | `cli/report.rs:8,160`; `cli/score_report.rs:56`; `cli/report_parts.rs:56,71,130` |
+| CODE-020 (Nit): `is_broken_off` restates `is_complete` | ACCEPTED | RESOLVED | `history/game_story.rs:24-26` |
+| CODE-021 (Nit): failed land-contact check reads "none" | ACCEPTED | RESOLVED | `cli/report_parts.rs:120-132`; test `land_contact_that_never_came_is_told_in_plain_words` |
+| CODE-022 (Nit): names do not say rounds | ACCEPTED | RESOLVED | `competence/checks.rs:111-113,124-126` |
+| CODE-023 (Nit): capacity pair named `turn` | ACCEPTED | RESOLVED | `competence/measures.rs:116-124` |
+| CODE-024 (Nit): generic parameter `Entry` | ACCEPTED | RESOLVED | `expectations.rs:253-262` |
+
+### [🟡 Major] CODE-025: An interrupted gym leaves the builder's programs running outside the build lock
+
+* **Location**: `crates/ai_gym/src/child_program.rs:38-51` (`run_within`), reached from `crates/ai_gym/src/seat_builder/command.rs:46-51` (`run`)
+* **Contributing Lenses**: `authenticity / general / runtime_resilience / security` (three rated it Major, security rated it Nit)
 * **Verbatim Evidence**:
   ```rust
-  pub(super) fn run(command: &mut Command) -> Result<Output, GymError> {
-      command.output().map_err(|error| {
+  command.stdout(Stdio::piped()).stderr(Stdio::piped());
+  lead_own_group(command);
+  let mut child = command.spawn()?;
+  let finished = finish_within(&mut child, start, time_limit);
   ```
 * **What's Wrong**:
-  1. Every `git`, `tar`, `cargo clean` and `cargo build` call goes through `output()`, which waits without limit.
-  2. `Run::prepare` calls `resolve_baseline` on every `play` and `tournament`, even with only `self` entries. A stalled `git` (for example on an unresponsive filesystem, or a `git` stub on `PATH` that sleeps) hangs the run before any game, with no message.
-  3. `cargo build` waits on Cargo's package-cache lock when another process holds it. Its standard error is captured, so the user sees nothing.
-  4. `lock.lock()` on `build.lock` (`seat_builder.rs:173`) also waits silently, so one hung build hangs every later run on that work directory.
-  5. `end_group` calls `kill` with `status()`, also unbounded, on the teardown path after a passed seat deadline. A stall there is very unlikely.
-* **Severity note**: The reviewer rated this Blocker because the lens treats a missing timeout on blocking subprocess input or output as one. It also states that likelihood in normal use is low (standard input is null, no command fetches) and that the severity may reasonably be weighed lower. The rating is within the role ceiling, so it is kept.
+  1. The CODE-001 repair introduced this. Before it, `git`, `tar` and `cargo` ran through `command.output()` in the gym's own process group, so Ctrl-C ended them with the gym. Now each leads its own group, the crate handles no signals, and an interrupt ends only the gym.
+  2. The time limit dies with the gym. A silent, hung `cargo` or `rustc`, which is the case CODE-001 was about, can then stay indefinitely and keep Cargo's target lock, so later builds on that baseline wait until their own limit passes.
+  3. The system releases `build.lock` with the gym. The next build takes it without a waiting line and may empty and re-export directories that the orphan still uses. This breaks §2.6, "Builds run one at a time under a lock file".
+  4. How far it goes is not established. A busy `cargo` may stop at its next write to the closed pipe, after its running `rustc` jobs finish. The authenticity reviewer thinks a wrong seat is plausible (the orphan finishes the old `standard_ai` after the new build's `cargo clean`); the general reviewer found no sequence that certainly produces one. Nobody reproduced either.
+  5. The design does not excuse it: INV-9 leaves interrupted runs out of its own promise only, and the accepted limit of §2.5 covers seats, not builder programs.
 * **How to Fix**:
-  1. Run these programs through one helper with a deadline: spawn, drain the pipes on threads, poll `try_wait`, and kill the process group when the deadline passes. Use a short bound for `git` and `tar` and a generous one for `cargo`.
-  2. Call `try_lock` first and report "waiting for another build" before blocking.
-  3. Amend INV-1 in the design to allow the clock read (see "Conflicts to Decide").
-* **Tests to Add**: A subprocess that outlives its deadline ends with `SeatBuild`. A build that finds the lock taken says that it is waiting.
+  1. Keep the group kill at the limit, which CODE-001 needs, and make the lock live as long as the builder's programs. One way without a new crate is to give each builder program a duplicate of the locked file handle, for example as its standard input (`Stdio::from(lock.try_clone()?)`) in place of `Stdio::null()`.
+  2. Check that the programs really inherit the handle. A long-lived daemon started by `cargo` must not keep it, or the lock would stay held.
+  3. The alternative is to accept surviving builder programs and name that limit in the design.
+* **Tests to Add**: Kill an `ai-gym` that is building and show that a second build waits for the surviving program.
 
-### [🟡 Major] CODE-002: A configured Cargo build directory can mix rule crates between baselines
+### [🟡 Major] CODE-026: `[EARLIER-ROUND MISS]` A failed `git status` discards the resolved baseline commit
 
-* **Location**: `crates/ai_gym/src/seat_builder/compile.rs:62-72` (`cargo`)
+* **Location**: `crates/ai_gym/src/seat_builder.rs:53-59` (`resolve_baseline`)
 * **Contributing Lenses**: `general`
 * **Verbatim Evidence**:
   ```rust
-  .env("CARGO_TERM_COLOR", "never")
-  // The seat has to run on this machine.
-  .env_remove("CARGO_BUILD_TARGET")
-  .args([command_name, "--release", "--locked", "--target-dir"])
-  .arg(target_dir);
+  Ok(Baseline {
+      commit: repository.resolve("HEAD")?,
+      clean: repository.is_clean()?,
+  })
   ```
 * **What's Wrong**:
-  1. With `CARGO_BUILD_BUILD_DIR` set, or `build.build-dir` in the user's Cargo configuration, `--target-dir` moves only the final artifacts. Intermediate output of every baseline goes to one shared directory. The pinned toolchain is 1.100.1, and Cargo has had this setting since 1.91.
-  2. Workspace crates have the same identity in both exports, and exported files carry their commit's time. After a build on baseline A, Cargo can treat A's rule crates as fresh while building baseline B. `forget_compiled_ai` cleans only `standard_ai` and `ai_gym`.
-  3. B's seat would then contain A's rule crates while its identity file names B, and it would be reused from then on. Design §2.6 step 4 requires the explicit target directory "whatever the environment says" and that compiled output is never shared between baselines.
-  4. Confidence: the missing override is certain from the code. The reuse of stale crates is inferred from Cargo's rules and was not reproduced.
-* **How to Fix**: In `cargo()`, also set `.env("CARGO_BUILD_BUILD_DIR", target_dir)`. The environment variable takes precedence over configuration files, so this covers both inputs for `clean` and `build`.
-* **Tests to Add**: A case with `CARGO_BUILD_BUILD_DIR` set, beside the existing `CARGO_TARGET_DIR` case in `tests/tool_build.rs`.
-
-### [🟡 Major] CODE-003: An engine failure during play erases the final state hash
-
-* **Location**: `crates/ai_gym/src/referee/record_keeper.rs:216-221` (`RecordKeeper::finish`)
-* **Contributing Lenses**: `general`
-* **Verbatim Evidence**:
-  ```rust
-  self.read_totals(engine);
-  if let Ok(world) = engine.world() {
-      self.record.final_state_hash = Some(engine.state_hash().to_hex());
-      // In the round in which the game ends, its end is the end of the round.
-      self.add_snapshot(world, options);
-  }
-  ```
-* **What's Wrong**:
-  1. A game plays some turns, then `TurnEngine::end_turn` fails inside its closure (for example an integer overflow in phase A or B), or an applied action fails after its first write. Either one poisons the engine.
-  2. `engine.world()` then returns `SessionPoisoned`, the branch is skipped, and the record holds `null`, because this is the only place that sets `final_state_hash`.
-  3. Design §2.3.1 ("Final values") requires the last hash the referee could read, absent only when the engine could not be created. The record loses the last verified state of a game that someone needs to diagnose.
-* **How to Fix**: Store the hash as it is read: in `read_start`, and wherever the referee computes it for `compare_hash` and `tell_seats`. Let `finish` overwrite it only while the engine is sound.
-* **Tests to Add**: An engine poisoned after at least one completed turn still gives a record with a final state hash.
-
-### [🟡 Major] CODE-004: A failed record write destroys the older record
-
-* **Location**: `crates/ai_gym/src/run.rs:248-255` (`write_record`)
-* **Contributing Lenses**: `runtime_resilience`
-* **Verbatim Evidence**:
-  ```rust
-  let text = serde_json::to_string(record).map_err(|error| format!("{file_name}: {error}"))?;
-  fs::write(record_dir.join(&file_name), text).map_err(|error| format!("{file_name}: {error}"))
-  ```
-* **What's Wrong**:
-  1. `fs::write` truncates the target and then writes. A full disk or an interrupted run leaves a partial `<allies>+<axis>+<seed>.json` in place of a good record from an earlier run. An interrupted process reports nothing.
-  2. Design §3.3 expects the records of an interrupted run to be scored with `ai-gym score`, and one truncated file makes that command exit 2 and score none of the files named with it.
-* **How to Fix**: Write to a sibling temporary file and `rename` it onto the final name, as `Workshop::publish` does for the identity file. Remove the temporary file on error.
-* **Tests to Add**: A write that fails leaves the earlier record file unchanged.
-
-### [🟡 Major] CODE-005: Errors that "cannot happen" would be reported as success
-
-* **Location**: `crates/ai_gym/src/cli/report.rs:42-43` (`render`); `crates/ai_gym/src/tournament.rs:140-142` (`FinishedGame::new`)
-* **Contributing Lenses**: `runtime_resilience / authenticity`
-* **Verbatim Evidence**:
-  ```rust
-  // The results hold only strings, numbers and lists of them, which JSON can always express.
-  OutputFormat::Json => serde_json::to_string(result).unwrap_or_default() + "\n",
-  ```
-* **What's Wrong**:
-  1. If serialization failed, `--format json` would print an empty line and could still exit 0.
-  2. `check_competence(...).unwrap_or_default()` would turn a refused record into "0 checks, 0 failed".
-  3. Neither path is reachable with today's types and options; both become false successes if a later change breaks that assumption. The runtime reviewer rated this Major and the authenticity reviewer Nit; the higher rating applies.
+  1. `HEAD` can resolve while `git status` fails: a damaged index file does this, and since the repair so does a status scan that passes the two-minute limit. `is_clean()?` then fails the whole call.
+  2. The run continues with no baseline commit. Records and the table carry `baseline_commit: null`, every `rev:` entry is left out, and every seat program with an identity file forfeits all its games as `Mismatch`, even one built on the checked-out commit.
+  3. §2.2.1 says `resolve_baseline` "fails only when the repository has no checked-out commit", and INV-5 says a run has a baseline commit whenever the repository has one.
 * **How to Fix**:
-  1. Make `render` return a `Result`, and exit 1 with a message on failure.
-  2. Have `FinishedGame::new` report the refusal on standard error or carry it into the table.
-
-### [🟡 Major] CODE-006: The strict record reader is not strict
-
-* **Location**: `crates/ai_gym/src/record.rs:78-100` (`GameOutcome`), used by `load_record` at lines 263-275
-* **Contributing Lenses**: `authenticity`
-* **Verbatim Evidence**:
-  ```rust
-  /// How a game ended.
-  #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-  pub enum GameOutcome {
-  ```
-* **What's Wrong**:
-  1. Design §2.2.3 says a record is "parsed strictly". Every record struct denies unknown fields, but `GameOutcome` does not, so `"outcome":{"Victory":{"side":"allies","note":"x"}}` loads.
-  2. Derived `Option` fields default to `None` when the key is missing. A file without `baseline_commit` or `final_state_hash` loads as if the value were `null`, although the record type documents absence as `null`.
-  3. `record_file.rs` tests unknown fields only at the top level and in a round row, and a missing field only for the non-optional `final_round`.
-* **How to Fix**:
-  1. Add `#[serde(deny_unknown_fields)]` to `GameOutcome`.
-  2. Either require the optional keys, or state in the doc comment that a missing key reads as absent.
-* **Tests to Add**: An unknown field inside `outcome` is refused. A record with a missing optional key behaves as documented.
-
-### [🟡 Major] CODE-007: Locked `serde_json` 1.0.154 is in the range of three advisories
-
-* **Location**: `crates/ai_gym/Cargo.toml:21` (`serde_json`), resolved by the root `Cargo.toml:13` and `Cargo.lock:665-666`
-* **Contributing Lenses**: `security`
-* **Verbatim Evidence**:
-  ```toml
-  serde_json = { workspace = true }
-  ```
-* **What's Wrong**:
-  1. The security reviewer reports three advisories issued in December 2026. It read them through web page summaries; `cargo audit` was not available, and they were not checked a second time.
-
-     | Advisory | Defect | Patched in |
-     | :--- | :--- | :--- |
-     | [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650) | Crafted input parsed into `Value` bypasses the nesting limit and overflows the stack | 1.0.157 |
-     | [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html) | `RawValue` deserialized from a `Map` skips validation | 1.0.157 |
-     | [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659) | Undefined behavior when JSON text is read directly into a map with `bool` keys | 1.0.156 |
-
-  2. No vulnerable path was found in use, so this is not a Blocker. The gym's four parse sites (`protocol.rs:155`, `record.rs:274`, `identity.rs:39`, `compile.rs:46`) target typed structs. No `RawValue` was found in `ai_gym` or its five workspace dependencies, `Value` appears only in test code, and the only `bool`-keyed map is in a unit test with fixed input.
-* **How to Fix**: Move the lockfile to `serde_json` 1.0.157 or later and run `cargo audit`. Raising the workspace requirement as well affects every crate and goes beyond §3.1 (see "Conflicts to Decide").
-
-### [🟡 Major] CODE-008: No test reaches any of the three panic-recovery branches
-
-* **Location**: `crates/ai_gym/src/run.rs:177-183` (`Run::play_guarded`); `crates/ai_gym/src/referee.rs:95-100` (`play`); `crates/ai_gym/src/in_process_seat.rs:90-91` (`InProcessSeat::play_restricted`)
-* **Contributing Lenses**: `authenticity`
-* **Verbatim Evidence**:
-  ```rust
-  let reported = catch_unwind(AssertUnwindSafe(|| (self.player)(&mut restricted)))
-      .unwrap_or_else(|_| Err(panic_fault()));
-  ```
-* **What's Wrong**:
-  1. The design promises that "`play_game` never panics" (§2.2.2) and that "a worker that panics gives only its game `EngineFailure`" (§2.2.4).
-  2. No test makes a player or a seat panic. The `PANIC` code, the `AiError` mapping, the `EngineFailure` outcome and the survival of the other games are unverified.
-* **How to Fix**: Add the tests below in new files, because the existing test files are locked. `Run::play_guarded` is private, so it needs a unit test beside it.
-* **Tests to Add**:
-  1. An `InProcessSeat::with_player` whose player panics gives `Forfeit`, `AiError`, code `PANIC`.
-  2. A test `Seat` that panics in `play_power_turn` gives `EngineFailure`, with both seats stopped once.
-  3. A worker panic in a run costs only its own game.
-
-### [🟡 Major] CODE-009: Documented input and measurement branches have no test
-
-* **Location**: `crates/ai_gym/src/playable_scenario.rs:59-79` (`read_scenario`, `load_archive`); `crates/ai_gym/src/cli/seed_list.rs:60-65` (`parse_seed_list`); `crates/ai_gym/src/referee/turn_effects.rs:172-188` (`used_unit`)
-* **Contributing Lenses**: `authenticity`
-* **Verbatim Evidence**:
-  ```rust
-  } else {
-      load_archive(path)?.bundle
-  };
-  ```
-* **What's Wrong**:
-  1. The help text of `--scenario` offers an `.openhex` archive, and no test loads one.
-  2. The 4,096-game limit (`TooManyGames`), which stops a huge seed range from being expanded, is never triggered.
-  3. The `used_unit` arms for `ReassignCommand`, `RefitEntity`, `DisembarkGroundUnit` and `AmphibiousAssault` are not exercised. The embarked case does not prove the `EmbarkGroundUnit` arm either, because a unit at sea is never idle. A mistake here would distort `rear_idle_ground_units`, which feeds two competence checks.
-* **How to Fix**: Add the tests below in new files.
-* **Tests to Add**:
-  1. Pack the small test war as an archive and play it.
-  2. Refuse a seed list such as `0..18446744073709551615`.
-  3. Table rows for reassigned, refitted and disembarked units that end on land, far from the enemy.
-
-### [🟡 Major] CODE-010: The same `count` helper is copied into three modules
-
-* **Location**: `crates/ai_gym/src/competence/measures.rs:19-22`, `crates/ai_gym/src/referee/position.rs:40-43`, `crates/ai_gym/src/tournament.rs:209-212` (`count`); written inline again at `crates/ai_gym/src/history.rs:47-48`
-* **Contributing Lenses**: `contract_readability`
-* **Verbatim Evidence**:
-  ```rust
-  fn count(items: impl Iterator) -> u32 {
-      u32::try_from(items.count()).unwrap_or(u32::MAX)
-  }
-  ```
-* **What's Wrong**: The repository rule is "Never copy a helper". The function is identical in three modules, and `score_history` writes the same saturating conversion twice more. A change to the width or overflow policy of record counts would have to be made in each place.
-* **How to Fix**: Keep one `pub(crate)` `count` in a small shared module and use it from all four places.
+  1. Resolve the commit first. When `is_clean` fails, report its error on standard error and return the commit with `clean: false`.
+  2. `build_seat` then still refuses to build, which keeps §2.6's `SeatBuild` for a passed limit. Adjust its refusal text (`seat_builder.rs:93-96`), which would otherwise claim uncommitted changes that were never established. See "Conflicts to Decide" for the table header.
+* **Tests to Add**: A repository with a damaged index still gives a baseline with its commit.
 
 ### Minor / Nit Findings
 
 | ID | Location | What's Wrong | How to Fix |
 | :--- | :--- | :--- | :--- |
-| CODE-011 | `entry.rs:86-88` (`has_usable_name`); sink `run.rs:249-254` | The exemption for written revision names does not check that resolution failed. `rev:origin/x=rev:origin/x` is built and played, against §2.2.5; its record writes would probably all fail. No practical path traversal was found. | Exempt only an entry whose revision did not resolve, or refuse the name in `Run::prepare` after the build. |
-| CODE-012 | `referee/seats.rs:166-174` (`check_description`) | With no run baseline, an identity file naming `"unknown"` passes the check. Nothing is gained by it, since a program without an identity file is accepted anyway. | Match on the `Option`, return `Mismatch` for `None`, and use "unknown" only in the message. |
-| CODE-013 | `contestant.rs:120` (`SeatProgram::find`) | `Path::exists` is false for a dangling symlink or any metadata error, so the baseline check (INV-5) is skipped silently. Scenario and state hashes still apply. | Use `symlink_metadata`, treat only `NotFound` as absent, and let `SeatIdentity::load` report other problems. |
-| CODE-014 | `process_seat/process.rs:163-164` (`pass_diagnostics`) | Only trailing whitespace is trimmed, so a carriage return or ANSI escape from a seat can overwrite the entry-name prefix or imitate gym progress lines. | Replace control characters other than tab before calling `report`. |
-| CODE-015 | `run.rs:77-100` (`Run::prepare`) | A failed baseline resolution is discarded. With only `self` and program entries the run shows "baseline unknown", built program seats forfeit with `Mismatch`, and the cause is never printed. | Report the error on standard error when resolution fails. |
-| CODE-016 | `referee.rs:63`, `95-102` (`play`); `run.rs:142-168` (`play_and_report`) | `describe`, `stop`, engine creation and `finish` are outside `catch_unwind`, as are scoring, the progress line and the record write. No input that panics there was found; a caller's own `Seat` could. The general reviewer observed the same and did not raise it. | Guard the whole per-game body, or narrow the "never panics" wording. |
-| CODE-017 | `cli/game_report.rs:1`, `cli/score_report.rs:1` | Each file holds one command's report plus parts that other reports import. | Move the shared header, table, forfeit, record-file and check-wording functions to one shared file. |
-| CODE-018 | `cli/score_command.rs:52-88` (`score_file`) | Scenario refusal, checks, history score and `ScoreResult` assembly sit in the command handler. | Move the construction of a `ScoreResult` from a loaded record next to `results.rs`. |
-| CODE-019 | `cli/report.rs:153`, `cli/score_report.rs:83`, `cli/game_report.rs:13` (`NO_VALUE`) | Column alignment depends on a literal `"-"` matching `NO_VALUE`; changing the constant would break it silently. | Define `NO_VALUE` in `report.rs` and use it in all three places. |
-| CODE-020 | `history/game_story.rs:23-29` (`is_broken_off`) | Which outcomes count as a finished game is decided here and again in `record.rs:104`. | Return `!record.outcome.is_complete()`. |
-| CODE-021 | `cli/score_report.rs:21-35` (`failed_check_words`) | A failed check reads `germany, land_contact none, limit 12`, which can be taken as "not measured" when contact never followed. | Say in plain words that the event never happened. |
-| CODE-022 | `competence/checks.rs:111`, `122` (`check_land_contact`) | `without` and `with` hold round numbers but do not say so. | Rename to `first_round_without` and `first_round_with`. |
-| CODE-023 | `competence/measures.rs:120-121` (`unspent_capacity`) | An `(unspent, available)` tuple is named `turn`, which in this file means a `Turn`, and is read through `.0` and `.1`. | Destructure it into named parts. |
-| CODE-024 | `expectations.rs:253-255` (`check_each`) | The generic parameter `Entry` reuses the project term for a contestant, but stands for a nation or hex. | Rename to `Item`, with `items`. |
+| CODE-027 | `run.rs:86-88` (`Run::prepare`), `entry.rs:82-90` (`check_names`) | `is_ok()` reads a timeout or a passing git failure as "does not resolve". If the later build resolves it, a name such as `rev:origin/ai-v2` plays unchecked and reaches the record's file name, where `/` separates paths. The text is the operator's own. | Apply `check_name` again to every entry that `Contestant::prepare` returns successfully. |
+| CODE-028 | `child_program.rs:62-73,119-123` (`finish_within`, `end_with_children`) | The leader may be reaped before the group is killed. If the process holding a pipe left the group, the number can be reused and the kill can hit an unrelated group. This needs PID reuse. The comment claims a guarantee that this path lacks. | Wait for both streams before reaping the leader, under the same deadline, or at least correct the comment. |
+| CODE-029 | `run.rs:164-167` (`Run::play_and_report`) | The recovery path replaces only `outcome`, so a `Timeout`, `Exited` or `Start` record keeps `repeatable: false` while it reads as an engine failure. No way to trigger the panic was found. | Set `repeatable: true` with the replaced outcome. |
+| CODE-030 | `referee/seats.rs:114-119` (`Seats::check`) | "a seat panicked while it described itself" does not say which side. Only a library caller's own `Seat` can reach it. | Put `side` into the message. |
+| CODE-031 | `record.rs:73-74` (`GameRecord::steps`), `referee/seats.rs:186` (`check_description`), `contestant.rs:135-138` (`is_there`) | No test covers a record without an optional key, a seat with a baseline commit in a run without one, or a broken or unreadable identity file. | Add one case each in new tests: both keys read as absent, `Mismatch` with "unknown", and a `Start` forfeit. |
+| CODE-032 | `seat_builder/repository.rs:12-13` (`EXPORT_TIME_LIMIT`) | The constant also limits `rev-parse`, `status` and `diff-tree`. | Rename to `GIT_AND_TAR_TIME_LIMIT`. |
+| CODE-033 | `seat_builder.rs:154-155` (`take_turn`) | "Turn" means a game turn in this crate, and the name does not mention the lock. | Rename to `wait_for_build_lock`. |
+| CODE-034 | `seat_builder.rs:48-53,79-89` (`resolve_baseline`, `build_seat`) | The `# Errors` sections omit the time limit, and `build_seat` does not say it can wait without limit for another build. | Document both. |
+| CODE-035 | `child_program.rs:133-136` (`start_thread`) | The shared helper returns a `Result` with no `# Errors` note. | Add one line: the system cannot start the thread. |
+| CODE-036 | `tournament.rs:85-87` (`run_on_scenario`) | The closure only forwards to `FinishedGame::new`. `clippy::redundant_closure` may reject it (not verified). | Pass `FinishedGame::new` directly and run the clippy commands of §4.3.1. |
+| CODE-037 | `run.rs:194-201` (`Run::score`) | The message names only the seed, and a tournament plays several games per seed. Today's types cannot reach this path. | Name both entries and the seed, as the progress line does. |
+
+### Observations (not counted)
+
+* The security reviewer noted, without raising a finding, that `warn_of_paths_not_applied` (`seat_builder.rs:120-127`) and the "is left out" line (`run.rs:106-109`) print paths and compiler text to standard error without the control-character filter that CODE-014 added for seats. The repair did not touch these lines, and §2.11 makes naming a revision an approval to run its code.
 
 ## 3. Recommended Action Plan
 
-1. **Decide CODE-001.** Either amend INV-1 and add bounded subprocess runs with a "waiting for another build" message, or record a `REJECTED` or `DEFERRED` disposition with a rationale.
-2. **Fix what affects the trustworthiness of results**: CODE-002 (build directory), CODE-003 (final state hash), CODE-004 (atomic record write).
-3. **Tighten error handling and parsing**: CODE-005 and CODE-006.
-4. **Update the dependency**: CODE-007, with a lockfile update that stays inside §3.1.
-5. **Add the missing tests in new files**: CODE-008 and CODE-009.
-6. **Remove the duplication**: CODE-010, then take the Nits (CODE-011 to CODE-024) as time allows.
+1. **Fix CODE-025**: keep the build lock held while a builder program lives, or record the limit in the design.
+2. **Decide the conflict, then fix CODE-026**, so that a run keeps its baseline commit when only the status check fails.
+3. **Run the clippy gate** of §4.3.1 and remove the closure of CODE-036 if it is reported.
+4. **Take the other Nits** (CODE-027 to CODE-035 and CODE-037) as time allows.
