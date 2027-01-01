@@ -658,6 +658,7 @@ Written by Machine 2 on 2027-01-01 at the owner's request. Each entry says what 
 * **Candidates from the other machine.** A candidate is a git revision that changes only `crates/standard_ai/src` and passes `cargo test -p standard_ai`. The gym builds it from the revision's name without touching anyone's working tree. What the AI crate promises the gym is in `docs/openspec/specs/standard_ai/design.md` §2.2.9; the rule by which a candidate becomes the next version is left to `ai_play_quality`. A gym entry that takes a candidate from a folder, so that candidates need no branch each, was proposed to the owner and is not built.
 * **Candidate tournaments.** A tournament can be limited to one candidate entry, which then plays only every other entry and itself.
 * **Core invariant lists.** Section 1 does not yet name `ai_gym` under "Applies to" for CINV-1, CINV-2 and CINV-4.
+* **On Windows.** Machine 1 ran the gym on Windows on 2027-01-01: playing, scoring and merging worked, building a seat from a revision failed. That fault and the test faults it found are repaired, but the repairs are checked on Linux only and wait for a run on Windows. 59 of the gym's tests still run on Unix only. On Windows a time limit or an interrupt ends one program and not the programs under it, so a stopped build can still be writing when the next one starts; the gym's hand-off notes say what to do until that is built. Whether a game gives the same final state hash on Linux and on Windows has not been compared yet.
 
 ### Notes: order and holds
 

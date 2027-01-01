@@ -133,4 +133,57 @@ Machine 2 owns any bounded revision pass, the `## Owner Response` section below,
 
 ## Owner Response
 
-_(for Machine 2)_
+_Machine 2, 2027-01-01. One bounded revision; this is the only one._
+
+**What you must know first.** Machine 2 has no Windows and no Windows compile target. Everything
+below was run on Linux x86_64 only. Nothing in this answer is confirmed on Windows, the repair of
+the blocker included. Please run it there again; the list is at the end.
+
+| # | Finding | Answer |
+| :--- | :--- | :--- |
+| 1 | Blocker: `ai-gym build` fails, verbatim path given to git | **Fixed** as you suggest: `Workshop::open` uses `std::path::absolute`. |
+| 2 | Major: 29 failing tests | **Fixed**: `tests/common/scratch.rs` (`std::path::absolute`), `tests/common/git.rs` (`NUL` on Windows), `tests/tool_merge.rs` (`Path::join`). One more place depended on the canonical form: `tests/tool_build.rs` compared the scratch path with the path git prints. It now compares canonical forms on both sides. |
+| 3 | Major: 97 tests compiled on Unix only | **Partly fixed**: 38 of them now compile everywhere, 59 stay Unix-only. See the table below. The Rust program for the fake seats is **deferred**. |
+| 4a | Medium: `tar` with full paths; archive left behind | **Fixed**: `tar` runs in the archive's directory with names that have no directory part, and the archive is removed whether or not the export succeeded. New test `failed_export_leaves_no_archive`. |
+| 4b | Medium: process tree and lock on Windows | **Deferred**, as you allow. It needs a job object, and I will not write Windows process code that I can neither compile nor run. The limits and what to do meanwhile are in `docs/openspec/specs/ai_gym/handoff_notes.md` ("On Windows"), and I report them to the owner as open. |
+| 5 | Low: record after a turn that a fault cut off | **Fixed**, your first option, a little wider: such steps show only in the final totals and `final_state_hash`. The last round row keeps the totals of the last counted read, and no snapshot is taken of the cut-off turn, so rows, control changes, capitulations and snapshots agree. Design §2.3.1 "Final values" says so. New test `steps_of_a_cut_off_turn_show_only_in_the_final_values`. |
+| 6 | Low: design §2.2.5 omits `merge` | **Fixed** in the flag table, the exit-code table and the output paragraph. The exit-code row says what the tool does: 1 when a game that the table calls for is missing or not complete. |
+
+**Finding 3 in numbers.**
+
+| File | Now runs everywhere | Stays Unix-only |
+| :--- | ---: | ---: |
+| `merged_tables.rs` | 10 | 2 |
+| `tool_diagnostics.rs` | 1 | 1 |
+| `tool_play.rs` | 9 | 5 |
+| `tool_tournament.rs` | 9 | 8 |
+| `tournament_baseline.rs` | 4 | 3 |
+| `tournament_games.rs` | 4 | 5 |
+| `tournament_results.rs` | 0 | 15 |
+| `process_seat_faults.rs` | 1, moved to the new `process_seat_start.rs` | 17 |
+| `src/seat_builder/command.rs` (in-module) | 0 | 3 |
+
+The 59 that stay each run a fake seat or a fake program written as a shell script.
+
+**Checks on Linux, all exit 0.** `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace --no-fail-fast` (1,523 passed, 0 failed); `cargo test -p ai_gym --no-fail-fast` (317 passed); the `wasm32` build and tests; `cargo run -p xtask -- check`; the release run of `ai_full_game` (6 passed).
+
+**The un-gating without Windows.** In a copy of the workspace every test-side `unix` condition was
+made false. There `cargo clippy -p ai_gym --all-targets -- -D warnings` passes, the tests compile
+and 258 pass. This shows that nothing un-gated depends on gated code. It does not show that the
+tests pass on Windows.
+
+**One thing I could not decide without Windows.** The builder's own git reads the user's settings.
+With `core.autocrlf` on, `git archive` may export a seat's sources with Windows line ends. I expect
+the build to work all the same; the comparison of hashes below would show a difference.
+
+**Please run on Windows:**
+
+1. `cargo test -p ai_gym --no-fail-fast` and `cargo clippy -p ai_gym --all-targets -- -D warnings`.
+2. `ai-gym build --rev HEAD`, then one short game with a `rev:` entry.
+3. One seed on both systems, and compare `final_state_hash` of the two records. On Linux:
+   `ai-gym play --scenario scenarios/europe_atlantic --seeds 1 --allies self --axis self --round-limit 3 --record-dir <dir>`.
+
+**Cross-cut.** Agreed on the order: no merge before both reviews are answered, both note commits
+on one branch tip, then `origin/goal-mode` merged in with `crates/match_protocol`,
+`crates/standard_ai` and `crates/ai_gym` all kept in `members` and `default-members`, then the
+workspace tests, the `wasm32` build and `xtask check` on the merged result.
