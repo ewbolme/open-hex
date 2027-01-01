@@ -315,7 +315,7 @@ The guarantee that directives are derived after the candidates are applied holds
 
 #### 2.2.9 What this crate owes the gym
 
-The gym (`ai_gym`) builds a seat for an AI version from the content of `crates/standard_ai` at a git revision, laid over the gym's own simulation baseline, and plays versions against each other. For that to work across versions, this crate keeps four promises:
+The gym (`ai_gym`) builds a seat for an AI version from the content of `crates/standard_ai/src` at a git revision, laid over the gym's own simulation baseline (the crate's manifest comes from the baseline), and plays versions against each other. For that to work across versions, this crate keeps four promises:
 
 * **Version number.** The crate exports `AI_VERSION: u32`. Every commit that changes how the AI decides (a rule, a tuning value, an order of evaluation) raises it by one and is titled `ai(standard_ai): version N`, with one line per changed rule. A commit that changes no decision (a refactoring, a document, a test) leaves it alone. Version 1 is the first implementation, whose play §1.2 describes; it stays available to the gym as the weakest reference.
 * **Stable entry point.** A seat plays a power turn only through `play_power_turn` and `TurnOptions` (§2.2.4). Their signatures and the meaning of their fields do not change between versions; a change to them is a design amendment of this cut and of `ai_gym` together.
