@@ -2,523 +2,375 @@
 sdd_report_id: TAR-match_protocol
 sdd_subsystem_id: match_protocol
 review_dispatch: "rolling; peak 4/4; eligible 4; workload"
-test_audit_verdict: CHANGES_REQUESTED
+test_audit_verdict: ESCALATE_SPEC_CONFLICT
 compacted_agents: []
 unknown_compaction_agents: []
 clean_full_audited_files:
-  - crates/match_protocol/src/unit_tests/fixtures.rs
-  - crates/match_protocol/src/unit_tests/internal_contracts.rs
-  - crates/match_protocol/src/unit_tests/mod.rs
   - crates/match_protocol/tests/checkpoint_retention_and_recovery.rs
   - crates/match_protocol/tests/cinv3_scanner.rs
   - crates/match_protocol/tests/common/mod.rs
+  - crates/match_protocol/tests/common/records.rs
+  - crates/match_protocol/tests/common/save_codec.rs
+  - crates/match_protocol/tests/common/scenario.rs
+  - crates/match_protocol/tests/common/synthetic.rs
   - crates/match_protocol/tests/memory_envelopes.rs
   - crates/match_protocol/tests/pbem_bundles_and_hash_chain.rs
   - crates/match_protocol/tests/protocol_steps_and_errors.rs
   - crates/match_protocol/tests/replay_session.rs
-  - crates/match_protocol/tests/save_container_framing_and_header.rs
   - crates/match_protocol/tests/save_container_validation.rs
   - crates/match_protocol/tests/session_lifecycle_and_privacy.rs
   - crates/match_protocol/tests/staff_dispatches.rs
   - crates/match_protocol/tests/wasm_parity.rs
 ---
 
-# Test Audit Report: `match_protocol` (Iteration 1)
+# Test Audit Report: `match_protocol` (Iteration 2)
 
 ## Audit Summary
 
-* **Verdict**: `CHANGES_REQUESTED` (**5** `🔴 Blocker`, **20** `🟡 Major`, **8** `🟢 Nit`)
+* **Verdict**: `ESCALATE_SPEC_CONFLICT` (**2** `🔴 Blocker`, **11** `🟡 Major`, **1** active `🟢 Nit` + **1** carryover `🟢 Nit`)
+  * Two `🔴 Blocker` findings from `sdd_egm_code_auditor_test_fidelity` are explicitly tagged `SPEC_AMBIGUITY`, requiring upstream `docs/openspec/specs/match_protocol/design.md` clarification (or relaxed test assertions) before proceeding: `TEST-001` (`MatchSession::end_turn` in `Stage2Strategic`) and `TEST-002` (`SaveContainer` Step 11 `non_contiguous_turn_seq`).
+  * Active `🟡 Major` breakdown (all files are `new_in_cut`): **4** in-delta / Iteration-1-partial (`TEST-003`, `TEST-011`, `TEST-012`, `TEST-013`) and **7** `[EARLIER-ROUND MISS]` (`TEST-004`–`TEST-010`).
 * **Design Contract**: `docs/openspec/specs/match_protocol/design.md` (pure-Rust deterministic cut; `Eval Scope: None`)
 * **Repo Rules**: `AGENTS.md` + `DefaultRules` (applied to `sdd_egm_code_auditor_test_maintainability`; breaches capped at `🟡 Major`)
-* **Pruned Tiers**:
+* **Pruned / Carryover Tiers**:
   * `sdd_egm_code_auditor_eval_rigor`: 🟢 FAST_PASS: No eval files to audit
+  * Unchanged carryover files (outside `active_test_files`): `crates/match_protocol/src/unit_tests/mod.rs`, `crates/match_protocol/src/unit_tests/fixtures.rs`, `crates/match_protocol/src/unit_tests/internal_contracts.rs` (Iteration 1 `TEST-033` carried forward as `TEST-015`).
 * **Dispatch & Compaction**:
-  * `ReviewDispatch`: `rolling; peak 4/4; eligible 4; workload`
+  * `ReviewDispatch`: `rolling; peak 4/4; eligible 4; workload` (`practical_verification` re-dispatched because `BuildPlan` updated to resolve Iteration 1 `TEST-026`).
   * Active auditors: `sdd_egm_code_auditor_test_rigor`, `sdd_egm_code_auditor_test_maintainability`, `sdd_egm_code_auditor_test_fidelity`, `sdd_egm_code_auditor_practical_verification` — all 4 reported `compacted: false`.
-  * `CleanFullAuditedFiles`: 15/15 target test files cleanly audited in `full` mode.
-* **Cross-Lens Deduplication**:
-  * `TEST-003` merges `test_rigor` (`🔴 Blocker`) and `test_fidelity` (`🔴 Blocker`) on `forged_genesis_frame` (`save_container_validation.rs:361-374`).
-  * `TEST-004` merges `test_rigor` (`🔴 Blocker`) and `test_fidelity` (`🟢 Nit`) on the vacuous `"duplicate_key_shadowing"` fixture (`cinv3_scanner.rs:55-58`), keeping `test_rigor`'s untested `SaveBody` Step 7 and `SaveHeader` Step 4 scan gaps at `🔴 Blocker`.
-  * All `sdd_egm_code_auditor_test_maintainability` findings are capped at `🟡 Major` or `🟢 Nit`.
+  * `CompactedAgents`: `[]`
+  * `UnknownCompactionAgents`: `[]`
+  * `CleanFullAuditedFiles`: 15/16 active test files cleanly audited in `full` mode (`crates/match_protocol/tests/save_container_framing_and_header.rs` excluded because its deterministic `ReadMode` was `"delta"` with `AttachDiff: true`).
+* **Practical Verification**: `sdd_egm_code_auditor_practical_verification` returned `🟢 PASS` (`TEST-026` **RESOLVED**).
+
+---
+
+### Prior-Finding Closure
+
+| Prior ID | Status | Evidence |
+| :--- | :--- | :--- |
+| TEST-001 | RESOLVED | All 23 `SimulationEngine` methods tested on `RecordingSimulationEngine` (`session_lifecycle_and_privacy.rs:177-329`). |
+| TEST-002 | PARTIAL | 5-checkpoint seeding, skip-and-continue, target-only, and pinned `wasm32` digests fixed; `4 > 2 > 0` recency counterexample and 1-entry `0`-before-`latest` gap remain (`TEST-003`). |
+| TEST-003 | RESOLVED | `forged_genesis_frame` builds valid `WorldState::from_checkpoint` Turn-0 state with recomputed genesis `chain_hash` (`save_container_validation.rs:459-494`). |
+| TEST-004 | RESOLVED | True duplicate-key shadowing, Step 7 body scan/fallthrough, and Step 4 header identifier/`CINV-3` checks added (`cinv3_scanner.rs:53-61`, `save_container_validation.rs:114-212`, `save_container_framing_and_header.rs:296-347`). |
+| TEST-005 | RESOLVED | Passing depth updated to `127` brackets; `depth_128` and `depth_129` assert `SerializationError` (`cinv3_scanner.rs:174-205`). |
+| TEST-006 | RESOLVED | Step 10 interior checks, Step 9 `[0, 1, 1, 3]`/memory-count/Turn-0 chain, and stripped Step 11 checks added (see new `TEST-002`, `TEST-004`, `TEST-005`). |
+| TEST-007 | RESOLVED | Isolated Step 7 guards, 6-field `IdempotencyConflict`, Step 1 JSON poison precedence, all 4 versions, `campaign_turn`/`active_side`, and 18-turn pruning added (`pbem_bundles_and_hash_chain.rs:348-793`). |
+| TEST-008 | RESOLVED | Negative `seal_terminal_turn` guards, pending-step preservation, post-seal/Turn-0 locks, exact VP, distinct FoW, and `UnknownSide` added (see new `TEST-001` `SPEC_AMBIGUITY`). |
+| TEST-009 | RESOLVED | Step 13 byte-caps/`CINV-3`/power-side, `model_id`/`match_id` scans, and benign `@`/substring-key controls added (`staff_dispatches.rs:319-475`, `cinv3_scanner.rs:76-82,146-166,355-426`). |
+| TEST-010 | RESOLVED | `from_save_bytes` dispatches/memories/distinct FoW, Turn-0 deduplication/stepping, and corrupt-save checks added (`replay_session.rs:190-332`). |
+| TEST-011 | RESOLVED | `missing_end_turn_no_victory` computes genuine post-`EntrenchUnit` `WorldStateHash` via `TurnEngine` (`pbem_bundles_and_hash_chain.rs:412-444`). |
+| TEST-012 | RESOLVED | `tests/common/` split into `mod.rs`, `records.rs`, `save_codec.rs`, `scenario.rs`, and `synthetic.rs` with shared step-replay helpers. |
+| TEST-013 | RESOLVED | Extracted `recompute_save_chain_hashes` into `tests/common/save_codec.rs:179-230` and reused in both files. |
+| TEST-014 | RESOLVED | `pbem_bundles_and_hash_chain.rs` split into 10 focused/table-driven tests (new naming issue reported as `TEST-011`). |
+| TEST-015 | PARTIAL | `replay_session.rs` split into 10 tests, but the seeding test grew to 105 lines bundling 3 behaviors (`TEST-013`; `wasm_parity.rs` similarly flagged in `TEST-012`). |
+| TEST-016 | RESOLVED | `save_container_validation.rs` split into 12 focused/table-driven tests. |
+| TEST-017 | RESOLVED | `cinv3_scanner.rs` split into 6 focused/table-driven tests. |
+| TEST-018 | RESOLVED | `session_lifecycle_and_privacy.rs` split into 8 focused tests. |
+| TEST-019 | RESOLVED | `protocol_steps_and_errors.rs` split into 3 focused/table-driven tests. |
+| TEST-020 | RESOLVED | `checkpoint_retention_and_recovery.rs` split into 5 focused/table-driven tests. |
+| TEST-021 | RESOLVED | `staff_dispatches.rs` split into 6 focused/table-driven tests. |
+| TEST-022 | RESOLVED | `memory_envelopes.rs` split into 7 focused/table-driven tests. |
+| TEST-023 | RESOLVED | All 7 abbreviated `cp*` locals in `replay_session.rs` renamed to `checkpoint_*`. |
+| TEST-024 | RESOLVED | All 3 abbreviated `cp*` locals in `wasm_parity.rs` renamed to `checkpoint_*`. |
+| TEST-025 | RESOLVED | All 3 abbreviated `*_rev` locals in `session_lifecycle_and_privacy.rs` renamed to `*_revision`. |
+| TEST-026 | RESOLVED | `BuildPlan` item 3 explicitly names `cargo test --target wasm32-unknown-unknown -p match_protocol`. |
+| TEST-027 | RESOLVED | `StaffDispatchRecord` and `DispatchProvenance` unknown-field test rows split in `save_container_validation.rs`. |
+| TEST-028 | RESOLVED | `set_memory_envelope_json` covers cross-side `InvalidBoundary`, `MemoryDigestMismatch`, and `IncompatibleVersion`. |
+| TEST-029 | RESOLVED | Exact LRU budgets replace magic `+ 64` / `+ 512` headroom in `replay_session.rs` and `wasm_parity.rs`. |
+| TEST-030 | RESOLVED | Abbreviated `dup` locals renamed in `pbem_bundles_and_hash_chain.rs`. |
+| TEST-031 | RESOLVED | Unused `memory_schema_version_v1()` and `UnpackedSaveContainer::header_json` removed from `tests/common/`. |
+| TEST-032 | RESOLVED | Dead `let _ =` warning-suppression bindings removed from `replay_session.rs`. |
+| TEST-033 | HONORED (DEFERRED) | Unchanged carryover file `src/unit_tests/fixtures.rs` outside `active_test_files`; carried forward as `TEST-015`. |
+
+---
 
 ## Finding Index
 
 | ID | Severity | Auditor(s) | Location | One-Line Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| TEST-001 | 🔴 Blocker | `test_rigor` | `tests/session_lifecycle_and_privacy.rs:94-141` | Eight public `RecordingSimulationEngine` methods remain completely untested and stubbed |
-| TEST-002 | 🔴 Blocker | `test_rigor` | `tests/replay_session.rs:180-220`, `tests/wasm_parity.rs:235-272` | Constrained LRU seeding and initial-recency assertions are vacuous |
-| TEST-003 | 🔴 Blocker | `test_rigor`, `test_fidelity` | `tests/save_container_validation.rs:361-374` | `forged_genesis_frame` omits chain recomputation and masks genesis anchor check |
-| TEST-004 | 🔴 Blocker | `test_rigor`, `test_fidelity` | `tests/cinv3_scanner.rs:55-58`, `tests/save_container_validation.rs:31-147` | Vacuous duplicate-key test; Step 7 and Step 4 scans untested |
-| TEST-005 | 🔴 Blocker | `test_fidelity` | `tests/cinv3_scanner.rs:181-191` | `depth_128` passing assertion exceeds `serde_json`'s 127-bracket default limit |
-| TEST-006 | 🟡 Major | `test_rigor` | `tests/save_container_validation.rs:240-296,360-427,595-666` | Step 10 checkpoint checks untested; Step 9 and 11 cases masked |
-| TEST-007 | 🟡 Major | `test_rigor` | `tests/pbem_bundles_and_hash_chain.rs:394-397,546-573` | Step 7 guard masked; weak `IdempotencyConflict` oracle; pruning untested |
-| TEST-008 | 🟡 Major | `test_rigor` | `tests/session_lifecycle_and_privacy.rs:41-55,180-285` | `seal_terminal_turn`, `end_turn`, post-seal locks, and read forwarders under-tested |
-| TEST-009 | 🟡 Major | `test_rigor` | `tests/staff_dispatches.rs:242-343`, `tests/cinv3_scanner.rs:86-195` | Step 13 caps/scans omitted; scanner lacks `model_id`, `match_id`, benign controls |
-| TEST-010 | 🟡 Major | `test_rigor` | `tests/replay_session.rs:29-158,166-297` | `from_save_bytes` lacks dispatch, memory, Turn-0, corrupt-save, and FoW tests |
-| TEST-011 | 🟡 Major | `test_fidelity` | `tests/pbem_bundles_and_hash_chain.rs:478-486` | `missing_end_turn_no_victory` keeps stale `post_state_hash`, bundling two Step 8 errors |
-| TEST-012 | 🟡 Major | `test_maintainability` | `tests/common/mod.rs:1-2034` | Monolithic helper module with multi-screen builders and duplicated replay loop |
-| TEST-013 | 🟡 Major | `test_maintainability` | `tests/save_container_validation.rs:479-515`, `tests/replay_session.rs:367-412` | Hash-chain JSON recomputation loop duplicated across two test files |
-| TEST-014 | 🟡 Major | `test_maintainability` | `tests/pbem_bundles_and_hash_chain.rs:182-592` | Two multi-behavior mega-methods exceed one screen |
-| TEST-015 | 🟡 Major | `test_maintainability` | `tests/replay_session.rs:33-508` | Three sprawling multi-behavior test methods in `replay_session.rs` |
-| TEST-016 | 🟡 Major | `test_maintainability` | `tests/save_container_validation.rs:32-157,352-667` | Three multi-behavior test methods combine unrelated validation checks |
-| TEST-017 | 🟡 Major | `test_maintainability` | `tests/cinv3_scanner.rs:259-443` | 185-line test bundles identifier, dispatch, provenance, and PBEM caps |
-| TEST-018 | 🟡 Major | `test_maintainability` | `tests/session_lifecycle_and_privacy.rs:26-302` | Two test methods bundle unrelated forwarder, adapter, and sealing checks |
-| TEST-019 | 🟡 Major | `test_maintainability` | `tests/protocol_steps_and_errors.rs:132-272` | Test combines serde casing checks with canary non-reflection checks |
-| TEST-020 | 🟡 Major | `test_maintainability` | `tests/checkpoint_retention_and_recovery.rs:103-195` | `to_save_bytes` test chains five independent boundary sessions |
-| TEST-021 | 🟡 Major | `test_maintainability` | `tests/staff_dispatches.rs:369-491` | Test bundles poison, Turn-0 victory, and mid-turn victory scenarios |
-| TEST-022 | 🟡 Major | `test_maintainability` | `tests/memory_envelopes.rs:248-377` | Test bundles ownership, `verify_for_world`, and JSON envelope checks |
-| TEST-023 | 🟡 Major | `test_maintainability` | `tests/replay_session.rs:195-245,365-380` | Seven abbreviated checkpoint variable names (`cp*`) violate `AGENTS.md` |
-| TEST-024 | 🟡 Major | `test_maintainability` | `tests/wasm_parity.rs:212-220` | Three abbreviated checkpoint variable names (`cp0`, `cp2`, `cp4`) |
-| TEST-025 | 🟡 Major | `test_maintainability` | `tests/session_lifecycle_and_privacy.rs:423-496` | Three abbreviated revision variable names (`*_rev`) violate `AGENTS.md` |
-| TEST-026 | 🟢 Nit | `practical_verification` | `BuildPlan` item 3 | Name `cargo test --target wasm32-unknown-unknown -p match_protocol` explicitly |
-| TEST-027 | 🟢 Nit | `test_rigor` | `tests/save_container_validation.rs:180-204` | Split `StaffDispatchRecord` outer unknown-field case from `DispatchProvenance` |
-| TEST-028 | 🟢 Nit | `test_rigor` | `tests/memory_envelopes.rs:344-365` | Add `set_memory_envelope_json` side, digest, and version rejection cases |
-| TEST-029 | 🟢 Nit | `test_fidelity` | `tests/wasm_parity.rs:238-241`, `tests/replay_session.rs:172-184` | Replace magic `+ 64` / `+ 512` LRU headroom with exact budget |
-| TEST-030 | 🟢 Nit | `test_maintainability` | `tests/pbem_bundles_and_hash_chain.rs:380-400` | Rename abbreviated `dup` locals (`corrupt_dup_chain`, `conflict_dup`) |
-| TEST-031 | 🟢 Nit | `test_maintainability` | `tests/common/mod.rs:48-60,645-649` | Remove unused `memory_schema_version_v1()` and `UnpackedSaveContainer::header_json` |
-| TEST-032 | 🟢 Nit | `test_maintainability` | `tests/replay_session.rs:285-295,500-508` | Remove dead `let _ =` warning-suppression bindings |
-| TEST-033 | 🟢 Nit | `test_maintainability` | `src/unit_tests/fixtures.rs:78-326` | Optional split of 249-line `minimal_two_power_bundle` fixture |
+| TEST-001 | 🔴 Blocker | `test_fidelity` | `tests/session_lifecycle_and_privacy.rs:365-371` | SPEC_AMBIGUITY: Stage-2 end_turn error code unpinned in design |
+| TEST-002 | 🔴 Blocker | `test_fidelity` | `tests/save_container_validation.rs:850-855` | SPEC_AMBIGUITY: Step 11 non_contiguous_turn_seq error code unpinned in design |
+| TEST-003 | 🟡 Major | `test_rigor` | `tests/replay_session.rs:365-442`, `tests/wasm_parity.rs:258-336` | LRU recency probes admit 4>2>0; 1-entry 0-before-latest untested |
+| TEST-004 | 🟡 Major | `test_rigor` | `tests/save_container_validation.rs:402-406` | [EARLIER-ROUND MISS] Step 9 turn-zero masked; missing latest endpoint untested |
+| TEST-005 | 🟡 Major | `test_rigor` | `tests/save_container_validation.rs:868-879` | [EARLIER-ROUND MISS] Step 11 turn_records[0] genesis anchor links untested |
+| TEST-006 | 🟡 Major | `test_rigor` | `tests/save_container_validation.rs:50-56` | [EARLIER-ROUND MISS] Step 3 tests null key, not omitted key |
+| TEST-007 | 🟡 Major | `test_rigor` | `tests/cinv3_scanner.rs:265-294`, `tests/save_container_framing_and_header.rs:296-347` | [EARLIER-ROUND MISS] Missing match_id/idempotency_key separator split and empty key |
+| TEST-008 | 🟡 Major | `test_rigor` | `tests/pbem_bundles_and_hash_chain.rs:172-180` | [EARLIER-ROUND MISS] Applied import skips local sealed staff_dispatches check |
+| TEST-009 | 🟡 Major | `test_rigor` | `tests/replay_session.rs:678-742` | [EARLIER-ROUND MISS] jump_to_turn omits intermediate hash, campaign_turn, recency atomicity |
+| TEST-010 | 🟡 Major | `test_rigor` | `tests/staff_dispatches.rs:176-241` | [EARLIER-ROUND MISS] record_staff_dispatch omits open-turn campaign_turn mismatch test |
+| TEST-011 | 🟡 Major | `test_maintainability` | `tests/pbem_bundles_and_hash_chain.rs:383-598` | Closure parameter b (16x) and temp_engine violate AGENTS.md |
+| TEST-012 | 🟡 Major | `test_maintainability` | `tests/wasm_parity.rs:221-356` | 136-line wasm_parity LRU test bundles three distinct behaviors |
+| TEST-013 | 🟡 Major | `test_maintainability` | `tests/replay_session.rs:338-442` | 105-line replay_session seeding test bundles three distinct behaviors |
+| TEST-014 | 🟢 Nit | `test_maintainability` | `tests/session_lifecycle_and_privacy.rs:27-171,335-404` | Two abbreviated vp names in session_lifecycle_and_privacy.rs |
+| TEST-015 | 🟢 Nit | `test_maintainability` | `src/unit_tests/fixtures.rs:78-326` | Carryover Nit: optional split of 249-line minimal_two_power_bundle fixture |
 
 ---
 
 ## Blocker Findings
 
-### [🔴 Blocker] TEST-001: `RecordingSimulationEngine` Leaves 8 Public `SimulationEngine` Methods Completely Untested (Currently Stubbed)
-* **Location**: `crates/match_protocol/tests/session_lifecycle_and_privacy.rs:94-141` (`recording_engine_mut_records_ok_steps_rejects_unkeyed_end_turn_and_preserves_validation_codes`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-    // Record via scoped SimulationEngine adapter.
-    {
-        let mut recording = session.recording_engine_mut();
-        recording.begin_stage2().expect("begin Stage 2");
-        assert_eq!(
-            recording.observer_view().expect_err("pre-terminal observer_view via adapter").code,
-            FowErrorCode::ObserverNotAllowed
-        );
-  ```
-* **Coverage Gap**:
-  1. `RecordingSimulationEngine` is a public `SimulationEngine` adapter (`crates/match_protocol/src/session.rs:553-649`). Eight of its fallible public trait methods (`active_fow_view`, `fow_view`, `theater_fow_slice`, `render_slice`, `stage2_validation_view`, `turn_event_log`, `combat_reports`, and `validate_action`) currently return `Err(red_stub_fow_error())` / `Err(red_stub_validation_error())`, yet zero tests across the suite call any of them.
-  2. `RecordingSimulationEngine::observer_render_slice` is only tested for `Err(ObserverNotAllowed)` pre-terminal—never `Ok` after sealed victory, nor `Err(ObserverNotAllowed)` on unsealed victory or poisoned state.
-  3. The adapter's 9 metadata getters (`static_scenario`, `role_topology`, `turn`, `active_side`, `active_side_id`, `active_power`, `victor`, `stage`, `state_hash`) are never exercised. An implementation leaving all 8 fallible methods permanently stubbed and hardcoding `observer_render_slice` to `Err(ObserverNotAllowed)` would pass every test green.
-* **Recommended Tests**:
-  1. Exercise every `SimulationEngine` method through `session.recording_engine_mut()`: verify `validate_action` preserves typed `ValidationErrorCode` (`NotOwnedByActivePower` and `Ok` for valid own-power actions).
-  2. Verify `active_fow_view`, `fow_view`, `theater_fow_slice`, `render_slice`, `turn_event_log`, `combat_reports`, and `stage2_validation_view` (both `Err(StageViolation)` at `TurnStart` and `Ok` inside Stage 2) return valid domain data matching `MatchSession`.
-  3. Verify `observer_render_slice` returns `Err(ObserverNotAllowed)` on unsealed victory and poisoned state and `Ok(...)` after `seal_terminal_turn`, and assert all 9 adapter metadata getters match `session`.
-
-### [🔴 Blocker] TEST-002: Vacuous Endpoint-First Seeding and Reverse-Priority Initial-Recency Tests in `ReplaySession` and `wasm_parity`
-* **Location**: `crates/match_protocol/tests/replay_session.rs:180-220` (`replay_session_enforces_endpoint_first_seeding_target_only_lru_and_oversized_passthrough`), `crates/match_protocol/tests/wasm_parity.rs:235-272` (`wasm_replay_session_constrained_lru_eviction_matches_native_parity`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
-* **Verbatim Evidence**:
-  ```rust
-    let budget_three = single_snapshot_bytes * 3 + 512;
-    let mut lru_replay =
-        ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, budget_three)
-            .expect("open sparse replay with 3-snapshot budget");
-    ...
-    // Jump to 3 (miss): uses cached base key 2 (touching 2 -> recency becomes 2 > 4 > 0), then
-    // inserts target 3 and evicts LRU entry 0 (proving initial recency had 4 > 0!).
-    lru_replay.jump_to_turn(3).expect("jump to 3 via base 2");
-  ```
-* **What's Wrong**:
-  1. Both `replay_session.rs` and `wasm_parity.rs` seed 3 checkpoints `[0, 2, 4]` into a budget large enough to fit all 3, then immediately call `jump_to_turn(3)`, which touches base key `2` and overwrites `2`'s initial recency before any eviction occurs. A broken naive ascending loop (`for cp in checkpoints { if cached_bytes + bytes <= max { insert(cp, recency++); } }`) gives initial recency `0 (r=1) < 2 (r=2) < 4 (r=3)`; jumping to `3` promotes `2` to `r=4`, inserts `3` (`r=5`), and evicts `0` (`r=1`), so `jump_to_turn(4)` hits and `jump_to_turn(0)` misses—passing both tests green while violating endpoint-first admission, skip-and-continue, and reverse-priority initial recency (`latest > 0 > descending`).
-  2. `wasm_parity.rs` computes `turn0_bytes..turn4_bytes` and `expected_turn3_hash`/`expected_turn4_hash` dynamically at runtime instead of asserting against pinned native constants (`design.md` §4.3.1 #2) and does not verify target-only admission on `wasm32`.
-* **How to Fix**:
-  1. Test constrained seeding on a 5-checkpoint save `[0, 1, 2, 3, 4]` with a 2-snapshot budget (`0` and `4` admitted, interior skipped: `jump_to_turn(4)` hits while `jump_to_turn(1)` misses) and a 3-snapshot budget (`0`, `4`, and highest interior `3` admitted: `jump_to_turn(3)` hits while `jump_to_turn(1)` misses).
-  2. Test reverse-priority initial recency (`latest > 0 > descending`) without touching the interior entry's recency first: on `[0, 2, 4]` with a 3-snapshot budget, call `jump_to_turn(1)` (touching base key `0`, making recency `0 > 4 > 2`), then assert `2` was evicted (`jump_to_turn(4)` hits, `jump_to_turn(2)` misses); keep the separate `jump_to_turn(3)` check to prove `latest > 0`.
-  3. Test skip-and-continue where a descending interior checkpoint exceeds remaining budget (e.g., after `AssembleTaskForce` inflates one turn's `WorldDynamicState` bytes) while a smaller earlier checkpoint still fits and is admitted.
-  4. In `wasm_parity.rs`, pin native `const` byte-size and hash literals for the LRU parity scenario and assert target-only admission (`0 -> 3` caches only `3`, leaving `1` a miss).
-
-### [🔴 Blocker] TEST-003: `forged_genesis_frame` Omits `latest_chain_hash` Recomputation and Is Masked by `WorldState::from_checkpoint`
-* **Location**: `crates/match_protocol/tests/save_container_validation.rs:361-374` (`save_container_step_10_validates_genesis_anchor_victor_and_checkpoint_invariants`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`, `sdd_egm_code_auditor_test_fidelity`
-* **Verbatim Evidence**:
-  ```rust
-    // 1. Forged Turn-0 genesis anchor (header.initial_state_hash disagrees with fresh TurnEngine).
-    let (mut forged_genesis_header, mut forged_genesis_body, _) =
-        build_synthetic_turn_zero_save(&scenario, "forged-genesis", 714);
-    let fake_hash = "ab".repeat(32);
-    forged_genesis_header["initial_state_hash"] = json!(fake_hash);
-    forged_genesis_header["latest_state_hash"] = json!(fake_hash);
-    forged_genesis_body["checkpoints"][0]["state_hash"] = json!(fake_hash);
-    let forged_genesis_frame =
-        repack_save_container(&mut forged_genesis_header, &mut forged_genesis_body, true);
-  ```
-* **What's Wrong**:
-  1. **Step 4 / Step 9 conflict (`test_rigor`, `test_fidelity`):** `forged_genesis_header["latest_chain_hash"]` is never recomputed after mutating `initial_state_hash` to `fake_hash`. Under `design.md` §2.2.2 (`SaveHeader` `O(1)` self-consistency at Step 4) and §2.4 Step 9 (`latest_chain_hash` matches genesis `chain_hash` at `turn_seq == 0`), a spec-compliant decoder must reject this fixture with `InvalidFormat` before reaching Step 10 (`StateHashMismatch`).
-  2. **Masked by `WorldState::from_checkpoint` (`test_rigor`):** Even after updating `latest_chain_hash`, `checkpoints[0].dynamic_state` still hashes to the real Turn-0 hash rather than `fake_hash`. Deleting the Step 10 Turn-0 genesis anchor check (`TurnEngine::from_static_scenario(scenario, match_seed)?.state_hash() == header.initial_state_hash`) would still fail `WorldState::from_checkpoint` with `StateHashMismatch`, leaving the test green.
-* **How to Fix**:
-  1. Mutate a valid dynamic field inside `checkpoints[0].dynamic_state` (e.g., adjust UK's starting fuel or `action_seq`), restore it via `WorldState::from_checkpoint`, and compute its genuine `forged_valid_hash = restored.compute_hash()`.
-  2. Update `initial_state_hash`, `latest_state_hash`, `checkpoints[0].state_hash`, `checkpoints[0].dynamic_state`, and recompute `forged_genesis_header["latest_chain_hash"] = compute_expected_genesis_chain_hash(scenario.bundle_hash(), "forged-genesis", 714, forged_valid_hash)` before repacking, so Steps 1–9 and `WorldState::from_checkpoint` all pass and only the Step 10 genesis anchor check returns `StateHashMismatch`.
-
-### [🔴 Blocker] TEST-004: Vacuous `CINV-3` `"duplicate_key_shadowing"` Test and Untested `SaveBody` Step 7 / `SaveHeader` Step 4 Scans
-* **Location**: `crates/match_protocol/tests/cinv3_scanner.rs:55-58` (`streaming_raw_json_key_scanner_rejects_all_forbidden_keys_and_preserves_allowlisted_token_keys`), `crates/match_protocol/tests/save_container_validation.rs:31-147`, `crates/match_protocol/tests/save_container_framing_and_header.rs:145-290`
-* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`, `sdd_egm_code_auditor_test_fidelity`
-* **Verbatim Evidence**:
-  ```rust
-        (
-            "duplicate_key_shadowing",
-            r#"{"apiKey":"first","benign":"second"}"#,
-        ),
-  ```
-* **What's Wrong**:
-  1. **Vacuous duplicate-key shadowing test (`test_rigor`, `test_fidelity`):** `r#"{"apiKey":"first","benign":"second"}"#` uses two distinct keys rather than duplicate keys. A prohibited DOM-based `serde_json::Value` scanner (which overwrites earlier duplicate keys via last-key-wins, violating `design.md` §2.4) still sees `"apiKey"` and passes every `payload_utf8` test green.
-  2. **Untested `SaveContainer` Step 7 (`test_rigor`):** Zero tests across all 15 files inject a forbidden key (including nested or duplicate-shadowed keys) or malformed UTF-8/JSON into decompressed `SaveBody` bytes. Deleting Step 7 entirely (letting Step 8 `deny_unknown_fields` emit `SerializationError` instead of `CredentialRejected`) passes green.
-  3. **Untested `SaveContainer` Step 4 `SaveHeader` grammar & `CINV-3` string-value scans (`test_rigor`):** `inspect_save_header` / `from_save_bytes` are never tested with invalid `SaveHeader::match_id` or `SaveHeader::idempotency_key` grammar/caps (`InvalidFormat`) or `CINV-3` secret/URL values (`CredentialRejected`).
-* **How to Fix**:
-  1. Replace the vacuous case in `cinv3_scanner.rs` with true duplicate-key shadowing cases on both nested keys (`r#"{"section":{"apiKey":"v"},"section":{"safe":"ok"}}"#`) and secret string values (`r#"{"note":"sk-live12345","note":"benign"}"#`).
-  2. Add tests in `save_container_validation.rs` for `SaveContainer` Step 7: a forbidden key (including nested and duplicate-shadowed keys) inside `SaveBody` returning `CredentialRejected` ahead of Step 8 `SerializationError`, and malformed UTF-8 / truncated JSON `SaveBody` bytes falling through to `SerializationError`.
-  3. Add Step 4 `inspect_save_header` tests rejecting malformed/over-cap `match_id` and `idempotency_key` (`InvalidFormat`) and `CINV-3` secret/URL values in `SaveHeader::match_id` and `SaveHeader::idempotency_key` (`CredentialRejected`).
-
-### [🔴 Blocker] TEST-005: `depth_128` Passing Assertion Contradicts `serde_json`'s Default Recursion Depth Limit (127 Max Nested Arrays)
-* **Location**: `crates/match_protocol/tests/cinv3_scanner.rs:181-191` (`memory_payload_utf8_enforces_strict_json_parsing_and_decoded_escape_scanning`)
+### [🔴 Blocker] TEST-001: `SPEC_AMBIGUITY`: `MatchSession::end_turn` in `Stage2Strategic` Over-Constrains Unpinned Error Code (`InvalidBoundary` vs `EngineError`)
+* **Location**: `crates/match_protocol/tests/session_lifecycle_and_privacy.rs:365-371` (`end_turn_and_direct_mutator_failures_preserve_pending_steps_and_stage2_vp_mapping`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_fidelity`
 * **Verbatim Evidence**:
   ```rust
-    let depth_129 = format!("{}{}", "[".repeat(129), "]".repeat(129));
-    let depth_128 = format!("{}{}", "[".repeat(128), "]".repeat(128));
-
-    // Depth 128 valid JSON passes.
-    session
-        .set_memory_envelope(
-            &allies_side(),
-            make_memory_envelope("allies", "uk", 1, MemoryBankKind::Strategic, &depth_128),
-        )
-        .expect("depth 128 JSON must pass");
+    assert_eq!(
+        session
+            .end_turn("stage2-end-turn")
+            .expect_err("end_turn in Stage 2 must fail InvalidBoundary")
+            .code,
+        MatchProtocolErrorCode::InvalidBoundary
+    );
   ```
 * **What's Wrong**:
-  1. `design.md` §2.4 specifies parsing `MemoryEnvelope::payload_utf8` within `serde_json`'s default depth limit (`128`), and `unbounded_depth` is not enabled in `crates/match_protocol/Cargo.toml`.
-  2. In `serde_json::Deserializer` (`1.0`), `remaining_depth` starts at `128` and `check_recursion!` decrements `remaining_depth -= 1` on each opening `[` or `{` before checking `if remaining_depth == 0`. Thus `serde_json`'s default limit accepts at most **127** nested brackets and rejects the **128th** `[` with `RecursionLimitExceeded`. Every compliant Green implementation using default `serde_json::Deserializer` will reject `depth_128` with `MatchProtocolErrorCode::SerializationError` and fail this test (note: `design.md` §4.3.1's wording "depth-129 rejection" also overlooks this off-by-one, so the test should align with `serde_json`'s actual 127-pass / 128-reject boundary).
+  1. `docs/openspec/specs/match_protocol/design.md` §2.2.5 explicitly pins `Fow(StageViolation) -> InvalidBoundary` for `MatchSession::victory_points()` and explicit `FowError` mappings for `ReplayObserverSession::load_replay_snapshot`, but never pins that mapping (nor `stage() != Stage2Strategic`) for `MatchSession::end_turn`.
+  2. `end_turn`'s pre-mutation barrier enumerates only `!is_poisoned()`, `victor().is_none()`, `idempotency_key` (`§2.2.1`) + `CINV-3`, and `current_turn_seq.checked_add(1)`.
+  3. A compliant Green-phase implementation that enforces §2.2.5's exact barrier, calls `self.engine.end_turn()`, and maps non-poison `Err(FowError)` to `MatchProtocolErrorCode::EngineError` (matching `crates/match_protocol/src/session.rs:378`) leaves `pending_steps` intact yet fails this write-locked test.
 * **How to Fix**:
-  1. Change the passing boundary fixture to 127 nested brackets (`"[".repeat(127) + &"]".repeat(127)`).
-  2. Put `depth_128` (and optionally `depth_129`) in the `SerializationError` rejection table.
+  1. Either amend `docs/openspec/specs/match_protocol/design.md` §2.2.5 `MatchSession::end_turn` to explicitly pin `stage() != Stage2Strategic` / `FowErrorCode::StageViolation -> InvalidBoundary` (matching `victory_points()`),
+  2. Or, if intentionally left unpinned in `design.md`, accept `matches!(code, MatchProtocolErrorCode::InvalidBoundary | MatchProtocolErrorCode::EngineError)` at `session_lifecycle_and_privacy.rs:365-371` while keeping the assertion that `pending_steps` remain intact.
+
+### [🔴 Blocker] TEST-002: `SPEC_AMBIGUITY`: `SaveContainer` Step 11 `non_contiguous_turn_seq` Over-Constrains Unpinned Error Code (`InvalidFormat` vs `InvalidBoundary`)
+* **Location**: `crates/match_protocol/tests/save_container_validation.rs:850-855` (`save_container_step_11_rejects_structural_metadata_idempotency_and_chain_errors`)
+* **Auditor(s)**: `sdd_egm_code_auditor_test_fidelity`
+* **Verbatim Evidence**:
+  ```rust
+        (
+            "non_contiguous_turn_seq",
+            |_, body| body["turn_records"][1]["turn_seq"] = json!(9),
+            true,
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+  ```
+* **What's Wrong**:
+  1. In `docs/openspec/specs/match_protocol/design.md` §2.4 `SaveContainer` Step 11, every check in the `Notes` column carries an explicit parenthesized error code except `contiguous 1-based 1..=header.turn_seq`, which appears only in the `Check` column without an assigned error code.
+  2. `crates/match_protocol/src/error.rs:35` explicitly defines `InvalidBoundary` as covering "sequence boundaries", and `design.md` maps analogous `turn_seq`/sequence violations in `import_turn_bundle` Step 6 and `SaveContainer` Step 13 (`staff_dispatches`) to `InvalidBoundary` (while Step 9 `checkpoints` ascending maps to `InvalidFormat`).
+  3. A compliant Green-phase implementation that rejects `record.turn_seq != expected_turn_seq` (`9 != 2`) with `MatchProtocolErrorCode::InvalidBoundary` satisfies `design.md` §2.4 Step 11 verbatim yet fails this write-locked test.
+* **How to Fix**:
+  1. Either amend `docs/openspec/specs/match_protocol/design.md` §2.4 Step 11 to explicitly pin `contiguous 1-based 1..=header.turn_seq` to `InvalidFormat` (or `InvalidBoundary`),
+  2. Or, if left unpinned in `design.md`, accept `matches!(code, MatchProtocolErrorCode::InvalidFormat | MatchProtocolErrorCode::InvalidBoundary)` for `non_contiguous_turn_seq` in `save_container_validation.rs:850-855`.
 
 ---
 
 ## Major Findings
 
-### [🟡 Major] TEST-006: Untested Step 10 `WorldState::from_checkpoint` Hash/Seed Checks and Masked Step 9 / Step 11 Negative Cases
-* **Location**: `crates/match_protocol/tests/save_container_validation.rs:240-296,360-427,595-666`
+### [🟡 Major] TEST-003: `ReplaySession` Reverse-Priority Initial Recency Probes Still Admit `4 > 2 > 0` and Omit Single-Entry `0`-Before-`latest` Admission (`TEST-002` Partial)
+* **Location**: `crates/match_protocol/tests/replay_session.rs:365-442` (`replay_session_seeding_enforces_endpoint_first_admission_and_reverse_priority_recency`), `crates/match_protocol/tests/wasm_parity.rs:258-336` (`wasm_replay_session_constrained_lru_eviction_matches_native_parity`)
+* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
+* **Verbatim Evidence**:
+  ```rust
+    // Probe A (proves 4 > 2): jump_to_turn(1) touches base key 0 (making 0 > 4 > 2) -> evicts 2.
+    let mut recency_probe_a =
+        ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, exact_three_budget)
+            .expect("probe A");
+  ```
+* **What's Wrong**:
+  1. Probe A (`jump_to_turn(1)`) proves `4 > 2` and Probe B (`jump_to_turn(3)`) proves `4 > 0`, but neither probe pits `0` against an interior checkpoint (`2`) without touching one of them. An implementation that seeds `{0, 2, 4}` with naive ascending `SaveBody` recency (`0: ts=1, 2: ts=2, 4: ts=3`, i.e., `4 > 2 > 0`, violating `design.md` §2.2.6 requiring `latest > 0 > descending_interior`) passes both probes green: Probe A touches `0` (`{0:4, 4:3, 2:2}`, evicts `2`); Probe B touches `2` (`{2:4, 4:3, 0:1}`, evicts `0`).
+  2. Relative recency between two interior checkpoints (`higher_interior > lower_interior`) is also untested.
+  3. No test constrains `max_cache_bytes` to a 1-entry budget where both `0` and `latest` fit individually (`budget = turn4_bytes`, since `turn0_bytes < turn4_bytes`), so seeding `latest` before `0` passes every test.
+* **How to Fix**:
+  1. Add a 4-checkpoint sparse save `[0, 1, 2, 4]` (or 5-turn `[0, 1, 2, 3, 5]`) with an exact budget fitting all seeded entries: jumping to `4` on `[0, 1, 2, 3, 5]` touches `3`, leaving `{5, 0, 2, 1}` as untouched contenders; asserting `0`, `2`, and `5` hit while `1` misses proves `5 > 1`, `0 > 1`, and `2 > 1` (`higher_interior > lower_interior`). Mirror this probe in `tests/wasm_parity.rs`.
+  2. Add a 1-entry budget case (`max_cache_bytes = turn4_bytes` on `[0, 1, 2, 3, 4]`) asserting `entries == 1`, `cached_bytes == turn0_bytes`, and `jump_to_turn(4)` is a cache miss (proving `0` is admitted ahead of `latest`).
+
+### [🟡 Major] TEST-004: [EARLIER-ROUND MISS] Step 9 `checkpoints_missing_turn_zero` Is Masked by `[1, 1, 2, 3]` and Missing `header.turn_seq` Endpoint Is Untested
+* **Location**: `crates/match_protocol/tests/save_container_validation.rs:402-406` (`save_container_step_9_enforces_all_header_vs_body_cross_checks`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
 * **Verbatim Evidence**:
   ```rust
         (
-            "checkpoints_not_strictly_ascending",
-            |_, body| {
-                let first = body["checkpoints"][0].clone();
-                body["checkpoints"][1] = first;
-            },
+            "checkpoints_missing_turn_zero",
+            |_, body| body["checkpoints"][0]["turn_seq"] = json!(1),
             MatchProtocolErrorCode::InvalidFormat,
         ),
   ```
-* **Coverage Gap**:
-  1. **Step 10 `WorldState::from_checkpoint` untested:** Every non-genesis Step 10 test mutates `dynamic_state` and recomputes matching `state_hash` and `post_state_hash`, leaving `compute_hash() == cp.state_hash` (`StateHashMismatch`), `cp.state_hash == expected_hash` (`StateHashMismatch`), `dynamic_state.match_seed == header.match_seed` (`InvalidFormat`), and `WorldState::from_checkpoint` structural rejection untested—especially on interior checkpoints.
-  2. **Masked Step 9 ascending check & missing Step 9 cases:** Setting `checkpoints = [0, 0]` when `header.turn_seq == 1` also violates `checkpoints.last().turn_seq == header.turn_seq`, masking the interior strictly-ascending check. `memory_envelopes.len() != header.memory_envelope_count` (`InvalidFormat`) and Turn-0 `latest_chain_hash != genesis_chain_hash` (`InvalidFormat`) are also untested.
-  3. **Masked/missing Step 11 cases:** `base_body` has checkpoints `[0, 1, 2]`, so mutating `turn_records[0].campaign_turn = 0` or `turn_records[0].active_side = "axis"` simultaneously triggers checkpoint-aligned pre-turn metadata failure against `checkpoints[0]` (also `InvalidBoundary`). Non-decreasing `campaign_turn`, unknown `active_power`, and non-contiguous `turn_seq` (e.g., `[1, 3]`) are untested.
-* **Recommended Tests**:
-  1. Add Step 10 tests mutating an interior checkpoint's `dynamic_state` without updating `state_hash` (`StateHashMismatch`), mismatching `cp.state_hash` against `turn_records[cp.turn_seq - 1].post_state_hash` (`StateHashMismatch`), altering `dynamic_state.match_seed` with recomputed hashes (`InvalidFormat`), and supplying a `dynamic_state` rejected by `WorldState::from_checkpoint`.
-  2. Test Step 9 strictly-ascending order on a 3-turn save using checkpoints `[0, 1, 1, 3]` or `[0, 2, 1, 3]` (preserving endpoints `0` and `header.turn_seq`), plus `memory_envelopes.len() != header.memory_envelope_count` and Turn-0 `latest_chain_hash` mismatch.
-  3. Strip interior checkpoint `checkpoints[1]` from the 2-turn Step 11 fixture before testing `campaign_turn == 0`, decreasing `campaign_turn`, unknown `active_power`, `active_power` immutable-side mismatch, and non-contiguous `turn_seq` on `turn_records[1]`.
+* **What's Wrong**:
+  1. Overwriting index `0` of `[0, 1, 2, 3]` with `1` yields `[1, 1, 2, 3]`, which violates strictly ascending order (`1 < 1` is false). Omitting `checkpoints.first().turn_seq == 0` while checking strictly ascending order still passes this test green.
+  2. No test supplies a strictly ascending checkpoint list missing `header.turn_seq` (e.g., `[0, 1, 2]` with `header.turn_seq == 3`, `retained_checkpoint_count == 3`, and matching `latest_state_hash`). Omitting `checkpoints.last().turn_seq == header.turn_seq` allows restoring Turn 2's snapshot as Turn 3's live engine.
+* **How to Fix**:
+  1. Remove `body["checkpoints"][0]` (leaving strictly ascending `[1, 2, 3]`) and set `header["retained_checkpoint_count"] = json!(3)` for `checkpoints_missing_turn_zero`.
+  2. Add `checkpoints_missing_latest_turn_seq`: remove `body["checkpoints"][3]` (leaving `[0, 1, 2]`), set `header["retained_checkpoint_count"] = json!(3)`, and set `header["latest_state_hash"] = body["checkpoints"][2]["state_hash"].clone()`, asserting `InvalidFormat`.
 
-### [🟡 Major] TEST-007: Masked Step 7 `Stage2Strategic` Import Guard, Weak `IdempotencyConflict` Oracle, and Missing `import_turn_bundle_json` Precedence / Pruning Tests
-* **Location**: `crates/match_protocol/tests/pbem_bundles_and_hash_chain.rs:394-397,546-573` (`import_turn_bundle_enforces_steps_1_through_8_precedence_idempotency_and_zero_mutation`)
+### [🟡 Major] TEST-005: [EARLIER-ROUND MISS] Step 11 `turn_records[0]` Genesis Anchor Links (`prev_chain_hash` and `prev_state_hash`) Are Untested
+* **Location**: `crates/match_protocol/tests/save_container_validation.rs:868-879` (`save_container_step_11_rejects_structural_metadata_idempotency_and_chain_errors`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
 * **Verbatim Evidence**:
   ```rust
-    receiver
-        .record_staff_dispatch(make_dispatch(1, 2, 1, "allies", "usa", "usa_high_command", "stage_strategic", "Local open-turn USA dispatch"))
-        .expect("record local open-turn dispatch");
-    ...
-    receiver.begin_stage2().expect("enter Stage 2 mid-turn");
-    ...
+        (
+            "broken_chain_hash_without_recompute",
+            |_, body| body["turn_records"][0]["chain_hash"] = json!("3".repeat(64)),
+            false,
+            MatchProtocolErrorCode::HashChainCorrupted,
+        ),
+        (
+            "broken_prev_state_hash_link",
+            |_, body| body["turn_records"][1]["prev_state_hash"] = json!("4".repeat(64)),
+            true,
+            MatchProtocolErrorCode::StateHashMismatch,
+        ),
+  ```
+* **Coverage Gap**:
+  1. Only `turn_records[0]["chain_hash"]` (without recomputing) and `turn_records[1]["prev_state_hash"]` (index `1`) are corrupted.
+  2. If Step 11 initializes its continuity loop from `turn_records[0].prev_chain_hash` and `turn_records[0].prev_state_hash` instead of anchoring record `0` to `(genesis_chain_hash, header.initial_state_hash)`, a self-consistent forged chain anchored off a fake genesis passes Steps 1–13.
+* **Recommended Tests**:
+  1. Add `turn_one_prev_chain_hash_not_genesis` (`should_recompute_chain = true`): set `body["turn_records"][0]["prev_chain_hash"] = json!("aa".repeat(32))` and assert `HashChainCorrupted`.
+  2. Add `turn_one_prev_state_hash_not_initial` (`should_recompute_chain = true`): set `body["turn_records"][0]["prev_state_hash"] = json!("bb".repeat(32))` and assert `StateHashMismatch`.
+
+### [🟡 Major] TEST-006: [EARLIER-ROUND MISS] Step 3 `missing_memory_schema_version_when_memories_present` Uses Explicit `null` Instead of an Omitted JSON Key
+* **Location**: `crates/match_protocol/tests/save_container_validation.rs:50-56` (`save_header_version_matrix_rejects_incompatible_versions`)
+* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
+* **Verbatim Evidence**:
+  ```rust
+        (
+            "missing_memory_schema_version_when_memories_present",
+            |header| {
+                header["memory_envelope_count"] = json!(1);
+                header["memory_schema_version"] = Value::Null;
+            },
+        ),
+  ```
+* **What's Wrong**:
+  1. `design.md` §2.2.2 requires `Option<T>` decode to accept explicit `null` or absent keys, and §2.4 Step 3 requires returning `IncompatibleVersion` ahead of `deny_unknown_fields` when `memory_envelope_count > 0` without valid `memory_schema_version`.
+  2. Because `"memory_schema_version": null` remains present as a key, a streaming Step 3 visitor that checks `memory_schema_version` only inside its `"memory_schema_version"` match arm (rather than at end-of-map) passes green yet fails to return `IncompatibleVersion` when the key is omitted.
+* **How to Fix**:
+  1. Keep the explicit-`null` case and add `absent_memory_schema_version_when_memories_present`, removing `"memory_schema_version"` from the JSON object alongside `header["memory_envelope_count"] = json!(1)` and `header["future_field"] = json!(true)`, asserting `IncompatibleVersion`.
+
+### [🟡 Major] TEST-007: [EARLIER-ROUND MISS] Identifier Grammar Tests Omit `match_id` vs `idempotency_key` `:`/`/` Separation and Empty `idempotency_key` Lower Bound
+* **Location**: `crates/match_protocol/tests/cinv3_scanner.rs:265-294` (`match_id_and_idempotency_key_enforce_byte_caps_and_cinv3`), `crates/match_protocol/tests/save_container_framing_and_header.rs:296-347` (`save_header_step_4_rejects_bad_identifier_grammar_caps_and_cinv3_secrets`)
+* **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
+* **Verbatim Evidence**:
+  ```rust
     assert_eq!(
-        receiver.import_turn_bundle(&turn2_bundle).expect_err("Stage2Strategic blocks next-turn import").code,
-        MatchProtocolErrorCode::InvalidBoundary
+        MatchSession::new(scenario, "", 753)
+            .expect_err("empty match_id")
+            .code,
+        MatchProtocolErrorCode::InvalidFormat
     );
   ```
-* **What's Wrong**:
-  1. **Masked Step 7 `Stage2Strategic` & missing `pending_steps` isolation:** `receiver` still carries the unsealed Turn-2 dispatch from line 546 when `begin_stage2()` runs at line 560, so omitting both `stage() == TurnStart` and `pending_steps.is_empty()` in Step 7 still returns `InvalidBoundary`. Live `pending_steps` without unsealed dispatches is untested, and zero-mutation after the unsealed-dispatch failure is not asserted.
-  2. **Weak `IdempotencyConflict` oracle:** `conflict_dup` only alters `idempotency_key`; checking only `committed.idempotency_key == bundle.header.idempotency_key` (ignoring `steps`, `campaign_turn`, `active_side`, `active_power`, `prev_chain_hash`, `prev_state_hash`, `post_state_hash`) passes green.
-  3. **Missing precedence/pruning coverage:** `import_turn_bundle_json` is never called on a poisoned session with malformed/forbidden JSON to verify Step 1 (`SessionPoisoned`) precedes Step 2. In-memory `import_turn_bundle` only tests `protocol_version` (omitting `schema_version`, `ruleset_version`, `canonical_hash_version`); Step 7 pre-turn metadata only tests `active_power` (omitting `campaign_turn`, `active_side`); and checkpoint pruning (`<= 16`) during `import_turn_bundle` is never exercised.
-* **How to Fix**:
-  1. Test Step 7 `stage() == TurnStart`, live `pending_steps.is_empty()`, and unsealed local dispatches on separate clean sessions, asserting `current_turn_seq`, `state_hash`, and retained dispatches remain unchanged on each failure.
-  2. Add `IdempotencyConflict` cases keeping the exact same `idempotency_key` (with recomputed valid `chain_hash`) while altering `steps`, `campaign_turn`, `active_side`, `active_power`, and `prev_chain_hash`.
-  3. Call `poisoned_session.import_turn_bundle_json("{bad json")` and `poisoned_session.import_turn_bundle_json(r#"{"apiKey":"x"}"#)` asserting `SessionPoisoned`; cover all 4 version fields on in-memory `import_turn_bundle`, `campaign_turn`/`active_side` in Step 7, and importing 17+ turns into a peer session verifying `retained_checkpoint_count == 16`.
+* **Coverage Gap**:
+  1. `design.md` §2.2.1 assigns `match_id` `^[A-Za-z0-9._-]{1,128}$` (no `:` or `/`) and `idempotency_key` `^[A-Za-z0-9._:/-]{1,128}$` (allows `:` and `/`, rejects `""`).
+  2. No negative test puts `:` or `/` in `match_id` (`InvalidFormat`), no positive test passes a legal `idempotency_key` containing `:` and `/`, and no negative test passes `""` as an `idempotency_key` on `end_turn`, `seal_terminal_turn`, `SaveHeader`, or `PbemTurnBundle`.
+* **Recommended Tests**:
+  1. In `match_id_and_idempotency_key_enforce_byte_caps_and_cinv3` and `save_header_step_4_rejects_bad_identifier_grammar_caps_and_cinv3_secrets`, reject `match_id` containing `:` or `/` (e.g., `"match:1/2"`) with `InvalidFormat`, reject empty `idempotency_key` `""` with `InvalidFormat`, and add a positive control accepting `"match-1:turn/1.0_ok"` as an `idempotency_key`.
 
-### [🟡 Major] TEST-008: Untested `seal_terminal_turn` Guards, `end_turn` Non-Poison Rollback, Post-Seal Mutation Lock, and Weak `MatchSession` Read-Forwarder Assertions
-* **Location**: `crates/match_protocol/tests/session_lifecycle_and_privacy.rs:41-55,180-285`, `crates/match_protocol/tests/cinv3_scanner.rs:406-419`
+### [🟡 Major] TEST-008: [EARLIER-ROUND MISS] `import_turn_bundle` (`Applied`) Does Not Verify Local Sealed `staff_dispatches` Preservation
+* **Location**: `crates/match_protocol/tests/pbem_bundles_and_hash_chain.rs:172-180` (`pbem_bundles_match_hash_chain_oracle_exclude_private_state_and_preserve_receiver_locals`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
 * **Verbatim Evidence**:
   ```rust
-    assert!(session.victory_points().is_ok());
-    assert!(!session.role_topology().major_powers.is_empty());
-    assert!(session.active_fow_view().is_ok());
-    assert!(session.fow_view(&allies_side()).is_ok());
+    assert_eq!(
+        receiver
+            .memory_envelope(&axis_side(), &slug("germany"), MemoryBankKind::Intel)
+            .expect("receiver local memory survives"),
+        Some(&receiver_memory)
+    );
   ```
 * **Coverage Gap**:
-  1. **`seal_terminal_turn` negative guards untested:** Only double-sealing and `u32::MAX` overflow are tested; calling `seal_terminal_turn` when `victor().is_none()` (`InvalidBoundary`), when `is_poisoned()` (`SessionPoisoned`), on Turn-0 instant victory (`InvalidBoundary`), or with an invalid/secret `idempotency_key` (`InvalidFormat`/`CredentialRejected` preserving `pending_steps`) is untested.
-  2. **`end_turn` non-poison preservation & direct mutator failures untested:** `end_turn` is never tested during `Stage2Strategic`, and rejected `idempotency_key` checks in `cinv3_scanner.rs:406-419` run with empty `pending_steps`. Direct `MatchSession::begin_stage2`/`finish_stage2`/`apply_action` non-poison failures are never verified to preserve typed errors and leave `pending_steps` intact.
-  3. **Post-seal mutation lock untested:** `begin_stage2`/`finish_stage2`/`apply_action`/`end_turn` rejection is only tested during the unsealed mid-turn victory window—never after `seal_terminal_turn` or on Turn-0 instant victory.
-  4. **Weak `.is_ok()` read-forwarder assertions:** Checking only `.is_ok()` on `victory_points()`, `fow_view(&allies_side())`, `render_slice`, `turn_event_log`, `combat_reports`, and `observer_render_slice` while `active_side == Allies` allows hardcoded `(0, 0)` VP or ignoring `side`.
+  1. `design.md` §2.2.5 and §4.3.1 require `import_turn_bundle` (`Applied`) to preserve both local `staff_dispatches` and local `memory_envelopes`.
+  2. `receiver` checks only that its local `memory_envelope` survives `Applied` imports; no test records a local sealed `staff_dispatch` prior to an `Applied` import, so clearing `self.staff_dispatches` during commit passes green.
 * **Recommended Tests**:
-  1. Add negative tests for `seal_terminal_turn` (non-terminal, poisoned, Turn-0 instant victory, bad/secret `idempotency_key` preserving `pending_steps`).
-  2. Test `end_turn` failure in Stage 2 and with non-empty `pending_steps` before a bad `idempotency_key` (verifying the next valid `end_turn` bundle retains recorded steps), plus direct `MatchSession` mutator non-poison errors.
-  3. Verify post-victory mutation locks remain enforced after `seal_terminal_turn` and on Turn-0 victory, and assert exact `victory_points()` values, distinct Allies vs Axis `fow_view` projections, and `FowErrorCode::UnknownSide` on invalid `SideId`.
+  1. After `receiver` imports Turn 1 (`Applied`), record a local sealed Turn-1 dispatch on `receiver`, import Turns 2 and 3 (`Applied`), and assert `receiver.staff_dispatches_for_side(&allies_side())` still contains that exact dispatch record.
 
-### [🟡 Major] TEST-009: `SaveContainer` Step 13 Omits Load-Time Byte-Cap, `CINV-3`, and Power/Side Validation Tests; `CINV-3` Scanner Missing `model_id`/`match_id` and Boundary Controls
-* **Location**: `crates/match_protocol/tests/staff_dispatches.rs:242-343` (`save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_bounds`), `crates/match_protocol/tests/cinv3_scanner.rs:86-195,330-442`
+### [🟡 Major] TEST-009: [EARLIER-ROUND MISS] `ReplaySession::jump_to_turn` Omits Intermediate `post_state_hash`, Pre-Turn `campaign_turn`, and Failed-Jump LRU Recency Atomicity Checks
+* **Location**: `crates/match_protocol/tests/replay_session.rs:678-742` (`replay_session_failing_replay_jump_preserves_cursor_stats_and_observer_atomically`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
 * **Verbatim Evidence**:
   ```rust
-    for (case_label, dispatches_json) in cases {
-        ...
-        let error = MatchSession::from_save_bytes(scenario.clone(), &framed)
-            .expect_err("Step 13 invalid dispatch must fail");
-        assert_eq!(error.code, MatchProtocolErrorCode::InvalidBoundary, "{case_label}");
-    }
+        (
+            "divergent_post_state_hash",
+            make_corrupt_turn2_save(|body| {
+                let forged_hash = "de".repeat(32);
+                body["turn_records"][1]["post_state_hash"] = json!(forged_hash);
+                body["turn_records"][2]["prev_state_hash"] = json!(forged_hash);
+            }),
+            MatchProtocolErrorCode::StateHashMismatch,
+        ),
   ```
 * **Coverage Gap**:
-  1. `save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_bounds` tests only 5 `InvalidBoundary` cases; omitting `MAX_DISPATCH_TEXT_BYTES`/`MAX_PROVIDER_OR_MODEL_ID_BYTES`/`MAX_FALLBACK_CAUSE_BYTES` (`InvalidFormat`), `CINV-3` scanning (`CredentialRejected`), or unknown `major_power_id`/immutable `side_id` checks on load passes green.
-  2. In `cinv3_scanner.rs`, `DispatchProvenance::model_id` is never tested for `CINV-3` secrets/URLs (`CredentialRejected`), and standalone `encode_turn_bundle_json`/`decode_turn_bundle_json` are never tested with a `CINV-3` secret in `PbemTurnBundleHeader::match_id`.
-  3. `cinv3_scanner.rs` lacks benign positive controls for non-authority `@` strings (e.g., `"contact unit@sector"`, `"//path/dir@tag"`, `"//note user@host"`) and non-exact-match benign JSON keys (e.g., `"secret_orders"`, `"authorized_by"`), allowing over-broad `.contains('@')` or `.contains("secret")` scanners to pass.
+  1. **Intermediate `post_state_hash`:** Jumping `1 -> 2` replays only one turn, so verifying only the final target turn's `post_state_hash` passes green when an intermediate turn diverges.
+  2. **Pre-turn `campaign_turn` equality:** Only `active_power` mismatch is tested (here and in Step 11 checkpoint alignment at `tests/save_container_validation.rs:896-906`), so omitting `record.campaign_turn == engine.turn()` passes green.
+  3. **Failed-jump LRU recency atomicity:** Opening with `DEFAULT_REPLAY_CACHE_BYTES` (16 MiB) never triggers eviction after failure, so mutating base-key `1`'s LRU recency before `replay_steps` goes undetected.
 * **Recommended Tests**:
-  1. Add Step 13 load cases for over-cap `summary_text`/`provider_id`/`model_id`/`fallback_cause` (`InvalidFormat`), `CINV-3` secrets/URLs in `summary_text` and `provenance` (`CredentialRejected`), and unknown `major_power_id` / immutable `side_id` mismatch (`InvalidBoundary`).
-  2. Add `CINV-3` checks on `provenance.model_id` and `PbemTurnBundleHeader::match_id`, plus benign positive controls for non-authority `@` strings and benign substring JSON keys in `cinv3_scanner.rs`.
+  1. Add `intermediate_turn_divergent_post_state_hash` jumping `0 -> 2` on `[0, 3]` with Turn 1's `post_state_hash` (and Turn 2's `prev_state_hash`) forged while Turn 2's `post_state_hash` stays genuine, asserting `StateHashMismatch`.
+  2. Add `mismatched_pre_turn_campaign_turn` (`turn_records[1..=2]` set to `campaign_turn = 2`) asserting `InvalidBoundary` (plus a matching Step 11 checkpoint-aligned `campaign_turn` check in `save_container_validation.rs`).
+  3. Add a tight-budget failing-jump check where base key `1` is the LRU victim before `jump_to_turn(2)` fails, then trigger a valid cache-filling miss and assert key `1` is still evicted.
 
-### [🟡 Major] TEST-010: `ReplaySession::from_save_bytes` Untested for Retained Dispatches/Memories, Turn-0 Endpoint Deduplication, Corrupt-Save Rejection, and Side-Specific FoW
-* **Location**: `crates/match_protocol/tests/replay_session.rs:29-158,166-297`
+### [🟡 Major] TEST-010: [EARLIER-ROUND MISS] `record_staff_dispatch` Omits an Open-Turn `campaign_turn` Mismatch Negative Test
+* **Location**: `crates/match_protocol/tests/staff_dispatches.rs:176-241` (`record_staff_dispatch_rejects_sequence_turn_campaign_side_and_owner_mismatches`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_rigor`
 * **Verbatim Evidence**:
   ```rust
-    let mut replay = ReplaySession::from_completed_session(&session, DEFAULT_REPLAY_CACHE_BYTES)
-        .expect("sealed victorious session opens ReplaySession");
-    ...
-    assert_eq!(replay.staff_dispatches().len(), 1);
-    assert_eq!(replay.memory_envelopes(), &[germany_intel.clone(), uk_intel.clone()]);
+        (
+            "campaign_turn_mismatch",
+            make_dispatch(
+                11,
+                1,
+                2,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "CT2",
+            ),
+        ),
   ```
 * **Coverage Gap**:
-  1. Every `staff_dispatches`, `staff_dispatches_for_side`, `memory_envelopes`, and `memory_envelope` assertion runs solely against `from_completed_session`. Leaving both empty in `from_save_bytes` passes green.
-  2. No test opens `ReplaySession::from_save_bytes` on a Turn-0 save (`latest_turn_seq == 0`) to confirm endpoint deduplication (`entries == 1`, single `cached_bytes` charge) or rejects a corrupt save container.
-  3. `replay.fow_view(&allies_side())` and `replay.fow_view(&axis_side())` only assert `.is_ok()` without confirming distinct viewer-side projections.
+  1. `design.md` §2.2.2 validates `campaign_turn` on two branches: sealed turns (`turn_records[turn_seq - 1].campaign_turn`) and the open turn (`self.turn()`).
+  2. `campaign_turn_mismatch` exercises only the sealed branch (`turn_seq == 1`), while `open_turn_owner_mismatch` (`turn_seq == 2`) uses valid `campaign_turn == 1`. Omitting the open-turn `dispatch.campaign_turn == self.turn()` check passes green.
 * **Recommended Tests**:
-  1. Open `ReplaySession::from_save_bytes` on a multi-turn save containing both Allies and Axis dispatches and memory envelopes, asserting all four dispatch/memory accessors return exact retained records.
-  2. Add a Turn-0 save test asserting `latest_turn_seq() == 0`, `cache_stats().entries == 1`, and `step_forward()`/`step_backward()` return `ReplayTurnOutOfRange`; assert corrupt saves fail (`HashChainCorrupted`/`ScenarioMismatch`); and assert distinct Allies vs Axis `fow_view` projections.
+  1. Add `open_turn_campaign_turn_mismatch` (`sequence = 11, turn_seq = 2, campaign_turn = 2, "allies", "usa"`) asserting `MatchProtocolErrorCode::InvalidBoundary`.
 
-### [🟡 Major] TEST-011: `missing_end_turn_no_victory` Fixture Leaves Stale `post_state_hash`, Bundling Two Step 8 Defects
-* **Location**: `crates/match_protocol/tests/pbem_bundles_and_hash_chain.rs:478-486` (`import_turn_bundle_enforces_steps_1_through_8_precedence_idempotency_and_zero_mutation`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_fidelity`
-* **Verbatim Evidence**:
-  ```rust
-    let mut missing_end_turn_no_victory = turn2_bundle.clone();
-    missing_end_turn_no_victory.steps = vec![ProtocolReplayStep::ApplyAction {
-        action: TurnAction::Ground {
-            action: GroundAction::EntrenchUnit {
-                unit_id: slug("usa_infantry_1"),
-            },
-        },
-    }];
-    refresh_bundle_chain_hash(&mut missing_end_turn_no_victory);
-  ```
-* **What's Wrong**:
-  1. `missing_end_turn_no_victory` replaces `[EndTurn]` with `[ApplyAction(EntrenchUnit { usa_infantry_1 })]` while keeping `turn2_bundle.header.post_state_hash` (the post-`EndTurn` hash).
-  2. `design.md` §2.4 Step 8 groups both `final_state_hash == post_state_hash` (`StateHashMismatch`) and the trailing-`EndTurn` rule (`InvalidBoundary`) without pinning intra-step tie-breaking, so a compliant implementation checking `post_state_hash` first will return `StateHashMismatch` and falsely fail this test.
-* **How to Fix**:
-  1. Compute the genuine post-`EntrenchUnit` `WorldStateHash` on a temporary `TurnEngine` and assign it to `missing_end_turn_no_victory.header.post_state_hash` before calling `refresh_bundle_chain_hash`.
-
-### [🟡 Major] TEST-012: Monolithic Multi-Job Shared Helper Module with Multi-Screen Builders and Internal Step-Replay Duplication
-* **Location**: `crates/match_protocol/tests/common/mod.rs:1-2034` (`common`)
+### [🟡 Major] TEST-011: Single-Letter Closure Parameter `b` (16x) and `temp_engine` Violate `AGENTS.md` Naming Rules
+* **Location**: `crates/match_protocol/tests/pbem_bundles_and_hash_chain.rs:383-598` (`import_turn_bundle_steps_3_through_8_reject_invalid_bundles_with_zero_mutation`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
 * **Verbatim Evidence**:
   ```rust
-  //! Shared target-agnostic (`native` and `wasm32`) scenario builders, hash-chain reference
-  //! oracles, `SaveContainer` frame helpers, and record factories reused across `match_protocol`
-  //! integration tests.
-
-  #![allow(dead_code)]
+  let mut temp_engine =
+      TurnEngine::from_static_scenario(scenario.clone(), 771).expect("temp oracle engine");
+  ...
+  (
+      "step3_schema_version",
+      mutate_turn2(|b| b.header.schema_version = "2.0".to_owned(), false),
+      MatchProtocolErrorCode::IncompatibleVersion,
+  ),
   ```
 * **What's Wrong**:
-  1. Breaches `AGENTS.md` **Layout** ("One job per file", "Keep functions short enough to read on one screen", "Do not repeat a block of logic") and **Tests** ("Keep test helpers small"): bundles binary `OHSV` framing/DEFLATE codecs and SHA-256 oracles, synthetic `TurnEngine`-driven builders, dispatch/memory record factories, and full `ScenarioBundle` construction in one 2,034-line file with multi-screen builders (`sandbox_map` ~167 lines, `sandbox_oob` ~223 lines, `tiny_two_power_bundle` ~259 lines, `sandbox_unit_types` ~110 lines, `sandbox_factions` ~104 lines, `build_synthetic_multi_turn_save` ~112 lines, `build_genuinely_poisoned_session` ~121 lines).
-  2. Duplicates the `for step in steps { match step { ... } }` replay loop between `build_synthetic_multi_turn_save` and `build_synthetic_turn_one_bundle`.
+  1. Violates `AGENTS.md` Names rules in 17 places inside one function: `temp_engine` abbreviates `temporary`, and 16 closures in `cases` use single-letter non-loop-index parameter `b`.
 * **How to Fix**:
-  1. Split `tests/common/` into cohesive submodules (`scenario.rs`, `save_codec.rs`, `records.rs`, `synthetic.rs`, re-exported from `common/mod.rs`), factor the shared `TurnEngine` step-execution loop into one private helper, and decompose oversized builders into focused helpers.
+  1. Rename `temp_engine` to `oracle_engine` (and update its expect string) and rename every `|b|` closure parameter to `|bundle|`.
 
-### [🟡 Major] TEST-013: Duplicated Hash-Chain Recomputation Logic Across Sibling Test Files
-* **Location**: `crates/match_protocol/tests/save_container_validation.rs:479-515` (`recompute_chain`), `crates/match_protocol/tests/replay_session.rs:367-412` (`make_corrupt_turn2_save`)
+### [🟡 Major] TEST-012: Multi-Behavior 136-Line LRU Parity Test Bundles Three Distinct Behaviors
+* **Location**: `crates/match_protocol/tests/wasm_parity.rs:221-356` (`wasm_replay_session_constrained_lru_eviction_matches_native_parity`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
 * **Verbatim Evidence**:
   ```rust
-    let recompute_chain = |header: &mut Value, body: &mut Value| {
-        let mut prev_chain = DigestHex::from_hex(
-            body["turn_records"][0]["prev_chain_hash"]
-                .as_str()
-                .expect("genesis chain"),
-        )
-        .expect("hex");
+  // 1. Endpoint-first constrained seeding on 5-checkpoint save [0, 1, 2, 3, 4] with 2-entry cap.
+  let two_entry_budget = turn0_bytes + turn4_bytes;
+  ...
+  // 2. Reverse-priority initial recency (4 > 0 > 2) on sparse save [0, 2, 4] with exact budget.
+  ...
+  // 3. Target-only admission on [0, 4]: jumping 0 -> 3 caches only 3, leaving 1 a miss.
   ```
 * **What's Wrong**:
-  1. Breaches `AGENTS.md` **Layout** ("Code used by more than one module lives in a shared module. Never copy a helper."). Both files copy-paste the same ~35-line JSON loop iterating `turn_records`, calling `compute_expected_turn_chain_hash`, rewriting `prev_chain_hash`/`chain_hash`, and updating `header["latest_chain_hash"]`.
+  1. Spans 136 lines (multiple screens) and bundles three distinct LRU behaviors—endpoint-first 2-entry seeding, reverse-priority recency probes, and target-only admission—violating `AGENTS.md` ("One behavior per test", "Keep functions short enough to read on one screen").
 * **How to Fix**:
-  1. Extract a single `recompute_save_chain_hashes(header: &mut Value, body: &mut Value)` helper into `tests/common/` and invoke it from both files.
+  1. Extract a small `build_lru_parity_fixture()` helper returning the scenario, `header_json`, `body_json`, and `full_save` after checking `EXPECTED_LRU_SNAPSHOT_BYTES`/`EXPECTED_LRU_STATE_HASHES`, then split into three focused tests preserving all pinned constants and adding the stronger `TEST-003` probes.
 
-### [🟡 Major] TEST-014: Multi-Behavior Mega-Methods in `pbem_bundles_and_hash_chain.rs`
-* **Location**: `crates/match_protocol/tests/pbem_bundles_and_hash_chain.rs:182-592` (`standalone_pbem_json_codec_enforces_size_caps_versions_streaming_keys_and_deny_unknown_fields`, `import_turn_bundle_enforces_steps_1_through_8_precedence_idempotency_and_zero_mutation`)
+### [🟡 Major] TEST-013: Multi-Behavior 105-Line Seeding Test Bundles Three Distinct Budget/Recency Scenarios
+* **Location**: `crates/match_protocol/tests/replay_session.rs:338-442` (`replay_session_seeding_enforces_endpoint_first_admission_and_reverse_priority_recency`)
 * **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
 * **Verbatim Evidence**:
   ```rust
-  #[test]
-  fn import_turn_bundle_enforces_steps_1_through_8_precedence_idempotency_and_zero_mutation() {
+  // 1. 5-checkpoint save [0, 1, 2, 3, 4] with exact 2-snapshot budget -> admits 0 and 4 only.
+  let budget_two = turn0_bytes + turn4_bytes;
+  ...
+  // 2. 5-checkpoint save [0, 1, 2, 3, 4] with exact 3-snapshot budget -> admits 0, 4, and 3.
+  ...
+  // 3. Reverse-priority initial recency (4 > 0 > 2) on sparse save [0, 2, 4] with exact budget.
   ```
 * **What's Wrong**:
-  1. Breaches `AGENTS.md` **Tests** ("One behavior per test") and **Layout** ("Keep functions short enough to read on one screen"): the import test spans 265 lines (poisoned-duplicate precedence, 17 inline failure mutations, unsealed local dispatch gating, mid-turn duplicate idempotency) and the codec test spans 141 lines (symmetric 16 MiB byte-cap checks allocating 700,000 elements, 9-case decode table, malformed JSON fallthrough, duplicate-key shadowing, outbound `match_id` check).
+  1. Spans 105 lines and bundles 2-snapshot endpoint-first admission, 3-snapshot descending admission, and sparse-save reverse-priority recency probes in one method, violating `AGENTS.md` ("One behavior per test", "Keep functions short enough to read on one screen").
 * **How to Fix**:
-  1. Split into focused tests: symmetric `MAX_PBEM_BUNDLE_BYTES` encode/decode caps, Step 2 decode table + malformed/duplicate-key cases, outbound `encode_turn_bundle_json` grammar check, Step 1 poisoned-duplicate precedence, Steps 3–8 failure/rollback table, and unsealed dispatch / mid-turn duplicate idempotency.
-
-### [🟡 Major] TEST-015: Multi-Behavior Sprawling Test Methods in `replay_session.rs`
-* **Location**: `crates/match_protocol/tests/replay_session.rs:33-508` (`replay_session_constructors_metadata_cross_side_accessors_and_pre_terminal_observer`, `replay_session_enforces_endpoint_first_seeding_target_only_lru_and_oversized_passthrough`, `replay_session_out_of_range_and_failing_replay_jumps_preserve_cursor_stats_and_observer`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn replay_session_enforces_endpoint_first_seeding_target_only_lru_and_oversized_passthrough() {
-  ```
-* **What's Wrong**:
-  1. All three methods breach `AGENTS.md` **Tests** ("One behavior per test") and **Layout** ("Keep functions short enough to read on one screen"): constructor test (145 lines), LRU test (140 lines combining 4 cache scenarios), and atomicity test (182 lines with an inline 46-line corrupt-save builder).
-* **How to Fix**:
-  1. Split into single-behavior tests: constructor gates, metadata/cross-side/observer inspection, one test per cache policy, out-of-range stepping, and table-driven failing-replay atomicity reusing the shared chain-recomputation helper (`TEST-013`).
-
-### [🟡 Major] TEST-016: Multi-Behavior Test Methods in `save_container_validation.rs`
-* **Location**: `crates/match_protocol/tests/save_container_validation.rs:32-157,352-667` (`save_header_version_matrix_and_streaming_precedence_enforce_exact_error_order`, `save_container_step_10_validates_genesis_anchor_victor_and_checkpoint_invariants`, `save_container_step_11_validates_records_without_replay_and_rejects_corrupt_history`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn save_container_step_11_validates_records_without_replay_and_rejects_corrupt_history() {
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` **Tests** ("One behavior per test") and **Layout** ("Keep functions short enough to read on one screen"): version-matrix test (126 lines), Step 10 test (102 lines), and Step 11 test (208 lines with inline 37-line `recompute_chain` closure).
-* **How to Fix**:
-  1. Keep each table-driven matrix on its own and split out positive non-replay proof, Turn-0 genesis anchor, bidirectional `victor` mismatch, and streaming duplicate-key/fallthrough checks into short tests.
-
-### [🟡 Major] TEST-017: Multi-Behavior Test Method in `cinv3_scanner.rs`
-* **Location**: `crates/match_protocol/tests/cinv3_scanner.rs:259-443` (`metadata_byte_caps_and_cinv3_apply_across_identifiers_provenance_and_pbem_codec`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn metadata_byte_caps_and_cinv3_apply_across_identifiers_provenance_and_pbem_codec() {
-  ```
-* **What's Wrong**:
-  1. This 185-line test breaches `AGENTS.md` **Tests** ("One behavior per test") and **Layout** ("Keep functions short enough to read on one screen") by bundling `match_id` caps, dispatch/provenance exact-cap acceptance, 6 separate dispatch rejections, `idempotency_key` caps/URL rejection, and standalone `PBEM` bundle codec scanning.
-* **How to Fix**:
-  1. Split into `match_id_and_idempotency_key_enforce_byte_caps_and_cinv3`, table-driven `dispatch_and_provenance_enforce_byte_caps_and_cinv3`, and `pbem_codec_rejects_secret_idempotency_key`.
-
-### [🟡 Major] TEST-018: Multi-Behavior Test Methods in `session_lifecycle_and_privacy.rs`
-* **Location**: `crates/match_protocol/tests/session_lifecycle_and_privacy.rs:26-302` (`recording_engine_mut_records_ok_steps_rejects_unkeyed_end_turn_and_preserves_validation_codes`, `mid_turn_victory_locks_mutations_until_seal_terminal_turn_and_unlocks_observer_apis`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn recording_engine_mut_records_ok_steps_rejects_unkeyed_end_turn_and_preserves_validation_codes() {
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` **Tests** ("One behavior per test") and **Layout** ("Keep functions short enough to read on one screen"): the first test (132 lines) bundles 15 `CINV-2` forwarders, `validate_action`, adapter recording, and `victory_points()` mapping; the second (141 lines) bundles post-victory locks, gating, `seal_terminal_turn`, double-seal rejection, unlocked observer/replay, and peer import.
-* **How to Fix**:
-  1. Split into `cinv2_read_forwarders_and_validate_action_preserve_typed_errors`, `recording_engine_mut_records_ok_steps_and_rejects_unkeyed_end_turn`, `victory_points_in_stage2_maps_to_invalid_boundary`, `mid_turn_victory_locks_mutations_until_sealed`, and `seal_terminal_turn_unlocks_observer_and_imports_on_peer`.
-
-### [🟡 Major] TEST-019: Multi-Behavior Test Combining Serde Format Checks and Canary Non-Reflection
-* **Location**: `crates/match_protocol/tests/protocol_steps_and_errors.rs:132-272` (`error_codes_serialize_screaming_snake_case_and_errors_never_reflect_canaries`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn error_codes_serialize_screaming_snake_case_and_errors_never_reflect_canaries() {
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` **Tests** ("One behavior per test") and **Layout** ("Keep functions short enough to read on one screen"): mixes the 17-variant `SCREAMING_SNAKE_CASE` serde round-trip with five untrusted-input canary checks (and `tampered_save` checks `body_sha256` without a canary assertion).
-* **How to Fix**:
-  1. Split into `error_codes_serialize_screaming_snake_case`, table-driven `error_messages_never_reflect_untrusted_canary_tokens`, and move the flipped-body-byte `HashChainCorrupted` assertion to `save_container_framing_and_header.rs` if not already covered.
-
-### [🟡 Major] TEST-020: Multi-Behavior Boundary Test in `checkpoint_retention_and_recovery.rs`
-* **Location**: `crates/match_protocol/tests/checkpoint_retention_and_recovery.rs:103-195` (`to_save_bytes_enforces_turn_start_unsealed_dispatch_poison_and_sealed_victory_boundaries`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn to_save_bytes_enforces_turn_start_unsealed_dispatch_poison_and_sealed_victory_boundaries() {
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` **Tests** ("One behavior per test"): chains five independent sessions (`Stage2Strategic`, pending live step, unsealed open-turn dispatch, poisoned session, and unsealed vs sealed mid-turn victory round-trip) in one 93-line test.
-* **How to Fix**:
-  1. Split the sealed mid-turn victory round-trip into its own test and convert the four rejection cases into a compact table-driven test or focused individual tests.
-
-### [🟡 Major] TEST-021: Multi-Behavior Poison and Sealed-Victory Gate Test in `staff_dispatches.rs`
-* **Location**: `crates/match_protocol/tests/staff_dispatches.rs:369-491` (`dispatch_write_and_cross_side_read_obey_poison_and_sealed_victory_gates`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn dispatch_write_and_cross_side_read_obey_poison_and_sealed_victory_gates() {
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` **Tests** ("One behavior per test") and **Layout** ("Keep functions short enough to read on one screen"): bundles poisoned guards, Turn-0 instant victory open-turn rejection, and mid-turn victory pre-seal/post-seal gating into one 123-line method.
-* **How to Fix**:
-  1. Split into `poisoned_session_rejects_dispatch_write_and_cross_side_read`, `turn_zero_victory_rejects_open_turn_dispatch_and_unlocks_cross_side_read`, and `mid_turn_victory_gates_cross_side_dispatches_until_sealed`.
-
-### [🟡 Major] TEST-022: Multi-Behavior Live Memory-Envelope Test in `memory_envelopes.rs`
-* **Location**: `crates/match_protocol/tests/memory_envelopes.rs:248-377` (`live_memory_envelope_write_and_read_enforce_side_ownership_and_verify_for_world_mappings`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  #[test]
-  fn live_memory_envelope_write_and_read_enforce_side_ownership_and_verify_for_world_mappings() {
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` **Tests** ("One behavior per test") and **Layout** ("Keep functions short enough to read on one screen"): this 130-line method bundles cross-side read/write ownership checks, a 6-case `verify_for_world` table, and `set_memory_envelope_json` validation.
-* **How to Fix**:
-  1. Split into `live_memory_envelope_enforces_caller_side_ownership`, `set_memory_envelope_maps_verify_for_world_errors`, and `set_memory_envelope_json_rejects_forbidden_keys_and_unknown_fields`.
-
-### [🟡 Major] TEST-023: Seven Abbreviated Local Variable Names in `replay_session.rs`
-* **Location**: `crates/match_protocol/tests/replay_session.rs:195-245,365-380` (`replay_session_enforces_endpoint_first_seeding_target_only_lru_and_oversized_passthrough`, `replay_session_out_of_range_and_failing_replay_jumps_preserve_cursor_stats_and_observer`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  let cp0 = body_json["checkpoints"][0].clone();
-  let cp2 = body_json["checkpoints"][2].clone();
-  let cp4 = body_json["checkpoints"][4].clone();
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` **Names** ("No dropped vowels and no abbreviations"): contains 7 abbreviated checkpoint names (`cp0`, `cp2`, `cp4`, `only_cp0`, `only_cp4`, and `cp0`, `cp3` in `make_corrupt_turn2_save`), plus shortened `prev_chain`/`prev_state`.
-* **How to Fix**:
-  1. Rename to `checkpoint_0`, `checkpoint_2`, `checkpoint_4`, `only_checkpoint_0`, `only_checkpoint_4`, `checkpoint_3` (and optionally `previous_chain_hash`/`previous_state_hash` when lifting the helper to `common/`).
-
-### [🟡 Major] TEST-024: Three Abbreviated Local Variable Names in `wasm_parity.rs`
-* **Location**: `crates/match_protocol/tests/wasm_parity.rs:212-220` (`wasm_replay_session_constrained_lru_eviction_matches_native_parity`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  let cp0 = body_json["checkpoints"][0].clone();
-  let cp2 = body_json["checkpoints"][2].clone();
-  let cp4 = body_json["checkpoints"][4].clone();
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` **Names** ("No dropped vowels and no abbreviations"): abbreviates `checkpoint` as `cp` in `cp0`, `cp2`, and `cp4`.
-* **How to Fix**:
-  1. Rename to `checkpoint_0`, `checkpoint_2`, and `checkpoint_4`.
-
-### [🟡 Major] TEST-025: Three Abbreviated Local Variable Names in `session_lifecycle_and_privacy.rs`
-* **Location**: `crates/match_protocol/tests/session_lifecycle_and_privacy.rs:423-496` (`fow_state_revision_resets_to_1_on_load_and_applied_import_but_not_on_duplicate`)
-* **Auditor(s)**: `sdd_egm_code_auditor_test_maintainability`
-* **Verbatim Evidence**:
-  ```rust
-  let initial_rev = sender
-      .fow_view(&allies_side())
-      .expect("rev 1")
-      .state_revision;
-  ```
-* **What's Wrong**:
-  1. Breaches `AGENTS.md` **Names** ("No dropped vowels and no abbreviations"): abbreviates `revision` as `rev` in `initial_rev`, `bumped_rev`, and `mid_turn_rev` (`design.md` uses `state_revision`).
-* **How to Fix**:
-  1. Rename to `initial_revision`, `bumped_revision`, and `mid_turn_revision`.
+  1. Extract the 5-checkpoint save and snapshot byte-size setup into a small local helper and split into focused one-screen tests (endpoint-first 2- & 3-snapshot constrained seeding, 1-entry `0`-before-`latest` admission, and reverse-priority initial recency probes covering `TEST-003`).
 
 ---
 
@@ -526,11 +378,9 @@ clean_full_audited_files:
 
 | ID | Location | What's Wrong | How to Fix |
 | :--- | :--- | :--- | :--- |
-| TEST-026 | `BuildPlan` item 3 | Lists `native/wasm32 clippy -D warnings` and `workspace cargo test` without naming the `wasm32` runtime parity test run (`design.md` §4.3.1 #2). | Explicitly include `cargo test --target wasm32-unknown-unknown -p match_protocol` in `BuildPlan` item 3. |
-| TEST-027 | `tests/save_container_validation.rs:180-204` | Label `"staff_dispatch_and_provenance"` injects `"benign_extra"` only in `provenance`, leaving outer `StaffDispatchRecord` `deny_unknown_fields` untested. | Split into two table rows: one injecting `"benign_extra"` on `StaffDispatchRecord` and one on `DispatchProvenance`. |
-| TEST-028 | `tests/memory_envelopes.rs:344-365` | Comment mentions digest errors, yet `set_memory_envelope_json` omits cross-side `caller_side`, tampered `payload_digest`, and `memory_schema_version = "2.0"` cases. | Add `set_memory_envelope_json` table rows verifying `InvalidBoundary`, `MemoryDigestMismatch`, and `IncompatibleVersion`. |
-| TEST-029 | `tests/wasm_parity.rs:238-241`, `tests/replay_session.rs:172-184` | Fixed `+ 64` / `+ 512` LRU headroom assumes `turn3_bytes` fits after evicting Turn 0. | Set budget to `(turn0_bytes + turn2_bytes + turn4_bytes).max(turn2_bytes + turn3_bytes + turn4_bytes)` and assert it is below the 4-entry sum. |
-| TEST-030 | `tests/pbem_bundles_and_hash_chain.rs:380-400` | Two locals abbreviate `duplicate` as `dup` (`corrupt_dup_chain`, `conflict_dup`). | Rename to `corrupt_duplicate_chain` and `conflicting_duplicate`. |
-| TEST-031 | `tests/common/mod.rs:48-60,645-649` | `memory_schema_version_v1()` and `UnpackedSaveContainer::header_json` are unused across all 15 test files, masked by `#![allow(dead_code)]`. | Delete `memory_schema_version_v1()` and drop `header_json` from `UnpackedSaveContainer`. |
-| TEST-032 | `tests/replay_session.rs:285-295,500-508` | Dead warning-suppression bindings `let _ = grow_header;` and `let _ = (&mut base_header, &mut base_body);`. | Destructure unused tuple elements as `_` and remove unnecessary `mut` modifiers. |
-| TEST-033 | `src/unit_tests/fixtures.rs:78-326` | `minimal_two_power_bundle` is a clean 249-line declarative struct literal spanning multiple screens. | Optionally extract `minimal_factions`, `minimal_oob`, and `minimal_roles` helper builders. |
+| TEST-014 | `tests/session_lifecycle_and_privacy.rs:27-171,335-404` | Two identifiers abbreviate `victory_points` as `vp` (`expected_vp` and `..._stage2_vp_mapping`). | Rename to `expected_victory_points` and `end_turn_and_direct_mutator_failures_preserve_pending_steps_and_stage2_victory_points_mapping`. |
+| TEST-015 | `src/unit_tests/fixtures.rs:78-326` | Carryover Nit (Iteration 1 `TEST-033`, untouched file): 249-line declarative `minimal_two_power_bundle` fixture spans multiple screens. | Optionally extract `minimal_factions`, `minimal_oob`, and `minimal_roles` helper builders. |
+
+### Pre-Existing (Untouched, Non-Blocking)
+
+None — all 19 target test files are `new_in_cut`.
