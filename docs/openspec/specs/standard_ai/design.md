@@ -341,7 +341,7 @@ The cut calls no external service and adds no third-party crate that the workspa
 ### 4.1 Deliverable Status
 
 | Done | Deliverable | Test Tier |
-| :-: | :--- | :--- |
+|---|---|---|
 | [ ] | `plan_strategic_turn` | unit |
 | [ ] | `plan_theater` | unit |
 | [ ] | `StandingOrderSummary` | unit |
