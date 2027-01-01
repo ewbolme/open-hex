@@ -1,9 +1,9 @@
 ---
 sdd_spec_id: SPEC-standard_ai
-sdd_review_verdict: BLOCKED
-sdd_iteration: 1
+sdd_review_verdict: PASSED
+sdd_iteration: 2
 review_dispatch: "batch; peak 4/4; eligible 7; delivery"
-sdd_timestamp: '2026-12-31'
+sdd_timestamp: '2027-01-01'
 responsive_agents:
   - sdd-egm-gr-zoom-out
   - sdd-egm-gr-comprehension
@@ -387,3 +387,432 @@ Choices for the author, where reviewers proposed different fixes: REV-001, REV-0
 * **Scope (Boundary):** moving the mocked staff-cycle run to `web_client` matches the scenario design.
 * **Readiness (Implementation Readiness):** no walking skeleton is required for a module, the implementation status is present and an eval scope of `None` is appropriate.
 * **Text economy (Conciseness):** no Blocker or Major bloat, and no embedded code blocks.
+
+## Iteration 2 Review Findings
+
+**Verdict: PASSED.** 54 new findings: 0 Blockers, 14 Majors, 40 Nits. PASSED means only that no Blocker was raised. The Majors are not resolved, and every new row awaits a disposition.
+
+The Majors fall into three groups:
+
+1. **Behaviour that stalls or undoes itself:** REV-051, REV-052, REV-056, REV-057, REV-058.
+2. **Contracts with callers:** REV-047, REV-048, REV-049, REV-050.
+3. **Rules and output that can be read two ways or cannot be checked:** REV-053, REV-054, REV-055, REV-059, REV-060.
+
+Choices for the author, where there is more than one reasonable fix: REV-047, REV-049, REV-056, REV-060, REV-062 (one option changes REV-005) and REV-068.
+
+No finding asks to reverse a logged decision, so Table 3 is empty. Four Majors show a condition of an accepted decision that the design cannot meet as written: REV-047 (REV-006), REV-048 (REV-001), REV-049 (REV-013) and REV-051 (REV-010).
+
+* `🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module)`
+* **ReviewDispatch:** `batch; peak 4/4; eligible 7; delivery`. The four heavy reviewers were requested on `opus` at `medium` effort; no substitution was reported.
+* **Context read by the synthesizer:** the design, the whole `architecture_brief.md`, `review_triage_log.md` and this report. `architecture_triage_log.md` does not exist.
+* **Evidence limits:** claims about source code and pack data are as the reviewers reported them; the synthesizer did not re-check them. Nothing was built or run. Some reviewers read only parts of the brief.
+
+### Table 1: Macro Architecture Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-047 | 🟡 Major | Zoom-Out, Boundary | **No fallback route (ARCHITECTURAL_DIVERGENCE)**: The orchestrator's `FallbackPolicy` seam asks for pieces of a turn, some before any action is applied, and the design never says which functions serve it. | Add a short contract in §2.2 that maps each seam call to the planner functions and says where the stored summary can lag, and correct §1.1 to match. | | |
+| REV-048 | 🟡 Major | Boundary | **One-turn binding**: Through the fallback seam the returned summary replaces the High Command summary, so a second fallback turn has no High Command orders to bind. | State that limit, or name the cut that keeps the High Command summary. | | |
+| REV-049 | 🟡 Major | Boundary, Zoom-Out | **Poison not detectable**: The turn player must act differently on a poisoned session, but the engine trait gives it no way to tell, and `stage_on_return` reads a getter that must not be called then. | Define the rule with trait methods only, by trying `finish_stage2` and treating a failure as a session that may be unusable. | | |
+| REV-050 | 🟡 Major | Boundary, Codebase Details, Implementation Readiness | **Failed-game values**: `MatchSummary` requires a final round, hash and victory points that do not exist when no engine was built or the session is poisoned. | Make those fields optional, absent in these cases, and say what the `text` line prints instead. | | |
+| REV-051 | 🟡 Major | Zoom-Out, Codebase Details, Hostile Critic | **Stalled fleets**: A task force whose sea route first leads away from its goal can stop for good and keep the convoy duty, so no escort or raid starts. | Have the planner trace the sea route, order a nearby point on it, measure "nearest" along it and test a route behind a landmass. | | |
+| REV-052 | 🟡 Major | Codebase Details, Hostile Critic | **Stranded wings**: The chosen rebase airfield can be beyond ferry range, so the engine refuses it every turn and the wing never moves. | Choose only airfields within ferry range and closer to the focus than the current base, so that wings move in hops. | | |
+| REV-053 | 🟡 Major | Comprehension, Codebase Details, Conciseness | **Two air rules**: A fighter with no target is told both to patrol its own base and to rebase, and no directive is named for a rebasing or staying wing. | State the directive and rebase for each wing class when the target is in range, out of range or missing. | | |
+| REV-054 | 🟡 Major | Comprehension | **Missing source value**: The §2.4 table allows `source` only two values, yet orders bind only when it is `high_command`. | Type `source` with all three values and keep the note that the Standard AI emits only two. | | |
+| REV-055 | 🟡 Major | Comprehension | **Garrison movement**: The design does not say whether the chosen garrison unit marches to an empty victory hex or holds where it stands. | State the movement, the distance measure, the land-route need and the one-hex-per-unit rule. | | |
+| REV-056 | 🟡 Major | Codebase Details | **Garrisons walk off**: Under `Offensive` or `Balanced` the executor lets a holding unit attack and advance, so a garrison can leave its victory hex. | Entrench garrisons from the turn player before the executor call, or say that garrisons may counter-attack and advance. | | |
+| REV-057 | 🟡 Major | Hostile Critic | **Starved production**: Upkeep, research and a factory conversion each turn spend capacity before the queue is funded, which can leave little for building units. | Reserve a share of capacity for the queue, and convert or develop only from what is left. | | |
+| REV-058 | 🟡 Major | Hostile Critic | **Plan caps overflow**: Forces can grow past the executor's 128-objective cap, and the design does not say which units or wings are left out. | State a deterministic overflow order and what the rest do, count the omitted ones, and stop producing for a full theatre. | | |
+| REV-059 | 🟡 Major | Comprehension | **Coordinates only**: Standing orders read by players and theatre prompts name places only as hex coordinates, so a reader cannot tell which city is the main effort. | Add city and theatre names beside the coordinates and show one example. | | |
+| REV-060 | 🟡 Major | Comprehension, Implementation Readiness | **Unprovable check**: The §4.3.3 campaign account asks who attacked and what fell, but round digests name no power and `text` output omits capitulations. | Add per-power attacks to `RoundDigest` and say where capitulations print, or narrow the check to what `json` holds. | | |
+| REV-061 | 🟢 Nit | Boundary | **No `fallback_reason` writer**: §2.4 says the orchestrator fills the reason in, but its coordinator only stores what the policy returns. | Say that the bridge, as the policy implementer, writes it. | | |
+| REV-062 | 🟢 Nit | Conciseness | **Naval focus unused (REV-005)**: §2.2.3 says naval theatres support `national_focus`, but no sea rule uses it. | Add the naval use, or record that naval planning ignores the focus, which changes REV-005. | | |
+| REV-063 | 🟢 Nit | Comprehension | **Which posture wins**: `plan_theater` does not say whether it follows the directive's posture or derives its own. | State that it takes the directive's posture and that a power not at war still holds. | | |
+| REV-064 | 🟢 Nit | Comprehension | **Overlapping priorities**: A `Defensive` theatre has a hostile hex in reach and also holds, so it matches priority 2 and priority 4. | Say that the first matching clause applies. | | |
+| REV-065 | 🟢 Nit | Comprehension | **Undefined terms**: "Ready" ground units and "suitable ships" are not defined. | Define each in a phrase. | | |
+| REV-066 | 🟢 Nit | Hostile Critic | **Own hex**: It is unclear whether a minor's or an ally's hex counts as "own" for garrisons and defence. | Define "own", and say what a unit with no reachable own hex does. | | |
+| REV-067 | 🟢 Nit | Hostile Critic | **Weak power and G-4**: A power outmatched in every contact round stays `Defensive` and may never attack, failing G-4 on correct code. | Keep G-4 and add a narrow counter-attack rule, or name the constant to tune on such a failure. | | |
+| REV-068 | 🟢 Nit | Zoom-Out | **No return to port**: Damaged task forces keep their duties and spare ones get no order. | Send them to port with `ReturnToPort`, or defer this in §3.3. | | |
+| REV-069 | 🟢 Nit | Codebase Details | **Maxed research track**: The lowest-tier rule can pick a track already at its maximum, and research then stops. | Choose only among tracks below their `max_tier`. | | |
+| REV-070 | 🟢 Nit | Hostile Critic | **Unbound theatre**: No AI role is defined for a theatre without a commander, and it is disputed whether one can exist. | Confirm that it cannot, or define a non-clashing fallback role and test it. | | |
+| REV-071 | 🟢 Nit | Comprehension | **Untyped summary fields**: §2.4 gives no type for `posture_guidance` or `constraints`. | Type them as `OperationalPosture` and a list of strings. | | |
+| REV-072 | 🟢 Nit | Comprehension | **High Command undefined**: The design never says who writes the orders that can bind. | Define High Command in §1.4. | | |
+| REV-073 | 🟢 Nit | Implementation Readiness | **Null reason**: The TypeScript validator refuses an omitted `fallback_reason`, and the design does not say that `None` is written as `null`. | State that the field is always present. | | |
+| REV-074 | 🟢 Nit | Implementation Readiness | **Unchecked shape**: No verification compares the summary JSON with its TypeScript consumer. | Pass one serialized summary through the existing validator as a scratch check. | | |
+| REV-075 | 🟢 Nit | Boundary | **Inputs unnamed**: §2.8 lists caller tiers but not the untrusted pack path and model-written prior summary. | Name both and say where each is checked. | | |
+| REV-076 | 🟢 Nit | Boundary | **Undecodable summary**: An unknown posture or a negative priority would reject the whole `TurnOptions` before the planner could ignore the entry. | Say that INV-7 covers a well-typed summary and that the bridge passes `None` when one does not decode. | | |
+| REV-077 | 🟢 Nit | Boundary | **64-bit seed**: Seeds serialize as plain numbers, which JavaScript rounds above 2^53. | Convert from hex at the bridge, or serialize seeds in the hex form. | | |
+| REV-078 | 🟢 Nit | Hostile Critic | **Summary lost**: An error during theatre execution discards the standing orders already computed. | Carry the summary on `StandardAiError`, or tell the caller to plan directives again. | | |
+| REV-079 | 🟢 Nit | Implementation Readiness | **Replay errors**: `replay_verified` and the error code are undefined when replay does not run or returns an error. | Say what each case reports, for example that a replay error counts as `ReplayMismatch`. | | |
+| REV-080 | 🟢 Nit | Comprehension | **`final_turn` under a limit**: A round-limited game could report round N or round N + 1. | Define which one. | | |
+| REV-081 | 🟢 Nit | Comprehension | **Unlabelled timings**: A timing line is not said to name its game. | Give each timing line the scenario and seed. | | |
+| REV-082 | 🟢 Nit | Comprehension | **Uncounted stops**: The closing line does not count games stopped at the round limit. | Count them. | | |
+| REV-083 | 🟢 Nit | Hostile Critic | **Worker threads**: A very large `--workers` value or a panic in one game can break "never panic". | Cap threads at the job count and report a worker that fails to start or dies. | | |
+| REV-084 | 🟢 Nit | Hostile Critic | **Late-game cost**: The early G-7 measurement uses starting forces and will understate later turns. | Also measure a synthetic late-game force, keeping REV-020 as it is. | | |
+| REV-085 | 🟢 Nit | Hostile Critic | **Release test workers**: The 30-minute budget names no worker count, and eight games at the G-7 limit take 80 minutes on one thread. | State the worker count. | | |
+| REV-086 | 🟢 Nit | Hostile Critic | **Timing scope**: It is unstated whether `total_micros` includes replay verification. | Say that it does not. | | |
+| REV-087 | 🟢 Nit | Implementation Readiness | **Hand-off notes**: §4.3.3 sends findings to notes that it does not name. | Name the file, and add it to §3.1 and §4.1 if it is new. | | |
+| REV-088 | 🟢 Nit | Implementation Readiness | **Unchecked correction**: No command confirms that the hand-off notes correction was made. | Add one check to §4.3.1. | | |
+| REV-089 | 🟢 Nit | Implementation Readiness | **`xtask` in workspace runs (ARCHITECTURAL_DIVERGENCE, RSK-124)**: §4.3.1 uses plain `--workspace`, which the brief replaces with a form that leaves out `xtask`. | Use `--exclude xtask`, or say that the inclusion is deliberate. | | |
+
+#### REV-047: The design does not say how it serves the fallback seam
+
+* **Scope**: §1.1, §1.2 item 3, §2.2.2, §2.2.4, §3.2; `types.ts`, `stage2_strategic.ts` and `stage3_operational.ts` in `packages/llm-orchestrator`; the brief's `standard_ai` full-turn `FallbackPolicy` capability; REV-005, REV-006.
+* **What's Wrong**: Reviewers report that `resolveStrategicFallback` must return Stage 2 actions and standing directives together, before anything is applied. The directives cannot then be derived after the candidates (REV-006), so a decision that starts a war leaves a stored summary that describes peace. The seam also passes the frozen turn-start view where §2.2.1 requires the Stage 2 validation view, carries no match seed, has no channel for `national_focus`, and runs theatres in `role_id` order instead of priority order. The orchestrator owns stage entry, the action log, theatre execution and `end_turn`, so `play_power_turn` cannot be dropped in without changing `packages/`, which INV-10 rules out.
+* **How to Fix**: Add a "Use through `FallbackPolicy`" rule. For the strategic call, the bridge runs `plan_strategic_turn` and then `plan_theater_directives` on the live Stage 2 validation view with the match's seed, and the summary is provisional. For each theatre, it calls `plan_theater_directives` again on the view after Stage 2, then `plan_theater`. Either say that the stored summary may lag a war begun in the same turn, or record a follow-up for `wasm_bridge` or `llm_orchestrator` to refresh it. Limit the "after the candidates" guarantee to `play_power_turn` and correct §1.1.
+
+#### REV-048: High Command orders bind for only one fallback turn through this caller
+
+* **Scope**: §2.4 "Binding orders"; the orchestrator's strategic memory bank; REV-001.
+* **What's Wrong**: §2.4 asks the caller to keep the High Command summary and pass it again. The reviewer reports that the bank holds one active summary and each fallback overwrites it with the returned one. A second consecutive fallback turn then has no `high_command` summary, so the 3-round window is out of reach.
+* **How to Fix**: State the limit, or name the cut that must keep the High Command summary. The binding rule of REV-001 does not change.
+
+#### REV-049: The turn player cannot tell that a session is poisoned
+
+* **Scope**: §2.2.4 error rules, §2.5, INV-5, §2.8; `turn_engine` design §2.2.2; REV-013.
+* **What's Wrong**: `play_power_turn` is generic over `SimulationEngine`, but `is_poisoned` exists only on `TurnEngine`, which §2.8 reserves for the runner. Reviewers report that the fatal signal for a generic caller is the general code `SimCoreError`, which also covers rejections that do not poison, and that infallible getters such as `stage` must not be called on a poisoned engine.
+* **How to Fix**: After an engine error while Stage 2 is open, try `finish_stage2` once, which fails closed on a poisoned engine. Name `SimCoreError` and let only the runner confirm poisoning. The reviewers differ on the return value: one sets `stage_on_return` to `None` and never calls `stage()` on an unusable session; the other reports the result of the `finish_stage2` attempt and says in the message that the session may be unrecoverable.
+
+#### REV-050: A failed game cannot fill the summary's required fields
+
+* **Scope**: §2.2.5 `MatchSummary` and `run_match`, §2.2.6 output; REV-027.
+* **What's Wrong**: `final_turn`, `final_state_hash` and both victory-point totals are not optional. When `TurnEngine::from_static_scenario` fails there is no engine, and on a poisoned session `victory_points` returns an error and the hash must not be relied on. A placeholder could be read as a real result. REV-027 covers only the turn, power and counters.
+* **How to Fix**: Make the four fields optional and absent in these cases, say what `final_turn` holds if it is kept, and say what the `text` line prints.
+
+#### REV-051: A task force can stall behind land and keep its duty
+
+* **Scope**: §2.3.2 **Sea**; `tactical_executor/src/pathfinding/sea.rs`; REV-010, REV-025.
+* **What's Wrong**: Reviewers report that the executor's sea guidance covers 16 hexes and 512 nodes around the goal. Beyond that it accepts only moves that reduce straight-line distance, so a coast in the way stops the force. It stays free each turn and gets the same duty again, and no replacement is assembled. The likely case on the real pack is the Soviet task force in the Gulf of Finland and `british_arctic_convoy`; this comes from code and pack data and was not run. No goal or test would detect it.
+* **How to Fix**: As for ground advances, have the planner trace the sea route and order a point on it at most 12 hexes *(tuning)* ahead. Measure "nearest" by sea-path length. A force or port with no sea path is not eligible, so the assembly clause can apply. Add a test with a task force behind a peninsula, more than 16 hexes from its route.
+
+#### REV-052: The rebase rule ignores ferry range
+
+* **Scope**: §2.3.2 **Air**; `naval_and_air_ops/src/rules/air.rs`.
+* **What's Wrong**: Reviewers report that a rebase beyond three times a wing's range is refused: 24 hexes for the pack's fighters, 42 for tactical bombers, 66 for naval patrol and 72 for strategic bombers. The planner has no memory, so it names the same airfield every turn. Newly built wings can be stranded the same way. The only sign is a growing `degraded_objectives` count.
+* **How to Fix**: Choose only among own airfields within ferry range that are strictly closer to the focus than the current base; with none, the wing stays. Test with a focus several ferry ranges away.
+
+#### REV-053: The air rules conflict for a wing with no target
+
+* **Scope**: §2.3.2 **Air**.
+* **What's Wrong**: Fighters "fly air superiority over their own base when none is in range", yet "a wing with no target in range rebases". A wing that "stays at its base" has no named directive, although every wing needs one each turn. A reviewer also reports that a non-`StandDown` directive that is out of range from the rebase destination rejects the whole objective, rebase included.
+* **How to Fix**: State per wing class the directive and rebase in three cases: target in range, target out of range, no target. Say whether fighters rebase, and send a rebasing wing with `StandDown`.
+
+#### REV-054: The summary type cannot hold a High Command source
+
+* **Scope**: §2.4 table and "Binding orders", §2.2.1 `prior_standing_orders`.
+* **What's Wrong**: The same type is output and input. An enum built from the table cannot hold `high_command`, so the binding path cannot work. The reviewer reports that the TypeScript type has all three values.
+* **How to Fix**: Type `source` as `high_command`, `carried_forward` or `fallback_synthesized`.
+
+#### REV-055: Garrison movement and choice are undefined
+
+* **Scope**: §2.3.2 free units, "One owner per duty" and the posture table; REV-023.
+* **What's Wrong**: An empty victory hex gets a garrison from the theatre whose unit is nearest, but "Garrisons hold and entrench" can mean marching there or freezing in place. The distance measure, the need for a land route and whether one unit can cover two hexes are also unstated.
+* **How to Fix**: If the unit should march, say that it is ordered to the hex and entrenches on arrival. Define the distance, require a land route and give each unit at most one hex.
+
+#### REV-056: The executor does not keep a garrison in place under attacking postures
+
+* **Scope**: §2.3.2 theatre table; `tactical_executor/src/executor/ground_phase.rs`, `ground_and_supply/src/executor.rs`.
+* **What's Wrong**: Reviewers report that a plan has one posture, and under `Offensive` or `Balanced` every objective may attack, including a hold with entrenchment. A deliberate attack advances and captures, so a garrison that clears an adjacent hex leaves its victory hex and loses entrenchment.
+* **How to Fix**: Either keep garrisons out of all objectives and have the turn player apply `GroundAction::EntrenchUnit` before the executor call, recording in §2.2.4 how an outside caller learns which units are garrisons; or reword the rule to allow counter-attack and advance.
+
+#### REV-057: Spending ahead of the queue can starve production
+
+* **Scope**: §2.3.1 rules 2 to 6, G-4.
+* **What's Wrong**: The reviewer reports that queuing costs nothing, the queue is funded at `end_turn` from the capacity left, and unused capacity does not carry over. A conversion costs 120 and a military factory yields 12. France, with about 156, would keep about 21 after research and one conversion, before upkeep or refit; an infantry corps costs 60. G-4 counts orders, not deliveries, so this would pass.
+* **How to Fix**: Guarantee the queue a share of capacity at war, propose a conversion or mine only when it fits in the rest, size the queue from what is left, and test that a power with France's starting economy still completes units.
+
+#### REV-058: Plans have no rule for more units than the caps allow
+
+* **Scope**: §2.2.3, §2.3.1 rule 3, §2.3.2.
+* **What's Wrong**: Production refills the queue for 150 rounds, and the AI does not move units between theatres or by sea, so forces pile up. Each wing and each holding unit needs its own objective. The reviewer reports that a plan over 128 objectives is rejected whole. §2.2.3 says the caps are respected but not what is dropped.
+* **How to Fix**: State a deterministic order, for example garrisons and units nearest the enemy first, say what the rest do, count the omitted ones in the report, use the theatre-wide `Hold` posture where every unit only holds, and skip production for a full theatre.
+
+#### REV-059: Standing orders do not name places
+
+* **Scope**: §2.4 `national_intent` and `objectives_summary`.
+* **What's Wrong**: The next turn's theatre prompts and players in `web_client` read these texts. A coordinate pair does not say which city is the target, and the pack format has city names.
+* **How to Fix**: Name both readers, require the city name beside the coordinate where there is one, use theatre names, and show one example. The byte caps still apply.
+
+#### REV-060: The campaign-account check needs data the outputs lack
+
+* **Scope**: §4.3.3 "The game reads as a war", §2.2.5 `RoundDigest`, §2.2.6 `text` format.
+* **What's Wrong**: `RoundDigest.ground_attacks` is one total with no side or power, and `PowerActivity` gives whole-game totals only. The default `text` output lists no capitulations and does not say what a digest line shows.
+* **How to Fix**: Either add attacks per power to `RoundDigest` and say what `text` prints, or narrow the check to whole-game attacks, capitulations and score read from `json`. The first changes a public type.
+
+#### REV-061: Nobody writes `fallback_reason` as described
+
+* **Scope**: §2.4 `fallback_reason`.
+* **What's Wrong**: The reviewer reports that the reason reaches the policy as `reasonSummary` and the coordinator only scrubs and stores what the policy returns.
+* **How to Fix**: Say that the bridge writes it.
+
+#### REV-062: Naval support of the national focus is not defined
+
+* **Scope**: §2.2.3, §2.3.2 **Sea**; REV-005.
+* **What's Wrong**: Naval theatres are said to support the focus, but no sea rule uses the focus or any capture target.
+* **How to Fix**: Add the naval use, or record that naval planning ignores it. The second changes REV-005 and needs a developer decision.
+
+#### REV-063: `plan_theater` posture source
+
+* **Scope**: §2.2.3.
+* **What's Wrong**: The directive carries a posture, and §2.3.2 also derives one from the situation.
+* **How to Fix**: The directive wins, and a power not at war still holds.
+
+#### REV-064: Priority clauses overlap
+
+* **Scope**: §2.2.2 `priority`.
+* **What's Wrong**: The clauses for 2 and 4 can both match one theatre.
+* **How to Fix**: Say that the first match applies, or add "no hostile hex in reach" to the clause for 4.
+
+#### REV-065: Ready units and suitable ships
+
+* **Scope**: §2.3.2.
+* **What's Wrong**: An implementer must guess both terms.
+* **How to Fix**: Define them.
+
+#### REV-066: "Own hex" for minors and allies
+
+* **Scope**: §2.3.2 garrison rule and `Defensive` row.
+* **What's Wrong**: The reviewer reports that the UK commands `polish_front`, whose hexes belong to Poland. If "own" means the power's nation alone, that theatre has no garrisons and nothing to defend.
+* **How to Fix**: For example, "owned by the power or a minor it controls"; a `Defensive` unit with no reachable own hex entrenches where it stands.
+
+#### REV-067: A weak power may never attack
+
+* **Scope**: G-4, §2.3.2 `Defensive` row; REV-002.
+* **What's Wrong**: The reviewer reports that a `Defensive` unit attacks only an enemy on, or directly blocking, its assigned hex.
+* **How to Fix**: Keep G-4. Add a narrow counter-attack rule, or record that such a failure is a tuning signal and name the constant.
+
+#### REV-068: Task forces never return to port
+
+* **Scope**: §2.3.1 rule 2, §2.3.2 **Sea**.
+* **What's Wrong**: Repair happens only in port. The pack has six convoy routes, so new ships can pile up unused.
+* **How to Fix**: Order damaged or idle forces to the nearest reachable own port, or add a §3.3 row. The production shares stay as settled.
+
+#### REV-069: Research can stop at a maxed track
+
+* **Scope**: §2.3.1 rule 4.
+* **What's Wrong**: Investment in a track at `max_tier` is refused. The released pack uses the same maximum for every track and is not affected.
+* **How to Fix**: "The lowest unlocked tier among tracks below their `max_tier`".
+
+#### REV-070: Theatre without a commander
+
+* **Scope**: INV-3, §2.2.2 `role_id`.
+* **What's Wrong**: The Hostile Critic reports that the executor rejects such a theatre unless it gets an unused role identifier, and that the released pack's theatres are bound. Codebase Details reports that the scenario validator enforces one commander role per theatre, and the brief states a 1:1 binding, which would rule the case out. The brief also says that some minors get a theatre at runtime; no lens checked whether such a theatre has a role.
+* **How to Fix**: Confirm the runtime case first. If an unbound theatre can exist, derive a fallback role from the command-node identifier and test it.
+
+#### REV-071: Field types in the summary
+
+* **Scope**: §2.4 table.
+* **What's Wrong**: Two fields have content rules but no type.
+* **How to Fix**: State the types.
+
+#### REV-072: High Command
+
+* **Scope**: §1.4, §2.4.
+* **What's Wrong**: A reader of a cut with no language model cannot tell who writes these orders.
+* **How to Fix**: Define it as the `llm_orchestrator` role whose summaries can bind.
+
+#### REV-073: `fallback_reason` must be written as `null`
+
+* **Scope**: §2.4.
+* **What's Wrong**: Rust tests would pass whether the field is omitted or `null`, but the consumer accepts only a string or `null`.
+* **How to Fix**: State it.
+
+#### REV-074: No compatibility check with the consumer
+
+* **Scope**: §2.4, G-6, §4.3.1.
+* **What's Wrong**: "Without conversion" is promised and never tested.
+* **How to Fix**: Use `validateStandingDirectivesSnapshotStructure` in a scratch check, so INV-10 still holds.
+
+#### REV-075: Untrusted inputs in §2.8
+
+* **Scope**: §2.8.
+* **What's Wrong**: The pack path and the prior summary are not listed as untrusted.
+* **How to Fix**: List both with their checks.
+
+#### REV-076: A summary that does not decode
+
+* **Scope**: §2.4, INV-7, `TurnOptions`; REV-011.
+* **What's Wrong**: Typed decoding fails before the ignore rule can run. The reviewer reports that the TypeScript side validates both fields today, so the exposure is small.
+* **How to Fix**: Bound INV-7 to well-typed input and have the bridge pass `None` otherwise.
+
+#### REV-077: Seeds in JavaScript
+
+* **Scope**: `TurnOptions.match_seed`, `MatchSummary.seed`.
+* **What's Wrong**: The reviewer reports that the existing wire contract uses a 16-character hex string. A rounded seed gives different AI draws.
+* **How to Fix**: State which side converts.
+
+#### REV-078: Standing orders lost on a late error
+
+* **Scope**: §2.2.4, §2.5, INV-7.
+* **What's Wrong**: The summary exists after step 5, but an error in step 6 discards the report, so the next turn's prompts have no orders.
+* **How to Fix**: Keep the summary on the error, or state the caller's recovery.
+
+#### REV-079: Replay that does not run or fails
+
+* **Scope**: §2.2.5 `verify_replay`.
+* **What's Wrong**: Only equal and unequal hashes are described.
+* **How to Fix**: State `replay_verified` and the outcome for a game that fails before replay and for a replay that returns an error.
+
+#### REV-080: Final round of a limited game
+
+* **Scope**: §2.2.5 `round_limit`, `final_turn`.
+* **What's Wrong**: The state is read at the start of round N + 1.
+* **How to Fix**: Define `final_turn` for this case.
+
+#### REV-081: Timing lines
+
+* **Scope**: §2.2.6 `--timings`.
+* **What's Wrong**: "Per game" does not say that the line identifies the game.
+* **How to Fix**: Include the scenario and seed.
+
+#### REV-082: Closing line
+
+* **Scope**: §2.2.6 `text` format.
+* **What's Wrong**: Victories and failures do not add up to the game count when a limit is used.
+* **How to Fix**: Add a count of round-limit stops.
+
+#### REV-083: Batch worker failures
+
+* **Scope**: §2.2.5 `run_batch`, §2.2.6 `--workers`, §2.5.
+* **What's Wrong**: Thread creation can fail, and a panic surfaces at join; §2.5 has no code for either.
+* **How to Fix**: Start no more threads than jobs, add an error code for a worker that cannot start, and record a dead worker's game as `Failed`.
+
+#### REV-084: G-7 on a late-game force
+
+* **Scope**: G-7, §1.3; split from the finding behind REV-058.
+* **What's Wrong**: Turn cost grows with unit numbers.
+* **How to Fix**: Add a synthetic late-game measurement.
+
+#### REV-085: Workers in the release test
+
+* **Scope**: §4.3.1 `ai_full_game`; REV-031.
+* **What's Wrong**: The budget depends on parallel workers or much faster games.
+* **How to Fix**: State the count.
+
+#### REV-086: What `total_micros` covers
+
+* **Scope**: §2.2.5 `MatchTimings`.
+* **What's Wrong**: Replay time may or may not be counted against the G-7 game limit.
+* **How to Fix**: Exclude it and say so.
+
+#### REV-087: Destination of campaign findings
+
+* **Scope**: §4.3.3, §3.1, §4.1.
+* **What's Wrong**: The only hand-off file named belongs to `europe_atlantic_scenario`, and its deliverable covers only one correction.
+* **How to Fix**: Name the destination.
+
+#### REV-088: Verifying the notes correction
+
+* **Scope**: §4.1 last row, §4.3.1.
+* **What's Wrong**: The `git diff` check shows only that the path may change.
+* **How to Fix**: Check that the notes name `web_client` as owner of the mocked staff-cycle run.
+
+#### REV-089: Workspace commands
+
+* **Scope**: §4.3.1; RSK-124.
+* **What's Wrong**: Plain `--workspace` includes `xtask`, which can switch on codegen crates in normal builds.
+* **How to Fix**: Exclude it, or explain why not.
+
+### Table 2: Implementation Deferrals ([DEFERRED_TO_IMPLEMENTATION])
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-090 | 🟢 Nit | Zoom-Out | **[DEFERRED_TO_IMPLEMENTATION] Route search cost**: A separate route search for each free unit may cost too much against G-7. | Use one backward search from the shared target. | | |
+| REV-091 | 🟢 Nit | Comprehension | **[DEFERRED_TO_IMPLEMENTATION] Objective kind**: The advance row does not name the `GroundObjective` variant to use. | Choose it during the build. | | |
+| REV-092 | 🟢 Nit | Codebase Details | **[DEFERRED_TO_IMPLEMENTATION] Active route test**: "Active convoy route" is not defined and the rule crate's own test is private. | Reproduce the rule from the view. | | |
+
+#### REV-090: One search can serve all units
+
+* **Scope**: §2.3.2 advance row, G-7.
+* **What's Wrong**: Read literally, this is up to several hundred long searches on a 20,736-hex map each turn.
+* **How to Fix**: One backward search gives every unit its route and leaves the result of REV-008 unchanged.
+
+#### REV-091: Objective variant
+
+* **Scope**: §2.3.2 advance row.
+* **What's Wrong**: The row describes the objective by its effect only.
+* **How to Fix**: Pick the variant that moves on friendly ground.
+
+#### REV-092: Active convoy route
+
+* **Scope**: §2.3.2 **Sea**; `naval_and_air_ops/src/rules/convoy.rs`.
+* **What's Wrong**: `route_state` is crate-private and INV-10 forbids exporting it.
+* **How to Fix**: Sender and receiver are distinct powers friendly to each other, the origin port is held by a nation friendly to the sender, and the destination port by one friendly to the receiver.
+
+### Table 3: Relitigation Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+
+No relitigation findings in this iteration.
+
+### Table 4: Minor Formatting & Mechanical Quality
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-093 | 🟢 Nit | Boundary, Comprehension, Codebase Details, Implementation Readiness | **Wrong citation**: In §3.2, "that cut's design" reads as a `web_client` design that does not exist. | Cite `europe_atlantic_scenario/design.md` §3.2 by path. | | |
+| REV-094 | 🟢 Nit | Comprehension | **Three names**: One option is called `record_rounds`, `rounds` and `--round-digests`. | Use one name. | | |
+| REV-095 | 🟢 Nit | Conciseness | **Repeated determinism text**: Statements about timings and batch order are made more than once. | Keep them in the serde note, INV-1 and INV-8. | | |
+| REV-096 | 🟢 Nit | Conciseness | **Focus fallback twice**: The `None` case is written in §2.2.3 and again under **Air**. | State the behaviour once, in §2.3.2. | | |
+| REV-097 | 🟢 Nit | Conciseness | **Restated rules**: §2.4 repeats the peace-time hold rule and the fog-of-war statement. | Delete both sentences from §2.4. | | |
+| REV-098 | 🟢 Nit | Conciseness | **Doubled §2.5 opening**: The planner-error case is described twice. | Say once that only `play_power_turn` fills the last two fields. | | |
+| REV-099 | 🟢 Nit | Conciseness | **Shares twice**: The upkeep and refit limits are written in the rule rows and again in the shares paragraph. | Keep them in one place, marked *(tuning)*. | | |
+| REV-100 | 🟢 Nit | Conciseness | **Overloaded cells**: Production rule 3 and the advance row pack several steps into one cell, and the latter repeats the route definition. | Move both into lists and refer to **Reach**. | | |
+
+#### REV-093: Staff-cycle owner citation
+
+* **Scope**: §3.2 first bullet.
+* **What's Wrong**: The assignment is sound and only the pointer is wrong.
+* **How to Fix**: Name the document.
+
+#### REV-094: Digest option names
+
+* **Scope**: §2.2.5, §2.2.6.
+* **What's Wrong**: The names do not match.
+* **How to Fix**: For example `record_round_digests` and `round_digests`.
+
+#### REV-095: Determinism statements
+
+* **Scope**: §2.2.5, §2.2.6.
+* **What's Wrong**: The same sentences recur.
+* **How to Fix**: Shorten the `run_batch_timed` paragraph and drop the repeats in §2.2.5 and §2.2.6.
+
+#### REV-096: `national_focus` fallback
+
+* **Scope**: §2.2.3, §2.3.2.
+* **What's Wrong**: Two copies can drift.
+* **How to Fix**: Keep the signature and source in §2.2.3 and the behaviour in §2.3.2.
+
+#### REV-097: Rules restated in §2.4
+
+* **Scope**: §2.4 "Binding orders" and "Caps".
+* **What's Wrong**: The theatre table and the invariants already carry both rules.
+* **How to Fix**: Delete the copies.
+
+#### REV-098: §2.5 opening
+
+* **Scope**: §2.5.
+* **What's Wrong**: The same case is explained for each of two fields.
+* **How to Fix**: Merge the sentences and keep the option-check and poisoned-session sentences.
+
+#### REV-099: Candidate shares
+
+* **Scope**: §2.3.1 rules 2 and 6 and the shares paragraph.
+* **What's Wrong**: A tuned value could change in one place only.
+* **How to Fix**: State all shares in the paragraph, as REV-028 requires them.
+
+#### REV-100: Dense table cells
+
+* **Scope**: §2.3.1 rule 3, §2.3.2 advance row.
+* **What's Wrong**: Both cells are hard to follow.
+* **How to Fix**: Leave a pointer in each cell and write the steps below the table.
+
+### Clean Architectural Passes
+
+* **Operability:** `🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module)`.
+* **Shape (Zoom-Out, Boundary):** pure planners, turn player and one game loop are sound and not over-layered; no dependency cycle and no write path around the engine.
+* **Safety of prior orders (Boundary):** the planner ignores the summary texts, so model-written text cannot steer it.
+* **Grounding (Codebase Details):** the INV-4 engine methods, replay and random-stream names, executor caps and step counter, summary field shape, default decision option and version pins match the code.
+* **Readiness (Implementation Readiness):** no walking skeleton is required for a module, an eval scope of `None` is justified, and every goal and invariant has one tier and one policy.
+* **Operator surface (Comprehension):** the three exit codes are clear.
+* **Text economy (Conciseness):** no Blocker or Major bloat, no sample code.
