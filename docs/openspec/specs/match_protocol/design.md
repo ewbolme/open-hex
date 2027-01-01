@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-match_protocol
 sdd_level: COMPONENT
 sdd_implements: match_protocol
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # Design Specification: `match_protocol`
@@ -306,14 +306,14 @@ Pinned to workspace `rust-toolchain.toml` (`1.100.1`, Edition `2024`, `wasm32-un
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `crates/match_protocol/Cargo.toml` | unit, linter |
-| [ ] | `ProtocolReplayStep` wire enum & lossless `turn_engine::ReplayStep` conversions | unit, linter |
-| [ ] | `SaveContainer` codec (`SaveHeader` public; `SaveBody`, `RetainedCheckpoint`, and unverified memory-envelope mirror crate-internal (non-public); `CommittedTurnRecord`, `StaffDispatchRecord`, `DispatchProvenance`, direct `sim_core::MemoryEnvelope` persistence) | unit, linter |
-| [ ] | `PbemTurnBundle` codec (`PbemTurnBundle`, `PbemTurnBundleHeader`) | unit, linter |
-| [ ] | `MatchSession` (private `TurnEngine`, recording `SimulationEngine` adapter, `seal_terminal_turn`, `recover_last_clean_turn`, post-victory cross-side accessors) | unit, linter |
-| [ ] | `ReplaySession` (unified LRU keyframe cache, read-only metadata/cross-side accessors, `ReplayObserverSession` minting) | unit, linter |
-| [ ] | Error taxonomy (`MatchProtocolError`, `MatchProtocolErrorCode`) & `CINV-3` scanner | unit, linter |
-| [ ] | Root `Cargo.toml` workspace registration | linter |
+| [x] | `crates/match_protocol/Cargo.toml` | unit, linter |
+| [x] | `ProtocolReplayStep` wire enum & lossless `turn_engine::ReplayStep` conversions | unit, linter |
+| [x] | `SaveContainer` codec (`SaveHeader` public; `SaveBody`, `RetainedCheckpoint`, and unverified memory-envelope mirror crate-internal (non-public); `CommittedTurnRecord`, `StaffDispatchRecord`, `DispatchProvenance`, direct `sim_core::MemoryEnvelope` persistence) | unit, linter |
+| [x] | `PbemTurnBundle` codec (`PbemTurnBundle`, `PbemTurnBundleHeader`) | unit, linter |
+| [x] | `MatchSession` (private `TurnEngine`, recording `SimulationEngine` adapter, `seal_terminal_turn`, `recover_last_clean_turn`, post-victory cross-side accessors) | unit, linter |
+| [x] | `ReplaySession` (unified LRU keyframe cache, read-only metadata/cross-side accessors, `ReplayObserverSession` minting) | unit, linter |
+| [x] | Error taxonomy (`MatchProtocolError`, `MatchProtocolErrorCode`) & `CINV-3` scanner | unit, linter |
+| [x] | Root `Cargo.toml` workspace registration | linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 

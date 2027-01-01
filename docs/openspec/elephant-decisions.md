@@ -1575,6 +1575,24 @@
 - **Affected Contracts / Cuts:** `match_protocol` (Step 5 Repair Round 1 -> delta Code Critic Iteration 2).
 - **How to Revisit:** Re-verified by fresh delta-scoped `sdd_egm_synthesizer_code_critic` Iteration 2 (`RepairBase = f0f6c60`).
 
+### DEC-109 — Cut 12 (`match_protocol`) Code Critic Iteration 2 (`APPROVED`), Cleanup Pass & Step 6 Finalization (`VERIFIED`)
+- **Authority:** Elephant decision (delegated upfront by user — Confirmation 3 gate & 0-Blocker Elephant self-check rule)
+- **Cut:** `match_protocol` (`crates/match_protocol`, `docs/openspec/specs/match_protocol/design.md`, `docs/openspec/architecture_brief.md`)
+- **Impact:** Medium (closes **Cut 12 `match_protocol` — Machine 1's final owned cut** — at `sdd_impl_status: VERIFIED` with all 8 §4.1 deliverables `[x]`, `103/103` native tests + `4/4` `wasm32-unknown-unknown` parity tests + zero warnings across `fmt`, native & `wasm32` `clippy -D warnings`, `rustdoc -D warnings`, `xtask check`, workspace regression, Windows NTFS junctions, and real `scenarios/europe_atlantic` Step 4c verification; pushes `origin/cut-12-match-protocol` for Machine 2 peer review prior to owner-merge into `origin/goal-mode`)
+- **Related Findings:** `match_protocol` `code_critic_report.md` Iteration 2 (`APPROVED`, `dff32c7`: `0` 🔴 Blockers, `2` 🟡 Majors `CODE-001`–`CODE-002`, `7` 🟢 Nits `CODE-003`–`CODE-009`; `21/22` Iteration 1 findings `RESOLVED`, `1` `PARTIAL` `CODE-017` carried as Iter 2 `CODE-004`; `0` compactions; `14/14` production files cleanly full-audited across Iterations 1–2)
+- **Decision:**
+  1. Applied a surgical 0-Blocker Elephant cleanup pass (`4b5373b`) closing ALL 2 Iteration 2 Majors and ALL 7 Iteration 2 Nits with zero locked test edits:
+     - `CODE-001` & `CODE-003`: Introduced `BoundedWriter<W>` and borrowed `SaveBodyRef<'a>` streaming directly into `DeflateEncoder` in `save_codec.rs` (zero slice cloning / uncompressed JSON buffering before the 256 MiB cap), and pre-checked `PbemTurnBundle` JSON size through `BoundedWriter::new(std::io::sink(), MAX_PBEM_BUNDLE_BYTES)` before allocating the output `String`.
+     - `CODE-002`: Pre-validated `candidate_steps` (`validate_step_list_structure`) and serializability (`serde_json::to_vec`) inside `MatchSession::end_turn` before calling `self.engine.end_turn()`.
+     - `CODE-004`: Switched `decompress_save_body` to `flate2::bufread::DeflateDecoder::new(compressed_body)` with explicit `reserve_exact` capped strictly at `MAX_SAVE_BODY_UNCOMPRESSED_BYTES`.
+     - `CODE-005`–`CODE-009`: Aligned `plain_length`/`header_length_bytes`, factored `impl_skip_common_visitor_methods!` in `version_precheck.rs`, introduced `TurnRecordValidationContext` in `save_validation.rs`, extracted `ensure_memory_owner` in `session/records.rs`, and corrected `"Stateless"` -> `"Streaming zero-DOM"` in `scanner.rs`.
+  2. Verified `.test_lock.json` (`19` files intact, `dc1ace02a261c5e0f132b5d141f5e07e04112710b75602a0430a382979ffd1d7`), `103/103` native tests, `4/4` `wasm32` parity tests, `cargo fmt --all -- --check`, native & `wasm32` `cargo clippy -D warnings`, `RUSTDOCFLAGS=-D warnings cargo doc -p match_protocol --no-deps`, and `xtask check` (`151` files, `PROTOCOL_ABI_VERSION` unchanged).
+  3. Approved Confirmation 3 (`1. Proceed to Finalization (Recommended)`), promoted `design.md` to `sdd_impl_status: VERIFIED` with all 8 §4.1 deliverables `[x]`, marked `match_protocol` `Completed` in `architecture_brief.md` Section 5, retained `code_critic_report.md`, unlocked `.test_lock.json`, and pushed `origin/cut-12-match-protocol` for Machine 2 peer review.
+- **Rationale:** Closing the remaining 2 non-blocking Majors and 7 Nits takes one tiny surgical pass with zero risk to locked tests and leaves all 14 production modules clean, bounded on `wasm32` RAM, and verified across all native, `wasm32`, lint, doc, and contract gates.
+- **Main Alternative & Trade-off:** Run a 3rd Code Critic swarm after the 0-Blocker cleanup pass. Declined per `procedural.md` Step 5.1 0-Blocker Elephant self-check rule to conserve quota for reviewing Machine 2's upcoming cuts (`standard_ai`, `wasm_bridge`, `map_renderer`, `web_client`).
+- **Affected Contracts / Cuts:** Completes Cut 12 `match_protocol` (Machine 1's final owned cut); unblocks Machine 2 Cut 14 `wasm_bridge` once Machine 2 peer-reviews and Machine 1 owner-merges into `origin/goal-mode`.
+- **How to Revisit:** Address any Machine 2 peer-review notes under `## Owner Response` before owner-merging `cut-12-match-protocol` into `origin/goal-mode`.
+
 
 
 
