@@ -1,9 +1,12 @@
 //! Closed, strictly non-reflecting error taxonomy and crate-internal error mapping helpers for
 //! `match_protocol` (`G-7`, `INV-3`, `INV-4`).
 
-use fog_of_war::{FowError, FowErrorCode, ValidationError, ValidationErrorCode};
+use fog_of_war::{FowError, FowErrorCode};
 use serde::{Deserialize, Serialize};
-use turn_engine::TurnEngineError;
+use sim_core::{SimError, SimErrorCode};
+use turn_engine::{TurnEngineError, TurnEngineErrorCode};
+
+use crate::{MAX_SAVE_BODY_UNCOMPRESSED_BYTES, MAX_SAVE_HEADER_BYTES};
 
 /// Closed 17-variant machine-readable failure classification returned across fallible
 /// `match_protocol` framing, persistence, `PBEM`, metadata, and replay APIs.
@@ -56,63 +59,113 @@ pub struct MatchProtocolError {
     pub message: &'static str,
 }
 
-/// Returns the deterministic Red-phase placeholder [`MatchProtocolError`].
-pub(crate) const fn red_stub_error() -> MatchProtocolError {
-    MatchProtocolError {
-        code: MatchProtocolErrorCode::EngineError,
-        message: "unimplemented red stub",
+impl MatchProtocolError {
+    /// Constructs a static non-reflecting [`MatchProtocolError`].
+    pub(crate) const fn new(code: MatchProtocolErrorCode, message: &'static str) -> Self {
+        Self { code, message }
     }
 }
 
-/// Returns a distinct Red-phase placeholder [`MatchProtocolError`] for helpers whose expected
-/// contract includes `EngineError`.
-#[allow(dead_code)]
-pub(crate) const fn red_stub_mapper_error() -> MatchProtocolError {
-    MatchProtocolError {
-        code: MatchProtocolErrorCode::CompressionError,
-        message: "unimplemented red stub",
-    }
-}
-
-/// Returns the deterministic Red-phase placeholder [`FowError`].
-pub(crate) const fn red_stub_fow_error() -> FowError {
-    FowError {
-        code: FowErrorCode::SimCoreError,
-        message: "unimplemented red stub",
-    }
-}
-
-/// Returns the deterministic Red-phase placeholder [`ValidationError`].
-pub(crate) fn red_stub_validation_error() -> ValidationError {
-    ValidationError::new(ValidationErrorCode::RuleViolation, "unimplemented red stub")
+/// Returns the static `MatchProtocolError` for a poisoned `MatchSession`.
+pub(crate) const fn poisoned_session_error() -> MatchProtocolError {
+    MatchProtocolError::new(
+        MatchProtocolErrorCode::SessionPoisoned,
+        "match session is poisoned after a prior engine fault",
+    )
 }
 
 /// Maps a [`TurnEngineError`] returned by `TurnEngine::victory_points` to [`MatchProtocolError`].
-#[allow(dead_code)]
-pub(crate) fn map_turn_engine_error(_error: TurnEngineError) -> MatchProtocolError {
-    red_stub_mapper_error()
+pub(crate) fn map_turn_engine_error(error: TurnEngineError) -> MatchProtocolError {
+    match error.code {
+        TurnEngineErrorCode::SessionPoisoned => MatchProtocolError::new(
+            MatchProtocolErrorCode::SessionPoisoned,
+            "match session is poisoned after a prior engine fault",
+        ),
+        TurnEngineErrorCode::Fow(FowErrorCode::StageViolation) => MatchProtocolError::new(
+            MatchProtocolErrorCode::InvalidBoundary,
+            "operation violates the current turn execution stage boundary",
+        ),
+        _ => MatchProtocolError::new(
+            MatchProtocolErrorCode::EngineError,
+            "underlying turn engine operation failed",
+        ),
+    }
 }
 
 /// Maps a [`FowError`] returned by `ReplayObserverSession::load_replay_snapshot` to
 /// [`MatchProtocolError`].
-#[allow(dead_code)]
-pub(crate) fn map_replay_snapshot_error(_error: FowError) -> MatchProtocolError {
-    red_stub_mapper_error()
+pub(crate) fn map_replay_snapshot_error(error: FowError) -> MatchProtocolError {
+    match error.code {
+        FowErrorCode::IntegerOverflow => MatchProtocolError::new(
+            MatchProtocolErrorCode::IntegerOverflow,
+            "replay observer session counter overflowed",
+        ),
+        FowErrorCode::ScenarioMismatch => MatchProtocolError::new(
+            MatchProtocolErrorCode::ScenarioMismatch,
+            "replay snapshot scenario bundle hash does not match session",
+        ),
+        _ => MatchProtocolError::new(
+            MatchProtocolErrorCode::EngineError,
+            "replay observer session rejected snapshot",
+        ),
+    }
+}
+
+/// Maps a [`SimError`] from `MemoryEnvelope::verify_for_world` to [`MatchProtocolError`].
+pub(crate) fn map_memory_sim_error(error: SimError) -> MatchProtocolError {
+    match error.code {
+        SimErrorCode::DigestMismatch => MatchProtocolError::new(
+            MatchProtocolErrorCode::MemoryDigestMismatch,
+            "memory envelope payload digest does not match payload bytes",
+        ),
+        SimErrorCode::VersionMismatch => MatchProtocolError::new(
+            MatchProtocolErrorCode::IncompatibleVersion,
+            "memory envelope schema version does not match supported v1 version",
+        ),
+        SimErrorCode::PayloadTooLarge => MatchProtocolError::new(
+            MatchProtocolErrorCode::InvalidFormat,
+            "memory envelope payload exceeds maximum allowed byte length",
+        ),
+        SimErrorCode::UnknownEntity
+        | SimErrorCode::ImmutableSideViolation
+        | SimErrorCode::InvalidStateTransition => MatchProtocolError::new(
+            MatchProtocolErrorCode::InvalidBoundary,
+            "memory envelope violates owner side, power, bank, or turn boundary",
+        ),
+        _ => MatchProtocolError::new(
+            MatchProtocolErrorCode::EngineError,
+            "memory envelope verification failed",
+        ),
+    }
 }
 
 /// Encodes `byte_length` as big-endian `u32`, failing with `IntegerOverflow` if it exceeds `u32`.
-#[allow(dead_code)]
-pub(crate) fn encode_checked_u32_length(
-    _byte_length: usize,
-) -> Result<[u8; 4], MatchProtocolError> {
-    Err(red_stub_mapper_error())
+pub(crate) fn encode_checked_u32_length(byte_length: usize) -> Result<[u8; 4], MatchProtocolError> {
+    let encoded_length = u32::try_from(byte_length).map_err(|_| {
+        MatchProtocolError::new(
+            MatchProtocolErrorCode::IntegerOverflow,
+            "length-prefixed field exceeds u32 byte ceiling",
+        )
+    })?;
+    Ok(encoded_length.to_be_bytes())
 }
 
 /// Validates outbound `SaveHeader` and uncompressed `SaveBody` byte lengths against protocol caps.
-#[allow(dead_code)]
 pub(crate) fn validate_save_frame_sizes(
-    _header_bytes: usize,
-    _body_uncompressed_bytes: usize,
+    header_bytes: usize,
+    body_uncompressed_bytes: usize,
 ) -> Result<(), MatchProtocolError> {
-    Err(red_stub_mapper_error())
+    if header_bytes > MAX_SAVE_HEADER_BYTES {
+        return Err(MatchProtocolError::new(
+            MatchProtocolErrorCode::InvalidFormat,
+            "encoded save header exceeds MAX_SAVE_HEADER_BYTES",
+        ));
+    }
+    if body_uncompressed_bytes > MAX_SAVE_BODY_UNCOMPRESSED_BYTES {
+        return Err(MatchProtocolError::new(
+            MatchProtocolErrorCode::InvalidFormat,
+            "uncompressed save body exceeds MAX_SAVE_BODY_UNCOMPRESSED_BYTES",
+        ));
+    }
+    Ok(())
 }

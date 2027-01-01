@@ -4,8 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    DigestHex, MajorPowerId, MemoryBankKind, PlayableSide, RoleId, ScenarioBundleHash, SideId,
-    StageId, TurnAction, WorldDynamicState, WorldStateHash,
+    DigestHex, MajorPowerId, MemoryBankKind, MemoryEnvelope, PlayableSide, RoleId,
+    ScenarioBundleHash, SideId, StageId, TurnAction, WorldDynamicState, WorldStateHash,
 };
 use turn_engine::ReplayStep;
 
@@ -28,14 +28,24 @@ pub enum ProtocolReplayStep {
 }
 
 impl From<ReplayStep> for ProtocolReplayStep {
-    fn from(_step: ReplayStep) -> Self {
-        Self::EndTurn {}
+    fn from(step: ReplayStep) -> Self {
+        match step {
+            ReplayStep::BeginStage2 => Self::BeginStage2 {},
+            ReplayStep::FinishStage2 => Self::FinishStage2 {},
+            ReplayStep::Action(action) => Self::ApplyAction { action },
+            ReplayStep::EndTurn => Self::EndTurn {},
+        }
     }
 }
 
 impl From<ProtocolReplayStep> for ReplayStep {
-    fn from(_step: ProtocolReplayStep) -> Self {
-        Self::EndTurn
+    fn from(step: ProtocolReplayStep) -> Self {
+        match step {
+            ProtocolReplayStep::BeginStage2 {} => Self::BeginStage2,
+            ProtocolReplayStep::FinishStage2 {} => Self::FinishStage2,
+            ProtocolReplayStep::ApplyAction { action } => Self::Action(action),
+            ProtocolReplayStep::EndTurn {} => Self::EndTurn,
+        }
     }
 }
 
@@ -232,7 +242,6 @@ pub struct ReplayCacheStats {
 /// Crate-internal bounded checkpoint snapshot retained inside `SaveBody`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
 pub(crate) struct RetainedCheckpoint {
     /// Power-turn sequence boundary (`0` or sealed `turn_seq`).
     pub(crate) turn_seq: u32,
@@ -246,7 +255,6 @@ pub(crate) struct RetainedCheckpoint {
 /// public fields without eagerly executing `MemoryEnvelope::verify()`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
 pub(crate) struct UnverifiedMemoryEnvelope {
     /// Wire memory schema version string.
     pub(crate) memory_schema_version: String,
@@ -264,10 +272,39 @@ pub(crate) struct UnverifiedMemoryEnvelope {
     pub(crate) payload_digest: DigestHex,
 }
 
+impl UnverifiedMemoryEnvelope {
+    /// Constructs a `sim_core::MemoryEnvelope` directly from the 7 verified fields without
+    /// re-serializing JSON.
+    pub(crate) fn into_memory_envelope(self) -> MemoryEnvelope {
+        MemoryEnvelope {
+            memory_schema_version: self.memory_schema_version,
+            side_id: self.side_id,
+            major_power_id: self.major_power_id,
+            turn_updated: self.turn_updated,
+            bank_kind: self.bank_kind,
+            payload_utf8: self.payload_utf8,
+            payload_digest: self.payload_digest,
+        }
+    }
+}
+
+impl From<&MemoryEnvelope> for UnverifiedMemoryEnvelope {
+    fn from(envelope: &MemoryEnvelope) -> Self {
+        Self {
+            memory_schema_version: envelope.memory_schema_version.clone(),
+            side_id: envelope.side_id.clone(),
+            major_power_id: envelope.major_power_id.clone(),
+            turn_updated: envelope.turn_updated,
+            bank_kind: envelope.bank_kind,
+            payload_utf8: envelope.payload_utf8.clone(),
+            payload_digest: envelope.payload_digest,
+        }
+    }
+}
+
 /// Crate-internal deflate-compressed payload of an `OHSV` portable save container.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
 pub(crate) struct SaveBody {
     /// Contiguous 1-based sealed turn records (`1..=header.turn_seq`).
     pub(crate) turn_records: Vec<CommittedTurnRecord>,
