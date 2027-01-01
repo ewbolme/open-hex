@@ -251,3 +251,39 @@ The economy worker has reported (condensed report `cut13/onceover/economy_report
 | REV-129, REV-132, REV-133 | Left to the build | No design change; the build names the diff base, keeps rule 3 in words, and serializes a summary from a power-turn report for the consumer check. |
 
 **Consequences for the build:** tests change through the test author (removal of `poland_capitulates_early`, labelled text lines, the recorded AI version); the tool's text report changes; one more measurement (a whole game on `wasm32` under Node).
+
+## DEC-M2-147 — Tests follow the fourth amendment; test audit iteration 4 (`standard_ai`)
+
+**Elephant decision, never human approval** (delegated by the owner).
+
+**What was done.** The test lock was opened and the test author changed three test files (commit `652a631`): the test `poland_capitulates_early` and its constant were removed with the goal clause (DEC-M2-145, REV-101); a harness test asserts that `AI_VERSION` equals the version recorded beside the three-round hash (REV-116, REV-117); the tool's text tests check that every figure stands behind the name of its side (REV-121). I checked the diff: no other assertion was weakened, and the new assertions failed against the code as it was.
+
+**Audit.** Iteration 4, delta-scoped with `AmendedRequirements: G-4`, on revision `652a631`: `APPROVED`, 0 blockers, 1 major, 2 nits. ReviewDispatch: `batch; peak 4/4; eligible 4`. Report committed as `ab3a126`.
+
+| Finding | Disposition | Reason |
+| :--- | :--- | :--- |
+| TEST-045 (major): the closing line's victories were compared as a set, so a tool that credited them to the wrong side would pass | Accepted | A real gap, closed with one assertion per side in the existing test. |
+| TEST-046 (nit): a digest line with scores and attack counts exchanged would pass | Accepted | §2.2.6 lists the scores before the attack counts; comparing in line order is simpler than sorting. |
+| TEST-047 (nit): the label check accepts only the spelling of the example line | Rejected | The example line of §2.2.6 is the form, and the tool follows it. No test change was asked for. |
+
+The test author made the two fixes (commit `4a7ddab`); I checked the diff again. By the build procedure a fix after an approving audit needs no second audit. The lock was sealed again over 38 files, digest `c544…ea31`.
+
+**Production change that followed.** `text_report.rs` prints each pair of figures behind the names of the sides, and the recorded AI version is 1.
+
+## DEC-M2-148 — Verification and practical check of the functional AI; Confirmation 2 (`standard_ai`)
+
+**Elephant decision, never human approval** (delegated by the owner). Decision: proceed to the code review of the cut.
+
+**Checks, all run by me on 2027-01-01 on Linux x86_64, all with exit code 0:** `cargo fmt --all -- --check`; the test lock (38 files intact); `cargo test --workspace --no-fail-fast` (1,515 tests); `cargo test -p standard_ai --features cli` (186); `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p standard_ai -p europe_atlantic_harness --all-targets --all-features -- -D warnings`; `cargo clippy --target wasm32-unknown-unknown -p standard_ai -- -D warnings`; `cargo build --target wasm32-unknown-unknown -p standard_ai`; `cargo test --target wasm32-unknown-unknown -p standard_ai -p europe_atlantic_harness` (the three-round hash and the recorded version pass on `wasm32`); `cargo run -p xtask -- check`; `cargo test --release -p europe_atlantic_harness --test ai_full_game` (6 of 6 in 433 s; budget 30 minutes); `cargo test -p ai_gym` (315).
+
+**Changed paths since the base `4c3e7b7`** lie in `crates/standard_ai`, `crates/europe_atlantic_harness`, the documents of §3.1, and the two pieces of work that ride on the branch (`ai_gym`; the capitulation correction). No earlier rule crate and nothing under `packages/` changed (INV-10).
+
+**Cost (G-7, G-8), measured by me with the tool:** eight recorded seeds, native release: median power turn 0.12 to 0.16 s, worst 0.44 to 0.85 s with one worker and up to 1.31 s with four, one game 103 to 160 s on one thread; the batch takes 1,310 s with one worker and 383 s with four (0.29), with byte-equal output. Other programs ran on the machine, so these are upper estimates.
+
+**Measured by a worker agent, not by me:** `wasm32` under Node over the whole game of seed 1939 (590 power turns): median 0.23 s, worst 1.16 s, final hash equal to the native one; and the standing-order summaries of 36 power turns accepted by the TypeScript validator. The scratch programs are not in the repository.
+
+**Practical check of the tool as an operator:** text and `json` output, replay check, timings, the packed archive and the directory as input, two unseen seeds, eight kinds of bad input. One thing was unclear and was changed (figures now stand behind their side). Two were left and written into the hand-off notes: timings are in microseconds, and the tool and the gym date an event at a round change one round apart.
+
+**One game was read** (seed 1939) and its account and the faults of play are in `docs/openspec/specs/standard_ai/handoff_notes.md`. The game is legal and repeatable and is not believable as a war; that is the stated limit of this cut.
+
+**Not verified:** any platform other than Linux x86_64; a browser; a human opponent.
