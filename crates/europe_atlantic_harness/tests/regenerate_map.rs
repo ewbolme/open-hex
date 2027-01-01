@@ -1,0 +1,100 @@
+//! The library side of `regenerate-map`, run on a scratch directory (design §2.4).
+
+#![cfg(not(target_arch = "wasm32"))]
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+
+use common::scratch_directory::ScratchDirectory;
+use common::small_source::{parsed, small_source_text};
+use europe_atlantic_harness::{
+    MapDerivationError, MapSourceText, RegenerateMapError, derive_map_json, regenerate_map,
+};
+
+/// Text of a map file that no longer matches its source.
+const OUTDATED_MAP: &str = "outdated";
+
+/// Creates a pack directory with an outdated map and one hand-written file.
+fn outdated_pack(label: &str) -> (ScratchDirectory, PathBuf) {
+    let pack = ScratchDirectory::new(label);
+    let map_path = pack.path().join("data/map.json");
+    fs::create_dir_all(pack.path().join("data")).expect("create the data directory");
+    fs::write(&map_path, OUTDATED_MAP).expect("write the outdated map");
+    fs::write(pack.path().join("data/weather.toml"), "# by hand\n").expect("write the weather");
+    (pack, map_path)
+}
+
+/// Returns the small source with a rail line that runs into the sea.
+fn underivable_source() -> MapSourceText {
+    let mut source = small_source_text();
+    source.lines = "rail | bay_line | - | - | London ; 2,3\n".to_owned();
+    source
+}
+
+/// Asserts that the failure is the waypoint on the sea and not a malformed source.
+fn assert_derivation_fails(outcome: Result<(), RegenerateMapError>) {
+    assert!(
+        matches!(
+            outcome,
+            Err(RegenerateMapError::Derivation(
+                MapDerivationError::WaypointOnSea { .. }
+            ))
+        ),
+        "{outcome:?}"
+    );
+}
+
+/// Checks that the map file is replaced by the derived map.
+#[test]
+fn regenerate_map_writes_the_derived_map() {
+    let (pack, map_path) = outdated_pack("writes");
+    let source = small_source_text();
+    regenerate_map(&source, pack.path()).expect("the small source is sound");
+    let derived = derive_map_json(&parsed(&source)).expect("the small map can be derived");
+    assert_eq!(fs::read(map_path).expect("read the new map"), derived);
+}
+
+/// Checks that the command leaves the rest of the pack alone.
+#[test]
+fn regenerate_map_changes_no_other_file() {
+    let (pack, _) = outdated_pack("no_other_file");
+    regenerate_map(&small_source_text(), pack.path()).expect("the small source is sound");
+    let mut names: Vec<_> = fs::read_dir(pack.path().join("data"))
+        .expect("list the data directory")
+        .map(|entry| entry.expect("read a directory entry").file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["map.json", "weather.toml"]);
+    let weather = fs::read_to_string(pack.path().join("data/weather.toml"));
+    assert_eq!(weather.expect("read the weather"), "# by hand\n");
+}
+
+/// Checks that the message of a malformed source names its table and line.
+#[test]
+fn regenerate_map_names_the_source_line_of_a_malformed_source() {
+    let (pack, _) = outdated_pack("malformed");
+    let mut source = small_source_text();
+    source.terrain = source.terrain.replace('^', "?");
+    let message = regenerate_map(&source, pack.path())
+        .expect_err("the terrain holds an unknown character")
+        .to_string();
+    assert!(message.contains("terrain, line 3"), "{message}");
+}
+
+/// Checks that a failed derivation is reported as such.
+#[test]
+fn regenerate_map_reports_a_failed_derivation() {
+    let (pack, _) = outdated_pack("underivable");
+    assert_derivation_fails(regenerate_map(&underivable_source(), pack.path()));
+}
+
+/// Checks that the old map survives a source that cannot be derived.
+#[test]
+fn regenerate_map_keeps_the_old_map_when_the_derivation_fails() {
+    let (pack, map_path) = outdated_pack("keeps_old");
+    assert_derivation_fails(regenerate_map(&underivable_source(), pack.path()));
+    let map = fs::read_to_string(map_path).expect("read the old map");
+    assert_eq!(map, OUTDATED_MAP);
+}
