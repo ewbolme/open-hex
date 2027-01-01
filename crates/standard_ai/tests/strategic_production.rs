@@ -7,7 +7,9 @@
 mod common;
 
 use common::catalog::{ARMOR, BATTLESHIP, DESTROYER, FIGHTER, INFANTRY};
-use common::planning::{planner_input, proposed_items, strategic_candidates};
+use common::planning::{
+    MAX_PRODUCTION_CANDIDATES, planner_input, proposed_items, strategic_candidates,
+};
 use common::scenario::{
     UK_MAIN, add_air_wing, add_ground_unit, add_port_ship, add_theater, at, front_bundle,
     give_hexes, hex_mut, major_nation, make_sea, set_british_factories, set_peace, slug, start,
@@ -19,8 +21,6 @@ use turn_engine::TurnEngine;
 
 /// Most ground units, ships or wings that one theatre may command.
 const THEATER_CLASS_LIMIT: usize = 128;
-/// Most production orders in one plan.
-const MAX_PRODUCTION_CANDIDATES: usize = 24;
 /// Items that the 100 industrial capacity of London works on in one turn, plus one.
 const FULL_QUEUE: usize = (100 / MAX_PRODUCTION_IC_PER_ITEM_PER_TURN + 1) as usize;
 

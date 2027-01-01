@@ -14,6 +14,9 @@ use turn_engine::{ReplayStep, TurnEngine};
 
 use super::scenario::{MATCH_SEED, UK_MAIN, commander_role, slug};
 
+/// Most production orders in one plan (design §2.3.1, the limits below the rules).
+pub const MAX_PRODUCTION_CANDIDATES: usize = 24;
+
 /// Builds the input for the active power, without prior standing orders.
 pub fn planner_input(engine: &TurnEngine) -> PlannerInput<'_> {
     PlannerInput {
