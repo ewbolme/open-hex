@@ -22,7 +22,8 @@ pub struct TournamentTable {
     pub baseline_clean: Option<bool>,
     /// The seeds.
     pub seeds: Vec<u64>,
-    /// The contestants in the order of the plan.
+    /// The contestants: after a run in the order of its plan, in a table from saved records in the
+    /// order of their names.
     pub entries: Vec<TournamentEntry>,
     /// Every pairing, in the order of the entries.
     pub pairings: Vec<PairingResult>,
@@ -44,7 +45,8 @@ pub struct TournamentTable {
 pub struct TournamentEntry {
     /// Its name.
     pub name: String,
-    /// Its source as the command line writes it.
+    /// Its source as the command line writes it. In a table from saved records it is the word
+    /// `records`, which is no source of the command line.
     pub source: String,
     /// Version of its AI, when a seat of it was started.
     pub ai_version: Option<u32>,
@@ -310,10 +312,11 @@ impl GameLine {
         }
     }
 
-    /// Returns the last Allied victory points minus those of the Axis, when the record has both.
+    /// Returns the last Allied victory points minus those of the Axis, when the record has both. A
+    /// difference beyond the range of the type stays at its limit.
     pub(crate) fn allied_lead(&self) -> Option<i64> {
-        self.allies_final_victory_points?
-            .checked_sub(self.axis_final_victory_points?)
+        let allies = self.allies_final_victory_points?;
+        Some(allies.saturating_sub(self.axis_final_victory_points?))
     }
 
     /// Returns the side that won, which at the round limit is the side ahead. Nobody wins a game

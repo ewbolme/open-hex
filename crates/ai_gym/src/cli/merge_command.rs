@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 
 use super::arguments::{OutputFormat, load_milestones};
-use super::tournament_command::print_table;
+use super::tournament_report::print_table;
 use crate::error::{GymError, GymErrorCode};
 use crate::playable_scenario::load_scenario;
-use crate::record::load_record;
+use crate::record::{GameRecord, load_record};
 use crate::tournament::{SavedRecord, merge_records};
 
 /// Arguments of `ai-gym merge`.
@@ -21,13 +21,15 @@ pub(super) struct MergeArguments {
     /// Milestone file: adds the history score and the competence checks.
     #[arg(long, value_name = "FILE")]
     milestones: Option<PathBuf>,
-    /// Call only for the games of the entry with this name.
+    /// Make the table of this entry's games only: it holds and expects no others. The other records
+    /// are still checked but left out.
     #[arg(long, value_name = "NAME")]
     candidate: Option<String>,
     /// Form of the results.
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     format: OutputFormat,
-    /// Record files, and directories that stand for every .json file in them.
+    /// Record files, and directories that stand for every .json file in them. Kept steps and map
+    /// snapshots in the records are ignored.
     #[arg(required = true, value_name = "RECORD_OR_DIRECTORY")]
     records: Vec<PathBuf>,
 }
@@ -42,7 +44,7 @@ pub(super) fn run(arguments: &MergeArguments) -> Result<u8, GymError> {
     }
     let records = files
         .iter()
-        .map(|file| load_record(file))
+        .map(|file| load_record_for_table(file))
         .collect::<Result<Vec<_>, _>>()?;
     let saved_records: Vec<SavedRecord<'_>> = files
         .iter()
@@ -59,6 +61,21 @@ pub(super) fn run(arguments: &MergeArguments) -> Result<u8, GymError> {
         expectations.as_ref(),
     )?;
     Ok(print_table(&table, arguments.format, None))
+}
+
+/// Reads the record at `file` without its kept steps and map snapshots. The table needs neither,
+/// and they would fill the memory when many records have them. Two records of one game that differ
+/// only in them therefore count as equal.
+///
+/// # Errors
+///
+/// Returns the errors of [`load_record`].
+fn load_record_for_table(file: &Path) -> Result<GameRecord, GymError> {
+    Ok(GameRecord {
+        steps: None,
+        snapshots: None,
+        ..load_record(file)?
+    })
 }
 
 /// Lists the record files that `path` stands for: itself, or the `.json` files of a directory in

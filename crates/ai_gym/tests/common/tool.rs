@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use ai_gym::{GameOutcome, ProcessSeat};
+use ai_gym::{GameLine, GameOutcome, ProcessSeat};
 use serde::de::DeserializeOwned;
 
 use super::git::forget_repository;
@@ -191,6 +191,20 @@ pub fn words_about_game(
         sides_in_order,
         others,
     }
+}
+
+/// Lists what the line of `game` in a tournament must tell.
+pub fn words_about_line(game: &GameLine) -> GameWords {
+    words_about_game(
+        [&game.allies, &game.axis],
+        game.seed,
+        &game.outcome,
+        game.final_round,
+        [
+            game.allies_final_victory_points,
+            game.axis_final_victory_points,
+        ],
+    )
 }
 
 /// Asserts that one of `lines` tells the game of `expected`, the Allies before the Axis.

@@ -1,5 +1,5 @@
 //! The table of a tournament from saved records: what it shares with the table of the run, missing
-//! and repeated games, and records that do not belong together (design §2.2.4; G-6).
+//! and repeated games, and records that do not belong together (goal G-6, design §2.2.4).
 
 #![cfg(all(unix, not(target_arch = "wasm32")))]
 
@@ -9,14 +9,16 @@ use std::fs;
 use std::path::Path;
 
 use ai_gym::{
-    Expectations, GameRecord, GymError, GymErrorCode, MissingGame, TournamentPlan, TournamentTable,
-    load_record, table_from_records,
+    Expectations, GameOutcome, GameRecord, GymError, GymErrorCode, MissingGame, SeatFaultKind,
+    TournamentEntry, TournamentPlan, TournamentTable, load_record, table_from_records,
 };
-use common::records::{tournament_record, tournament_records};
+use common::games::fault;
+use common::records::{tournament_record, tournament_records, tournament_records_without};
 use common::scenario::{small_war, static_scenario};
 use common::scratch::ScratchDirectory;
 use common::seat_programs::write_idle_seat_that_quits_as_axis;
 use common::tournaments::{plan, program, run, standard, with_border_milestones};
+use sim_core::PlayableSide;
 
 /// Merges `records` of the small war.
 fn merge(
@@ -108,8 +110,7 @@ fn records_of_two_runs_give_the_table_of_one_run() {
 /// valid, and counts as no game.
 #[test]
 fn missing_game_makes_its_pairing_not_valid() {
-    let mut records = tournament_records(&["anvil", "bugle"], 1939);
-    records.retain(|record| (&*record.allies_entry, &*record.axis_entry) != ("bugle", "anvil"));
+    let records = tournament_records_without(&["anvil", "bugle"], 1939, ["bugle", "anvil"]);
     let table = merged(&records, None);
     let pairing = &table.pairings[0];
     let missing = MissingGame {
@@ -155,6 +156,87 @@ fn candidate_leaves_out_the_games_of_others() {
     assert_eq!(table.games.len(), 5);
 }
 
+/// A record of a game between other entries than the candidate is refused too when it was played
+/// with another value than the thresholds ask for.
+#[test]
+fn candidate_does_not_exempt_the_games_of_others_from_the_thresholds() {
+    let directory = ScratchDirectory::new();
+    let mut plan = plan(&directory, &small_war(), vec![standard("anvil")]);
+    with_border_milestones(&mut plan, &directory);
+    let mut records = tournament_records(&["anvil", "bugle", "cello"], 1939);
+    let record_of_others = records
+        .iter_mut()
+        .find(|record| [&*record.allies_entry, &*record.axis_entry] == ["anvil", "cello"])
+        .expect("fixture: a game without the candidate");
+    record_of_others.land_contact_reach = 7;
+    let error = merge(&records, Some("bugle"), plan.expectations.as_ref())
+        .expect_err("the record does not fit the thresholds");
+    assert_eq!(error.code, GymErrorCode::BadArguments);
+    let game = "anvil (allies) against cello (axis), seed 1939";
+    assert!(error.message.contains(game), "{}", error.message);
+}
+
+/// Describes an entry as a merged table does.
+fn merged_entry(
+    name: &str,
+    ai_version: Option<u32>,
+    entry_commit: Option<&str>,
+) -> TournamentEntry {
+    TournamentEntry {
+        name: name.to_owned(),
+        source: "records".to_owned(),
+        ai_version,
+        entry_commit: entry_commit.map(str::to_owned),
+    }
+}
+
+/// The table names the baseline commit of the records and the commit that each entry's seats gave.
+#[test]
+fn commits_of_the_records_are_in_the_table() {
+    let mut records = tournament_records(&["anvil", "bugle"], 1939);
+    for record in &mut records {
+        record.baseline_commit = Some("3f9a2c1d".to_owned());
+        for seat in [&mut record.allies, &mut record.axis].into_iter().flatten() {
+            let is_anvil = seat.entry_name == "anvil";
+            seat.entry_commit = Some(if is_anvil { "8b1d40e7" } else { "c25e9a10" }.to_owned());
+        }
+    }
+    let table = merged(&records, None);
+    assert_eq!(table.baseline_commit.as_deref(), Some("3f9a2c1d"));
+    let expected_entries = [
+        merged_entry("anvil", Some(1), Some("8b1d40e7")),
+        merged_entry("bugle", Some(1), Some("c25e9a10")),
+    ];
+    assert_eq!(table.entries, expected_entries);
+}
+
+/// An entry none of whose seats ever started has no AI version and no commit in the table.
+#[test]
+fn entry_that_never_started_has_no_version_and_no_commit() {
+    let mut records = tournament_records(&["anvil", "bugle"], 1939);
+    for record in &mut records {
+        for (entry, seat, side) in [
+            (
+                &record.allies_entry,
+                &mut record.allies,
+                PlayableSide::Allies,
+            ),
+            (&record.axis_entry, &mut record.axis, PlayableSide::Axis),
+        ] {
+            if entry == "bugle" {
+                *seat = None;
+                let fault = fault(SeatFaultKind::Start);
+                record.outcome = GameOutcome::Forfeit { side, fault };
+            }
+        }
+    }
+    let expected_entries = [
+        merged_entry("anvil", Some(1), None),
+        merged_entry("bugle", None, None),
+    ];
+    assert_eq!(merged(&records, None).entries, expected_entries);
+}
+
 /// Equal records of one game count once.
 #[test]
 fn equal_records_of_a_game_count_once() {
@@ -177,13 +259,19 @@ fn baseline_is_clean_only_when_it_is_in_every_record() {
     }
 }
 
-/// Records that do not belong together are refused, and the message names those at fault.
+/// Records that do not belong together or hold an unusable name are refused. The message names
+/// those at fault and repeats no control character from a record.
 #[test]
 fn records_that_do_not_belong_together_are_refused() {
     type Change = fn(&mut GameRecord);
     let first_game = "anvil (allies) against bugle (axis), seed 1939";
     let second_game = "bugle (allies) against anvil (axis), seed 1939";
-    let cases: [(&str, Change, &[&str]); 5] = [
+    let cases: [(&str, Change, &[&str]); 6] = [
+        (
+            "an entry name with a control character",
+            |record| record.axis_entry = "an\u{1b}[31mvil".to_owned(),
+            &["record 2:", "Axis entry"],
+        ),
         (
             "another scenario",
             |record| record.scenario_bundle_hash = "ab".repeat(32),
@@ -228,5 +316,6 @@ fn records_that_do_not_belong_together_are_refused() {
         for name in names {
             assert!(error.message.contains(name), "{case}: {}", error.message);
         }
+        assert!(!error.message.contains('\u{1b}'), "{case}");
     }
 }

@@ -4,15 +4,15 @@
 
 mod common;
 
-use ai_gym::{GameLine, TournamentTable};
+use ai_gym::TournamentTable;
 use common::milestones::BORDER_MILESTONES;
 use common::scenario::{SCENARIO_ID, small_war, static_scenario};
 use common::scratch::path_text;
 use common::scratch_repository::{RULES_SOURCE, ScratchRepository, rules_source};
 use common::seat_programs::{write_dead_seat, write_idle_seat, write_idle_seat_that_quits_as_axis};
 use common::tool::{
-    GameWords, ToolBench, ToolRun, assert_line_of_game, assert_line_with_words, assert_tells,
-    assert_tells_idle_powers, lines_with_words, parse_output, words_about_game,
+    ToolBench, ToolRun, assert_line_of_game, assert_line_with_words, assert_tells,
+    assert_tells_idle_powers, lines_with_words, parse_output, words_about_line,
 };
 
 /// Two seats of this build and a seed.
@@ -156,20 +156,6 @@ fn text_and_markdown_name_the_incomplete_game_of_a_pairing() {
         let naming_lines = lines_with_words(&lines, &game_words);
         assert!(naming_lines.len() > 3, "{format}:\n{}", run.output);
     }
-}
-
-/// Lists what the line of `game` in a tournament must tell.
-fn words_about_line(game: &GameLine) -> GameWords {
-    words_about_game(
-        [&game.allies, &game.axis],
-        game.seed,
-        &game.outcome,
-        game.final_round,
-        [
-            game.allies_final_victory_points,
-            game.axis_final_victory_points,
-        ],
-    )
 }
 
 /// Text and Markdown tell each game of a tournament on a line of its own with its values.

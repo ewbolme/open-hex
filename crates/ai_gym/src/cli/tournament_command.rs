@@ -1,16 +1,12 @@
 //! `ai-gym tournament`: the games between several entries and their table.
 
-use std::path::Path;
-
 use clap::Args;
 
-use super::arguments::OutputFormat;
+use super::GameArguments;
 use super::entry_argument::parse_entry;
-use super::report::render;
-use super::tournament_report::tournament_report;
-use super::{DELIVERED, GameArguments, NOT_DELIVERED, print_report};
+use super::tournament_report::print_table;
 use crate::error::GymError;
-use crate::tournament::{TournamentTable, run_on_scenario};
+use crate::tournament::run_on_scenario;
 
 /// Arguments of `ai-gym tournament`.
 #[derive(Debug, Args)]
@@ -42,20 +38,4 @@ pub(super) fn run(arguments: &TournamentArguments) -> Result<u8, GymError> {
         arguments.games.format,
         arguments.games.record_dir.as_deref(),
     ))
-}
-
-/// Prints `table` in the form `format` and returns the exit code that it calls for. When its games
-/// were played with a `record_dir`, their records are there.
-pub(super) fn print_table(
-    table: &TournamentTable,
-    format: OutputFormat,
-    record_dir: Option<&Path>,
-) -> u8 {
-    let rendered = render(format, table, || tournament_report(table, record_dir));
-    let exit_code = if table.is_delivered() {
-        DELIVERED
-    } else {
-        NOT_DELIVERED
-    };
-    print_report(rendered, exit_code)
 }

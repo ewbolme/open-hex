@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry as Slot;
 
 use super::schedule::ScheduledGame;
+use crate::entry::{check_name, name_rule};
 use crate::error::{GymError, GymErrorCode};
-use crate::record::GameRecord;
+use crate::record::{GameRecord, refuse_record};
 use crate::seat::SeatDescription;
 
 /// A record with the words that name it in a message.
@@ -25,12 +26,6 @@ pub(super) struct EntryIdentity<'records> {
     pub(super) entry_commit: Option<&'records str>,
 }
 
-/// Builds the error of `record`, which has `problem`.
-pub(super) fn refuse_record(record: &SavedRecord<'_>, problem: &str) -> GymError {
-    let message = format!("record {}: {problem}", record.label);
-    GymError::new(GymErrorCode::BadArguments, message)
-}
-
 /// Builds the error of two records that cannot stand in one table because of `problem`.
 fn refuse_pair(first: &SavedRecord<'_>, second: &SavedRecord<'_>, problem: &str) -> GymError {
     let message = format!(
@@ -38,6 +33,31 @@ fn refuse_pair(first: &SavedRecord<'_>, second: &SavedRecord<'_>, problem: &str)
         first.label, second.label
     );
     GymError::new(GymErrorCode::BadArguments, message)
+}
+
+/// Checks that both entry names of every record fit the pattern of names, since a file can hold any
+/// text.
+///
+/// # Errors
+///
+/// Returns `BadArguments` with the first record at fault. The message does not repeat the name,
+/// which may hold control characters.
+pub(super) fn check_entry_names(records: &[SavedRecord<'_>]) -> Result<(), GymError> {
+    for saved in records {
+        for (side, name) in [
+            ("Allied", &saved.record.allies_entry),
+            ("Axis", &saved.record.axis_entry),
+        ] {
+            check_name(name).map_err(|_| {
+                let problem = format!(
+                    "the name of its {side} entry is not accepted: {}",
+                    name_rule()
+                );
+                refuse_record(&saved.label, &problem)
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// Checks that every record is of the scenario with `bundle_hash`.
@@ -53,7 +73,7 @@ pub(super) fn check_scenarios(
         saved
             .record
             .check_scenario(bundle_hash)
-            .map_err(|problem| refuse_record(saved, &problem))
+            .map_err(|problem| refuse_record(&saved.label, &problem))
     })
 }
 

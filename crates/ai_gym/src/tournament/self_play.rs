@@ -11,8 +11,8 @@ use crate::competence::CompetenceResult;
 use crate::count::count;
 use crate::expectations::Expectations;
 
-/// Works out the self-play of every entry of `schedule` that has any from its finished `games` and its
-/// `missing` ones.
+/// Works out the self-play of every entry of `schedule` that has any from its finished `games` and
+/// its `missing` ones.
 pub(super) fn self_play_results(
     schedule: &Schedule<'_>,
     games: &[FinishedGame],

@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::competence::{
     CompetenceResult, PowerCompetence, check_expected_competence, measure_competence,
 };
-use crate::error::{GymError, GymErrorCode};
+use crate::error::GymError;
 use crate::expectations::Expectations;
 use crate::history::{HistoryScore, score_history};
-use crate::record::{GameOutcome, GameRecord};
+use crate::record::{GameOutcome, GameRecord, refuse_record};
 
 /// One game of `ai-gym play`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,13 +64,10 @@ impl ScoreResult {
         scenario_bundle_hash: &str,
         expectations: &Expectations,
     ) -> Result<Self, GymError> {
-        let refuse = |problem: String| {
-            let message = format!("record {}: {problem}", file.display());
-            GymError::new(GymErrorCode::BadArguments, message)
-        };
+        let refuse = |problem: String| refuse_record(file.display(), &problem);
         record
             .check_scenario(scenario_bundle_hash)
-            .map_err(&refuse)?;
+            .map_err(refuse)?;
         let checks = check_expected_competence(&record, expectations)
             .map_err(|error| refuse(error.message))?;
         Ok(Self {

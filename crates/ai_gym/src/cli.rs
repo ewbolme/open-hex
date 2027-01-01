@@ -65,8 +65,8 @@ enum Command {
 /// Runs the tool and returns its exit code.
 ///
 /// Results go to standard output and diagnostics to standard error. The exit code is `0` when
-/// everything was delivered, `1` when a game, a build or a record failed, and `2` when an argument
-/// or a file named by one has to be corrected.
+/// everything was delivered, `1` when a game, a build or a record failed or a game is missing, and
+/// `2` when an argument or a file named by one has to be corrected.
 pub fn run(arguments: &Arguments) -> u8 {
     let finished = match &arguments.command {
         Command::Play(play) => play_command::run(play),

@@ -94,6 +94,18 @@ pub fn tournament_records(entries: &[&str], seed: u64) -> Vec<GameRecord> {
         .collect()
 }
 
+/// Builds the records of every game between `entries` on `seed` but for the one of `allies` against
+/// `axis`.
+pub fn tournament_records_without(
+    entries: &[&str],
+    seed: u64,
+    [allies, axis]: [&str; 2],
+) -> Vec<GameRecord> {
+    let mut records = tournament_records(entries, seed);
+    records.retain(|record| [&*record.allies_entry, &*record.axis_entry] != [allies, axis]);
+    records
+}
+
 /// Saves `record` as the file `name` in `directory`.
 pub fn save_record(directory: &ScratchDirectory, name: &str, record: &GameRecord) -> PathBuf {
     let text = serde_json::to_string(record).expect("a record has a JSON form");

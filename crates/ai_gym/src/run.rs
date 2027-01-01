@@ -147,8 +147,8 @@ impl<'plan> Run<'plan> {
         self.excluded
     }
 
-    /// Plays `games` on `worker_count` threads and returns what `finish` makes of each, in the order
-    /// of `games`. Each record is written when its game ends.
+    /// Plays `games` on `worker_count` threads and returns what `finish` makes of each, in the
+    /// order of `games`. Each record is written when its game ends.
     pub(crate) fn play<Finished: Send>(
         &self,
         games: &[Seating<'_>],

@@ -72,7 +72,8 @@ impl TournamentPlan {
 /// # Errors
 ///
 /// Returns [`GymError`] only for a failure before the first game: `BadArguments` for a candidate
-/// that is no entry or an unusable or repeated entry name, `ScenarioLoad`, or `RecordWrite` for a record directory that cannot be made.
+/// that is no entry or an unusable or repeated entry name, `ScenarioLoad`, or `RecordWrite` for a
+/// record directory that cannot be made.
 pub fn run_tournament(
     plan: &TournamentPlan,
     worker_count: NonZeroUsize,

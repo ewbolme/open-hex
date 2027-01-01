@@ -7,16 +7,17 @@ use sim_core::StaticScenario;
 
 use super::assembly::{FinishedGame, TableHeader, assemble_table};
 use super::saved_records::{
-    EntryIdentity, SavedRecord, check_scenarios, common_baseline, distinct_games, entry_identities,
-    refuse_record,
+    EntryIdentity, SavedRecord, check_entry_names, check_scenarios, common_baseline,
+    distinct_games, entry_identities,
 };
-use super::schedule::{Schedule, check_candidate};
+use super::schedule::{Schedule, ScheduledGame, check_candidate};
 use super::table::{TournamentEntry, TournamentTable};
 use crate::competence::check_expected_competence;
+use crate::entry::check_name;
 use crate::error::GymError;
 use crate::expectations::Expectations;
 use crate::history::score_history;
-use crate::record::GameRecord;
+use crate::record::{GameRecord, refuse_record};
 use crate::wording::game_name;
 
 /// What the table gives as the source of an entry, which a record does not hold.
@@ -30,13 +31,16 @@ const RECORDS_SOURCE: &str = "records";
 /// equal records of one game count once. With a `candidate` only its games are called for; records
 /// of other games are checked but are not in the table.
 ///
+/// The `source` of every entry reads `records`, because a record does not hold it, and no entry is
+/// listed as excluded.
+///
 /// # Errors
 ///
 /// Returns `BadArguments`, naming the records at fault by their place in `records` and their game,
-/// for a record of another scenario or one played with other values than the thresholds of
-/// `expectations` ask for, and for records that do not belong together: different baseline commits,
-/// one entry name for different AIs, or two records of one game that differ. A `candidate` that no
-/// record names is `BadArguments` too.
+/// for a record of another scenario, one with an entry name that the gym does not accept or one
+/// played with other values than the thresholds of `expectations` ask for, and for records that do
+/// not belong together: different baseline commits, one entry name for different AIs, or two
+/// records of one game that differ. A `candidate` that no record names is `BadArguments` too.
 pub fn table_from_records(
     scenario: &StaticScenario,
     records: &[GameRecord],
@@ -45,15 +49,22 @@ pub fn table_from_records(
 ) -> Result<TournamentTable, GymError> {
     let labelled: Vec<SavedRecord<'_>> = (1_usize..)
         .zip(records)
-        .map(|(number, record)| {
-            let game = game_name(&record.allies_entry, &record.axis_entry, record.seed);
-            SavedRecord {
-                label: format!("{number} ({game})"),
-                record,
-            }
+        .map(|(number, record)| SavedRecord {
+            label: place_label(number, record),
+            record,
         })
         .collect();
     merge_records(scenario, &labelled, candidate, expectations)
+}
+
+/// Names `record` by its place `number` among the records and its game. The game is left out when
+/// an entry name is not accepted, so that no message repeats such a name.
+fn place_label(number: usize, record: &GameRecord) -> String {
+    let (allies, axis) = (&record.allies_entry, &record.axis_entry);
+    if [allies, axis].iter().any(|name| check_name(name).is_err()) {
+        return number.to_string();
+    }
+    format!("{number} ({})", game_name(allies, axis, record.seed))
 }
 
 /// Builds the table of [`table_from_records`] from records that carry their own labels.
@@ -68,10 +79,11 @@ pub(crate) fn merge_records(
     expectations: Option<&Expectations>,
 ) -> Result<TournamentTable, GymError> {
     let bundle_hash = scenario.bundle_hash().to_hex();
+    check_entry_names(records)?;
     check_scenarios(records, &bundle_hash)?;
     let baseline_commit = common_baseline(records)?.map(str::to_owned);
     let identities = entry_identities(records)?;
-    let recorded_games = distinct_games(records)?;
+    let mut judged_games = judge_games(records, expectations)?;
 
     let names: Vec<&str> = identities.keys().copied().collect();
     check_candidate(candidate, &names)?;
@@ -80,9 +92,8 @@ pub(crate) fn merge_records(
     let games = schedule
         .games()
         .iter()
-        .filter_map(|game| recorded_games.get(game))
-        .map(|saved| judge(saved, expectations))
-        .collect::<Result<Vec<_>, _>>()?;
+        .filter_map(|game| judged_games.remove(game))
+        .collect();
     let header = TableHeader {
         scenario_id: scenario.meta().scenario_id.clone(),
         scenario_bundle_hash: bundle_hash,
@@ -100,6 +111,21 @@ fn is_clean(records: &[SavedRecord<'_>]) -> bool {
         .all(|saved| saved.record.baseline_clean == Some(true))
 }
 
+/// Judges every game that `records` hold, whether or not the table calls for it.
+///
+/// # Errors
+///
+/// Returns the errors of [`distinct_games`] and [`judge`].
+fn judge_games<'records>(
+    records: &[SavedRecord<'records>],
+    expectations: Option<&Expectations>,
+) -> Result<BTreeMap<ScheduledGame<'records>, FinishedGame>, GymError> {
+    distinct_games(records)?
+        .into_iter()
+        .map(|(game, saved)| Ok((game, judge(saved, expectations)?)))
+        .collect()
+}
+
 /// Judges the game of `saved` by `expectations`.
 ///
 /// # Errors
@@ -115,7 +141,7 @@ fn judge(
     let checks = expectations
         .map(|expectations| check_expected_competence(record, expectations))
         .transpose()
-        .map_err(|error| refuse_record(saved, &error.message))?
+        .map_err(|error| refuse_record(&saved.label, &error.message))?
         .flatten();
     Ok(FinishedGame::from_record(record, history, checks))
 }

@@ -1,19 +1,37 @@
-//! The report of `ai-gym tournament`.
+//! The report and the exit code of a tournament table, for `ai-gym tournament` and `ai-gym merge`.
 
 use std::path::Path;
 
-use super::report::Report;
+use super::arguments::OutputFormat;
+use super::report::{Report, render};
 use super::report_parts::{
     add_forfeits, add_game_table, add_record_files, add_run_header, checks_sentence,
     failed_check_words, short_hash,
 };
+use super::{DELIVERED, NOT_DELIVERED, print_report};
 use crate::tournament::{
     ForfeitCount, IncompleteGame, MissingGame, PairingResult, SelfPlayResult, TournamentTable,
 };
 use crate::wording::{brief, incomplete_sentence, missing_sentence};
 
+/// Prints `table` in the form `format` and returns the exit code that it calls for. When its games
+/// were played with a `record_dir`, their records are there.
+pub(super) fn print_table(
+    table: &TournamentTable,
+    format: OutputFormat,
+    record_dir: Option<&Path>,
+) -> u8 {
+    let rendered = render(format, table, || tournament_report(table, record_dir));
+    let exit_code = if table.is_delivered() {
+        DELIVERED
+    } else {
+        NOT_DELIVERED
+    };
+    print_report(rendered, exit_code)
+}
+
 /// Describes `table`. When its games were played with a `record_dir`, their records are there.
-pub(super) fn tournament_report(table: &TournamentTable, record_dir: Option<&Path>) -> Report {
+fn tournament_report(table: &TournamentTable, record_dir: Option<&Path>) -> Report {
     let mut report = Report::default();
     add_header(&mut report, table);
     report.heading("Games");

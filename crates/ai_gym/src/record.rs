@@ -1,5 +1,6 @@
 //! The record of one game (design §2.3.1) and its reading from a file.
 
+use std::fmt::Display;
 use std::fs;
 use std::path::Path;
 
@@ -10,8 +11,8 @@ use turn_engine::ReplayStep;
 use crate::error::{GymError, GymErrorCode};
 use crate::seat::{SeatDescription, SeatDiagnostics, SeatFault};
 
-/// Everything the referee recorded about one game. An absent value is written as `null` in JSON, and
-/// a missing key of an optional value reads as absent.
+/// Everything the referee recorded about one game. An absent value is written as `null` in JSON,
+/// and a missing key of an optional value reads as absent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameRecord {
@@ -279,6 +280,15 @@ pub struct SnapshotGroundUnit {
     pub hex: HexCoord,
     /// Index of its owner in the record's `nations`.
     pub nation: i32,
+}
+
+/// Builds the `BadArguments` error of a record that has `problem`. Its `label` is its file or what
+/// else the caller knows it by.
+pub(crate) fn refuse_record(label: impl Display, problem: &str) -> GymError {
+    GymError::new(
+        GymErrorCode::BadArguments,
+        format!("record {label}: {problem}"),
+    )
 }
 
 /// Reads the saved record at `path`, refusing anything that is not exactly a record.

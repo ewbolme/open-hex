@@ -35,8 +35,8 @@ pub(super) fn pairing_results(
         .collect()
 }
 
-/// Works out the pairing of `first` and `second` from the finished `games` between them and the `missing`
-/// ones.
+/// Works out the pairing of `first` and `second` from the finished `games` between them and the
+/// `missing` ones.
 fn pairing_result(
     first: &str,
     second: &str,
@@ -62,7 +62,7 @@ fn pairing_result(
         first: first.to_owned(),
         second: second.to_owned(),
         games: count(complete.iter()),
-        pairing_margin: margins().sum(),
+        pairing_margin: margins().fold(0, i64::saturating_add),
         wins_first: wins_of(first),
         wins_second: wins_of(second),
         forfeits_first: forfeits_of(first, games),
@@ -78,7 +78,8 @@ fn pairing_result(
     }
 }
 
-/// Adds up the lead of `first` over both seatings of each seed with a complete game.
+/// Adds up the lead of `first` over both seatings of each seed with a complete game. Totals from a
+/// record file can be any number, so a sum beyond the range of the type stays at its limit.
 fn seed_margins(first: &str, complete: &[&GameLine]) -> Vec<SeedMargin> {
     let mut margins = BTreeMap::<u64, i64>::new();
     for line in complete {
@@ -86,9 +87,10 @@ fn seed_margins(first: &str, complete: &[&GameLine]) -> Vec<SeedMargin> {
         let lead_of_first = if line.allies == first {
             allied_lead
         } else {
-            -allied_lead
+            allied_lead.saturating_neg()
         };
-        *margins.entry(line.seed).or_default() += lead_of_first;
+        let margin = margins.entry(line.seed).or_default();
+        *margin = margin.saturating_add(lead_of_first);
     }
     margins
         .into_iter()

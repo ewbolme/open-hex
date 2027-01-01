@@ -62,9 +62,17 @@ pub(crate) fn check_name(name: &str) -> Result<(), GymError> {
         return Ok(());
     }
     Err(refuse(format!(
-        "the entry name `{name}` is not accepted: use 1 to {MAX_NAME_LENGTH} letters, digits, \
-         dots, underscores and hyphens, and no dot at the start"
+        "the entry name `{name}` is not accepted: {}",
+        name_rule()
     )))
+}
+
+/// Tells in a message which names [`check_name`] accepts.
+pub(crate) fn name_rule() -> String {
+    format!(
+        "use 1 to {MAX_NAME_LENGTH} letters, digits, dots, underscores and hyphens, and no dot at \
+         the start"
+    )
 }
 
 /// Checks that every entry has a usable name of its own. Only a revision that does not resolve, as
