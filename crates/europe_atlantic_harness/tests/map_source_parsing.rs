@@ -13,7 +13,7 @@ use europe_atlantic_harness::{MapSource, MapSourceText, ReferencePlace, SourceTa
 type SourceFault = (&'static str, fn(&mut MapSourceText), SourceTable, usize);
 
 /// Faults in the legend and the grids.
-const GRID_FAULTS: [SourceFault; 9] = [
+const GRID_FAULTS: [SourceFault; 19] = [
     (
         "unknown terrain type in the legend",
         |text| text.legend = text.legend.replace("ocean", "lava"),
@@ -75,10 +75,73 @@ const GRID_FAULTS: [SourceFault; 9] = [
         SourceTable::WeatherZones,
         1,
     ),
+    (
+        "sea hex without a sea zone",
+        |text| text.sea_zones = text.sea_zones.replace("wwweec", "-wweec"),
+        SourceTable::SeaZones,
+        6,
+    ),
+    (
+        "land hex with a sea zone",
+        |text| text.sea_zones = text.sea_zones.replace("www-e-", "wwwwe-"),
+        SourceTable::SeaZones,
+        4,
+    ),
+    (
+        "sea hex with an owner",
+        |text| text.owners = text.owners.replace("---B-N", "B--B-N"),
+        SourceTable::Owners,
+        4,
+    ),
+    (
+        "legend without a size",
+        |text| text.legend = text.legend.replace("size | 6 | 6\n", ""),
+        SourceTable::Legend,
+        13,
+    ),
+    (
+        "legend row of an unknown kind",
+        |text| text.legend = text.legend.replace("owner | - | none", "holder | - | none"),
+        SourceTable::Legend,
+        5,
+    ),
+    (
+        "map size stated twice",
+        |text| text.legend.push_str("size | 6 | 6\n"),
+        SourceTable::Legend,
+        14,
+    ),
+    (
+        "map without a column",
+        |text| text.legend = text.legend.replace("size | 6 | 6", "size | 0 | 6"),
+        SourceTable::Legend,
+        1,
+    ),
+    (
+        "owner that is neither a major power nor a minor nation",
+        |text| text.legend = text.legend.replace("B | major | uk", "B | uk"),
+        SourceTable::Legend,
+        6,
+    ),
+    (
+        "grid character with two meanings",
+        |text| text.legend.push_str("terrain | ~ | plains\n"),
+        SourceTable::Legend,
+        14,
+    ),
+    (
+        "sea zone defined twice",
+        |text| {
+            text.legend
+                .push_str("sea_zone | x | west_sea | Western Sea | open\n")
+        },
+        SourceTable::Legend,
+        14,
+    ),
 ];
 
 /// Faults in the tables that place things on the grid.
-const TABLE_FAULTS: [SourceFault; 11] = [
+const TABLE_FAULTS: [SourceFault; 24] = [
     (
         "site row with a missing field",
         |text| {
@@ -152,6 +215,94 @@ const TABLE_FAULTS: [SourceFault; 11] = [
         |text| text.reference_places = text.reference_places.replace("51.51", "north"),
         SourceTable::ReferencePlaces,
         1,
+    ),
+    (
+        "second site on a hex",
+        |text| {
+            text.sites
+                .push_str("- | 5 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0\n")
+        },
+        SourceTable::Sites,
+        3,
+    ),
+    (
+        "second site of a name",
+        |text| {
+            text.sites
+                .push_str("London | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0\n")
+        },
+        SourceTable::Sites,
+        3,
+    ),
+    (
+        "road with depots",
+        |text| {
+            text.lines = text
+                .lines
+                .replace("island_road | - | -", "island_road | 2 | 1")
+        },
+        SourceTable::Lines,
+        2,
+    ),
+    (
+        "line with a single waypoint",
+        |text| text.lines = text.lines.replace("London ; 2,4", "London"),
+        SourceTable::Lines,
+        1,
+    ),
+    (
+        "depot spacing without a depot level",
+        |text| text.lines = text.lines.replace("bay_line | - | -", "bay_line | 3 | -"),
+        SourceTable::Lines,
+        1,
+    ),
+    (
+        "river on the border of the map",
+        |text| text.rivers = text.rivers.replace("2 | 1", "5 | 1"),
+        SourceTable::Rivers,
+        1,
+    ),
+    (
+        "reference place with an owner missing from the legend",
+        |text| text.reference_places = text.reference_places.replace("| uk |", "| atlantis |"),
+        SourceTable::ReferencePlaces,
+        1,
+    ),
+    (
+        "reference place with an unknown capital word",
+        |text| text.reference_places = text.reference_places.replace("| capital", "| main"),
+        SourceTable::ReferencePlaces,
+        1,
+    ),
+    (
+        "latitude beyond the pole",
+        |text| text.reference_places = text.reference_places.replace("51.51", "90.01"),
+        SourceTable::ReferencePlaces,
+        1,
+    ),
+    (
+        "longitude beyond the date line",
+        |text| text.reference_places = text.reference_places.replace("-0.13", "-180.01"),
+        SourceTable::ReferencePlaces,
+        1,
+    ),
+    (
+        "site on a sea hex",
+        |text| text.sites = text.sites.replace("- | 5 | 4", "- | 4 | 4"),
+        SourceTable::Sites,
+        2,
+    ),
+    (
+        "river that starts on a sea hex",
+        |text| text.rivers.push_str("1 | 1 | se\n"),
+        SourceTable::Rivers,
+        2,
+    ),
+    (
+        "river with a sea hex on its other side",
+        |text| text.rivers.push_str("3 | 1 | se\n"),
+        SourceTable::Rivers,
+        2,
     ),
 ];
 

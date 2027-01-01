@@ -190,6 +190,27 @@ fn rail_line_without_a_depot_spacing_places_no_depot() {
     );
 }
 
+/// Derives a rail line of the given depot level that starts on a site with a depot of its own, and
+/// returns the depot level of that hex.
+fn depot_level_at_shared_hex(site_level: u8, line_level: u8) -> u8 {
+    let mut text = small_source_text();
+    text.sites = format!("- | 5 | 4 | 0 | 0 | 0 | 0 | 0 | {site_level} | 0\n");
+    text.lines = format!("rail | island_line | 2 | {line_level} | 5,4 ; 5,1\n");
+    record(&derived_map(&text), HexCoord::new(5, 4)).depot_level
+}
+
+/// Checks that a line does not lower the depot of a site.
+#[test]
+fn site_keeps_its_depot_level_when_the_line_has_a_lower_one() {
+    assert_eq!(depot_level_at_shared_hex(4, 2), 4);
+}
+
+/// Checks that a line raises the depot of a site.
+#[test]
+fn site_takes_the_depot_level_of_the_line_when_it_is_higher() {
+    assert_eq!(depot_level_at_shared_hex(2, 4), 4);
+}
+
 /// Checks that one row of the river table marks the edge on both hexes.
 #[test]
 fn river_edge_is_marked_on_both_of_its_hexes() {

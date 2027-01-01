@@ -168,6 +168,14 @@ fn events_check_names_an_event_that_contradicts_the_lists() {
         ("listed as history but missing from the pack", |_, lists| {
             list_as_history(lists, JUNE_1941);
         }),
+        ("listed as history and as lapsing", |pack, lists| {
+            // The event needs the flag of a decision, so that only its listing is at fault.
+            add_decision(pack, lists);
+            let condition = all(vec![from_date(JUNE_1941), offer_accepted()]);
+            add_event(pack, "added_event", condition);
+            list_as_history(lists, JUNE_1941);
+            lists.lapsing_events.insert(slug("added_event"));
+        }),
     ]);
 }
 
@@ -204,6 +212,18 @@ fn events_check_names_a_history_event_with_a_wrong_date() {
             add_event(pack, "added_event", from_date(first_day));
             list_as_history(lists, first_day);
         }),
+        (
+            "dated on the day after the last round starts",
+            |pack, lists| {
+                let day_after_last_round = CalendarDate {
+                    year: 1945,
+                    month: 5,
+                    day: 19,
+                };
+                add_event(pack, "added_event", from_date(day_after_last_round));
+                list_as_history(lists, day_after_last_round);
+            },
+        ),
     ]);
 }
 

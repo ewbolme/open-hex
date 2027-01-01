@@ -123,6 +123,22 @@ fn scope_check_finds_a_wrong_roster_or_owner() {
             let italy = pack.bundle.factions.major_powers.get_mut("italy");
             italy.expect("Italy is a major power").initial_belligerent = true;
         }),
+        ("France on the side of the Axis", "france", |pack| {
+            let major_powers = &mut pack.bundle.factions.major_powers;
+            let axis = major_powers["germany"].side_id.clone();
+            let france = major_powers.get_mut("france");
+            france.expect("France is a major power").side_id = axis;
+        }),
+        ("an unplanned major power", "japan", |pack| {
+            let major_powers = &mut pack.bundle.factions.major_powers;
+            let japan = major_powers["italy"].clone();
+            major_powers.insert(slug("japan"), japan);
+        }),
+        ("an unplanned minor nation", "luxembourg", |pack| {
+            let minor_nations = &mut pack.bundle.factions.minor_nations;
+            let luxembourg = minor_nations["belgium"].clone();
+            minor_nations.insert(slug("luxembourg"), luxembourg);
+        }),
         ("Ireland missing", "ireland", |pack| {
             pack.bundle.factions.minor_nations.remove("ireland");
         }),
@@ -162,6 +178,9 @@ fn scope_check_finds_too_few_unit_types_or_forces() {
             keep_matching(naval_types, 0, |ship_type| {
                 ship_type.ship_class == NavalShipClass::Carrier
             });
+        }),
+        ("5 naval unit types", "naval unit types", |pack| {
+            keep(&mut pack.bundle.unit_types.naval, 5);
         }),
         ("3 air unit types", "air unit types", |pack| {
             keep(&mut pack.bundle.unit_types.air, 3);
@@ -258,10 +277,32 @@ fn scope_check_finds_an_incomplete_command_or_staff() {
                 });
             },
         ),
+        (
+            "a British theatre without a commander",
+            "uk: theater_branch_commander",
+            |pack| {
+                let roles = pack.bundle.roles.power_roles.get_mut("uk");
+                let roles = roles.expect("the UK has roles");
+                let commanders = roles
+                    .values()
+                    .filter(|role| role.archetype == RoleArchetype::TheaterBranchCommander)
+                    .count();
+                keep_matching(roles, commanders - 1, |role| {
+                    role.archetype == RoleArchetype::TheaterBranchCommander
+                });
+            },
+        ),
         ("no operational stage", "operational", |pack| {
             pack.bundle.roles.staff_cycle.pop();
         }),
     ]);
+}
+
+/// Removes every convoy route that joins two powers, in either direction.
+fn remove_routes_between(pack: &mut LoadedPack, powers: [&str; 2]) {
+    keep_matching(&mut pack.bundle.economy.convoy_routes, 0, |route| {
+        powers.contains(&route.sender.as_str()) && powers.contains(&route.receiver.as_str())
+    });
 }
 
 /// Checks economy, technology and events that fall short of their minimum.
@@ -283,6 +324,22 @@ fn scope_check_finds_an_incomplete_economy_technology_or_event_list() {
                 });
             },
         ),
+        (
+            "no convoy route between the UK and France",
+            "uk: convoy route to france",
+            |pack| remove_routes_between(pack, ["uk", "france"]),
+        ),
+        (
+            "no convoy route between the USA and the UK",
+            "usa: convoy route to uk",
+            |pack| remove_routes_between(pack, ["usa", "uk"]),
+        ),
+        ("5 materials", "materials", |pack| {
+            let recipe = &mut pack.bundle.economy.factory_rules.input_recipe;
+            for material in ["added_rubber", "added_tungsten"] {
+                recipe.insert(slug(material), 1);
+            }
+        }),
         ("3 technology tracks", "technology tracks", |pack| {
             keep(&mut pack.bundle.tech.tracks, 3);
         }),
@@ -311,6 +368,13 @@ fn take_choice_away(pack: &mut LoadedPack) -> String {
     event.to_string()
 }
 
+/// Gives the first decision of the pack a default that is none of its options.
+fn misname_default_option(pack: &mut LoadedPack) -> String {
+    let (event, decision) = first_decision(pack);
+    decision.default_option_id = slug("forgotten_option");
+    event.to_string()
+}
+
 /// Lets the first event of the pack end the game.
 fn trigger_victory(pack: &mut LoadedPack) -> String {
     let mut events = pack.bundle.events.events.iter_mut();
@@ -334,8 +398,12 @@ fn scatter_victory_points(pack: &mut LoadedPack) -> String {
 /// Checks content that is present but breaks a rule of its own.
 #[test]
 fn scope_check_finds_a_faulty_decision_victory_effect_or_victory_hex() {
-    let faults: [PackFault; 3] = [
+    let faults: [PackFault; 4] = [
         ("a decision with a single option", take_choice_away),
+        (
+            "a decision whose default is not an option",
+            misname_default_option,
+        ),
         ("an event that triggers victory", trigger_victory),
         (
             "victory points away from named places",

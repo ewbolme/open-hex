@@ -127,3 +127,22 @@ fn regenerate_map_keeps_the_old_map_when_the_derivation_fails() {
     let map = fs::read_to_string(map_path).expect("read the old map");
     assert_eq!(map, OUTDATED_MAP);
 }
+
+/// Checks the exit status and the message when the map cannot be written.
+#[test]
+fn run_regenerate_map_returns_1_with_a_message_when_the_data_folder_is_missing() {
+    let pack = ScratchDirectory::new("no_data_folder");
+    let mut messages = Vec::new();
+    let exit_status = run_regenerate_map(&small_source_text(), pack.path(), &mut messages);
+    assert_eq!(exit_status, 1);
+    assert!(!messages.is_empty(), "the failure is explained");
+}
+
+/// Checks that a map that cannot be written leaves no unfinished file.
+#[test]
+fn run_regenerate_map_leaves_no_file_behind_when_the_data_folder_is_missing() {
+    let pack = ScratchDirectory::new("nothing_left");
+    run_regenerate_map(&small_source_text(), pack.path(), &mut Vec::new());
+    let mut entries = fs::read_dir(pack.path()).expect("list the pack directory");
+    assert!(entries.next().is_none(), "the pack directory stays empty");
+}

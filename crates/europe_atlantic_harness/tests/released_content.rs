@@ -16,7 +16,7 @@ use common::{
 use europe_atlantic_harness::{HarnessLists, project};
 use ground_and_supply::CalendarDate;
 use scenario_schema::{
-    CommandNodeKind, DeclarativeEventDef, DepositDef, EventEffect, HexCoord, MajorPowerId,
+    CommandNodeKind, DeclarativeEventDef, DepositDef, EventEffect, EventId, HexCoord, MajorPowerId,
     NationId, NavalShipClass, PlayableSide, RoleArchetype, ScenarioBundle, SideDef,
     StaffStagePhase, UnitTypeId,
 };
@@ -278,6 +278,23 @@ fn content_counts_lie_within_the_bounds_of_the_design() {
 fn release_declares_two_to_four_materials() {
     let materials = HarnessLists::release().allowed_materials;
     assert!((2..=4).contains(&materials.len()), "{materials:?}");
+}
+
+/// Checks that no entry of the release lists is misspelled: they name the events of the pack and
+/// the materials of its stockpiles, no more and no fewer.
+#[test]
+fn release_lists_name_exactly_the_events_and_materials_of_the_pack() {
+    let bundle = released_pack().bundle;
+    let lists = HarnessLists::release();
+    let history_events = lists
+        .history_events
+        .into_iter()
+        .map(|history| history.event);
+    let listed_events: BTreeSet<EventId> = history_events.chain(lists.conditional_events).collect();
+    assert_eq!(listed_events, bundle.events.events.into_keys().collect());
+    let stockpiles = bundle.economy.initial_stockpiles.into_values();
+    let stocked_materials = stockpiles.flat_map(|stockpile| stockpile.materials.into_keys());
+    assert_eq!(lists.allowed_materials, stocked_materials.collect());
 }
 
 /// A kind of unit that the pack must have, and the words of an identifier that stand for it.
