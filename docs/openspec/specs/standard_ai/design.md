@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-standard_ai
 sdd_level: COMPONENT
 sdd_implements: standard_ai
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # `standard_ai` — Heuristic Strategic AI and Native Match Runner
@@ -524,24 +524,24 @@ The branch of this cut also carries two pieces of work that are not part of it a
 
 | Done | Deliverable | Test Tier |
 |---|---|---|
-| [ ] | `plan_strategic_turn` | unit |
-| [ ] | `plan_theater_directives` | unit |
-| [ ] | `plan_theater` returning `TheaterOrders` | unit |
-| [ ] | `StandingOrderSummary` | unit |
-| [ ] | `play_power_turn` | unit |
-| [ ] | `run_match` | unit, probe |
-| [ ] | `run_batch` | unit, probe |
-| [ ] | `run_batch_timed` | unit, probe |
-| [ ] | `standard-ai-batch` | unit, probe |
-| [ ] | `StandardAiError` | unit |
-| [ ] | AI game on the real pack in `crates/europe_atlantic_harness` | unit, probe |
-| [ ] | Recorded 3-round AI game hash in `crates/europe_atlantic_harness/src/recorded.rs` | unit |
-| [ ] | `crates/standard_ai/Cargo.toml` and root `Cargo.toml` member lines | linter |
-| [ ] | `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md` correction | linter |
-| [ ] | `docs/openspec/specs/standard_ai/handoff_notes.md` | linter |
-| [ ] | `docs/openspec/architecture_brief.md` notes on this cut and registration of `ai_play_quality` | linter |
-| [ ] | `docs/openspec/specs/ai_play_quality/scope_from_standard_ai.md` | linter |
-| [ ] | `AI_VERSION` | unit |
+| [x] | `plan_strategic_turn` | unit |
+| [x] | `plan_theater_directives` | unit |
+| [x] | `plan_theater` returning `TheaterOrders` | unit |
+| [x] | `StandingOrderSummary` | unit |
+| [x] | `play_power_turn` | unit |
+| [x] | `run_match` | unit, probe |
+| [x] | `run_batch` | unit, probe |
+| [x] | `run_batch_timed` | unit, probe |
+| [x] | `standard-ai-batch` | unit, probe |
+| [x] | `StandardAiError` | unit |
+| [x] | AI game on the real pack in `crates/europe_atlantic_harness` | unit, probe |
+| [x] | Recorded 3-round AI game hash in `crates/europe_atlantic_harness/src/recorded.rs` | unit |
+| [x] | `crates/standard_ai/Cargo.toml` and root `Cargo.toml` member lines | linter |
+| [x] | `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md` correction | linter |
+| [x] | `docs/openspec/specs/standard_ai/handoff_notes.md` | linter |
+| [x] | `docs/openspec/architecture_brief.md` notes on this cut and registration of `ai_play_quality` | linter |
+| [x] | `docs/openspec/specs/ai_play_quality/scope_from_standard_ai.md` | linter |
+| [x] | `AI_VERSION` | unit |
 
 ### 4.2 Invariant & Requirement Coverage Table
 

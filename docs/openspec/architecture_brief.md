@@ -505,10 +505,10 @@ The following shared `WorldState` fields span multiple Rust simulation cuts via 
 * **Upholds:** CINV-1, CINV-2, CINV-3, CINV-4, CINV-7
 
 ### Cut: `standard_ai`
-* **Target Spec:** `docs/openspec/specs/standard_ai/spec.md`
+* **Target Design:** `docs/openspec/specs/standard_ai/design.md`
 * **Core Role:** Implements the standalone traditional heuristic Strategic AI for full-nation play and decoupled full-turn LLM `FallbackPolicy` (with synthesized/carried-forward standing-order summaries), plus a native-only multi-core headless AI-vs-AI match driver with deterministic `(scenario_id, seed)` batch summary sorting.
 * **Archetype:** `module`
-* **Status:** Proposed
+* **Status:** Completed
 * **Depends on:** `turn_engine`, `tactical_executor`
 * **Data Boundaries:** Consumes a faction's `FowView` and an isolated `FowView`-scoped RNG stream keyed strictly by `(match_seed, turn, major_power_id, role_id, ai_step_seq, draw_idx)` (never consuming `WorldState::action_seq`; `RSK-122`); emits strategic `TurnAction` commands (factory conversions, mine/factory builds, unit/ship/air-wing production, R&D acceleration, refits, diplomatic/decision choices), theater `OperationalPlan` / `AirDirectivePlan` / `NavalMissionPlan` directives delegated to `tactical_executor`, and synthesized standing-order summaries for `CINV-7` continuity on LLM fallback; multi-core batch driver is gated strictly to native builds (`#[cfg(not(target_arch = "wasm32"))]`) and sorts summary outputs deterministically by `(scenario_id, seed)`.
 * **Key Capabilities:**
@@ -622,40 +622,45 @@ Written by Machine 2 on 2027-01-01 at the owner's request. Each entry says what 
   * No supply by sea lane. A unit that lands is out of supply until it takes a port, a city or a depot.
   * The AI's carrier strikes reach only distance 1.
   * Ships in port cannot be attacked.
-* **Open.** Whether landed units can fight at all under the supply rule is not yet tested in a game. It is tested when the AI moves armies by sea (see `standard_ai` below) and corrected in this crate if it fails.
+* **Open.** Whether landed units can fight at all under the supply rule is not yet tested in a game. It is tested when the AI moves armies by sea, which is work of the cut `ai_play_quality`, and corrected in this crate if it fails.
 
 ### Notes: `europe_atlantic_scenario` (Cut 17, verified and merged)
 
 * **Full notes:** `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md` (convoys start only when both ends are at war; decisions do not follow wars begun by order; the American coast block; straits; costs on `wasm32`).
-* **The pack was never balanced.** Its design named balance a non-goal, and no game had been played on it when it was verified. The first AI game shows Germany unable to take Warsaw and France in Munich by December 1939. Part of that is the AI and part may be the pack's numbers. The non-goal is withdrawn; the pack will be changed where the history milestones need it, through an amendment of its design in the `standard_ai` cut.
+* **The pack was never balanced.** Its design named balance a non-goal, and no game had been played on it when it was verified. The first AI game shows Germany unable to take Warsaw and France in Munich by December 1939. Part of that is the AI and part may be the pack's numbers. The non-goal is withdrawn; the pack will be changed where the history milestones need it, through an amendment of its design in the cut `ai_play_quality`.
 * **Drawbacks accepted in design that harm play:**
   * No trade with minor nations, so no Swedish iron ore for Germany.
   * Straits stop land movement: no ground unit crosses Gibraltar, Messina, the Bosporus or the Dardanelles on foot.
   * When France falls, the rule in `campaign_and_events` hands French North Africa to the conqueror and removes the French fleet. There is no Vichy and no Free France.
 * **Hashes will change.** The hashes recorded in `crates/europe_atlantic_harness/src/recorded.rs` change with every pack change.
 
-### Notes: `standard_ai` (Cut 13, build in progress, not verified, not pushed)
+### Notes: `standard_ai` (Cut 13, built and verified on 2027-01-01)
 
-* **State.** The first implementation is committed on `cut-13-standard-ai` and passes its 186 crate tests, formatting and lints. It is AI version 1.
-* **Version 1 plays a bad war.** One full game on the real pack (seed 1939) was legal, deterministic and fast (175 seconds, median power turn 124 ms) and not believable: Germany destroyed its own army in attacks at poor odds and never took Warsaw, France took Munich by round 8, Germany had no ground unit left by round 91, and the USA never left America because the AI moves nothing by sea. The Allies won 1,015 to 45.
-* **Redirected by the owner on 2027-01-01.** Believable, competent play is now the first goal of the cut: twelve history milestones (Poland, France, Italy and Germany fall in their historical windows; the United Kingdom and the USSR never fall), five competence checks, each version stronger than the last, and armies that cross the sea. The rules become numbered AI versions, one commit each, judged by `ai_gym`. Sea movement and landings, pack changes and corrections of simulation faults are in scope. A goal the release version misses is reported to the owner and not reworded.
-* **Order of work with `ai_gym`.** The gym builds on version 1 of this crate. This cut's history test in `crates/europe_atlantic_harness` uses the gym's library, so this cut is finalized after the gym is built.
+* **What it is.** The AI that functions, as AI version 1. It plays every power's whole turn with actions the engine accepts, every game ends, the same seed gives the same game natively and on `wasm32`, it reads nothing but its own side's view, and a fallback turn leaves standing orders for the next turn.
+* **What it is not.** It is not an opponent worth playing. The owner agreed on 2027-01-01 to split the work: the goals of believable and competent play left this cut and are the cut `ai_play_quality`. They stand in `docs/openspec/specs/ai_play_quality/scope_from_standard_ai.md` as input for that cut's design. The goal that Poland capitulates by round 26 went with them, because version 1 does not meet it on every seed.
+* **How version 1 plays.** Eight whole games on the real pack (seeds 1939 to 1946) all end with a victor: the Allies win seven, the Axis one. Poland falls in six of them, between rounds 11 and 17 where history has round 3, and never in the other two. The Western Allies invade Germany from round 1. Germany capitulates in five games. The USA makes no ground attack in any game, because the AI moves no army by sea. The hand-off notes give the account of one game and eleven faults of play.
+* **Cost, measured on Machine 2 while it did other work.** Native: median power turn 120 to 165 ms, worst 1.3 s, a whole game 103 to 160 s on one thread; eight games on four workers take 0.29 of the time on one worker. `wasm32` under Node, one whole game: median 230 ms, worst 1.16 s. No browser was measured.
+* **For `wasm_bridge` and `web_client`.** `docs/openspec/specs/standard_ai/handoff_notes.md` lists what the bridge must keep: what a caller does after an error, the three limits of the seam, that a planner error must not fail the fallback policy, who may see which result, and that a power turn must run off the page's main thread.
+* **Checks.** 194 tests of the crate with its tool, 1,521 tests in the workspace, 5 on `wasm32` (among them the recorded three-round hash), the release games on the real pack, test audit and code review approved. Only Linux x86_64 was run. No game against a person was played.
+* **Left open by the code review.** A far unit sent straight at a capture target can stall, because the executor guides a unit only within 16 hexes of its goal. The fix changes a decision of the AI and was left to `ai_play_quality` (fault 11 in the hand-off notes).
 * **Elephant failings (full record: `docs/openspec/decisions-machine2-standard_ai.md`, DEC-M2-122).** A playable, believable game was never a stated design goal in Cuts 10, 13 and 17, so every goal could be met by a game nobody would play. Review findings that named harmful drawbacks, among them a blocker on sea transport in this cut, were closed by writing the drawback into the design as accepted. The reviewers did their job; the Elephant did not.
-* **Needs in other cuts found so far:**
-  * `tactical_executor`: a unit with an offensive or balanced order attacks an adjacent enemy at any odds. The planner works around it first; it may need a rule change.
-  * `campaign_and_events` (Machine 1): the fall of France, as above. Reported, not changed by Machine 2.
-  * `scenario_schema`: `cargo clippy --workspace --all-targets --all-features -- -D warnings` fails on `clippy::needless_bool` in `crates/scenario_schema/src/bin/open_hex_scenario.rs`, so the workspace lint runs without `--all-features` for now.
+* **Needs in other cuts:**
+  * `tactical_executor`: a unit with an offensive or balanced order attacks an adjacent enemy at any odds, and the executor degraded between 7,300 and 16,200 objectives per game. Both are questions for `ai_play_quality`.
+  * `turn_engine` (Machine 1): `run_match` is a Tier 2 caller on `wasm32` as well as natively.
+  * `campaign_and_events` (Machine 1): when France falls, French North Africa goes to the conqueror and the French fleet is removed. Reported, not changed by Machine 2.
+  * `scenario_schema`: `cargo clippy --workspace --all-targets --all-features -- -D warnings` fails on `clippy::needless_bool` in `crates/scenario_schema/src/bin/open_hex_scenario.rs`, so the workspace lint runs without `--all-features` and this cut's two crates are linted with all features on their own.
   * `match_protocol` (Machine 1): review note `docs/openspec/peer-notes/m2-review-of-match_protocol.md` on branch `peer-notes-m2`. Two major findings: event logs and combat reports are lost on bundle import and save load, and a save on the real pack takes about 5.5 seconds where a buffered writer takes 0.22 seconds.
   * `wasm_bridge`, `map_renderer`, `web_client`: their designs must state what a player can do and see as their first goal.
 
 ### Notes: `ai_gym` (Cut 18, built and verified on 2027-01-01)
 
 * **Why it is a cut.** Added on 2027-01-01 at the owner's decision, so that AI versions can change freely without touching the tool that judges them.
-* **Candidates from the other machine.** A candidate is a branch that changes only `crates/standard_ai/src` and the AI's two version documents and passes `cargo test -p standard_ai`. The gym builds it from the branch name without touching anyone's working tree. The rules are in `docs/openspec/specs/standard_ai/design.md` §2.2.9. Candidates can start once the gym is pushed on `cut-18-ai-gym`.
+* **Candidates from the other machine.** A candidate is a git revision that changes only `crates/standard_ai/src` and passes `cargo test -p standard_ai`. The gym builds it from the revision's name without touching anyone's working tree. What the AI crate promises the gym is in `docs/openspec/specs/standard_ai/design.md` §2.2.9; the rule by which a candidate becomes the next version is left to `ai_play_quality`. A gym entry that takes a candidate from a folder, so that candidates need no branch each, was proposed to the owner and is not built.
 * **Candidate tournaments.** A tournament can be limited to one candidate entry, which then plays only every other entry and itself.
 * **Core invariant lists.** Section 1 does not yet name `ai_gym` under "Applies to" for CINV-1, CINV-2 and CINV-4.
 
 ### Notes: order and holds
 
-* Cuts 14 `wasm_bridge`, 15 `map_renderer` and 16 `web_client` are on hold for Machine 2 by the owner's decision of 2027-01-01, until the AI work is done.
+* Cuts 14 `wasm_bridge`, 15 `map_renderer` and 16 `web_client` were put on hold for Machine 2 by the owner's decision of 2027-01-01, until the AI work is done. The functional AI (Cut 13) is now built. Whether the hold ends with it, before `ai_play_quality`, is the owner's decision.
+* `ai_play_quality` (Cut 19) is registered in Section 5 and has no design yet.
 * Simulation faults found by games are corrected before further AI versions are judged.

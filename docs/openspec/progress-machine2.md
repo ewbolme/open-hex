@@ -4,8 +4,9 @@
 | :--- | :--- | :--- |
 | 10 `naval_and_air_ops` | `cut-10-naval-and-air-ops` | `VERIFIED` (171/171 native, 2/2 `wasm32`, test audit and code critic approved); pushed |
 | 17 `europe_atlantic_scenario` | `cut-17-europe-atlantic-scenario` | `VERIFIED` (155/155 native, 2/2 `wasm32`, test audit and code critic approved); peer-reviewed by Machine 1 and answered; merged into `goal-mode` |
-| 13 `standard_ai` | `cut-13-standard-ai` | Design reviewed (2 rounds); build in progress and re-scoped on 2027-01-01 to believable play (DEC-M2-122, DEC-M2-123): AI version 1 passes its locked tests; pack corrections and AI version 2 follow, judged by the gym |
+| 13 `standard_ai` | `cut-13-standard-ai` | `VERIFIED` as the functional AI, version 1 (194 crate tests, 5 on `wasm32`, test audit and code critic approved, eight whole games on the real pack); play quality moved to Cut 19 (DEC-M2-145); pushed; waits for Machine 1's review |
 | 18 `ai_gym` | `cut-18-ai-gym` | `VERIFIED` (296/296 native, empty on `wasm32`, test audit and code critic approved, live checks on the real pack); pushed; waits for Machine 1's review |
+| 19 `ai_play_quality` | none yet | Registered in the brief; no design yet. Input: `docs/openspec/specs/ai_play_quality/scope_from_standard_ai.md`. Waits for the owner's go-ahead |
 | 14 `wasm_bridge` | `cut-14-wasm-bridge` | On hold by the owner's decision of 2027-01-01 |
 | 15 `map_renderer` | `cut-15-map-renderer` | On hold by the owner's decision of 2027-01-01 |
 | 16 `web_client` | `cut-16-web-client` | On hold by the owner's decision of 2027-01-01 |
@@ -18,6 +19,8 @@
 - After Cut 17, with current `goal-mode` merged in (Cut 10 and DEC-088): 939 workspace tests passed, `wasm32` hash tests 2/2, `clippy` and `xtask check` clean.
 
 - After Cut 18 (`088db4a`, stacked on the unfinished Cut 13): 1,487 workspace tests passed and 2 failed (the harness's two AI hash tests, which wait on the recorded value of the Cut 13 build); `clippy` and `xtask check` clean. Gym figures on the real pack are in `docs/openspec/specs/ai_gym/handoff_notes.md`.
+
+- After Cut 13 (2027-01-01): 1,521 workspace tests passed, 5 `wasm32` tests passed (with both AI hash tests), `clippy` and `xtask check` clean, the harness's six release tests over eight whole games on the real pack passed. Cost figures and the faults of play are in `docs/openspec/specs/standard_ai/handoff_notes.md`.
 
 ## Open notes
 
