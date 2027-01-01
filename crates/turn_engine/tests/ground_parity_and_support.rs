@@ -9,14 +9,17 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::{
-    insert_task_force_via_checkpoint, land_only_parity_bundle, major_nation, sandbox_hex_id,
-    sandbox_world, slug, spawn_air_wing, spawn_land_unit, with_checkpoint_override,
+    insert_task_force_via_checkpoint, land_only_parity_bundle, major_nation,
+    pin_autumn_weather_clear, sandbox_bundle, sandbox_hex_id, sandbox_world, slug, spawn_air_wing,
+    spawn_land_unit, with_checkpoint_override,
 };
 use fog_of_war::{ApplyActionError, CombatDomain, FowErrorCode, SimulationEngine};
 use ground_and_supply::GroundSliceEngine;
+use scenario_schema::CanonicalHexOverride;
 use sim_core::{
-    ActiveAirDirectiveKind, CombatSupportInput, CommandableEntityRef, GroundAction, HexCoord,
-    NavalAirAction, PlayableSide, TurnAction, WeatherState, WorldState,
+    ActiveAirDirectiveKind, AirDirectiveKind, CombatSupportInput, CommandableEntityRef,
+    GroundAction, HexCoord, HexDir, NavalAirAction, PlayableSide, TurnAction, WeatherState,
+    WorldState,
 };
 use turn_engine::TurnEngine;
 
@@ -247,6 +250,66 @@ fn build_supported_attack_world(match_seed: u64) -> WorldState {
     )
 }
 
+/// Builds a pinned-`Clear` Autumn `WorldState` seeded for a supported `AmphibiousAssault` on
+/// German port `(7, 5)` with UK marines, landing Task Force, UK CAS wing, and German interceptor.
+fn build_amphibious_assault_world(match_seed: u64) -> WorldState {
+    let mut bundle = sandbox_bundle();
+    pin_autumn_weather_clear(&mut bundle);
+    let mut world = WorldState::from_scenario(bundle, match_seed).expect("amphibious world");
+    spawn_land_unit(
+        &mut world,
+        "uk_marines",
+        "infantry_div",
+        major_nation("uk"),
+        "uk_theater_west",
+        HexCoord::new(5, 5),
+    );
+    spawn_land_unit(
+        &mut world,
+        "germany_port_garrison",
+        "infantry_div",
+        major_nation("germany"),
+        "germany_theater_west",
+        HexCoord::new(7, 5),
+    );
+    spawn_air_wing(
+        &mut world,
+        "uk_amphib_cas",
+        major_nation("uk"),
+        "uk_theater_west",
+        HexCoord::new(5, 4),
+        Some((
+            ActiveAirDirectiveKind::CloseAirSupport,
+            HexCoord::new(7, 5),
+            1,
+        )),
+    );
+    spawn_air_wing(
+        &mut world,
+        "germany_amphib_interceptor",
+        major_nation("germany"),
+        "germany_theater_west",
+        HexCoord::new(8, 4),
+        Some((
+            ActiveAirDirectiveKind::AirSuperiority,
+            HexCoord::new(7, 5),
+            1,
+        )),
+    );
+    insert_task_force_via_checkpoint(
+        &world,
+        "uk_landing_task_force",
+        major_nation("uk"),
+        "uk_theater_west",
+        HexCoord::new(6, 5),
+        &[
+            ("uk_escort_destroyer", "destroyer", major_nation("uk")),
+            ("uk_landing_transport", "transport", major_nation("uk")),
+        ],
+        None,
+    )
+}
+
 /// Verifies deliberate `AttackHex` resolves CAS and shore bombardment before ground combat, emits
 /// the air-support report before the ground report, and unconditionally clears `combat_support`
 /// afterward (`G-3`, `INV-6`).
@@ -288,11 +351,10 @@ fn deliberate_attack_hex_orders_support_before_combat_and_clears_combat_support(
     );
 }
 
-/// Verifies invalid `AttackHex` (validator rejection and `action_seq == u64::MAX` pre-check)
-/// rejects with zero world mutation, zero CAS sortie losses, and `is_poisoned() == false` (`G-3`,
-/// `G-7`, `INV-3`, `INV-6`).
+/// Verifies a validator-rejected `AttackHex` returns `ApplyActionError::Validation` with zero
+/// world mutation, zero CAS losses, and `!is_poisoned()` (`G-3`, `G-7`, `INV-3`, `INV-6`).
 #[test]
-fn invalid_attack_hex_rejects_without_running_support_or_poisoning_session() {
+fn validator_rejected_attack_hex_skips_support_and_never_poisons() {
     let mut engine = TurnEngine::new(build_supported_attack_world(203)).expect("init TurnEngine");
     let hash_before = engine.state_hash();
 
@@ -316,9 +378,16 @@ fn invalid_attack_hex_rejects_without_running_support_or_poisoning_session() {
             .strength_bps,
         sim_core::BPS_SCALE
     );
+}
 
+/// Verifies `AttackHex` at `action_seq == u64::MAX` rejects at Step 1 pre-check with
+/// `FowErrorCode::IntegerOverflow`, zero CAS losses, zero mutation, and `!is_poisoned()` (`G-3`,
+/// `G-7`, `INV-3`, `INV-6`).
+#[test]
+fn action_seq_overflow_attack_hex_rejects_before_support_without_poisoning() {
+    let base_engine = TurnEngine::new(build_supported_attack_world(203)).expect("init TurnEngine");
     let max_action_seq_world =
-        with_checkpoint_override(engine.world().expect("world"), |dynamic| {
+        with_checkpoint_override(base_engine.world().expect("world"), |dynamic| {
             dynamic.turn_meta.action_seq = u64::MAX;
         });
     let mut overflow_engine = TurnEngine::from_world_unmodified(max_action_seq_world);
@@ -401,10 +470,28 @@ fn attack_hex_unconditionally_clears_stale_combat_support() {
 /// bombardment combat support (`G-3`, `INV-6`).
 #[test]
 fn surprise_encounter_never_invokes_combat_support() {
-    let mut world = sandbox_world(205);
-    world
-        .set_hex_owner(sandbox_hex_id(5, 1), Some(major_nation("germany")))
-        .expect("germany owns (5, 1)");
+    let mut bundle = sandbox_bundle();
+    // Add a symmetric strait edge between (4, 1) and (5, 1) so hostile ZOC does not halt the
+    // move at (4, 1) and the 4-MP path [(3, 1), (4, 1), (5, 1)] enters unseen (5, 1).
+    bundle.map.hex_overrides.insert(
+        sandbox_hex_id(4, 1),
+        CanonicalHexOverride {
+            strait_edges: BTreeSet::from([HexDir::SE]),
+            ..CanonicalHexOverride::default()
+        },
+    );
+    bundle.map.hex_overrides.insert(
+        sandbox_hex_id(5, 1),
+        CanonicalHexOverride {
+            initial_owner: Some(major_nation("germany")),
+            strait_edges: BTreeSet::from([HexDir::NW]),
+            ..CanonicalHexOverride::default()
+        },
+    );
+    scenario_schema::validate_canonical_bundle(&bundle)
+        .expect("strait-edged surprise ambush bundle must be canonical");
+
+    let mut world = WorldState::from_scenario(bundle, 205).expect("surprise ambush world");
     spawn_land_unit(
         &mut world,
         "germany_ambush_defender",
@@ -484,61 +571,7 @@ fn surprise_encounter_never_invokes_combat_support() {
 /// `INV-6`).
 #[test]
 fn amphibious_assault_resolves_single_support_pass_and_clears_support() {
-    let mut world = sandbox_world(206);
-    spawn_land_unit(
-        &mut world,
-        "uk_marines",
-        "infantry_div",
-        major_nation("uk"),
-        "uk_theater_west",
-        HexCoord::new(5, 5),
-    );
-    spawn_land_unit(
-        &mut world,
-        "germany_port_garrison",
-        "infantry_div",
-        major_nation("germany"),
-        "germany_theater_west",
-        HexCoord::new(7, 5),
-    );
-    spawn_air_wing(
-        &mut world,
-        "uk_amphib_cas",
-        major_nation("uk"),
-        "uk_theater_west",
-        HexCoord::new(5, 4),
-        Some((
-            ActiveAirDirectiveKind::CloseAirSupport,
-            HexCoord::new(7, 5),
-            1,
-        )),
-    );
-    spawn_air_wing(
-        &mut world,
-        "germany_amphib_interceptor",
-        major_nation("germany"),
-        "germany_theater_west",
-        HexCoord::new(8, 4),
-        Some((
-            ActiveAirDirectiveKind::AirSuperiority,
-            HexCoord::new(7, 5),
-            1,
-        )),
-    );
-
-    let world = insert_task_force_via_checkpoint(
-        &world,
-        "uk_landing_task_force",
-        major_nation("uk"),
-        "uk_theater_west",
-        HexCoord::new(6, 5),
-        &[
-            ("uk_escort_destroyer", "destroyer", major_nation("uk")),
-            ("uk_landing_transport", "transport", major_nation("uk")),
-        ],
-        None,
-    );
-    let mut engine = TurnEngine::new(world).expect("init TurnEngine");
+    let mut engine = TurnEngine::new(build_amphibious_assault_world(206)).expect("init TurnEngine");
 
     let _ = engine
         .apply_action(&TurnAction::NavalAir {
@@ -549,27 +582,26 @@ fn amphibious_assault_resolves_single_support_pass_and_clears_support() {
         })
         .expect("embark uk_marines");
 
-    // Advance to Turn 2 UK so embarked uk_marines has fresh readiness; re-issue Germany's
-    // AirSuperiority directive on Germany's turn and UK's CAS directive on Turn 2 UK.
+    // Advance to Turn 2 UK so embarked uk_marines has fresh readiness; re-issue directives under
+    // pinned Clear Autumn weather.
     let _ = engine.end_turn().expect("Turn 1 UK -> USA");
     let _ = engine.end_turn().expect("Turn 1 USA -> Germany");
     let _ = engine
         .apply_action(&TurnAction::NavalAir {
             action: NavalAirAction::SetAirDirective {
                 air_wing_id: slug("germany_amphib_interceptor"),
-                directive: sim_core::AirDirectiveKind::AirSuperiority,
+                directive: AirDirectiveKind::AirSuperiority,
                 target_hex: HexCoord::new(7, 5),
                 radius_hexes: 1,
             },
         })
         .expect("set Turn 1 Germany AirSuperiority directive");
     let _ = engine.end_turn().expect("Turn 1 Germany -> Turn 2 UK");
-
     let _ = engine
         .apply_action(&TurnAction::NavalAir {
             action: NavalAirAction::SetAirDirective {
                 air_wing_id: slug("uk_amphib_cas"),
-                directive: sim_core::AirDirectiveKind::CloseAirSupport,
+                directive: AirDirectiveKind::CloseAirSupport,
                 target_hex: HexCoord::new(7, 5),
                 radius_hexes: 1,
             },

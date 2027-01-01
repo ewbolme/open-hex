@@ -10,8 +10,8 @@ use campaign_and_events::{
     resolve_expired_pending_decisions,
 };
 use common::{
-    add_atlantic_convoy_route, land_only_parity_bundle, major_nation, safe_i64, sandbox_bundle,
-    slug,
+    apply_replay_steps_manually, land_only_parity_bundle, multi_domain_bundle,
+    multi_domain_replay_steps, slug,
 };
 use economy_and_production::{
     advance_power_production_queue, execute_economy_action, resolve_convoy_routes,
@@ -27,8 +27,8 @@ use naval_and_air_ops::{
     resolve_convoy_operations,
 };
 use sim_core::{
-    CampaignAction, CommandableEntityRef, EconomyAction, GroundAction, HexCoord, NavalAirAction,
-    ScenarioBundle, StaticScenario, TurnAction, WorldState, WorldStateHash,
+    CommandableEntityRef, GroundAction, HexCoord, StaticScenario, TurnAction, WorldState,
+    WorldStateHash,
 };
 use turn_engine::{ReplayStep, replay_from_static_scenario, replay_steps};
 
@@ -68,77 +68,6 @@ fn land_parity_steps() -> Vec<ReplayStep> {
             },
         }),
         ReplayStep::EndTurn,
-        ReplayStep::EndTurn,
-        ReplayStep::Action(TurnAction::Ground {
-            action: GroundAction::MoveUnit {
-                unit_id: slug("germany_infantry_1"),
-                path: vec![HexCoord::new(8, 1)],
-            },
-        }),
-        ReplayStep::EndTurn,
-    ]
-}
-
-/// Builds the canonical 2-round multi-domain [`ScenarioBundle`] with active USA -> UK convoys.
-fn multi_domain_bundle() -> ScenarioBundle {
-    let mut bundle = sandbox_bundle();
-    bundle
-        .factions
-        .major_powers
-        .get_mut("usa")
-        .expect("usa")
-        .initial_belligerent = true;
-    add_atlantic_convoy_route(&mut bundle);
-    bundle
-}
-
-/// Builds the 2-round multi-domain [`ReplayStep`] sequence exercising all four domains and round
-/// rollover.
-fn multi_domain_steps() -> Vec<ReplayStep> {
-    vec![
-        ReplayStep::BeginStage2,
-        ReplayStep::Action(TurnAction::Economy {
-            action: EconomyAction::InvestResearch {
-                tech_track_id: slug("armor"),
-                ic_spend: safe_i64(10),
-            },
-        }),
-        ReplayStep::Action(TurnAction::Campaign {
-            action: CampaignAction::InfluenceMinor {
-                minor_nation_id: slug("norway"),
-                ic_spend: safe_i64(10),
-            },
-        }),
-        ReplayStep::Action(TurnAction::Ground {
-            action: GroundAction::ReassignCommand {
-                target: CommandableEntityRef::GroundUnit {
-                    id: slug("uk_infantry_1"),
-                },
-                new_command_node_id: slug("uk_theater_reserve"),
-            },
-        }),
-        ReplayStep::FinishStage2,
-        ReplayStep::Action(TurnAction::Ground {
-            action: GroundAction::MoveUnit {
-                unit_id: slug("uk_infantry_1"),
-                path: vec![HexCoord::new(3, 1)],
-            },
-        }),
-        ReplayStep::Action(TurnAction::NavalAir {
-            action: NavalAirAction::AssembleTaskForce {
-                port_hex: HexCoord::new(5, 5),
-                ship_ids: vec![slug("uk_destroyer_1")],
-                sea_hex: HexCoord::new(6, 5),
-                command_node_id: slug("uk_theater_west"),
-                owner_nation: major_nation("uk"),
-            },
-        }),
-        ReplayStep::EndTurn,
-        ReplayStep::Action(TurnAction::Ground {
-            action: GroundAction::EntrenchUnit {
-                unit_id: slug("usa_infantry_1"),
-            },
-        }),
         ReplayStep::EndTurn,
         ReplayStep::Action(TurnAction::Ground {
             action: GroundAction::MoveUnit {
@@ -198,7 +127,7 @@ fn compute_independent_multi_domain_oracle_hash(match_seed: u64) -> WorldStateHa
     let _ = evaluate_victory(&mut world, false).expect("oracle round 1 victory");
     let _ = start_power_economy_turn(&mut world, &slug("uk")).expect("oracle uk opening economy");
 
-    for step in multi_domain_steps() {
+    for step in multi_domain_replay_steps() {
         match step {
             ReplayStep::BeginStage2 | ReplayStep::FinishStage2 => {}
             ReplayStep::Action(TurnAction::Economy { action }) => {
@@ -247,20 +176,7 @@ fn wasm_land_only_turn_engine_matches_ground_slice_engine_and_pinned_digest() {
 
     let mut ground_engine =
         GroundSliceEngine::from_static_scenario(scenario.clone(), 601).expect("GroundSliceEngine");
-    for step in &steps {
-        match step {
-            ReplayStep::BeginStage2 => ground_engine.begin_stage2().expect("begin Stage 2"),
-            ReplayStep::FinishStage2 => {
-                let _ = ground_engine.finish_stage2().expect("finish Stage 2");
-            }
-            ReplayStep::Action(action) => {
-                let _ = ground_engine.apply_action(action).expect("apply action");
-            }
-            ReplayStep::EndTurn => {
-                let _ = ground_engine.end_turn().expect("end turn");
-            }
-        }
-    }
+    apply_replay_steps_manually(&mut ground_engine, &steps);
     let expected_hash = ground_engine.state_hash();
     assert_eq!(
         expected_hash.to_hex(),
@@ -294,7 +210,7 @@ fn wasm_multi_domain_replay_matches_independent_oracle_and_pinned_digest() {
 
     let scenario =
         StaticScenario::from_bundle(multi_domain_bundle()).expect("multi-domain static scenario");
-    let steps = multi_domain_steps();
+    let steps = multi_domain_replay_steps();
 
     let (_, first_outcome) =
         replay_from_static_scenario(scenario.clone(), 602, &steps).expect("first replay");

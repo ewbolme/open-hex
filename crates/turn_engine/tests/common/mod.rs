@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::str::FromStr;
 
-use fog_of_war::testkit::{ConformanceFixture, EngineCapabilities};
+use fog_of_war::SimulationEngine;
 use scenario_schema::{
     AirWingPlacement, CanonicalHexOverride, CommandNodeDef, DecisionOptionDef, DecisionSpec,
     DeclarativeEventDef, EconomySpec, EventEffect, FactionsSpec, GroundUnitPlacement, MapBundle,
@@ -17,15 +17,16 @@ use sim_core::{
     ActiveAirDirective, ActiveAirDirectiveKind, ActiveConvoyMissionKind, AirWingState,
     AirWingTypeDef, BPS_SCALE, CANONICAL_HASH_VERSION, CalendarSpec, CampaignAction, CommandNodeId,
     CommandNodeKind, CommandableEntityRef, ConditionExpr, ConvoyMissionAssignment, ConvoyRouteDef,
-    EconomyAction, EventsSpec, FactoryRules, FixedAttachmentState, GroundAction,
-    GroundUnitLocation, GroundUnitState, GroundUnitTypeDef, HexCoord, HexId, HexRect,
-    InitialAlignment, MajorPowerDef, MaterialMap, MinorNationDef, NationId, NavalAirAction,
-    NavalShipClass, NavalShipTypeDef, PlayableSide, PortShipState, RULESET_VERSION, RoleArchetype,
-    RoleBindingDef, RoleId, SCHEMA_VERSION, SafeI64, ScenarioBundle, ScenarioMeta, SeaZoneDef,
-    Season, ShipRecord, SideDef, StaffStageDef, StaffStagePhase, TaskForceState, TechSpec,
-    TechTierModifiers, TechTrackDef, TerrainType, TurnAction, UnitTypesSpec, VeterancyXp,
-    WeatherSpec, WeatherState, WeatherZoneDef, WorldDynamicState, WorldState,
+    EconomyAction, EventsSpec, FactoryRules, GroundAction, GroundUnitLocation, GroundUnitState,
+    GroundUnitTypeDef, HexCoord, HexId, HexRect, InitialAlignment, MajorPowerDef, MaterialMap,
+    MinorNationDef, NationId, NavalAirAction, NavalShipClass, NavalShipTypeDef, PlayableSide,
+    RULESET_VERSION, RoleArchetype, RoleBindingDef, RoleId, SCHEMA_VERSION, SafeI64,
+    ScenarioBundle, ScenarioMeta, SeaZoneDef, Season, ShipRecord, SideDef, StaffStageDef,
+    StaffStagePhase, TaskForceState, TechSpec, TechTierModifiers, TechTrackDef, TerrainType,
+    TurnAction, UnitTypesSpec, VeterancyXp, WeatherSpec, WeatherState, WeatherZoneDef,
+    WorldDynamicState, WorldState,
 };
+use turn_engine::ReplayStep;
 
 /// Map width of the canonical `12x6` `turn_engine` integration sandbox.
 pub const SANDBOX_WIDTH: u16 = 12;
@@ -137,7 +138,7 @@ fn sandbox_staff_cycle() -> Vec<StaffStageDef> {
 }
 
 /// Builds canonical high-command and theater role bindings for one major power.
-fn build_power_roles(
+pub fn build_power_roles(
     prefix: &str,
     high_command_node: &str,
     theater_nodes: &[(&str, &str)],
@@ -1047,130 +1048,14 @@ pub fn land_only_parity_bundle() -> ScenarioBundle {
     bundle
 }
 
-/// Inserts a standard Axis major power `italy` owning capital `(9, 4)` and land hex `(9, 3)`.
-pub fn add_axis_italy(bundle: &mut ScenarioBundle, initial_belligerent: bool) {
-    bundle.factions.major_powers.insert(
-        slug("italy"),
-        MajorPowerDef {
-            side_id: slug("axis"),
-            initial_belligerent,
-            initial_morale_bps: 7_500,
-            initial_mobilization_bps: 5_000,
-            capitulation_threshold_bps: 2_000,
-            capital_hex: HexCoord::new(9, 4),
-        },
-    );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(9, 4),
-        CanonicalHexOverride {
-            terrain: Some(TerrainType::Urban),
-            weather_zone_id: Some(slug("continental")),
-            initial_owner: Some(major_nation("italy")),
-            city_name: Some("Rome".to_owned()),
-            victory_points: 6,
-            airfield_level: 1,
-            ..CanonicalHexOverride::default()
-        },
-    );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(9, 3),
-        CanonicalHexOverride {
-            weather_zone_id: Some(slug("continental")),
-            initial_owner: Some(major_nation("italy")),
-            ..CanonicalHexOverride::default()
-        },
-    );
-    bundle.oob.command_nodes.insert(
-        slug("italy_high_command"),
-        CommandNodeDef {
-            major_power_id: slug("italy"),
-            parent: None,
-            kind: CommandNodeKind::NationalHighCommand,
-        },
-    );
-    bundle.oob.command_nodes.insert(
-        slug("italy_theater_med"),
-        CommandNodeDef {
-            major_power_id: slug("italy"),
-            parent: Some(slug("italy_high_command")),
-            kind: CommandNodeKind::TheaterBranchCommand,
-        },
-    );
-    bundle.economy.initial_stockpiles.insert(
-        slug("italy"),
-        NationEconomyInit {
-            materials: material_map(&[("raw_materials", 80), ("steel", 40)]),
-            fuel: 120,
-            manpower: 4_000,
-        },
-    );
-    bundle.roles.power_roles.insert(
-        slug("italy"),
-        build_power_roles(
-            "italy",
-            "italy_high_command",
-            &[("italy_theater_role", "italy_theater_med")],
-        ),
-    );
-}
-
-/// Inserts an Axis aligned minor `hungary` under `germany` owning capital `(10, 4)`.
-pub fn add_axis_minor_hungary(bundle: &mut ScenarioBundle) {
-    bundle.factions.minor_nations.insert(
-        slug("hungary"),
-        MinorNationDef {
-            side_id: slug("axis"),
-            controlling_major_power: Some(slug("germany")),
-            default_command_node_id: Some(slug("germany_theater_west")),
-            initial_belligerent: true,
-            initial_alignment: None,
-            initial_morale_bps: 7_000,
-            initial_mobilization_bps: 4_000,
-            capitulation_threshold_bps: 2_000,
-            capital_hex: HexCoord::new(10, 4),
-            spawnable_midgame: false,
-        },
-    );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(10, 4),
-        CanonicalHexOverride {
-            weather_zone_id: Some(slug("continental")),
-            initial_owner: Some(minor_nation("hungary")),
-            city_name: Some("Budapest".to_owned()),
-            victory_points: 2,
-            airfield_level: 1,
-            ..CanonicalHexOverride::default()
-        },
-    );
-}
-
-/// Inserts an Allied aligned minor `philippines` under `usa` owning capital `(1, 3)`.
-pub fn add_usa_minor_philippines(bundle: &mut ScenarioBundle, initial_belligerent: bool) {
-    bundle.factions.minor_nations.insert(
-        slug("philippines"),
-        MinorNationDef {
-            side_id: slug("allies"),
-            controlling_major_power: Some(slug("usa")),
-            default_command_node_id: Some(slug("usa_theater_atlantic")),
-            initial_belligerent,
-            initial_alignment: None,
-            initial_morale_bps: 7_000,
-            initial_mobilization_bps: 4_000,
-            capitulation_threshold_bps: 2_000,
-            capital_hex: HexCoord::new(1, 3),
-            spawnable_midgame: false,
-        },
-    );
-    bundle.map.hex_overrides.insert(
-        sandbox_hex_id(1, 3),
-        CanonicalHexOverride {
-            initial_owner: Some(minor_nation("philippines")),
-            city_name: Some("Manila".to_owned()),
-            victory_points: 2,
-            airfield_level: 1,
-            ..CanonicalHexOverride::default()
-        },
-    );
+/// Pins `Season::Autumn` weather transitions across all zones to 100% `Clear` so Turn-2
+/// amphibious and air tests never roll random storm weather.
+pub fn pin_autumn_weather_clear(bundle: &mut ScenarioBundle) {
+    for weather_zone in bundle.weather.zones.values_mut() {
+        weather_zone
+            .transitions
+            .insert(Season::Autumn, [10_000, 0, 0, 0]);
+    }
 }
 
 /// Inserts an active USA -> UK sea convoy route (`atlantic_convoy`) across `sz_west -> sz_mid -> sz_east`.
@@ -1187,6 +1072,99 @@ pub fn add_atlantic_convoy_route(bundle: &mut ScenarioBundle) {
             fuel: 30,
         },
     );
+}
+
+/// Builds the canonical 2-round multi-domain [`ScenarioBundle`] with belligerent USA and active
+/// USA -> UK sea convoys shared between replay and `wasm32` parity tests.
+pub fn multi_domain_bundle() -> ScenarioBundle {
+    let mut bundle = sandbox_bundle();
+    bundle
+        .factions
+        .major_powers
+        .get_mut("usa")
+        .expect("usa")
+        .initial_belligerent = true;
+    add_atlantic_convoy_route(&mut bundle);
+    bundle
+}
+
+/// Builds the 2-round multi-domain [`ReplayStep`] sequence mixing Stage-2-framed and direct turns
+/// across all four domains and round rollover.
+pub fn multi_domain_replay_steps() -> Vec<ReplayStep> {
+    vec![
+        ReplayStep::BeginStage2,
+        ReplayStep::Action(TurnAction::Economy {
+            action: EconomyAction::InvestResearch {
+                tech_track_id: slug("armor"),
+                ic_spend: safe_i64(10),
+            },
+        }),
+        ReplayStep::Action(TurnAction::Campaign {
+            action: CampaignAction::InfluenceMinor {
+                minor_nation_id: slug("norway"),
+                ic_spend: safe_i64(10),
+            },
+        }),
+        ReplayStep::Action(TurnAction::Ground {
+            action: GroundAction::ReassignCommand {
+                target: CommandableEntityRef::GroundUnit {
+                    id: slug("uk_infantry_1"),
+                },
+                new_command_node_id: slug("uk_theater_reserve"),
+            },
+        }),
+        ReplayStep::FinishStage2,
+        ReplayStep::Action(TurnAction::Ground {
+            action: GroundAction::MoveUnit {
+                unit_id: slug("uk_infantry_1"),
+                path: vec![HexCoord::new(3, 1)],
+            },
+        }),
+        ReplayStep::Action(TurnAction::NavalAir {
+            action: NavalAirAction::AssembleTaskForce {
+                port_hex: HexCoord::new(5, 5),
+                ship_ids: vec![slug("uk_destroyer_1")],
+                sea_hex: HexCoord::new(6, 5),
+                command_node_id: slug("uk_theater_west"),
+                owner_nation: major_nation("uk"),
+            },
+        }),
+        ReplayStep::EndTurn,
+        ReplayStep::Action(TurnAction::Ground {
+            action: GroundAction::EntrenchUnit {
+                unit_id: slug("usa_infantry_1"),
+            },
+        }),
+        ReplayStep::EndTurn,
+        ReplayStep::Action(TurnAction::Ground {
+            action: GroundAction::MoveUnit {
+                unit_id: slug("germany_infantry_1"),
+                path: vec![HexCoord::new(8, 1)],
+            },
+        }),
+        ReplayStep::EndTurn,
+    ]
+}
+
+/// Applies `steps` directly through [`SimulationEngine`] methods as a manual reference driver.
+pub fn apply_replay_steps_manually<Engine: SimulationEngine>(
+    engine: &mut Engine,
+    steps: &[ReplayStep],
+) {
+    for step in steps {
+        match step {
+            ReplayStep::BeginStage2 => engine.begin_stage2().expect("begin Stage 2"),
+            ReplayStep::FinishStage2 => {
+                let _ = engine.finish_stage2().expect("finish Stage 2");
+            }
+            ReplayStep::Action(action) => {
+                let _ = engine.apply_action(action).expect("apply action");
+            }
+            ReplayStep::EndTurn => {
+                let _ = engine.end_turn().expect("end turn");
+            }
+        }
+    }
 }
 
 /// Builds a declarative decision event targeting `target_power_slug` with explicit options.
@@ -1302,34 +1280,6 @@ pub fn spawn_air_wing(
         .expect("add_air_wing must succeed");
 }
 
-/// Spawns a full-HP docked port ship on `world`.
-pub fn spawn_port_ship(
-    world: &mut WorldState,
-    ship_slug: &str,
-    ship_type_slug: &str,
-    owner_nation: NationId,
-    command_node_slug: &str,
-    port_coordinate: HexCoord,
-) {
-    let port_hex = world
-        .hex_id(port_coordinate)
-        .expect("valid port coordinate");
-    world
-        .add_port_ship(
-            slug(ship_slug),
-            PortShipState {
-                unit_type_id: slug(ship_type_slug),
-                owner_nation,
-                command_node_id: slug(command_node_slug),
-                port_hex,
-                hp_bps: BPS_SCALE,
-                veterancy: VeterancyXp::ZERO,
-                refit_tier: 0,
-            },
-        )
-        .expect("add_port_ship must succeed");
-}
-
 /// Inserts a sea Task Force into `world` via checkpoint reconstruction with optional convoy mission.
 pub fn insert_task_force_via_checkpoint(
     world: &WorldState,
@@ -1376,75 +1326,4 @@ pub fn insert_task_force_via_checkpoint(
             },
         );
     })
-}
-
-/// Adds a fixed attachment (fort/AA/coastal battery) on an owned land hex in `world`.
-pub fn add_fixed_attachment(
-    world: &mut WorldState,
-    attachment_slug: &str,
-    owner_power_slug: &str,
-    coordinate: HexCoord,
-    fort_bonus: u8,
-    aa_rating: u16,
-    coastal_battery: u16,
-) {
-    let hex_id = world.hex_id(coordinate).expect("valid land coordinate");
-    world
-        .add_fixed_attachment(FixedAttachmentState {
-            id: slug(attachment_slug),
-            owner_power: slug(owner_power_slug),
-            hex: hex_id,
-            fort_bonus,
-            aa_rating,
-            coastal_battery,
-        })
-        .expect("add_fixed_attachment must succeed");
-}
-
-/// Builds a full 4-domain [`ConformanceFixture`] (`supports_economy/campaign/naval_air = true`).
-pub fn build_conformance_fixture(match_seed: u64) -> ConformanceFixture {
-    ConformanceFixture {
-        initial_world: sandbox_world(match_seed),
-        capabilities: EngineCapabilities {
-            supports_economy: true,
-            supports_campaign: true,
-            supports_naval_air: true,
-        },
-        stage2_reassign_action: TurnAction::Ground {
-            action: GroundAction::ReassignCommand {
-                target: CommandableEntityRef::GroundUnit {
-                    id: slug("uk_infantry_1"),
-                },
-                new_command_node_id: slug("uk_theater_reserve"),
-            },
-        },
-        stage2_economy_action: Some(TurnAction::Economy {
-            action: EconomyAction::InvestResearch {
-                tech_track_id: slug("armor"),
-                ic_spend: safe_i64(10),
-            },
-        }),
-        stage2_campaign_action: Some(TurnAction::Campaign {
-            action: CampaignAction::InfluenceMinor {
-                minor_nation_id: slug("norway"),
-                ic_spend: safe_i64(10),
-            },
-        }),
-        live_move_action: TurnAction::Ground {
-            action: GroundAction::MoveUnit {
-                unit_id: slug("uk_infantry_1"),
-                path: vec![HexCoord::new(3, 1)],
-            },
-        },
-        live_naval_air_action: Some(TurnAction::NavalAir {
-            action: NavalAirAction::AssembleTaskForce {
-                port_hex: HexCoord::new(5, 5),
-                ship_ids: vec![slug("uk_destroyer_1")],
-                sea_hex: HexCoord::new(6, 5),
-                command_node_id: slug("uk_theater_west"),
-                owner_nation: major_nation("uk"),
-            },
-        }),
-        viewport: sandbox_viewport(),
-    }
 }

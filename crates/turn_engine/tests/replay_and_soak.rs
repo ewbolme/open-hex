@@ -1,19 +1,22 @@
 //! Generic action-only replay (`replay_steps<E: SimulationEngine>`, `replay_from_static_scenario`),
-//! forward-only partial-commit failure indexing, and deterministic multi-domain soak execution
-//! driving `TurnEngine` with `tactical_executor::DeterministicTacticalExecutor` (`G-5`, `G-6`,
-//! `INV-1`, `INV-4`).
+//! empty-slice and victory outcomes, step-zero initialization error mapping, all engine error
+//! arms, forward-only partial-commit failure indexing, and deterministic multi-domain soak
+//! execution driving `TurnEngine` with `tactical_executor::DeterministicTacticalExecutor` (`G-5`,
+//! `G-6`, `INV-1`, `INV-4`).
 
 mod common;
 
 use common::{
-    add_atlantic_convoy_route, land_only_parity_bundle, major_nation, safe_i64, sandbox_bundle,
-    slug,
+    apply_replay_steps_manually, land_only_parity_bundle, major_nation, make_decision_event,
+    multi_domain_bundle, multi_domain_replay_steps, safe_i64, sandbox_bundle, sandbox_world, slug,
+    with_checkpoint_override,
 };
 use fog_of_war::{FowErrorCode, SimulationEngine, ValidationErrorCode};
 use ground_and_supply::GroundSliceEngine;
+use scenario_schema::{DeclarativeEventDef, EventEffect, GroundUnitPlacement, MobilizationUnitDef};
 use sim_core::{
-    AirDirectiveKind, CampaignAction, CommandableEntityRef, EconomyAction, GroundAction, HexCoord,
-    NavalAirAction, PlayableSide, StaticScenario, TurnAction,
+    AirDirectiveKind, BPS_SCALE, CampaignAction, CommandableEntityRef, ConditionExpr,
+    EconomyAction, GroundAction, HexCoord, PlayableSide, StaticScenario, TurnAction,
 };
 use tactical_executor::{
     AirDirectivePlan, AirWingObjective, DeterministicTacticalExecutor, FallbackPolicyMode,
@@ -21,92 +24,20 @@ use tactical_executor::{
     OperationalPosture, TacticalExecuteRequest, TacticalExecutor, TheaterPlanBundle,
 };
 use turn_engine::{
-    ReplayStep, ReplayStepError, TurnEngine, replay_from_static_scenario, replay_steps,
+    ReplayStep, ReplayStepError, TurnEngine, TurnEngineErrorCode, replay_from_static_scenario,
+    replay_steps,
 };
-
-/// Builds a multi-domain 2-round `Vec<ReplayStep>` mixing Stage-2-framed and direct turns.
-fn multi_domain_replay_steps() -> Vec<ReplayStep> {
-    vec![
-        // Turn 1 UK: Stage 2 economy + campaign + reassign, then live ground + naval.
-        ReplayStep::BeginStage2,
-        ReplayStep::Action(TurnAction::Economy {
-            action: EconomyAction::InvestResearch {
-                tech_track_id: slug("armor"),
-                ic_spend: safe_i64(10),
-            },
-        }),
-        ReplayStep::Action(TurnAction::Campaign {
-            action: CampaignAction::InfluenceMinor {
-                minor_nation_id: slug("norway"),
-                ic_spend: safe_i64(10),
-            },
-        }),
-        ReplayStep::Action(TurnAction::Ground {
-            action: GroundAction::ReassignCommand {
-                target: CommandableEntityRef::GroundUnit {
-                    id: slug("uk_infantry_1"),
-                },
-                new_command_node_id: slug("uk_theater_reserve"),
-            },
-        }),
-        ReplayStep::FinishStage2,
-        ReplayStep::Action(TurnAction::Ground {
-            action: GroundAction::MoveUnit {
-                unit_id: slug("uk_infantry_1"),
-                path: vec![HexCoord::new(3, 1)],
-            },
-        }),
-        ReplayStep::Action(TurnAction::NavalAir {
-            action: NavalAirAction::AssembleTaskForce {
-                port_hex: HexCoord::new(5, 5),
-                ship_ids: vec![slug("uk_destroyer_1")],
-                sea_hex: HexCoord::new(6, 5),
-                command_node_id: slug("uk_theater_west"),
-                owner_nation: major_nation("uk"),
-            },
-        }),
-        ReplayStep::EndTurn,
-        // Turn 1 USA: direct live turn without Stage 2.
-        ReplayStep::Action(TurnAction::Ground {
-            action: GroundAction::EntrenchUnit {
-                unit_id: slug("usa_infantry_1"),
-            },
-        }),
-        ReplayStep::EndTurn,
-        // Turn 1 Germany: direct live move + round rollover to Turn 2 UK.
-        ReplayStep::Action(TurnAction::Ground {
-            action: GroundAction::MoveUnit {
-                unit_id: slug("germany_infantry_1"),
-                path: vec![HexCoord::new(8, 1)],
-            },
-        }),
-        ReplayStep::EndTurn,
-    ]
-}
 
 /// Verifies `replay_steps` and `replay_from_static_scenario` reproduce exact per-turn and final
 /// `WorldStateHash` across Stage-2-framed and direct multi-domain turns (`G-5`, `INV-1`).
 #[test]
 fn replay_steps_and_from_static_scenario_reproduce_exact_multi_domain_hashes() {
-    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("static scenario");
+    let scenario = StaticScenario::from_bundle(multi_domain_bundle()).expect("static scenario");
     let steps = multi_domain_replay_steps();
 
     let mut manual_engine =
         TurnEngine::from_static_scenario(scenario.clone(), 501).expect("init manual engine");
-    for step in &steps {
-        match step {
-            ReplayStep::BeginStage2 => manual_engine.begin_stage2().expect("begin Stage 2"),
-            ReplayStep::FinishStage2 => {
-                let _ = manual_engine.finish_stage2().expect("finish Stage 2");
-            }
-            ReplayStep::Action(action) => {
-                let _ = manual_engine.apply_action(action).expect("apply action");
-            }
-            ReplayStep::EndTurn => {
-                let _ = manual_engine.end_turn().expect("end turn");
-            }
-        }
-    }
+    apply_replay_steps_manually(&mut manual_engine, &steps);
 
     let (replayed_engine, from_static_outcome) =
         replay_from_static_scenario(scenario.clone(), 501, &steps)
@@ -130,6 +61,106 @@ fn replay_steps_and_from_static_scenario_reproduce_exact_multi_domain_hashes() {
         replayed_engine.world().expect("world").compute_hash(),
         from_static_outcome.final_state_hash
     );
+}
+
+/// Verifies `replay_steps` on an empty `&[]` slice performs zero mutations and returns
+/// `steps_applied == 0` with the initial cursor and state hash (`G-5`, `INV-1`).
+#[test]
+fn replay_steps_empty_slice_returns_zero_steps_applied() {
+    let mut engine = TurnEngine::new(sandbox_world(505)).expect("init engine");
+    let expected_hash = engine.state_hash();
+
+    let outcome = replay_steps(&mut engine, &[]).expect("empty replay must succeed");
+    assert_eq!(outcome.steps_applied, 0);
+    assert_eq!(outcome.final_turn, 1);
+    assert_eq!(outcome.final_active_side, PlayableSide::Allies);
+    assert_eq!(outcome.final_active_power, slug("uk"));
+    assert_eq!(outcome.victor, None);
+    assert_eq!(outcome.final_state_hash, expected_hash);
+}
+
+/// Verifies `replay_from_static_scenario` populates `ReplayOutcome.victor == Some(_)` and exact
+/// `steps_applied` when replayed steps reach campaign victory (`G-5`, `INV-1`).
+#[test]
+fn replay_from_static_scenario_reports_victor_when_replay_reaches_victory() {
+    let mut bundle = sandbox_bundle();
+    bundle.events.events.insert(
+        slug("ev_replay_victory"),
+        make_decision_event(
+            "uk",
+            "opt_win",
+            vec![(
+                "opt_win",
+                vec![EventEffect::TriggerVictory {
+                    winner: PlayableSide::Allies,
+                }],
+            )],
+            1,
+        ),
+    );
+    let scenario = StaticScenario::from_bundle(bundle).expect("victory static scenario");
+    let steps = vec![
+        ReplayStep::BeginStage2,
+        ReplayStep::Action(TurnAction::Campaign {
+            action: CampaignAction::RespondDecision {
+                event_id: slug("ev_replay_victory"),
+                option_id: slug("opt_win"),
+            },
+        }),
+    ];
+
+    let (engine, outcome) =
+        replay_from_static_scenario(scenario, 506, &steps).expect("victory replay must succeed");
+    assert_eq!(outcome.steps_applied, 2);
+    assert_eq!(outcome.victor, Some(PlayableSide::Allies));
+    assert_eq!(engine.victor(), Some(PlayableSide::Allies));
+    assert_eq!(outcome.final_state_hash, engine.state_hash());
+}
+
+/// Verifies `replay_from_static_scenario` surfaces Turn-1 `TurnEngine::new` closure faults at
+/// `step_index == 0` under `ReplayStepError::Initialization` (`G-5`, `G-7`).
+#[test]
+fn replay_from_static_scenario_reports_step_zero_initialization_error() {
+    let mut bundle = sandbox_bundle();
+    // Suffix u64::MAX - 1 sets StaticScenario::initial_next_entity_seq == u64::MAX, causing the
+    // Round-1 SpawnUnit inside TurnEngine::new to fail with IntegerOverflow.
+    bundle.oob.ground_units.insert(
+        slug("dyn_u_18446744073709551614"),
+        GroundUnitPlacement {
+            unit_type_id: slug("infantry_div"),
+            owner_nation: major_nation("uk"),
+            command_node_id: slug("uk_theater_west"),
+            hex: HexCoord::new(1, 0),
+            strength_bps: BPS_SCALE,
+            experience_bps: 0,
+        },
+    );
+    bundle.events.events.insert(
+        slug("ev_turn_1_spawn_overflow"),
+        DeclarativeEventDef {
+            one_shot: true,
+            condition: ConditionExpr::TurnAtLeast { turn: 1 },
+            decision_prompt: None,
+            effects: vec![EventEffect::SpawnUnit {
+                unit: MobilizationUnitDef {
+                    unit_type_id: slug("infantry_div"),
+                    hex: HexCoord::new(3, 1),
+                },
+                owner_nation: major_nation("uk"),
+                command_node_id: Some(slug("uk_theater_west")),
+            }],
+        },
+    );
+    let scenario = StaticScenario::from_bundle(bundle).expect("overflow static scenario");
+
+    let error = replay_from_static_scenario(scenario, 507, &[ReplayStep::EndTurn])
+        .expect_err("Turn-1 SpawnUnit overflow must fail initialization at step_index 0");
+    assert_eq!(error.step_index, 0);
+    assert!(matches!(
+        error.cause,
+        ReplayStepError::Initialization(ref init_error)
+            if init_error.code == TurnEngineErrorCode::Fow(FowErrorCode::IntegerOverflow)
+    ));
 }
 
 /// Verifies `replay_steps<E: SimulationEngine>` works generically over `GroundSliceEngine` and
@@ -177,8 +208,6 @@ fn replay_steps_runs_generically_on_ground_slice_engine_with_turn_engine_parity(
 #[test]
 fn replay_steps_preserves_forward_only_prefix_and_reports_exact_failing_index() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("static scenario");
-
-    // Prefix steps 0..2 succeed; step 2 fails validation (empty movement path).
     let validation_fail_steps = vec![
         ReplayStep::BeginStage2,
         ReplayStep::FinishStage2,
@@ -195,8 +224,7 @@ fn replay_steps_preserves_forward_only_prefix_and_reports_exact_failing_index() 
     let _ = replay_steps(&mut prefix_oracle, &validation_fail_steps[..2])
         .expect("prefix steps 0..2 must succeed");
 
-    let mut target_engine =
-        TurnEngine::from_static_scenario(scenario.clone(), 503).expect("target");
+    let mut target_engine = TurnEngine::from_static_scenario(scenario, 503).expect("target");
     let validation_error = replay_steps(&mut target_engine, &validation_fail_steps)
         .expect_err("step 2 must fail validation");
     assert_eq!(validation_error.step_index, 2);
@@ -207,21 +235,77 @@ fn replay_steps_preserves_forward_only_prefix_and_reports_exact_failing_index() 
     ));
     assert_eq!(target_engine.state_hash(), prefix_oracle.state_hash());
     assert_eq!(target_engine.stage(), prefix_oracle.stage());
+}
 
-    // Step 1 fails engine stage check (`BeginStage2` twice -> FowErrorCode::StageViolation).
-    let mut stage_engine = TurnEngine::from_static_scenario(scenario, 503).expect("stage target");
-    let stage_error = replay_steps(
-        &mut stage_engine,
-        &[ReplayStep::BeginStage2, ReplayStep::BeginStage2],
-    )
-    .expect_err("duplicate BeginStage2 must fail at step_index 1");
-    assert_eq!(stage_error.step_index, 1);
-    assert!(matches!(
-        stage_error.cause,
-        ReplayStepError::Engine(ref fow_error)
-            if fow_error.code == FowErrorCode::StageViolation
-    ));
-    assert!(!stage_engine.is_poisoned());
+/// Verifies `replay_steps` maps engine failures across `BeginStage2`, `FinishStage2`, `EndTurn`,
+/// and `Action` (`ApplyActionError::Engine`) with exact 0-based `step_index` (`G-5`, `INV-3`).
+#[test]
+fn replay_steps_maps_all_engine_error_arms_with_exact_step_index() {
+    let fresh_world = sandbox_world(508);
+    let max_action_seq_world = with_checkpoint_override(&fresh_world, |dynamic| {
+        dynamic.turn_meta.action_seq = u64::MAX;
+    });
+    let mut victorious_world = fresh_world.clone();
+    victorious_world
+        .set_victor(PlayableSide::Allies)
+        .expect("set victor");
+    let entrench_step = ReplayStep::Action(TurnAction::Ground {
+        action: GroundAction::EntrenchUnit {
+            unit_id: slug("uk_infantry_1"),
+        },
+    });
+
+    let cases = [
+        (
+            "duplicate_begin_stage2",
+            TurnEngine::new(fresh_world.clone()).expect("init engine"),
+            vec![ReplayStep::BeginStage2, ReplayStep::BeginStage2],
+            1_usize,
+            FowErrorCode::StageViolation,
+        ),
+        (
+            "finish_stage2_in_turn_start",
+            TurnEngine::new(fresh_world.clone()).expect("init engine"),
+            vec![ReplayStep::FinishStage2],
+            0_usize,
+            FowErrorCode::StageViolation,
+        ),
+        (
+            "end_turn_during_stage2",
+            TurnEngine::new(fresh_world).expect("init engine"),
+            vec![ReplayStep::BeginStage2, ReplayStep::EndTurn],
+            1_usize,
+            FowErrorCode::StageViolation,
+        ),
+        (
+            "action_at_u64_max_action_seq",
+            TurnEngine::from_world_unmodified(max_action_seq_world),
+            vec![entrench_step.clone()],
+            0_usize,
+            FowErrorCode::IntegerOverflow,
+        ),
+        (
+            "action_post_victory",
+            TurnEngine::from_world_unmodified(victorious_world),
+            vec![entrench_step],
+            0_usize,
+            FowErrorCode::MatchEnded,
+        ),
+    ];
+
+    for (case_label, mut engine, steps, expected_index, expected_code) in cases {
+        let error = replay_steps(&mut engine, &steps).expect_err(case_label);
+        assert_eq!(error.step_index, expected_index, "{case_label}");
+        assert!(
+            matches!(
+                error.cause,
+                ReplayStepError::Engine(ref fow_error) if fow_error.code == expected_code
+            ),
+            "{case_label}: expected Engine({expected_code:?}), got {:?}",
+            error.cause
+        );
+        assert!(!engine.is_poisoned(), "{case_label}");
+    }
 }
 
 /// Builds a Stage 3 [`TacticalExecuteRequest`] for `major_power_slug` / `theater_slug`.
@@ -404,15 +488,7 @@ fn build_germany_soak_plan(round_number: u32) -> TheaterPlanBundle {
 /// replay parity (`G-5`, `G-6`, `INV-1`, `INV-4`).
 #[test]
 fn multi_domain_soak_with_tactical_executor_preserves_cinv6_and_replay_parity() {
-    let mut bundle = sandbox_bundle();
-    bundle
-        .factions
-        .major_powers
-        .get_mut("usa")
-        .expect("usa")
-        .initial_belligerent = true;
-    add_atlantic_convoy_route(&mut bundle);
-    let scenario = StaticScenario::from_bundle(bundle).expect("soak static scenario");
+    let scenario = StaticScenario::from_bundle(multi_domain_bundle()).expect("soak scenario");
     let match_seed = 504_u64;
 
     let mut engine = TurnEngine::from_static_scenario(scenario.clone(), match_seed)
