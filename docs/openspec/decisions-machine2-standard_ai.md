@@ -185,3 +185,19 @@ Two of the three once-over workers of DEC-M2-121 have reported (the economy work
 **Locked tests that the patches break:** 7 (ground) and 4 (air), all tests that pin one version's tables. They are reworked through the Red worker when version 2 is made (Step 4.5), into tests of doctrine principles.
 
 **Order of work (Elephant decision):** (1) finish the gym's design review, then build the gym; (2) pack fault 1 first of the simulation faults, on `cut-13-standard-ai`, with the harness hashes re-recorded; (3) AI version 2 = ground patch + air and sea layer patch + the two hooks (air first, transport to a friendly coast) + the economy worker's changes, integrated and judged by the gym against version 1; (4) opposed landings, by the rule the air and sea worker drafted, as version 3; (5) the design's part 2 (doctrine and sea rules) written from what versions 2 and 3 actually do, then its review.
+
+## DEC-M2-130 — Once-over of the economy: results and two Elephant decisions
+
+The economy worker has reported (condensed report `cut13/onceover/economy_report.md` and `economy.patch` in the session scratch directory). Before, the planner bought the costliest type it could pay for (Germany 31 battleships and no infantry over four games, the USA 164 battleships), left two thirds of British and Soviet capacity unused and let British and American industry run out of iron. The patch gives a usable mix, keeps factories supplied, repairs industry and sends new units to the front. The Allies still win every game.
+
+**Faults outside the AI, added to the list of DEC-M2-128:**
+8. **Pack: manpower stops every land power from replacing losses.** An infantry corps costs 30,000 manpower; Germany earns 11,950 a round and is below 22,000 by rounds 7 to 18. A scratch trial with ground manpower costs divided by three kept a German army of 74 to 79 corps at round 60 instead of 21 to 27. The value is not tuned; yearly call-up events are an untested alternative.
+9. **Pack: the USA's factories need 30 more iron a round than its mines yield**, and France, Italy and the United Kingdom run short of fuel by rounds 35 to 80.
+10. **AI cannot move units between commands or overseas**, so 65 to 100% of new British and American ground units never leave their arrival hex (joins fault 3).
+
+**Elephant decisions:**
+1. **The worker's decision rule is not adopted.** It makes Germany decline the attack on the USSR whenever an enemy is in reach by land, which kept a German army alive and removed the Eastern Front from every game. A war without the Eastern Front is not an approximate replay of the war, so this is not a drawback to accept. The cause is treated instead: the pack's manpower (fault 8) and the ground rules must leave Germany strong enough in 1941 for the attack that the pack's event orders.
+2. **"Transports are never built" is not adopted either**; the air and sea worker showed that the lack of transports is the limit on American land power. The type choice must value transports for a power whose enemies are only overseas.
+3. Before adoption of the rest: count fuel upkeep when choosing wings and ships (Germany's fuel falls below 500 by rounds 26 to 33 with the patch) and cap airborne corps.
+
+**Locked tests the economy patch breaks:** 8, all pinning version 1's tables; reworked with the others when version 2 is made.
