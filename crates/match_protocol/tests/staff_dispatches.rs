@@ -238,6 +238,19 @@ fn record_staff_dispatch_rejects_sequence_turn_campaign_side_and_owner_mismatche
                 "Open",
             ),
         ),
+        (
+            "open_turn_campaign_turn_mismatch",
+            make_dispatch(
+                11,
+                2,
+                2,
+                "allies",
+                "usa",
+                "usa_high_command",
+                "stage_strategic",
+                "OpenCT2",
+            ),
+        ),
     ];
 
     for (case_label, bad_dispatch) in cases {

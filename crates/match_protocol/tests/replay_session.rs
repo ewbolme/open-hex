@@ -8,6 +8,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::{
     allies_side, alternate_sandbox_bundle, axis_side, build_genuinely_poisoned_session,
     build_synthetic_multi_turn_save, build_synthetic_turn_zero_save, major_nation, make_dispatch,
@@ -19,11 +21,55 @@ use match_protocol::{
     DEFAULT_REPLAY_CACHE_BYTES, MatchProtocolErrorCode, MatchSession, ProtocolReplayStep,
     ReplaySession,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use sim_core::{
     GroundAction, HexCoord, MemoryBankKind, NavalAirAction, PlayableSide, StaticScenario,
     TurnAction,
 };
+
+/// Builds a synthetic `sandbox_bundle()` save with `turn_count` empty turns plus canonical
+/// UTF-8 JSON snapshot byte sizes for every checkpoint `0..=turn_count`.
+fn build_empty_turn_save_fixture(
+    match_id: &str,
+    match_seed: u64,
+    turn_count: usize,
+) -> (Arc<StaticScenario>, Value, Value, Vec<u8>, Vec<u64>) {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let turn_keys: Vec<String> = (1..=turn_count)
+        .map(|turn_number| format!("t{turn_number}"))
+        .collect();
+    let turns: Vec<(&str, Vec<ProtocolReplayStep>)> = turn_keys
+        .iter()
+        .map(|turn_key| (turn_key.as_str(), vec![ProtocolReplayStep::EndTurn {}]))
+        .collect();
+    let (header_json, body_json, full_save) =
+        build_synthetic_multi_turn_save(&scenario, match_id, match_seed, &turns);
+    let snapshot_bytes: Vec<u64> = (0..=turn_count)
+        .map(|checkpoint_index| {
+            measure_dynamic_state_json_bytes(
+                &body_json["checkpoints"][checkpoint_index]["dynamic_state"],
+            )
+        })
+        .collect();
+    (scenario, header_json, body_json, full_save, snapshot_bytes)
+}
+
+/// Repacks `base_header` and `base_body` retaining only the checkpoint indexes in `kept_turns`.
+fn repack_sparse_checkpoints_save(
+    base_header: &Value,
+    base_body: &Value,
+    kept_turns: &[usize],
+) -> Vec<u8> {
+    let mut header_json = base_header.clone();
+    let mut body_json = base_body.clone();
+    let kept_checkpoints: Vec<Value> = kept_turns
+        .iter()
+        .map(|&turn_index| body_json["checkpoints"][turn_index].clone())
+        .collect();
+    body_json["checkpoints"] = Value::Array(kept_checkpoints);
+    header_json["retained_checkpoint_count"] = json!(kept_turns.len());
+    repack_save_container(&mut header_json, &body_json, true)
+}
 
 /// Verifies `ReplaySession::from_completed_session` rejects poisoned sessions with
 /// `SessionPoisoned` and non-terminal or unsealed mid-turn victory sessions with
@@ -331,52 +377,38 @@ fn replay_session_from_save_bytes_handles_turn_zero_deduplication_and_corrupt_sa
     );
 }
 
-/// Verifies constrained-budget non-evicting endpoint-first baseline seeding (`0`, `latest`, then
-/// descending interior checkpoints) and exact reverse-priority initial recency (`latest > 0 >
-/// descending`) without vacuous base-key overwriting (`G-6`, `INV-1`, `RSK-083`).
+/// Verifies constrained-budget non-evicting endpoint-first baseline seeding admits `0` and
+/// `latest` at a 2-snapshot budget and adds highest interior `3` at a 3-snapshot budget, while a
+/// no-op `jump_to_turn(0)` leaves `cache_stats()` untouched (`G-6`, `INV-1`, `RSK-083`).
 #[test]
-fn replay_session_seeding_enforces_endpoint_first_admission_and_reverse_priority_recency() {
-    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
-    let turns = [
-        ("t1", vec![ProtocolReplayStep::EndTurn {}]),
-        ("t2", vec![ProtocolReplayStep::EndTurn {}]),
-        ("t3", vec![ProtocolReplayStep::EndTurn {}]),
-        ("t4", vec![ProtocolReplayStep::EndTurn {}]),
-    ];
-    let (mut header_json, mut body_json, full_save) =
-        build_synthetic_multi_turn_save(&scenario, "replay-seeding", 782, &turns);
+fn replay_session_seeding_enforces_endpoint_first_two_and_three_snapshot_budgets() {
+    let (scenario, _, _, full_save, snapshot_bytes) =
+        build_empty_turn_save_fixture("replay-seeding-2-3", 782, 4);
+    let budget_two = snapshot_bytes[0] + snapshot_bytes[4];
+    assert!(budget_two < snapshot_bytes[0] + snapshot_bytes[1] + snapshot_bytes[4]);
 
-    let turn0_bytes =
-        measure_dynamic_state_json_bytes(&body_json["checkpoints"][0]["dynamic_state"]);
-    let turn1_bytes =
-        measure_dynamic_state_json_bytes(&body_json["checkpoints"][1]["dynamic_state"]);
-    let turn2_bytes =
-        measure_dynamic_state_json_bytes(&body_json["checkpoints"][2]["dynamic_state"]);
-    let turn3_bytes =
-        measure_dynamic_state_json_bytes(&body_json["checkpoints"][3]["dynamic_state"]);
-    let turn4_bytes =
-        measure_dynamic_state_json_bytes(&body_json["checkpoints"][4]["dynamic_state"]);
-
-    // 1. 5-checkpoint save [0, 1, 2, 3, 4] with exact 2-snapshot budget -> admits 0 and 4 only.
-    let budget_two = turn0_bytes + turn4_bytes;
-    assert!(budget_two < turn0_bytes + turn1_bytes + turn4_bytes);
     let mut replay_two = ReplaySession::from_save_bytes(scenario.clone(), &full_save, budget_two)
         .expect("2-snapshot budget");
-    assert_eq!(replay_two.cache_stats().entries, 2);
-    assert_eq!(replay_two.cache_stats().cached_bytes, budget_two);
+    let seeded_stats = replay_two.cache_stats();
+    assert_eq!(seeded_stats.entries, 2);
+    assert_eq!(seeded_stats.cached_bytes, budget_two);
+    replay_two.jump_to_turn(0).expect("no-op jump to 0");
+    assert_eq!(replay_two.cache_stats(), seeded_stats);
     replay_two.jump_to_turn(4).expect("latest 4 must hit");
     assert_eq!(replay_two.cache_stats().hits, 1);
     assert_eq!(replay_two.cache_stats().misses, 0);
     replay_two.jump_to_turn(1).expect("interior 1 must miss");
     assert_eq!(replay_two.cache_stats().misses, 1);
 
-    // 2. 5-checkpoint save [0, 1, 2, 3, 4] with exact 3-snapshot budget -> admits 0, 4, and 3.
-    let budget_three_descending = turn0_bytes + turn4_bytes + turn3_bytes;
-    assert!(budget_three_descending < turn0_bytes + turn1_bytes + turn3_bytes + turn4_bytes);
+    let budget_three = snapshot_bytes[0] + snapshot_bytes[4] + snapshot_bytes[3];
+    assert!(
+        budget_three
+            < snapshot_bytes[0] + snapshot_bytes[1] + snapshot_bytes[3] + snapshot_bytes[4]
+    );
     let mut replay_three =
-        ReplaySession::from_save_bytes(scenario.clone(), &full_save, budget_three_descending)
-            .expect("3-snapshot descending budget");
+        ReplaySession::from_save_bytes(scenario, &full_save, budget_three).expect("3-entry budget");
     assert_eq!(replay_three.cache_stats().entries, 3);
+    assert_eq!(replay_three.cache_stats().cached_bytes, budget_three);
     replay_three
         .jump_to_turn(3)
         .expect("highest interior 3 must hit");
@@ -386,59 +418,112 @@ fn replay_session_seeding_enforces_endpoint_first_admission_and_reverse_priority
         .jump_to_turn(1)
         .expect("lower interior 1 must miss");
     assert_eq!(replay_three.cache_stats().misses, 1);
+}
 
-    // 3. Reverse-priority initial recency (4 > 0 > 2) on sparse save [0, 2, 4] with exact budget.
-    let checkpoint_0 = body_json["checkpoints"][0].clone();
-    let checkpoint_2 = body_json["checkpoints"][2].clone();
-    let checkpoint_4 = body_json["checkpoints"][4].clone();
-    body_json["checkpoints"] = json!([checkpoint_0, checkpoint_2, checkpoint_4]);
-    header_json["retained_checkpoint_count"] = json!(3);
-    let sparse_save = repack_save_container(&mut header_json, &body_json, true);
+/// Verifies single-snapshot constrained seeding admits Turn 0 ahead of `latest` when either
+/// endpoint fits individually (`max_cache_bytes = turn4_bytes`, `G-6`, `§2.2.6`).
+#[test]
+fn replay_session_seeding_admits_turn_zero_before_latest_at_single_snapshot_budget() {
+    let (scenario, _, _, full_save, snapshot_bytes) =
+        build_empty_turn_save_fixture("replay-seeding-1", 782, 4);
+    let turn0_bytes = snapshot_bytes[0];
+    let turn4_bytes = snapshot_bytes[4];
+    assert!(turn4_bytes >= turn0_bytes);
+    assert!(turn4_bytes < turn0_bytes + turn4_bytes);
 
-    let exact_three_budget = (turn0_bytes + turn2_bytes + turn4_bytes)
-        .max(turn0_bytes + turn1_bytes + turn4_bytes)
-        .max(turn2_bytes + turn3_bytes + turn4_bytes);
-    assert!(exact_three_budget < turn0_bytes + turn1_bytes + turn2_bytes + turn4_bytes);
-    assert!(exact_three_budget < turn0_bytes + turn2_bytes + turn3_bytes + turn4_bytes);
-
-    // Probe A (proves 4 > 2): jump_to_turn(1) touches base key 0 (making 0 > 4 > 2) -> evicts 2.
-    let mut recency_probe_a =
-        ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, exact_three_budget)
-            .expect("probe A");
-    let seeded_stats = recency_probe_a.cache_stats();
-    recency_probe_a.jump_to_turn(0).expect("no-op jump to 0");
-    assert_eq!(recency_probe_a.cache_stats(), seeded_stats);
-    recency_probe_a
-        .jump_to_turn(1)
-        .expect("jump 0 -> 1 touches 0 and evicts 2");
-    recency_probe_a
+    let mut replay = ReplaySession::from_save_bytes(scenario, &full_save, turn4_bytes)
+        .expect("single-snapshot budget fitting either endpoint");
+    assert_eq!(replay.cache_stats().entries, 1);
+    assert_eq!(replay.cache_stats().cached_bytes, turn0_bytes);
+    replay
         .jump_to_turn(4)
-        .expect("4 must survive and hit");
-    assert_eq!(recency_probe_a.cache_stats().hits, 1);
-    assert_eq!(recency_probe_a.cache_stats().misses, 1);
-    recency_probe_a
-        .jump_to_turn(2)
-        .expect("evicted 2 must now miss");
-    assert_eq!(recency_probe_a.cache_stats().hits, 1);
-    assert_eq!(recency_probe_a.cache_stats().misses, 2);
+        .expect("latest 4 must miss because Turn 0 filled the 1-entry budget first");
+    assert_eq!(replay.cache_stats().hits, 0);
+    assert_eq!(replay.cache_stats().misses, 1);
+}
 
-    // Probe B (proves 4 > 0): jump_to_turn(3) touches base key 2 (making 2 > 4 > 0) -> evicts 0.
-    let mut recency_probe_b =
-        ReplaySession::from_save_bytes(scenario, &sparse_save, exact_three_budget)
-            .expect("probe B");
-    recency_probe_b
-        .jump_to_turn(3)
-        .expect("jump 0 -> 3 touches 2 and evicts 0");
-    recency_probe_b
-        .jump_to_turn(4)
-        .expect("4 must survive and hit");
-    assert_eq!(recency_probe_b.cache_stats().hits, 1);
-    assert_eq!(recency_probe_b.cache_stats().misses, 1);
-    recency_probe_b
-        .jump_to_turn(0)
-        .expect("evicted 0 must miss and regenerate");
-    assert_eq!(recency_probe_b.cache_stats().hits, 1);
-    assert_eq!(recency_probe_b.cache_stats().misses, 2);
+/// Verifies reverse-priority initial recency (`latest > 0 > higher_interior > lower_interior`)
+/// across unmasked sparse-checkpoint eviction probes without base-key masking (`G-6`, `§2.2.6`).
+#[test]
+fn replay_session_seeding_enforces_reverse_priority_initial_recency() {
+    let (scenario, header_json, body_json, _, snapshot_bytes) =
+        build_empty_turn_save_fixture("replay-seeding-recency", 782, 5);
+    let sum_for =
+        |turns: &[usize]| -> u64 { turns.iter().map(|&index| snapshot_bytes[index]).sum() };
+
+    let budget_five = sum_for(&[0, 1, 2, 3, 5]).max(sum_for(&[0, 2, 3, 4, 5]));
+    let budget_four = sum_for(&[0, 2, 3, 5]).max(sum_for(&[0, 3, 4, 5]));
+    let budget_three = sum_for(&[0, 2, 5]).max(sum_for(&[2, 3, 5]));
+    assert!(budget_five < sum_for(&[0, 1, 2, 3, 4, 5]));
+    assert!(budget_four < sum_for(&[0, 2, 3, 4, 5]));
+    assert!(budget_three < sum_for(&[0, 2, 3, 5]));
+
+    type RecencyProbe = (
+        &'static str,
+        &'static [usize],
+        u64,
+        u32,
+        &'static [u32],
+        u32,
+    );
+    let probes: [RecencyProbe; 3] = [
+        (
+            "proves_five_zero_and_two_outrank_one",
+            &[0, 1, 2, 3, 5],
+            budget_five,
+            4,
+            &[5, 0, 2],
+            1,
+        ),
+        (
+            "proves_five_and_zero_outrank_two",
+            &[0, 2, 3, 5],
+            budget_four,
+            4,
+            &[5, 0],
+            2,
+        ),
+        (
+            "proves_five_outranks_zero",
+            &[0, 2, 5],
+            budget_three,
+            3,
+            &[5],
+            0,
+        ),
+    ];
+
+    for (case_label, kept_turns, budget, trigger_target, surviving_turns, evicted_turn) in probes {
+        let sparse_save = repack_sparse_checkpoints_save(&header_json, &body_json, kept_turns);
+        let mut replay = ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, budget)
+            .expect("open reverse-recency probe");
+        replay
+            .jump_to_turn(trigger_target)
+            .expect("trigger eviction");
+        assert_eq!(replay.cache_stats().misses, 1, "{case_label}");
+
+        for (hit_index, &surviving_turn) in surviving_turns.iter().enumerate() {
+            replay
+                .jump_to_turn(surviving_turn)
+                .expect("higher-recency entry must survive and hit");
+            assert_eq!(
+                replay.cache_stats().hits,
+                (hit_index + 1) as u64,
+                "{case_label}: surviving turn {surviving_turn}"
+            );
+            assert_eq!(replay.cache_stats().misses, 1, "{case_label}");
+        }
+
+        replay
+            .jump_to_turn(evicted_turn)
+            .expect("lowest-recency entry must have been evicted and miss");
+        assert_eq!(
+            replay.cache_stats().hits,
+            surviving_turns.len() as u64,
+            "{case_label}"
+        );
+        assert_eq!(replay.cache_stats().misses, 2, "{case_label}");
+    }
 }
 
 /// Verifies constrained baseline seeding skips a descending interior checkpoint that exceeds
@@ -647,8 +732,9 @@ fn replay_session_out_of_range_stepping_preserves_cursor_and_stats() {
 }
 
 /// Verifies failing-replay `jump_to_turn` leaves `current_turn_seq`, `cache_stats()`, and the
-/// owned observer snapshot unchanged across `StateHashMismatch`, pre-turn `InvalidBoundary`, and
-/// replay step `EngineError` (`G-6`, `INV-4`).
+/// owned observer snapshot unchanged across target and intermediate `StateHashMismatch`, pre-turn
+/// `active_power`/`campaign_turn` `InvalidBoundary`, and replay step `EngineError` (`G-6`,
+/// `INV-4`).
 #[test]
 fn replay_session_failing_replay_jump_preserves_cursor_stats_and_observer_atomically() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
@@ -663,22 +749,23 @@ fn replay_session_failing_replay_jump_preserves_cursor_stats_and_observer_atomic
         ],
     );
 
-    let make_corrupt_turn2_save = |mutate_turn2: fn(&mut serde_json::Value)| -> Vec<u8> {
+    let make_corrupt_save = |mutate_records: fn(&mut Value)| -> Vec<u8> {
         let mut header = base_header.clone();
         let mut body = base_body.clone();
         let checkpoint_0 = body["checkpoints"][0].clone();
         let checkpoint_3 = body["checkpoints"][3].clone();
         body["checkpoints"] = json!([checkpoint_0, checkpoint_3]);
         header["retained_checkpoint_count"] = json!(2);
-        mutate_turn2(&mut body);
+        mutate_records(&mut body);
         recompute_save_chain_hashes(&mut header, &mut body);
         repack_save_container(&mut header, &body, true)
     };
 
-    let failing_saves: [(&str, Vec<u8>, MatchProtocolErrorCode); 3] = [
+    let failing_saves: [(&str, u32, Vec<u8>, MatchProtocolErrorCode); 5] = [
         (
             "divergent_post_state_hash",
-            make_corrupt_turn2_save(|body| {
+            1,
+            make_corrupt_save(|body| {
                 let forged_hash = "de".repeat(32);
                 body["turn_records"][1]["post_state_hash"] = json!(forged_hash);
                 body["turn_records"][2]["prev_state_hash"] = json!(forged_hash);
@@ -686,15 +773,36 @@ fn replay_session_failing_replay_jump_preserves_cursor_stats_and_observer_atomic
             MatchProtocolErrorCode::StateHashMismatch,
         ),
         (
+            "intermediate_turn_divergent_post_state_hash",
+            0,
+            make_corrupt_save(|body| {
+                let forged_hash = "cd".repeat(32);
+                body["turn_records"][0]["post_state_hash"] = json!(forged_hash);
+                body["turn_records"][1]["prev_state_hash"] = json!(forged_hash);
+            }),
+            MatchProtocolErrorCode::StateHashMismatch,
+        ),
+        (
             "mismatched_pre_turn_active_power",
-            make_corrupt_turn2_save(|body| {
+            1,
+            make_corrupt_save(|body| {
                 body["turn_records"][1]["active_power"] = json!("uk");
             }),
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
+            "mismatched_pre_turn_campaign_turn",
+            1,
+            make_corrupt_save(|body| {
+                body["turn_records"][1]["campaign_turn"] = json!(2);
+                body["turn_records"][2]["campaign_turn"] = json!(2);
+            }),
+            MatchProtocolErrorCode::InvalidBoundary,
+        ),
+        (
             "unplayable_action_step_in_turn_2",
-            make_corrupt_turn2_save(|body| {
+            1,
+            make_corrupt_save(|body| {
                 body["turn_records"][1]["steps"] = serde_json::to_value(vec![
                     ProtocolReplayStep::ApplyAction {
                         action: TurnAction::Ground {
@@ -712,14 +820,18 @@ fn replay_session_failing_replay_jump_preserves_cursor_stats_and_observer_atomic
         ),
     ];
 
-    for (case_label, corrupt_save, expected_code) in failing_saves {
+    for (case_label, start_turn, corrupt_save, expected_code) in failing_saves {
         let mut replay = ReplaySession::from_save_bytes(
             scenario.clone(),
             &corrupt_save,
             DEFAULT_REPLAY_CACHE_BYTES,
         )
         .expect("Step 11 must load save without O(T) replay");
-        replay.jump_to_turn(1).expect("Turn 1 must replay cleanly");
+        if start_turn > 0 {
+            replay
+                .jump_to_turn(start_turn)
+                .expect("initial cursor jump must replay cleanly");
+        }
 
         let cursor_before = replay.current_turn_seq();
         let stats_before = replay.cache_stats();
@@ -739,4 +851,64 @@ fn replay_session_failing_replay_jump_preserves_cursor_stats_and_observer_atomic
             "{case_label}"
         );
     }
+}
+
+/// Verifies a failing `jump_to_turn` leaves the base keyframe's LRU recency untouched so that
+/// base key remains the LRU eviction victim on a subsequent valid cache-filling miss (`G-6`,
+/// `INV-4`, `§2.2.6`).
+#[test]
+fn replay_session_failing_jump_does_not_touch_base_key_recency() {
+    let (scenario, mut header_json, mut body_json, _, snapshot_bytes) =
+        build_empty_turn_save_fixture("replay-fail-recency", 789, 5);
+    let kept_checkpoints = [0_usize, 1, 3, 5]
+        .into_iter()
+        .map(|turn_index| body_json["checkpoints"][turn_index].clone())
+        .collect();
+    body_json["checkpoints"] = Value::Array(kept_checkpoints);
+    header_json["retained_checkpoint_count"] = json!(4);
+
+    let forged_turn2_hash = "de".repeat(32);
+    body_json["turn_records"][1]["post_state_hash"] = json!(forged_turn2_hash);
+    body_json["turn_records"][2]["prev_state_hash"] = json!(forged_turn2_hash);
+    recompute_save_chain_hashes(&mut header_json, &mut body_json);
+    let corrupt_save = repack_save_container(&mut header_json, &body_json, true);
+
+    let budget_four =
+        (snapshot_bytes[0] + snapshot_bytes[1] + snapshot_bytes[3] + snapshot_bytes[5])
+            .max(snapshot_bytes[0] + snapshot_bytes[3] + snapshot_bytes[4] + snapshot_bytes[5]);
+    assert!(
+        budget_four
+            < snapshot_bytes[0]
+                + snapshot_bytes[1]
+                + snapshot_bytes[3]
+                + snapshot_bytes[4]
+                + snapshot_bytes[5]
+    );
+
+    // Seeded recency is 5 > 0 > 3 > 1, making base key 1 the LRU victim.
+    let mut replay = ReplaySession::from_save_bytes(scenario, &corrupt_save, budget_four)
+        .expect("load tight-budget save");
+    let stats_before = replay.cache_stats();
+    assert_eq!(
+        replay
+            .jump_to_turn(2)
+            .expect_err("forged Turn 2 must fail from base key 1")
+            .code,
+        MatchProtocolErrorCode::StateHashMismatch
+    );
+    assert_eq!(replay.current_turn_seq(), 0);
+    assert_eq!(replay.cache_stats(), stats_before);
+
+    // Jumping to valid Turn 4 uses base key 3 and must still evict untouched victim 1.
+    replay.jump_to_turn(4).expect("valid Turn 4 from base 3");
+    assert_eq!(replay.cache_stats().misses, 1);
+    replay.jump_to_turn(0).expect("Turn 0 must survive and hit");
+    replay.jump_to_turn(5).expect("Turn 5 must survive and hit");
+    assert_eq!(replay.cache_stats().hits, 2);
+    assert_eq!(replay.cache_stats().misses, 1);
+    replay
+        .jump_to_turn(1)
+        .expect("untouched victim Turn 1 must have been evicted and miss");
+    assert_eq!(replay.cache_stats().hits, 2);
+    assert_eq!(replay.cache_stats().misses, 2);
 }

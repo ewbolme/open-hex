@@ -83,6 +83,16 @@ fn pbem_bundles_match_hash_chain_oracle_exclude_private_state_and_preserve_recei
     receiver
         .set_memory_envelope(&axis_side(), receiver_memory.clone())
         .expect("receiver local memory");
+    let receiver_dispatch = make_dispatch(
+        1,
+        1,
+        1,
+        "allies",
+        "uk",
+        "uk_high_command",
+        "stage_strategic",
+        "Receiver local sealed UK dispatch",
+    );
 
     let turns = multi_domain_three_turns();
     let mut expected_previous_chain = expected_genesis;
@@ -149,6 +159,11 @@ fn pbem_bundles_match_hash_chain_oracle_exclude_private_state_and_preserve_recei
                 .expect("receiver imports turn bundle"),
             ImportBundleOutcome::Applied
         );
+        if turn_seq == 1 {
+            receiver
+                .record_staff_dispatch(receiver_dispatch.clone())
+                .expect("receiver records local sealed Turn-1 dispatch");
+        }
         assert_eq!(receiver.state_hash(), sender.state_hash());
         assert_eq!(receiver.latest_chain_hash(), sender.latest_chain_hash());
         assert_eq!(receiver.current_turn_seq(), turn_seq);
@@ -176,6 +191,10 @@ fn pbem_bundles_match_hash_chain_oracle_exclude_private_state_and_preserve_recei
             .memory_envelope(&axis_side(), &slug("germany"), MemoryBankKind::Intel)
             .expect("receiver local memory survives"),
         Some(&receiver_memory)
+    );
+    assert_eq!(
+        receiver.staff_dispatches_for_side(&allies_side()),
+        vec![&receiver_dispatch]
     );
 }
 
@@ -408,13 +427,13 @@ fn import_turn_bundle_steps_3_through_8_reject_invalid_bundles_with_zero_mutatio
             unit_id: slug("usa_infantry_1"),
         },
     };
-    let mut temp_engine =
-        TurnEngine::from_static_scenario(scenario.clone(), 771).expect("temp oracle engine");
-    let _ = temp_engine.end_turn().expect("advance to Turn 2 USA");
-    let _ = temp_engine
+    let mut oracle_engine =
+        TurnEngine::from_static_scenario(scenario.clone(), 771).expect("oracle engine");
+    let _ = oracle_engine.end_turn().expect("advance to Turn 2 USA");
+    let _ = oracle_engine
         .apply_action(&entrench_usa)
         .expect("entrench USA on Turn 2");
-    let genuine_post_entrench_hash = temp_engine.state_hash();
+    let genuine_post_entrench_hash = oracle_engine.state_hash();
 
     let mutate_turn2 = |edit: fn(&mut PbemTurnBundle), recompute: bool| {
         let mut candidate = turn2_bundle.clone();
@@ -441,23 +460,32 @@ fn import_turn_bundle_steps_3_through_8_reject_invalid_bundles_with_zero_mutatio
     let cases: [(&str, PbemTurnBundle, MatchProtocolErrorCode); 21] = [
         (
             "step3_schema_version",
-            mutate_turn2(|b| b.header.schema_version = "2.0".to_owned(), false),
+            mutate_turn2(
+                |bundle| bundle.header.schema_version = "2.0".to_owned(),
+                false,
+            ),
             MatchProtocolErrorCode::IncompatibleVersion,
         ),
         (
             "step3_protocol_version",
-            mutate_turn2(|b| b.header.protocol_version = "2.0".to_owned(), false),
+            mutate_turn2(
+                |bundle| bundle.header.protocol_version = "2.0".to_owned(),
+                false,
+            ),
             MatchProtocolErrorCode::IncompatibleVersion,
         ),
         (
             "step3_ruleset_version",
-            mutate_turn2(|b| b.header.ruleset_version = "2.0".to_owned(), false),
+            mutate_turn2(
+                |bundle| bundle.header.ruleset_version = "2.0".to_owned(),
+                false,
+            ),
             MatchProtocolErrorCode::IncompatibleVersion,
         ),
         (
             "step3_canonical_hash_version",
             mutate_turn2(
-                |b| b.header.canonical_hash_version = "2.0".to_owned(),
+                |bundle| bundle.header.canonical_hash_version = "2.0".to_owned(),
                 false,
             ),
             MatchProtocolErrorCode::IncompatibleVersion,
@@ -469,13 +497,16 @@ fn import_turn_bundle_steps_3_through_8_reject_invalid_bundles_with_zero_mutatio
         ),
         (
             "step3_match_id",
-            mutate_turn2(|b| b.header.match_id = "different-match".to_owned(), false),
+            mutate_turn2(
+                |bundle| bundle.header.match_id = "different-match".to_owned(),
+                false,
+            ),
             MatchProtocolErrorCode::MatchMismatch,
         ),
         (
             "step3_in_memory_key_grammar",
             mutate_turn2(
-                |b| b.header.idempotency_key = "bad space key".to_owned(),
+                |bundle| bundle.header.idempotency_key = "bad space key".to_owned(),
                 false,
             ),
             MatchProtocolErrorCode::InvalidFormat,
@@ -483,21 +514,21 @@ fn import_turn_bundle_steps_3_through_8_reject_invalid_bundles_with_zero_mutatio
         (
             "step3_in_memory_key_secret",
             mutate_turn2(
-                |b| b.header.idempotency_key = "sk-inmemory99".to_owned(),
+                |bundle| bundle.header.idempotency_key = "sk-inmemory99".to_owned(),
                 false,
             ),
             MatchProtocolErrorCode::CredentialRejected,
         ),
         (
             "step4_empty_steps",
-            mutate_turn2(|b| b.steps.clear(), true),
+            mutate_turn2(|bundle| bundle.steps.clear(), true),
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
             "step4_interior_end_turn",
             mutate_turn2(
-                |b| {
-                    b.steps = vec![
+                |bundle| {
+                    bundle.steps = vec![
                         ProtocolReplayStep::EndTurn {},
                         ProtocolReplayStep::EndTurn {},
                     ]
@@ -513,7 +544,7 @@ fn import_turn_bundle_steps_3_through_8_reject_invalid_bundles_with_zero_mutatio
         ),
         (
             "step6_turn_zero",
-            mutate_turn2(|b| b.header.turn_seq = 0, true),
+            mutate_turn2(|bundle| bundle.header.turn_seq = 0, true),
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
@@ -523,28 +554,34 @@ fn import_turn_bundle_steps_3_through_8_reject_invalid_bundles_with_zero_mutatio
         ),
         (
             "step7_pre_turn_campaign_turn",
-            mutate_turn2(|b| b.header.campaign_turn = 9, true),
+            mutate_turn2(|bundle| bundle.header.campaign_turn = 9, true),
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
             "step7_pre_turn_active_side",
-            mutate_turn2(|b| b.header.active_side = PlayableSide::Axis, true),
+            mutate_turn2(
+                |bundle| bundle.header.active_side = PlayableSide::Axis,
+                true,
+            ),
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
             "step7_pre_turn_active_power",
-            mutate_turn2(|b| b.header.active_power = slug("uk"), true),
+            mutate_turn2(|bundle| bundle.header.active_power = slug("uk"), true),
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
             "step7_prev_chain_mismatch",
-            mutate_turn2(|b| b.header.prev_chain_hash = DigestHex([0xCC; 32]), true),
+            mutate_turn2(
+                |bundle| bundle.header.prev_chain_hash = DigestHex([0xCC; 32]),
+                true,
+            ),
             MatchProtocolErrorCode::HashChainCorrupted,
         ),
         (
             "step7_prev_state_mismatch",
             mutate_turn2(
-                |b| b.header.prev_state_hash = WorldStateHash([0xDD; 32]),
+                |bundle| bundle.header.prev_state_hash = WorldStateHash([0xDD; 32]),
                 true,
             ),
             MatchProtocolErrorCode::StateHashMismatch,
@@ -552,8 +589,8 @@ fn import_turn_bundle_steps_3_through_8_reject_invalid_bundles_with_zero_mutatio
         (
             "step8_bad_replay_step",
             mutate_turn2(
-                |b| {
-                    b.steps = vec![
+                |bundle| {
+                    bundle.steps = vec![
                         ProtocolReplayStep::ApplyAction {
                             action: TurnAction::Ground {
                                 action: GroundAction::MoveUnit {
@@ -577,7 +614,7 @@ fn import_turn_bundle_steps_3_through_8_reject_invalid_bundles_with_zero_mutatio
         (
             "step8_post_state_mismatch",
             mutate_turn2(
-                |b| b.header.post_state_hash = WorldStateHash([0x99; 32]),
+                |bundle| bundle.header.post_state_hash = WorldStateHash([0x99; 32]),
                 true,
             ),
             MatchProtocolErrorCode::StateHashMismatch,

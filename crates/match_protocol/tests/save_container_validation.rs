@@ -34,7 +34,7 @@ fn save_header_version_matrix_rejects_incompatible_versions() {
     let (base_header, body_json, _) = build_synthetic_turn_zero_save(&scenario, "ver-matrix", 710);
 
     type HeaderMutation = fn(&mut Value);
-    let version_cases: [(&str, HeaderMutation); 6] = [
+    let version_cases: [(&str, HeaderMutation); 7] = [
         ("wrong_schema_version", |header| {
             header["schema_version"] = json!("2.0");
         }),
@@ -52,6 +52,17 @@ fn save_header_version_matrix_rejects_incompatible_versions() {
             |header| {
                 header["memory_envelope_count"] = json!(1);
                 header["memory_schema_version"] = Value::Null;
+            },
+        ),
+        (
+            "absent_memory_schema_version_when_memories_present",
+            |header| {
+                header["memory_envelope_count"] = json!(1);
+                header
+                    .as_object_mut()
+                    .expect("header object")
+                    .remove("memory_schema_version");
+                header["future_field"] = json!(true);
             },
         ),
         (
@@ -370,7 +381,7 @@ fn save_container_step_9_enforces_all_header_vs_body_cross_checks() {
     );
 
     type SavePairMutation = fn(&mut Value, &mut Value);
-    let cases: [(&str, SavePairMutation, MatchProtocolErrorCode); 10] = [
+    let cases: [(&str, SavePairMutation, MatchProtocolErrorCode); 11] = [
         (
             "wrong_scenario_bundle_hash",
             |header, _| header["scenario_bundle_hash"] = json!("9".repeat(64)),
@@ -401,7 +412,19 @@ fn save_container_step_9_enforces_all_header_vs_body_cross_checks() {
         ),
         (
             "checkpoints_missing_turn_zero",
-            |_, body| body["checkpoints"][0]["turn_seq"] = json!(1),
+            |header, body| {
+                body["checkpoints"].as_array_mut().expect("arr").remove(0);
+                header["retained_checkpoint_count"] = json!(3);
+            },
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "checkpoints_missing_latest_turn_seq",
+            |header, body| {
+                body["checkpoints"].as_array_mut().expect("arr").remove(3);
+                header["retained_checkpoint_count"] = json!(3);
+                header["latest_state_hash"] = body["checkpoints"][2]["state_hash"].clone();
+            },
             MatchProtocolErrorCode::InvalidFormat,
         ),
         (
@@ -792,7 +815,7 @@ fn save_container_step_11_rejects_structural_metadata_idempotency_and_chain_erro
     stripped_header["retained_checkpoint_count"] = json!(2);
 
     type SavePairMutation = fn(&mut Value, &mut Value);
-    let stripped_cases: [(&str, SavePairMutation, bool, MatchProtocolErrorCode); 13] = [
+    let stripped_cases: [(&str, SavePairMutation, bool, MatchProtocolErrorCode); 15] = [
         (
             "empty_steps",
             |_, body| body["turn_records"][1]["steps"] = json!([]),
@@ -866,6 +889,18 @@ fn save_container_step_11_rejects_structural_metadata_idempotency_and_chain_erro
             MatchProtocolErrorCode::CredentialRejected,
         ),
         (
+            "turn_one_prev_chain_hash_not_genesis",
+            |_, body| body["turn_records"][0]["prev_chain_hash"] = json!("aa".repeat(32)),
+            true,
+            MatchProtocolErrorCode::HashChainCorrupted,
+        ),
+        (
+            "turn_one_prev_state_hash_not_initial",
+            |_, body| body["turn_records"][0]["prev_state_hash"] = json!("bb".repeat(32)),
+            true,
+            MatchProtocolErrorCode::StateHashMismatch,
+        ),
+        (
             "broken_chain_hash_without_recompute",
             |_, body| body["turn_records"][0]["chain_hash"] = json!("3".repeat(64)),
             false,
@@ -892,16 +927,28 @@ fn save_container_step_11_rejects_structural_metadata_idempotency_and_chain_erro
         assert_eq!(error.code, expected_code, "{case_label}");
     }
 
-    // Explicitly verify checkpoint-aligned pre-turn metadata check against retained checkpoint 1.
-    let mut aligned_header = full_header;
-    let mut aligned_body = full_body;
-    aligned_body["turn_records"][1]["active_power"] = json!("uk");
-    recompute_save_chain_hashes(&mut aligned_header, &mut aligned_body);
-    let aligned_frame = repack_save_container(&mut aligned_header, &aligned_body, true);
-    assert_eq!(
-        MatchSession::from_save_bytes(scenario, &aligned_frame)
-            .expect_err("checkpoint-aligned pre-turn metadata mismatch must fail")
-            .code,
-        MatchProtocolErrorCode::InvalidBoundary
-    );
+    // Explicitly verify checkpoint-aligned pre-turn metadata checks against retained checkpoint 1.
+    let aligned_cases: [(&str, SavePairMutation); 2] = [
+        ("checkpoint_aligned_active_power_mismatch", |_, body| {
+            body["turn_records"][1]["active_power"] = json!("uk");
+        }),
+        ("checkpoint_aligned_campaign_turn_mismatch", |_, body| {
+            body["turn_records"][1]["campaign_turn"] = json!(2);
+            body["turn_records"][2]["campaign_turn"] = json!(2);
+        }),
+    ];
+    for (case_label, mutate) in aligned_cases {
+        let mut aligned_header = full_header.clone();
+        let mut aligned_body = full_body.clone();
+        mutate(&mut aligned_header, &mut aligned_body);
+        recompute_save_chain_hashes(&mut aligned_header, &mut aligned_body);
+        let aligned_frame = repack_save_container(&mut aligned_header, &aligned_body, true);
+        let error = MatchSession::from_save_bytes(scenario.clone(), &aligned_frame)
+            .expect_err("checkpoint-aligned pre-turn metadata mismatch must fail");
+        assert_eq!(
+            error.code,
+            MatchProtocolErrorCode::InvalidBoundary,
+            "{case_label}"
+        );
+    }
 }

@@ -289,9 +289,10 @@ fn save_header_step_4_distinguishes_invalid_format_from_typed_digest_serializati
     }
 }
 
-/// Verifies Step 4 `inspect_save_header` enforces `match_id`/`idempotency_key` grammar and byte
-/// caps (`InvalidFormat`) as well as `CINV-3` secret/URL scanning (`CredentialRejected`) (`G-4`,
-/// `INV-3`, `§2.4`).
+/// Verifies Step 4 `inspect_save_header` enforces `match_id`/`idempotency_key` grammar (including
+/// rejecting `:`/`/` in `match_id` and empty `idempotency_key` while accepting `:`/`/` in
+/// `idempotency_key`), byte caps (`InvalidFormat`), and `CINV-3` scanning (`CredentialRejected`)
+/// (`G-4`, `INV-3`, `§2.4`).
 #[test]
 fn save_header_step_4_rejects_bad_identifier_grammar_caps_and_cinv3_secrets() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
@@ -303,15 +304,35 @@ fn save_header_step_4_rejects_bad_identifier_grammar_caps_and_cinv3_secrets() {
     );
 
     type HeaderMutation = fn(&mut Value);
-    let cases: [(&str, HeaderMutation, MatchProtocolErrorCode); 6] = [
+    let cases: [(&str, HeaderMutation, MatchProtocolErrorCode); 10] = [
         (
             "match_id_with_space",
             |header| header["match_id"] = json!("bad match id"),
             MatchProtocolErrorCode::InvalidFormat,
         ),
         (
+            "match_id_with_colon",
+            |header| header["match_id"] = json!("match:1"),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "match_id_with_slash",
+            |header| header["match_id"] = json!("match/2"),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "match_id_with_colon_and_slash",
+            |header| header["match_id"] = json!("match:1/2"),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
             "match_id_over_128_bytes",
             |header| header["match_id"] = json!("m".repeat(MAX_MATCH_ID_BYTES + 1)),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "empty_idempotency_key",
+            |header| header["idempotency_key"] = json!(""),
             MatchProtocolErrorCode::InvalidFormat,
         ),
         (
@@ -344,6 +365,16 @@ fn save_header_step_4_rejects_bad_identifier_grammar_caps_and_cinv3_secrets() {
             .expect_err("Step 4 header identifier or CINV-3 violation must fail");
         assert_eq!(error.code, expected_code, "{case_label}");
     }
+
+    let mut allowed_key_header = base_turn_one_header;
+    allowed_key_header["idempotency_key"] = json!("match-1:turn/1.0_ok");
+    let allowed_framed = repack_save_container(&mut allowed_key_header, &base_turn_one_body, false);
+    let inspected = MatchSession::inspect_save_header(&allowed_framed)
+        .expect("idempotency_key containing ':' and '/' must pass Step 4");
+    assert_eq!(
+        inspected.idempotency_key.as_deref(),
+        Some("match-1:turn/1.0_ok")
+    );
 }
 
 /// Verifies Step 5 `body_sha256` runs before Step 6 decompression, and Step 6 rejects gzip/zlib

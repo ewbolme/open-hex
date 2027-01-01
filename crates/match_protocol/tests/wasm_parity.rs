@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::{
     apply_protocol_steps_on_session, build_synthetic_multi_turn_save, compress_raw_deflate_level_6,
     compute_expected_genesis_chain_hash, compute_expected_turn_chain_hash,
@@ -17,7 +19,7 @@ use match_protocol::{
     ProtocolReplayStep, ReplaySession, StaffDispatchRecord,
 };
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sim_core::{MemoryEnvelope, StaticScenario, WorldDynamicState, WorldStateHash};
 
 /// Declaration-order mirror of crate-internal `RetainedCheckpoint` for canonical body digest check.
@@ -65,19 +67,66 @@ const EXPECTED_MULTI_DOMAIN_FINAL_CHAIN_HASH_HEX: &str =
 const EXPECTED_MULTI_DOMAIN_BODY_SHA256_HEX: &str =
     "76129ce3ed301c65275c8a91e0ef3227c6cbc4c6d4b562e4be039da150a8c0f9";
 
-/// Pinned canonical UTF-8 JSON snapshot byte sizes (`turn_seq = 0..=4`) for the `sandbox_bundle()`
+/// Pinned canonical UTF-8 JSON snapshot byte sizes (`turn_seq = 0..=5`) for the `sandbox_bundle()`
 /// `match_seed = 603` LRU parity fixture across native and `wasm32-unknown-unknown`.
-const EXPECTED_LRU_SNAPSHOT_BYTES: [u64; 5] = [18_433, 18_439, 18_446, 18_458, 18_459];
+const EXPECTED_LRU_SNAPSHOT_BYTES: [u64; 6] = [18_433, 18_439, 18_446, 18_458, 18_459, 18_461];
 
-/// Pinned canonical `WorldStateHash` hex digests (`turn_seq = 0..=4`) for the `sandbox_bundle()`
+/// Pinned canonical `WorldStateHash` hex digests (`turn_seq = 0..=5`) for the `sandbox_bundle()`
 /// `match_seed = 603` LRU parity fixture across native and `wasm32-unknown-unknown`.
-const EXPECTED_LRU_STATE_HASHES: [&str; 5] = [
+const EXPECTED_LRU_STATE_HASHES: [&str; 6] = [
     "9975386a02407698f7e140613c73e4b3109a599630eed6eef4c559aba5da26df",
     "5d3131fe26d8fa3b140de97425fabae8f3abf247ed2ceeb9be8f9356fcf0c7d7",
     "8038838634e359b4ea7466b2a32e35ca2282220884f6a5060a7ea8e0e8ced90c",
     "b39f0cb0d54485d198b52402e0960852c51ec05d8634bf8f06d89557dec45964",
     "f403d9732479a36319ce607f9bb27c920e88390642a6c879cee06e0d93a39131",
+    "47b90ad5e5da68751e616876732fc702c041218fee78fc1216a98caa34775192",
 ];
+
+/// Builds the 5-turn `sandbox_bundle()` (`match_seed = 603`) LRU parity fixture and cross-checks
+/// every checkpoint's byte size and `WorldStateHash` against pinned native constants.
+fn build_lru_parity_fixture() -> (Arc<StaticScenario>, Value, Value, Vec<u8>) {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let turns = [
+        ("p1", vec![ProtocolReplayStep::EndTurn {}]),
+        ("p2", vec![ProtocolReplayStep::EndTurn {}]),
+        ("p3", vec![ProtocolReplayStep::EndTurn {}]),
+        ("p4", vec![ProtocolReplayStep::EndTurn {}]),
+        ("p5", vec![ProtocolReplayStep::EndTurn {}]),
+    ];
+    let (header_json, body_json, full_save) =
+        build_synthetic_multi_turn_save(&scenario, "wasm-lru-parity", 603, &turns);
+
+    let actual_sizes: [u64; 6] = std::array::from_fn(|index| {
+        measure_dynamic_state_json_bytes(&body_json["checkpoints"][index]["dynamic_state"])
+    });
+    let actual_hashes: Vec<&str> = (0..6)
+        .map(|index| {
+            body_json["checkpoints"][index]["state_hash"]
+                .as_str()
+                .expect("state_hash")
+        })
+        .collect();
+    assert_eq!(actual_sizes, EXPECTED_LRU_SNAPSHOT_BYTES);
+    assert_eq!(actual_hashes.as_slice(), &EXPECTED_LRU_STATE_HASHES);
+    (scenario, header_json, body_json, full_save)
+}
+
+/// Repacks the parity fixture retaining only the checkpoint indexes in `kept_turns`.
+fn repack_sparse_parity_save(
+    base_header: &Value,
+    base_body: &Value,
+    kept_turns: &[usize],
+) -> Vec<u8> {
+    let mut header_json = base_header.clone();
+    let mut body_json = base_body.clone();
+    let kept_checkpoints: Vec<Value> = kept_turns
+        .iter()
+        .map(|&turn_index| body_json["checkpoints"][turn_index].clone())
+        .collect();
+    body_json["checkpoints"] = Value::Array(kept_checkpoints);
+    header_json["retained_checkpoint_count"] = json!(kept_turns.len());
+    repack_save_container(&mut header_json, &body_json, true)
+}
 
 /// Verifies bit-identical `SaveContainer` round-trip, `PbemTurnBundle` export/import,
 /// domain-tagged `chain_hash`, and `WorldStateHash` against pinned cross-architecture digests on
@@ -212,57 +261,28 @@ fn wasm_save_container_pbem_and_hash_chain_match_pinned_native_digests() {
     );
 }
 
-/// Verifies bit-identical constrained-budget non-evicting endpoint-first seeding, reverse-priority
-/// initial recency (`4 > 0 > 2`), and target-only unified LRU eviction parity against pinned
-/// native byte sizes and `WorldStateHash` digests on native and `wasm32-unknown-unknown` (`G-1`,
-/// `G-6`, `INV-1`, `§4.3.1` #2).
+/// Verifies bit-identical endpoint-first 2-entry and single-entry (`0`-before-`latest`) baseline
+/// seeding against pinned native byte sizes and `WorldStateHash` digests across native and
+/// `wasm32-unknown-unknown` (`G-1`, `G-6`, `INV-1`, `§4.3.1` #2).
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn wasm_replay_session_constrained_lru_eviction_matches_native_parity() {
-    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
-    let turns = [
-        ("p1", vec![ProtocolReplayStep::EndTurn {}]),
-        ("p2", vec![ProtocolReplayStep::EndTurn {}]),
-        ("p3", vec![ProtocolReplayStep::EndTurn {}]),
-        ("p4", vec![ProtocolReplayStep::EndTurn {}]),
-    ];
-    let (mut header_json, mut body_json, full_save) =
-        build_synthetic_multi_turn_save(&scenario, "wasm-lru-parity", 603, &turns);
+fn wasm_replay_session_endpoint_first_seeding_matches_native_parity() {
+    let (scenario, _, _, full_save) = build_lru_parity_fixture();
+    let turn0_bytes = EXPECTED_LRU_SNAPSHOT_BYTES[0];
+    let turn1_bytes = EXPECTED_LRU_SNAPSHOT_BYTES[1];
+    let turn5_bytes = EXPECTED_LRU_SNAPSHOT_BYTES[5];
 
-    // Cross-check runtime oracle byte counts and state hashes against pinned native constants.
-    let actual_sizes: [u64; 5] = std::array::from_fn(|index| {
-        measure_dynamic_state_json_bytes(&body_json["checkpoints"][index]["dynamic_state"])
-    });
-    let actual_hashes: Vec<&str> = (0..5)
-        .map(|index| {
-            body_json["checkpoints"][index]["state_hash"]
-                .as_str()
-                .expect("state_hash")
-        })
-        .collect();
-    assert_eq!(actual_sizes, EXPECTED_LRU_SNAPSHOT_BYTES);
-    assert_eq!(actual_hashes.as_slice(), &EXPECTED_LRU_STATE_HASHES);
-
-    let [
-        turn0_bytes,
-        turn1_bytes,
-        turn2_bytes,
-        turn3_bytes,
-        turn4_bytes,
-    ] = EXPECTED_LRU_SNAPSHOT_BYTES;
-
-    // 1. Endpoint-first constrained seeding on 5-checkpoint save [0, 1, 2, 3, 4] with 2-entry cap.
-    let two_entry_budget = turn0_bytes + turn4_bytes;
-    assert!(two_entry_budget < turn0_bytes + turn1_bytes + turn4_bytes);
+    let two_entry_budget = turn0_bytes + turn5_bytes;
+    assert!(two_entry_budget < turn0_bytes + turn1_bytes + turn5_bytes);
     let mut endpoint_replay =
         ReplaySession::from_save_bytes(scenario.clone(), &full_save, two_entry_budget)
             .expect("open 2-entry endpoint replay");
     assert_eq!(endpoint_replay.cache_stats().entries, 2);
     assert_eq!(endpoint_replay.cache_stats().cached_bytes, two_entry_budget);
-    endpoint_replay.jump_to_turn(4).expect("4 must hit");
+    endpoint_replay.jump_to_turn(5).expect("5 must hit");
     assert_eq!(
         endpoint_replay.state_hash().to_hex(),
-        EXPECTED_LRU_STATE_HASHES[4]
+        EXPECTED_LRU_STATE_HASHES[5]
     );
     assert_eq!(endpoint_replay.cache_stats().hits, 1);
     assert_eq!(endpoint_replay.cache_stats().misses, 0);
@@ -273,84 +293,167 @@ fn wasm_replay_session_constrained_lru_eviction_matches_native_parity() {
     );
     assert_eq!(endpoint_replay.cache_stats().misses, 1);
 
-    // 2. Reverse-priority initial recency (4 > 0 > 2) on sparse save [0, 2, 4] with exact budget.
-    let checkpoint_0 = body_json["checkpoints"][0].clone();
-    let checkpoint_2 = body_json["checkpoints"][2].clone();
-    let checkpoint_4 = body_json["checkpoints"][4].clone();
-    body_json["checkpoints"] = json!([checkpoint_0.clone(), checkpoint_2, checkpoint_4.clone()]);
-    header_json["retained_checkpoint_count"] = json!(3);
-    let sparse_save = repack_save_container(&mut header_json, &body_json, true);
+    // 1-entry budget fitting either endpoint proves Turn 0 is admitted before latest Turn 5.
+    assert!(turn5_bytes >= turn0_bytes);
+    assert!(turn5_bytes < two_entry_budget);
+    let mut single_entry_replay = ReplaySession::from_save_bytes(scenario, &full_save, turn5_bytes)
+        .expect("open 1-entry endpoint replay");
+    assert_eq!(single_entry_replay.cache_stats().entries, 1);
+    assert_eq!(single_entry_replay.cache_stats().cached_bytes, turn0_bytes);
+    single_entry_replay
+        .jump_to_turn(5)
+        .expect("5 must miss at 1-entry budget");
+    assert_eq!(
+        single_entry_replay.state_hash().to_hex(),
+        EXPECTED_LRU_STATE_HASHES[5]
+    );
+    assert_eq!(single_entry_replay.cache_stats().hits, 0);
+    assert_eq!(single_entry_replay.cache_stats().misses, 1);
+}
 
-    let exact_three_budget = (turn0_bytes + turn2_bytes + turn4_bytes)
-        .max(turn0_bytes + turn1_bytes + turn4_bytes)
-        .max(turn2_bytes + turn3_bytes + turn4_bytes);
-    assert!(exact_three_budget < turn0_bytes + turn1_bytes + turn2_bytes + turn4_bytes);
-    assert!(exact_three_budget < turn0_bytes + turn2_bytes + turn3_bytes + turn4_bytes);
+/// Verifies bit-identical reverse-priority initial recency (`5 > 0 > 2 > 1`) and LRU eviction
+/// accounting against pinned native byte sizes and `WorldStateHash` digests across native and
+/// `wasm32-unknown-unknown` (`G-1`, `G-6`, `INV-1`, `§4.3.1` #2).
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn wasm_replay_session_reverse_priority_recency_matches_native_parity() {
+    let (scenario, header_json, body_json, _) = build_lru_parity_fixture();
+    let sum_for = |turns: &[usize]| -> u64 {
+        turns
+            .iter()
+            .map(|&index| EXPECTED_LRU_SNAPSHOT_BYTES[index])
+            .sum()
+    };
 
-    let mut recency_probe_a =
-        ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, exact_three_budget)
-            .expect("open reverse-recency probe A");
-    recency_probe_a
-        .jump_to_turn(1)
-        .expect("jump 0 -> 1 touches 0 and evicts 2");
-    assert_eq!(
-        recency_probe_a.state_hash().to_hex(),
-        EXPECTED_LRU_STATE_HASHES[1]
-    );
-    assert_eq!(
-        recency_probe_a.cache_stats().cached_bytes,
-        turn0_bytes + turn1_bytes + turn4_bytes
-    );
-    recency_probe_a.jump_to_turn(4).expect("4 must hit");
-    assert_eq!(recency_probe_a.cache_stats().hits, 1);
-    assert_eq!(recency_probe_a.cache_stats().misses, 1);
-    recency_probe_a
-        .jump_to_turn(2)
-        .expect("evicted 2 must miss");
-    assert_eq!(recency_probe_a.cache_stats().misses, 2);
+    let budget_five = sum_for(&[0, 1, 2, 3, 5]).max(sum_for(&[0, 2, 3, 4, 5]));
+    let budget_four = sum_for(&[0, 2, 3, 5]).max(sum_for(&[0, 3, 4, 5]));
+    let budget_three = sum_for(&[0, 2, 5]).max(sum_for(&[2, 3, 5]));
+    assert!(budget_five < sum_for(&[0, 1, 2, 3, 4, 5]));
+    assert!(budget_four < sum_for(&[0, 2, 3, 4, 5]));
+    assert!(budget_three < sum_for(&[0, 2, 3, 5]));
 
-    let mut recency_probe_b =
-        ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, exact_three_budget)
-            .expect("open reverse-recency probe B");
-    recency_probe_b
-        .jump_to_turn(3)
-        .expect("jump 0 -> 3 touches 2 and evicts 0");
-    assert_eq!(
-        recency_probe_b.state_hash().to_hex(),
-        EXPECTED_LRU_STATE_HASHES[3]
+    type ParityRecencyProbe = (
+        &'static str,
+        &'static [usize],
+        u64,
+        u32,
+        u64,
+        &'static [u32],
+        u32,
     );
-    assert_eq!(
-        recency_probe_b.cache_stats().cached_bytes,
-        turn2_bytes + turn3_bytes + turn4_bytes
-    );
-    recency_probe_b.jump_to_turn(4).expect("4 must hit");
-    assert_eq!(recency_probe_b.cache_stats().hits, 1);
-    assert_eq!(recency_probe_b.cache_stats().misses, 1);
-    recency_probe_b
-        .jump_to_turn(0)
-        .expect("evicted 0 must regenerate");
-    assert_eq!(
-        recency_probe_b.state_hash().to_hex(),
-        EXPECTED_LRU_STATE_HASHES[0]
-    );
-    assert_eq!(recency_probe_b.cache_stats().misses, 2);
+    let probes: [ParityRecencyProbe; 3] = [
+        (
+            "proves_five_zero_and_two_outrank_one",
+            &[0, 1, 2, 3, 5],
+            budget_five,
+            4,
+            sum_for(&[0, 2, 3, 4, 5]),
+            &[5, 0, 2],
+            1,
+        ),
+        (
+            "proves_five_and_zero_outrank_two",
+            &[0, 2, 3, 5],
+            budget_four,
+            4,
+            sum_for(&[0, 3, 4, 5]),
+            &[5, 0],
+            2,
+        ),
+        (
+            "proves_five_outranks_zero",
+            &[0, 2, 5],
+            budget_three,
+            3,
+            sum_for(&[2, 3, 5]),
+            &[5],
+            0,
+        ),
+    ];
 
-    // 3. Target-only admission on [0, 4]: jumping 0 -> 3 caches only 3, leaving 1 a miss.
-    body_json["checkpoints"] = json!([checkpoint_0, checkpoint_4]);
-    header_json["retained_checkpoint_count"] = json!(2);
-    let endpoints_only_save = repack_save_container(&mut header_json, &body_json, true);
+    for (
+        case_label,
+        kept_turns,
+        budget,
+        trigger_target,
+        expected_post_evict_bytes,
+        surviving_turns,
+        evicted_turn,
+    ) in probes
+    {
+        let sparse_save = repack_sparse_parity_save(&header_json, &body_json, kept_turns);
+        let mut replay = ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, budget)
+            .expect("open reverse-recency parity probe");
+        replay
+            .jump_to_turn(trigger_target)
+            .expect("trigger parity eviction");
+        assert_eq!(
+            replay.state_hash().to_hex(),
+            EXPECTED_LRU_STATE_HASHES[trigger_target as usize],
+            "{case_label}"
+        );
+        assert_eq!(
+            replay.cache_stats().cached_bytes,
+            expected_post_evict_bytes,
+            "{case_label}"
+        );
+
+        for (hit_index, &surviving_turn) in surviving_turns.iter().enumerate() {
+            replay
+                .jump_to_turn(surviving_turn)
+                .expect("surviving entry must hit");
+            assert_eq!(
+                replay.cache_stats().hits,
+                (hit_index + 1) as u64,
+                "{case_label}"
+            );
+            assert_eq!(replay.cache_stats().misses, 1, "{case_label}");
+        }
+
+        replay
+            .jump_to_turn(evicted_turn)
+            .expect("evicted entry must miss");
+        assert_eq!(
+            replay.state_hash().to_hex(),
+            EXPECTED_LRU_STATE_HASHES[evicted_turn as usize],
+            "{case_label}"
+        );
+        assert_eq!(replay.cache_stats().misses, 2, "{case_label}");
+    }
+}
+
+/// Verifies bit-identical target-only admission (`0 -> 3` caches only `3`, leaving `1` a miss)
+/// against pinned native byte sizes and `WorldStateHash` digests across native and
+/// `wasm32-unknown-unknown` (`G-1`, `G-6`, `INV-1`, `§4.3.1` #2).
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn wasm_replay_session_target_only_admission_matches_native_parity() {
+    let (scenario, header_json, body_json, _) = build_lru_parity_fixture();
+    let endpoints_only_save = repack_sparse_parity_save(&header_json, &body_json, &[0, 5]);
     let mut target_only =
         ReplaySession::from_save_bytes(scenario, &endpoints_only_save, DEFAULT_REPLAY_CACHE_BYTES)
-            .expect("open target-only replay");
+            .expect("open target-only parity replay");
+
     target_only.jump_to_turn(3).expect("replay 0 -> 3");
+    assert_eq!(
+        target_only.state_hash().to_hex(),
+        EXPECTED_LRU_STATE_HASHES[3]
+    );
     assert_eq!(target_only.cache_stats().entries, 3);
     assert_eq!(
         target_only.cache_stats().cached_bytes,
-        turn0_bytes + turn3_bytes + turn4_bytes
+        EXPECTED_LRU_SNAPSHOT_BYTES[0]
+            + EXPECTED_LRU_SNAPSHOT_BYTES[3]
+            + EXPECTED_LRU_SNAPSHOT_BYTES[5]
     );
+
     target_only
         .jump_to_turn(1)
         .expect("uncached intermediate 1 must miss");
+    assert_eq!(
+        target_only.state_hash().to_hex(),
+        EXPECTED_LRU_STATE_HASHES[1]
+    );
     assert_eq!(target_only.cache_stats().hits, 0);
     assert_eq!(target_only.cache_stats().misses, 2);
 }

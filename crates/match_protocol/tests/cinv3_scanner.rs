@@ -254,23 +254,37 @@ fn memory_payload_utf8_enforces_strict_json_parsing_and_decoded_escape_scanning(
     }
 }
 
-/// Verifies `match_id` and `idempotency_key` enforce exact 128-byte caps, non-empty grammar, and
-/// `CINV-3` scanning on `MatchSession::new` and `MatchSession::end_turn` (`G-4`, `INV-3`, `§2.2.1`).
+/// Verifies `match_id` and `idempotency_key` enforce exact 128-byte caps, non-empty grammar
+/// (forbidding `:`/`/` in `match_id` while permitting them in `idempotency_key`), and `CINV-3`
+/// scanning on `MatchSession::new` and `MatchSession::end_turn` (`G-4`, `INV-3`, `§2.2.1`).
 #[test]
 fn match_id_and_idempotency_key_enforce_byte_caps_and_cinv3() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
     let mut session = MatchSession::new(scenario.clone(), "m".repeat(MAX_MATCH_ID_BYTES), 753)
         .expect("128-byte match_id must succeed");
 
+    let over_cap_match_id = "m".repeat(MAX_MATCH_ID_BYTES + 1);
+    let bad_match_ids = [
+        ("over_cap_match_id", over_cap_match_id.as_str()),
+        ("empty_match_id", ""),
+        ("colon_in_match_id", "match:1"),
+        ("slash_in_match_id", "match/2"),
+        ("colon_and_slash_in_match_id", "match:1/2"),
+    ];
+    for (case_label, bad_match_id) in bad_match_ids {
+        assert_eq!(
+            MatchSession::new(scenario.clone(), bad_match_id, 753)
+                .expect_err("invalid match_id must fail")
+                .code,
+            MatchProtocolErrorCode::InvalidFormat,
+            "{case_label}"
+        );
+    }
+
     assert_eq!(
-        MatchSession::new(scenario.clone(), "m".repeat(MAX_MATCH_ID_BYTES + 1), 753)
-            .expect_err("129-byte match_id")
-            .code,
-        MatchProtocolErrorCode::InvalidFormat
-    );
-    assert_eq!(
-        MatchSession::new(scenario, "", 753)
-            .expect_err("empty match_id")
+        session
+            .end_turn("")
+            .expect_err("empty idempotency_key")
             .code,
         MatchProtocolErrorCode::InvalidFormat
     );
@@ -291,6 +305,9 @@ fn match_id_and_idempotency_key_enforce_byte_caps_and_cinv3() {
     let _ = session
         .end_turn("k".repeat(MAX_IDEMPOTENCY_KEY_BYTES))
         .expect("128-byte idempotency_key must succeed");
+    let _ = session
+        .end_turn("match-1:turn/1.0_ok")
+        .expect("idempotency_key with ':' and '/' must succeed");
 }
 
 /// Verifies `StaffDispatchRecord` and `DispatchProvenance` enforce exact byte caps and `CINV-3`
