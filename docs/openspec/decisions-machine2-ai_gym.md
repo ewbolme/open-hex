@@ -168,3 +168,13 @@ All five live checks of design §4.3.3 were run on the real pack with a release 
 * **Accepted as proposed:** the nits CODE-027 to CODE-030 and CODE-032 to CODE-037.
 * **CODE-031, accepted:** three small tests (a record without an optional key, a seat with a baseline commit in a run without one, an unreadable identity file), in one short pass of the Red worker. No tests are requested for CODE-025 and CODE-026: each would need a `git` or a gym process rigged only for that test.
 * No blocker in this round, so the repairs are followed by the Elephant's own checks and not by a third swarm.
+
+## DEC-M2-141 — Confirmation 3 and finalization (Elephant decisions)
+
+* Repairs of the second code critic round are committed (`c037180`), and the three tests of CODE-031 (`d84c9e7`). No blocker was open, so the Elephant made the closing checks itself: test lock intact; `cargo test -p ai_gym` 296 passed; formatting, workspace clippy, the crate's clippy with all features, the `wasm32` build (an empty library of 2,758 bytes) and `xtask check` exit 0; `cargo test --workspace` 1,487 passed and 2 failed, both the harness's AI hash tests that wait on the unfinished `standard_ai` build; `git diff --name-only` against the cut base lists only paths of design §3.1.
+* Repeated live checks after each repair round: seats built from revisions, a game through process seats equal to the same game in process (seeds 1940 and 1941, short round limits), two builds at once with the waiting message, `git status` unchanged, no process left behind. The implementation worker tried the held lock by hand (an interrupted gym, a killed gym, a stub `cargo`).
+* Not covered by an automated test, by decision: the real two- and thirty-minute limits, the lock held after an interrupt (CODE-025), a failed clean check (CODE-026), a panicking worker thread, a failing record write. Not tried at all: any target other than Linux x86_64.
+* **Confirmation 3: finalize.** Elephant decision, never human approval. `sdd_impl_status: VERIFIED`; all 18 deliverable rows checked, the `probe` rows on the strength of the live checks of DEC-M2-138; the brief's entry is `Completed`.
+* The test lock of this cut (`.test_lock_ai_gym.json`) is released. The lock of the unfinished `standard_ai` build (`.test_lock.json`) is untouched.
+* Scratch records, pictures and the stand-in clone are deleted. The two candidate branches `ai-candidate-m1-ground` and `ai-candidate-m1-economy` stay as local branches for the work on AI version 2; they are not pushed.
+* Next: push `cut-18-ai-gym`, move `cut-13-standard-ai` forward to it, then the pack's capitulation fault and AI version 2, judged by the gym.

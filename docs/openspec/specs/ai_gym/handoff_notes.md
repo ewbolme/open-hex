@@ -98,12 +98,43 @@ agreed with that record's list of control changes and with its milestone report.
   the seat's whole process group.
 * A seat that no longer reads its input can outlive a run that was interrupted from the keyboard.
   Check for `ai-gym seat` processes after an interrupted run.
+* An interrupt from the keyboard ends the gym but not a `cargo`, `git` or `tar` that the seat
+  builder had started. The build lock stays held until that program ends, so the next build prints
+  "waiting for another build" and starts afterwards. In the trials an orphaned `cargo` ended by
+  itself within about 20 seconds. On Windows the lock is expected to end with the gym instead;
+  that was not tried.
+* Every `git` and `tar` call of the builder has a limit of two minutes and every `cargo` call one
+  of thirty minutes. A first seat build on a cold machine compiles the whole workspace and needs
+  most of a minute here; a much slower machine could reach the limit.
+* When the check for uncommitted changes cannot be made, the run goes on, its header says
+  "baseline has uncommitted changes", and standard error gives the real reason.
 * `rev:` entries need `git`, `cargo` and `tar` on the path. Without `cargo` every `rev:` entry is
   left out with the message "the program cargo cannot be run".
 * Use a release build of the tool for real-pack games. A debug build is about ten times slower.
 * A seat program is compiled with the baseline's copy of the gym, so a candidate must keep the
   stable entry of the Standard AI (design §2.7): `play_power_turn`, the report's steps and four
   diagnostics, and the error's code, message and steps.
+
+## Playing one tournament on several machines
+
+A game depends only on the scenario, the seed, the two entries' commits and the baseline commit,
+so machines can share the work.
+
+1. Every machine checks out the same commit (the baseline) and builds the tool in release mode.
+   It needs `git`, `tar`, a C toolchain and Rust from `rustup`; the repository pins its toolchain.
+2. Give each machine its own seeds, for example `--seeds 1939..1942` on one and `1943..1946` on the
+   other, with the same entries and `--record-dir`.
+3. Copy the record directories together and run `ai-gym score` on all records for the per-game
+   results and milestones. Every record names its scenario hash and baseline commit, so records
+   that do not belong together can be told apart.
+4. Pairing margins are sums over seeds, so the tables of the machines add. There is no command yet
+   that builds one tournament table from saved records (design §3.3 lists it as deferred); it is
+   the first thing to add when a second machine is in regular use.
+
+Before trusting merged results from a machine of another kind (Windows, another processor
+family), play one seed on both and compare the records' `final_state_hash`. Only this machine
+(Linux, x86_64) has been tried. One game occupies one processor thread; twelve games at once
+used less than 8 GB of memory here.
 
 ## Requests to other cuts
 
@@ -113,6 +144,10 @@ agreed with that record's list of control changes and with its milestone report.
 * **`scenario_schema`:** a public function that loads a playable scenario from a directory or an
   archive path would remove the loader that the gym and the Standard AI's tool each carry. The gym
   cannot take it from `standard_ai`, because it is compiled against older revisions of that crate.
+* **Everyone who shares `Cargo.lock` (Machine 1):** this cut moved the lock entry of `serde_json`
+  from 1.0.154 to 1.0.158, after the code review reported advisories against the older release.
+  The advisories were not verified here. The workspace requirement in the root manifest is
+  unchanged.
 * **`standard_ai` (this machine):** move `milestones_draft.toml` into the harness as
   `crates/europe_atlantic_harness/history/milestones.toml`, add the `[competence]` thresholds, and
   reword its stable-entry items and goals to the gym's figures (gym design §2.7).

@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-ai_gym
 sdd_level: COMPONENT
 sdd_implements: ai_gym
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 sdd_depends_on: turn_engine, standard_ai
 ---
 
@@ -517,24 +517,24 @@ This cut changes nothing in `crates/europe_atlantic_harness`. The `standard_ai` 
 
 | Done | Deliverable | Test Tier |
 |---|---|---|
-| [ ] | `Seat`, `InProcessSeat`, `ProcessSeat` | unit |
-| [ ] | `play_game` | unit, probe |
-| [ ] | `GameRecord` | unit |
-| [ ] | `score_history` and `load_expectations` | unit |
-| [ ] | `load_record` | unit |
-| [ ] | `measure_competence` and `check_competence` | unit |
-| [ ] | `run_tournament` | unit, probe |
-| [ ] | `build_seat` | unit |
-| [ ] | `resolve_baseline` | unit |
-| [ ] | `ai-gym play` | unit, probe |
-| [ ] | `ai-gym tournament` | unit, probe |
-| [ ] | `ai-gym score` | unit, probe |
-| [ ] | `ai-gym build` | unit, probe |
-| [ ] | `ai-gym seat` | unit |
-| [ ] | `GymError` | unit |
-| [ ] | `crates/ai_gym/Cargo.toml` and root `Cargo.toml` member lines | linter |
-| [ ] | `docs/openspec/specs/ai_gym/milestones_draft.toml` | unit |
-| [ ] | `docs/openspec/specs/ai_gym/handoff_notes.md` | linter |
+| [x] | `Seat`, `InProcessSeat`, `ProcessSeat` | unit |
+| [x] | `play_game` | unit, probe |
+| [x] | `GameRecord` | unit |
+| [x] | `score_history` and `load_expectations` | unit |
+| [x] | `load_record` | unit |
+| [x] | `measure_competence` and `check_competence` | unit |
+| [x] | `run_tournament` | unit, probe |
+| [x] | `build_seat` | unit |
+| [x] | `resolve_baseline` | unit |
+| [x] | `ai-gym play` | unit, probe |
+| [x] | `ai-gym tournament` | unit, probe |
+| [x] | `ai-gym score` | unit, probe |
+| [x] | `ai-gym build` | unit, probe |
+| [x] | `ai-gym seat` | unit |
+| [x] | `GymError` | unit |
+| [x] | `crates/ai_gym/Cargo.toml` and root `Cargo.toml` member lines | linter |
+| [x] | `docs/openspec/specs/ai_gym/milestones_draft.toml` | unit |
+| [x] | `docs/openspec/specs/ai_gym/handoff_notes.md` | linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 

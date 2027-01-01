@@ -581,7 +581,7 @@ The following shared `WorldState` fields span multiple Rust simulation cuts via 
 * **Target Design:** `docs/openspec/specs/ai_gym/design.md`
 * **Core Role:** Judges versions of the Standard AI. A referee holds the one authoritative game; each side is played by a seat, a separate process built from a committed revision of `crates/standard_ai`. The gym keeps a record of each game, scores it against a pack's history milestones, measures how competently each power played, and runs tournaments between versions.
 * **Archetype:** `module`
-* **Status:** Proposed
+* **Status:** Completed
 * **Depends on:** `turn_engine`, `standard_ai`
 * **Data Boundaries:** Reads a scenario pack, match seeds, a milestone file and git revisions of the repository. Calls only `standard_ai::play_power_turn`, `TurnOptions`, `PowerTurnReport`, the error of a failed turn and `AI_VERSION`. Writes seat builds under its own work directory, game records as JSON, and tables to standard output. Seats exchange `TurnAction` steps and state hashes with the referee as JSON lines. Native only; no game client uses it.
 * **Key Capabilities:**
@@ -630,7 +630,7 @@ Written by Machine 2 on 2027-01-01 at the owner's request. Each entry says what 
   * `match_protocol` (Machine 1): review note `docs/openspec/peer-notes/m2-review-of-match_protocol.md` on branch `peer-notes-m2`. Two major findings: event logs and combat reports are lost on bundle import and save load, and a save on the real pack takes about 5.5 seconds where a buffered writer takes 0.22 seconds.
   * `wasm_bridge`, `map_renderer`, `web_client`: their designs must state what a player can do and see as their first goal.
 
-### Notes: `ai_gym` (Cut 18, design reviewed twice, build in progress)
+### Notes: `ai_gym` (Cut 18, built and verified on 2027-01-01)
 
 * **Why it is a cut.** Added on 2027-01-01 at the owner's decision, so that AI versions can change freely without touching the tool that judges them.
 * **Candidates from the other machine.** A candidate is a branch that changes only `crates/standard_ai/src` and the AI's two version documents and passes `cargo test -p standard_ai`. The gym builds it from the branch name without touching anyone's working tree. The rules are in `docs/openspec/specs/standard_ai/design.md` §2.2.9. Candidates can start once the gym is pushed on `cut-18-ai-gym`.
