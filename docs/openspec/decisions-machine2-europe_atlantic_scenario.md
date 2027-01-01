@@ -64,3 +64,14 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 ### NOTE-M2-002 — Owner-merge rule
 - **Authority:** User instruction on 2026-12-31 ("once machine one reviews and you react you are allowed to merge them")
 - **Rule:** Machine 2 merges each of its own cuts into `goal-mode` once Machine 1 has reviewed it and Machine 2 has answered the review. Cut 10 was merged this way as `9992cb9`. This replaces "never push directly to `goal-mode`" for that case only; no force-push, and Machine 1's progress files stay untouched.
+
+### DEC-M2-107 — Design review iteration 2 triage; review closed
+- **Authority:** Elephant decision, never human approval; `REV-059` by user instruction
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Medium
+- **Review:** `PASSED`: 0 blockers, 7 majors, 13 nits (`REV-056`..`REV-075`; 7 of 7 reviewers; `ReviewDispatch: batch; peak 4/4; eligible 7`).
+- **Dispositions:** 14 accepted (`REV-056`..`REV-058`, `REV-060`..`REV-070`; five modified), 2 deferred to implementation (`REV-071`, `REV-072`), 4 rejected (`REV-059`, `REV-073`..`REV-075`).
+- **Changes of substance:** the winter supply floor is checked once under snow in every weather zone, not under one seed's rolled weather (`REV-057`); an event that follows a decision has no dated fallback (`REV-058`, replacing `REV-012`); Iceland is its own neutral nation, aligned with `uk` on 10 May 1940, and Greenland and Faroe land is unowned (`REV-064`); one `usa`–`uk` Atlantic convoy route is required (`REV-061`).
+- **`REV-059` (attacked neutrals join France and fall with it):** rejected and removed from the design on the user's instruction of 2026-12-31 ("remove it from design - machine 1 will fix"). The user raised the engine rule with Machine 1.
+- **No third review:** none of these changes is material; the iteration cap is not reached.
+- **Next:** `/sdd-egm:build europe_atlantic_scenario`.

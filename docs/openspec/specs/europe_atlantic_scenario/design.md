@@ -107,7 +107,7 @@ The schema allows no text file in a pack. The pack carries the scenario's displa
 - **Straits:** the schema allows strait edges only between two land hexes. Gibraltar, Dover, the Danish straits, Messina, the Dardanelles and the Bosporus are therefore shaped by sea hexes and sea zones.
 - **Sea zones:** between 30 and 60, covering every sea hex.
 - **Weather zones:** between 6 and 12, among them the Arctic, the Atlantic coast, the continental east and the Mediterranean.
-- **Ownership:** every land hex of a modelled nation has that nation as owner in its borders of 1 September 1939. French Morocco, Algeria, Tunisia and the Levant mandate belong to `france`, Libya to `italy`, and Egypt, Palestine, Transjordan and Cyprus to `uk`. Land of nations that are not modelled, such as Iraq, Iran and Arabia, has no owner.
+- **Ownership:** every land hex of a modelled nation has that nation as owner in its borders of 1 September 1939. French Morocco, Algeria, Tunisia and the Levant mandate belong to `france`, Libya to `italy`, and Egypt, Palestine, Transjordan and Cyprus to `uk`. In the Atlantic strip, Canadian and Newfoundland land belongs to `uk` and United States land to `usa`. Any Greenland or Faroe land drawn on the map has no owner, although `denmark` is modelled. Land of nations that are not modelled, such as Iraq, Iran and Arabia, has no owner.
 
 #### 2.3.2 Named places
 
@@ -124,7 +124,8 @@ Every place in this table is required as a city with the stated owner, and each 
 | `poland` | Warsaw | |
 | `slovakia` | Bratislava | |
 | `norway` | Oslo | Narvik |
-| `denmark` | Copenhagen | Reykjavik |
+| `denmark` | Copenhagen | |
+| `iceland` | Reykjavik | |
 | `netherlands` | Amsterdam | |
 | `belgium` | Brussels | |
 | `sweden` | Stockholm | |
@@ -152,7 +153,7 @@ This roster refines that of the [architecture brief](../../architecture_brief.md
 
 - The schema has exactly one Allied and one Axis side and no neutral major power, so the USSR starts as an Allied power that is not at war.
 - **Aligned minor nations:** `poland` with `uk`, `slovakia` with `germany`. Poland starts with at least 25 ground units, 2 air wings and 2 ships under a theatre of the `uk`; Slovakia with at least 2 ground units under a theatre of `germany`. They count toward the totals of §2.3.4.
-- **Unaligned minor nations,** each on its own neutral side: `norway`, `denmark`, `netherlands`, `belgium`, `sweden`, `switzerland`, `spain`, `portugal`, `ireland`, `finland`, `baltic_states`, `romania`, `hungary`, `bulgaria`, `yugoslavia`, `greece`, `turkey`.
+- **Unaligned minor nations** (18), each on its own neutral side: `norway`, `denmark`, `iceland`, `netherlands`, `belgium`, `sweden`, `switzerland`, `spain`, `portugal`, `ireland`, `finland`, `baltic_states`, `romania`, `hungary`, `bulgaria`, `yugoslavia`, `greece`, `turkey`.
 - Lands too small for the scale belong to a neighbour: Luxembourg to `belgium`, Albania to `italy`, Austria and the Czech lands to `germany`.
 - France moves first in round 1, because `sim_core` starts with the Allied major power whose identifier sorts first.
 
@@ -168,12 +169,12 @@ This roster refines that of the [architecture brief](../../architecture_brief.md
 | Ground units at start | 400 | At most one per hex; a unit stands for a corps or an army. |
 | Ships at start | 100 | In ports and in Task Forces. |
 | Air wings at start | 50 | |
-| Mobilization forces | 2 per unaligned minor nation | |
+| Mobilization forces | 2 per unaligned minor nation except `iceland` | `iceland` has none. |
 | Materials | 2 to 4 | |
 | Deposits | 30 | Among them the oil of Ploesti and Baku and the iron ore of northern Sweden. |
-| Convoy routes | 5 | Between two Allied or two Axis major powers. At least one joins `uk` and `france`, and one runs from the `uk` round the North Cape to Murmansk or Arkhangelsk. |
+| Convoy routes | 5 | Between two Allied or two Axis major powers. At least one joins `uk` and `france`, one joins `usa` and `uk` across the Atlantic strip, and one runs from the `uk` round the North Cape to Murmansk or Arkhangelsk. |
 | Technology tracks | 4 | Each major power has an affinity for at least one. |
-| Events | 12 | Among them Italy's entry into the war, the German attack on the USSR, the entry of the USA, and the alignment of Hungary, Romania, Bulgaria and Finland. |
+| Events | 13 | Among them Italy's entry into the war, the German attack on the USSR, the entry of the USA, the alignment of Hungary, Romania, Bulgaria and Finland, and a history event dated 10 May 1940 that aligns `iceland` with `uk`. |
 | Decisions | 3 | Each with at least two options and a default. |
 | Staff cycle | one stage per phase (report, strategic, operational) | Each major power fills all four role archetypes (civilian leadership, intelligence office, high command, theatre commander), with one theatre commander per theatre. |
 
@@ -187,8 +188,8 @@ The pack uses the engine's two routes only: a side wins when all opposing major 
 
 The harness keeps the map in a form that a person can read and review as a picture.
 
-- **Layers:** text grids of 160 columns and 104 rows, one character per hex, for terrain, owner, sea zone and weather zone. A legend file gives the meaning of each character, including the identifier and name of each sea zone and weather zone, and which waters are closed (§2.5). The hand-written `data/weather.toml` repeats the legend's weather-zone names.
-- **Sites:** one table. Each row has a coordinate, an optional name, victory points, factories, and port, airfield, depot and fort levels. A named row is a named place, and its name becomes the hex's city name. An unnamed row only adds these facilities to its hex and gives it no city name; victory points still follow §2.3.5.
+- **Layers:** text grids of 160 columns and 104 rows, one character per hex, for terrain, owner, sea zone and weather zone. A legend file gives the meaning of each character, including the identifier and name of each sea zone and weather zone, and which waters are closed (§2.5). The hand-written `data/weather.toml` repeats the legend's weather-zone identifiers and names, which the Text check of §2.5 compares.
+- **Sites:** one table. Each row has a coordinate, an optional name, victory points, factories, and port, airfield, depot and fort levels. A named row is a named place, and its name becomes the hex's city name. An unnamed row only adds these facilities to its hex: it gives no city name and carries no victory points.
 - **Lines:** one table. Each rail line and each road line is a named ordered list of waypoints; a waypoint is a named place or a grid coordinate. A rail line may state a depot spacing and a depot level; derivation then places a depot of that level on the line's first hex and on every hex at that spacing along it. The engine charges supply per hex, so at this hex size supply reaches about four rail hexes from a full depot in snow and about sixteen in clear weather; a line that must carry supply through winter therefore states a spacing.
 - **River edges** between land hexes are listed in their own table.
 - **Reference table:** the real latitude and longitude of each named place, kept apart from the grid positions of the Sites table. G-3 projects it and compares the result with the Sites table.
@@ -209,17 +210,19 @@ The harness checks the loaded pack for the faults that the schema accepts.
 | Command | Every theatre commands at least one force, and every force of a major power lies within the command tree of that power. |
 | Events | The rules listed below this table. |
 | Victory | At the start neither side has won, and the Axis starting points plus the points of the Axis objectives exceed the points the Allies would have left. The Axis objectives are a named list in the harness of places that the Axis does not own at the start. |
-| Text | Names, identifiers and keys obey §2.2.3. |
+| Text | Names, identifiers and keys obey §2.2.3, and the weather-zone identifiers and names of `data/weather.toml` equal those of the map source's legend (§2.4). |
 | Licence | `license` is `CC0-1.0`, and the `LICENSE` file is present and names CC0 1.0. |
 | Scope | The counts and lists of §2.3, and the manifest's calendar against §2.2.2. |
 
 The Events check holds these rules:
 
-- The harness has a list of history events, each an event identifier with the date, later than 1 September 1939, on which it is expected to fire, and a second list of conditional events. An event on neither list fails.
+- The harness has a list of history events, each an event identifier with a listed date later than 1 September 1939, and a second list of conditional events. An event on neither list fails.
+- A history event is expected in the first round that starts on or after its listed date.
 - Every history event carries a date condition matching its entry.
 - Every event fires once only, unless the harness lists it as repeatable. That list is empty in this release.
 - Every flag an event reads is set by some event or decision outcome of the pack.
-- An event that reads a flag set by a decision either has a second, dated condition that lets it fire without the flag, or is listed in the harness as lapsing when the deciding power has fallen.
+- An event that follows from a decision fires only on a flag that an option of that decision sets. An expired decision takes its default option, so the default path always works.
+- Such a flag-dependent event has no dated fallback: a date condition able to fire it without the flag fails the check. If the deciding power has fallen before it decides, the event lapses, and the harness lists it as lapsing.
 
 ### 2.6 Start position and calendar sweep
 
@@ -230,6 +233,7 @@ A hex is in supply when its supply level is at least 50 after supply is recomput
 - `sim_core` builds the state without error, and its entity conservation check passes.
 - `fog_of_war` builds a session and a view for each playable side.
 - After `ground_and_supply` computes supply, every capital and at least 90% of each major power's ground units are in supply.
+- Separately, for the winter floor, the harness sets every weather zone of the start position to snow (`snow_blizzard`) and recomputes supply: every capital and at least 60% of each major power's ground units are in supply. The check depends on no match seed.
 - `economy_and_production` gives every major power a positive industrial capacity in its first turn.
 - In round 1, `campaign_and_events` fires no event, no nation meets the terms of capitulation, and no side has won.
 
@@ -237,8 +241,7 @@ A hex is in supply when its supply level is at least 50 after supply is recomput
 
 - no error occurs;
 - no event fires more than once;
-- each history event (§2.5) fires in the round of its listed date, and each conditional event either fires or is reported as not reached;
-- in every round of the first winter (December 1939 to February 1940), with supply recomputed after the weather roll, every capital and at least 60% of each major power's ground units are in supply.
+- each history event fires in its expected round (§2.5), and each conditional event either fires or is reported as not reached.
 
 The sweep is a data check, not a game: the `standard_ai` cut replaces it with real turns.
 
@@ -250,8 +253,8 @@ The sweep is a data check, not a game: the `standard_ai` cut replaces it with re
 | **INV-2** | The pack holds no floating-point number, so that its hashes agree on every target (G-7, CINV-1). |
 | **INV-3** | The pack depends on nothing but the `scenario_schema` format. Engine dependencies exist only in the harness, and no crate depends on the harness (RSK-026). |
 | **INV-4** | `data/map.json` is never edited by hand (G-4 detects an edit). |
-| **INV-5** | The pack is original work under CC0 1.0. No map, order of battle, text or art is copied from another game or from a licensed data set. |
-| **INV-6** | Outside the pack, the harness crate, the harness's entry in the root `Cargo.toml`, the resulting `Cargo.lock` change and this cut's own documents under `docs/openspec/`, the cut changes no file. |
+| **INV-5** | The pack is original work under CC0 1.0, and so is the map source data in the harness (§2.4). No map, order of battle, text or art is copied from another game or from a licensed data set. |
+| **INV-6** | Outside the pack, the harness crate, the harness's entry in the root `Cargo.toml`, the resulting `Cargo.lock` change and this cut's own documents under `docs/openspec/`, the cut changes no file. The cut does not edit the architecture brief: its status there is updated on the integration branch, outside this cut's changes. |
 
 ### 2.8 External Versions
 
@@ -266,12 +269,15 @@ The pack of §2.2 and §2.3, the harness of §2.4 to §2.6, and the harness's me
 ### 3.2 Non-Goals
 
 - **Multi-turn campaigns.** The roadmap's Verification Invariant for this cut, in the architecture brief, asks for headless `standard_ai` against `standard_ai` games and mocked staff-cycle runs on this pack. `turn_engine` and `standard_ai` do not exist yet. The `standard_ai` cut adds the headless multi-turn AI-versus-AI game on this pack to this harness. The `web_client` cut plays the pack in a browser and runs the mocked staff cycle of `llm_orchestrator` on it. Each hand-off is recorded in this cut's hand-off notes at finalization, and the invariant is met only when those two cuts are verified.
+- **Showing player text.** The same hand-off notes name `wasm_bridge` as well as `web_client`: the `prompt_key` and `label_key` of §2.2.3 reach the client unchanged through `wasm_bridge`.
 - **Naval and air rules.** `naval_and_air_ops` is not yet on the integration branch, so the start position is not checked against it here. The `standard_ai` game runs those rules on this pack.
 - **Balance.** The numbers aim at a plausible 1939 position, not at a tuned game.
 - **Art.** No PNG atlas; the renderer draws its defaults.
 - **Other theatres and dates.** No Pacific, nothing south of the map's lower edge (about 30° N), no later start date.
 - **Breakaway nations.** This release departs from the brief (RSK-040): it has no breakaway nation. The engine's own fixtures cover that mechanic.
 - **Finer capitulation rules.** When a major power capitulates, the engine gives all its land, overseas land included, to the conquering power and removes its forces. For France this includes French North Africa and the fleet. This release accepts that.
+- **Trade with minor nations.** It is not modelled, Baltic ore traffic from Sweden included: the scenario format allows convoy routes only between two major powers of one side.
+- **Supply to a capital.** Every depot is a supply source of its own, so the supply checks of §2.6 measure local reach, not a connection to a capital. Line continuity is covered by the Rail check of §2.5, on lines that derivation draws unbroken (§2.4).
 - **Crossing straits by land.** Ground units cannot cross a strait drawn as sea hexes. This is accepted for this release.
 - **Schema changes.** The pack lives with what `scenario_schema` 1.0 can express.
 
@@ -305,11 +311,12 @@ The test tiers are `unit` (a harness test), `linter` (a static tool check) and `
 | [ ] | `scenarios/europe_atlantic/data/roles.toml` | unit, linter, probe |
 | [ ] | `scenarios/europe_atlantic/LICENSE` | unit, probe |
 | [ ] | `scenarios/europe_atlantic/README.md` | linter, probe |
-| [ ] | Map source in `crates/europe_atlantic_harness` | unit, probe |
+| [ ] | Map source, its derivation and the map checks of G-3 and G-4, in `crates/europe_atlantic_harness` | unit, probe |
 | [ ] | `regenerate-map` | unit |
 | [ ] | Authoring checks | unit |
 | [ ] | Start position checks | unit |
 | [ ] | Calendar sweep | unit |
+| [ ] | Hash parity: native and `wasm32` hash tests with their recorded values | unit |
 | [ ] | `Cargo.toml` workspace membership for `crates/europe_atlantic_harness` | linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
@@ -353,4 +360,4 @@ Eval Scope: None (Purely Deterministic Cut — No Runtime LLM/Agent Behavior).
 | The launcher accepts the pack | G-1 | The Node packer of `llm_orchestrator` packs the directory, and the archive validates. | Agent, command line | Scratch directory; no server left running. |
 | Player text and README | G-1, G-5 | The agent reads every player-facing text of the pack (prompts, labels, names) as a player would, and runs each command the README gives. | Agent | A scratch copy. |
 | Costs at real size | G-8 | On the finished pack the build measures and records the time to load the scenario, to recompute supply and to build one side's view, in a native release build and as `wasm32` under Node. Each stays under 250 ms native and 1 s on `wasm32`. | Agent, command line | Scratch directory; a measurement outside the harness's tests. |
-| Clean-room origin | INV-5 | A read of the pack's names, numbers and texts finds nothing copied from another game. | Agent | Read-only. |
+| Clean-room origin | INV-5 | A read of the names, numbers and texts of the pack and of the map source data finds nothing copied from another game. | Agent | Read-only. |
