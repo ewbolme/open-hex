@@ -95,3 +95,11 @@ No third swarm is planned: the remediation defines terms and outcomes and adds o
 * **For the Standard AI's design (amendment part 2):** the stable-entry items, G-11, G-12, C-1, C-3, C-4 and C-5 are to be reworded as §2.7 of the gym design lists; the 5 per cent limit of C-4 needs another look because entrenched rear garrisons now count as idle.
 * **Roadmap file:** the gym's entry now names the error of a failed turn among the calls into `standard_ai` and the candidate tournament (covered by the owner's permission of 2027-01-01 for this cut's entry and notes).
 * **No third swarm.** The cap is three; two rounds ran. The changes of this round add definitions, outcomes, one option and result types to an architecture both rounds reviewed, so the build proceeds. Elephant decision, never human approval.
+
+## DEC-M2-133 — Build of `ai_gym` started (Elephant decisions)
+
+* `/sdd-egm:build ai_gym` invoked on branch `cut-18-ai-gym`; `CutBase` is `5d5e4d3`.
+* **Own lock file.** The build's test lock is `.test_lock_ai_gym.json`, with lock arguments `--test-dir crates --test-glob 'ai_gym/tests/*.rs' --test-glob 'ai_gym/tests/common/*.rs'`. The skill's step "clear stale locks" is not applied to `.test_lock.json`, because that file is the live lock of the unfinished `standard_ai` build on the same working tree.
+* **Red phase.** One Red worker (Opus, high effort) wrote 235 tests in 29 files with 14 helper files, and stubs for the crate. Verified by the Elephant: `cargo fmt --all -- --check` exit 0; `cargo test -p ai_gym --no-fail-fast` compiles, 0 passed, 235 failed. Checkpoints: stubs and wiring `88a73ec`, original Red tests `07c7756`.
+* The Red worker reports that a throwaway implementation in a scratch copy passed all 235 tests in about 30 seconds and that about 30 seeded faults were caught, all but one (which seat is told first after `end_turn`, which the design leaves open). That copy is deleted and is no part of the build.
+* Names the Red worker chose where the design is open (flat `GameRecord` with `allies_`/`axis_` prefixes, `HexSide`, the row types, nations in a milestone file written as `{ kind, id }`) are accepted as the crate's interface.
