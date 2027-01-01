@@ -1317,6 +1317,20 @@
 - **Affected Contracts / Cuts:** `turn_engine` (Cut 11), `match_protocol` (Cut 12), `standard_ai` (Cut 13), `wasm_bridge` (Cut 14).
 - **How to Revisit:** Subject to full blind Goldfish Design Review (`/sdd-egm-review turn_engine`) before `/sdd-egm-build turn_engine`.
 
+### DEC-091 — Cut 11 (`turn_engine`) Goldfish Design Review Iteration 1 Batched Triage (`REV-001`–`REV-030`)
+- **Authority:** Elephant decision (delegated upfront by user — batched triage across all 30 Iteration 1 findings)
+- **Cut:** `turn_engine` (`docs/openspec/specs/turn_engine/design.md`, `goldfish_review_report.md`, `review_triage_log.md`)
+- **Impact:** High (closes all 4 Iteration 1 Blockers, all 17 Majors, and all 9 Nits while keeping strict design altitude and valid concordance lint structure; aligns with `DEC-088` surviving-minor `MinorAligned` events during capitulation)
+- **Related Findings:** `turn_engine` `REV-001`–`REV-030` (`27` ACCEPTED, `1` ACCEPTED MODIFIED [`REV-021`], `2` DEFERRED_TO_IMPLEMENTATION [`REV-018`, `REV-019`], `0` REJECTED; `ReviewDispatch: rolling; peak 4/4; eligible 7; none`)
+- **Decision:**
+  1. **Blockers (`REV-001`–`REV-004`):** Split round rollover across `FowSession::complete_turn` (Phase A: Turn `T` Steps 1–7, plus Step 10 iff same-round) and follow-up `FowSession::mutate_world` (Phase B: Round `T+1` Steps 8–10 reusing §2.3.1 helper) with `world_epoch.checked_add(2)` pre-check and post-Step-9 cursor refresh; added `victor.is_none()` short-circuit guards in §2.3.1 Step 2 and §2.3.3 Step 1; routed all early victory returns (Steps 1, 3, 4, 8) through Step 11 headline-event prioritization; added fallible `target_hex_id` and `AttackHex` pre-checks before `resolve_ground_attack_support`, unconditional `clear_ground_attack_support`, and fail-closed `poisoned: bool` fault latch (`TurnEngine::is_poisoned`, `TurnEngineErrorCode::SessionPoisoned`).
+  2. **Macro & Contract Tightening (`REV-005`–`REV-017`):** Tightened `TurnEngine::new` preconditions (`turn == 1`, `action_seq == 0`, `Allies`, lexicographically smallest active `Allies` power, `max_rounds >= 1`); added §2.7 Trust Boundaries & Caller Authorization; narrowed §2.3.5 log-retention claim to intra-closure headroom; adopted `!matches!(event, DomainEvent::HexCaptured { .. })`; removed ambiguous `recompute_supply` skip (including `DEC-088` `MinorAligned`); delegated §2.3.2 Step 3 to §2.3.4 ascending `HexId` + `owner.is_none()` skip; verified in `campaign_and_events` that `RespondDecision` cannot emit `NationCapitulated`; collapsed `TurnEngineErrorCode` to 6 domain-agnostic variants (`MatchEnded`, `PreconditionFailed`, `IntegerOverflow`, `SessionPoisoned`, `SimCoreError`, `Fow(FowErrorCode)`); documented `SimulationEngine` return/error types, `ReplayStepError` mappings, and `replay_steps` partial-mutation frame condition; made capitulated-power skips explicit `while` loops using post-Step-6 cursor; consolidated Step 4 onto a single `compute_next_turn_cursor` call; and generalized `replay_steps<E: SimulationEngine>`.
+  3. **Deferrals & Hygiene (`REV-018`–`REV-030`):** Deferred `REV-018` (trait derives/visibility) and `REV-019` (`wasm-bindgen` dev-dep) to build; applied `REV-020` and `REV-022`–`REV-030` readability/conciseness/signature fixes; modified `REV-021` to keep one compact row per `G-1`–`G-7` and `INV-1`–`INV-8` ID in §4.2 so `sdd_egm_concordance_lint.py --structure` passes.
+- **Rationale:** Fixes genuine `FowSession` boundary, victory short-circuit, log-truncation, and split-brain hazards before writing tests or code, verified via `sdd_egm_concordance_lint.py --structure`, `sdd_egm_triage_log.py` (`30` decisions), and `sdd_egm_workspace_status.py --mode health` (`PASS`).
+- **Main Alternative & Trade-off:** Collapse §4.2 into 2 merged rows (`REV-021` verbatim). Declined because `sdd_egm_concordance_lint.py --structure` requires individual rows per goal/invariant ID.
+- **Affected Contracts / Cuts:** `turn_engine` (Goldfish Iteration 2 starting next).
+- **How to Revisit:** Re-verified by blind Goldfish Design Review Iteration 2 (`InitialFindingIdSeed: 31`).
+
 
 
 

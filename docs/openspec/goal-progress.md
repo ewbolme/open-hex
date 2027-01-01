@@ -1,25 +1,25 @@
 # Open-Hex Goal Progress
 
-- **Status:** IN PROGRESS — `DEC-088` (surviving-minor transfer + VP/distance opposing controller ranking) committed and pushed to `origin/goal-mode` (`376720d`) and merged into `cut-11-turn-engine`. Remediating **Cut 11 (`turn_engine`)** Goldfish Design Review Iteration 1 (`REV-001`–`REV-030`).
-- **Timestamp:** 2026-12-31T19:05:00-06:00 (`2027-01-01T01:05:00Z`)
+- **Status:** IN PROGRESS — Cut 11 (`turn_engine`) Goldfish Iteration 1 remediated (`REV-001`–`REV-030`, `sdd_egm_remediator_design` `SUCCESS`, lint/health `PASS`, `DEC-091`). Launching **Goldfish Design Review Iteration 2** (`InitialFindingIdSeed: 31`).
+- **Timestamp:** 2026-12-31T19:18:00-06:00 (`2027-01-01T01:18:00Z`)
 - **Branch:** `cut-11-turn-engine` (merged `origin/goal-mode` @ `376720d`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 11 Starting Revision:** `9992cb9`
 - **Last Completed Cut:** Cut 10 `naval_and_air_ops` (`9992cb9` on `origin/goal-mode`); Track A Cut 2/9 fix `DEC-088` pushed (`376720d`)
 - **Current Cut:** **Cut 11 `turn_engine`** (depends on `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`)
-- **Current Phase:** `/sdd-egm-review turn_engine` — remediating Iteration 1 (`REV-001`–`REV-030`) via `sdd_egm_remediator_design` -> Iteration 2
+- **Current Phase:** `/sdd-egm-review turn_engine` — Goldfish Design Review **Iteration 2** (`InitialFindingIdSeed: 31`)
 - **Active Workers:** None (zero running subagents)
 - **Test Lock State:** UNLOCKED (no `.test_lock.json`)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-090`; next ID **`DEC-091`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-091`; next ID **`DEC-092`**)
 
 ---
 
 ## Latest Quota Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-31T19:05:00-06:00` (`2027-01-01T01:05:00Z`) — **STRICT 10% QUOTA GUARD ACTIVE ACROSS ALL POOLS**
-  - `gemini-weekly`: **`92.73%` remaining**, resets `2027-01-07T22:00:39Z`
-  - `gemini-5h`: **`94.80%` remaining**, resets `2027-01-01T05:45:28Z`
+- **Checked At:** `2026-12-31T19:18:00-06:00` (`2027-01-01T01:18:00Z`) — **STRICT 10% QUOTA GUARD ACTIVE ACROSS ALL POOLS**
+  - `gemini-weekly`: **`92.47%` remaining**, resets `2027-01-07T22:00:39Z`
+  - `gemini-5h`: **`91.75%` remaining**, resets `2027-01-01T05:45:28Z`
   - `3p-weekly`: `60.53%` remaining, resets `2027-01-06T00:21:23Z`
   - `3p-5h`: `100.00%` remaining, resets `2027-01-01T05:45:19Z`
 
@@ -64,5 +64,5 @@
 
 ## Exact Next Action
 
-1. Remediate Cut 11 (`turn_engine`) Goldfish Design Review Iteration 1 (`REV-001`–`REV-030`) via `sdd_egm_remediator_design`, run concordance lint + triage log + workspace health, record `DEC-091`, commit, and dispatch Goldfish Iteration 2 (`InitialFindingIdSeed: 31`).
+1. Wait for Cut 11 (`turn_engine`) Goldfish Design Review Iteration 2 (`InitialFindingIdSeed: 31`) to complete, read new findings, commit report, and triage Iteration 2.
 2. Between Cut 11 phases, periodically `git fetch origin` to catch Machine 2's `origin/cut-17-europe-atlantic-scenario` promptly so we can review and push `m1-review-of-europe_atlantic_scenario.md` onto its branch without stalling Machine 2.

@@ -14,7 +14,7 @@ sdd_impl_status: NOT_STARTED
 
 `crates/turn_engine` is the pure-Rust, rule-free authoritative turn-phase orchestrator for `open-hex`. It composes `sim_core`, `fog_of_war`, and the four simulation domain crates (`ground_and_supply`, `economy_and_production`, `campaign_and_events`, and `naval_and_air_ops`) into a single `TurnEngine` implementing `fog_of_war::SimulationEngine`, plus an action-only replay runner consumed by `match_protocol`, `standard_ai`, and `wasm_bridge`.
 
-`turn_engine` owns no gameplay formulas, no Fog-of-War projection filters, no validation rules, and no WASM bindings. It strictly mounts the four domain action validators into `fog_of_war::CompositeActionValidator`, forwards all view/projection/hashing queries to `fog_of_war::FowSession` and `sim_core`, coordinates the deterministic sequential Major Power turn-phase schedule, routes cross-domain `DomainEvent` obligations (`HexCaptured`, `NationCapitulated`, combat support wrapping, supply recomputation, and headline-event log ordering), and executes strict action-only replay.
+`turn_engine` owns no gameplay formulas, no Fog-of-War projection filters, no validation rules, and no WebAssembly (`WASM`) bindings (see §2.1 for packaging constraints). It mounts the four domain action validators into `fog_of_war::CompositeActionValidator`, forwards all view/projection/hashing queries to `fog_of_war::FowSession` and `sim_core`, coordinates the deterministic sequential Major Power turn-phase schedule, routes cross-domain `sim_core::DomainEvent` obligations (`HexCaptured`, `NationCapitulated`, combat support wrapping, supply recomputation, and headline-event log ordering), and executes strict action-only replay.
 
 ### 1.2 Problem Statement
 
@@ -22,7 +22,7 @@ All four simulation domain crates implement isolated, independently tested rules
 
 1. No `SimulationEngine` mounts all four domain validators and executes `Ground`, `Economy`, `Campaign`, and `NavalAir` actions together under `FowSession`'s Stage 2 map freeze and live execution guarantees.
 2. Cross-domain obligations—wrapping deliberate `AttackHex` with close air support and shore bombardment, reconciling captured ports and airfields after any `HexCaptured`, pruning production queues and expiring missions after `NationCapitulated`, sequencing round-end convoy combat before convoy transfers, and clearing air interdiction before supply recomputation—have no single authoritative owner.
-3. End-of-round `max_rounds` victory tiebreaks, mid-turn victory short-circuiting, start-of-round campaign event cadence, and capitulated-power turn skipping are uncoordinated across domain cuts.
+3. End-of-round `max_rounds` victory-point (`VP`) tiebreaks, mid-turn victory short-circuiting, start-of-round campaign event cadence, and capitulated-power turn skipping are uncoordinated across domain crates.
 4. `match_protocol` and `standard_ai` have no pure-Rust full-game engine or action-only replay runner verified for bit-identical native and `wasm32` hashes, `GroundSliceEngine` land-only parity, and `fog_of_war::testkit` conformance.
 
 ### 1.3 Measurable Goals
@@ -35,7 +35,19 @@ All four simulation domain crates implement isolated, independently tested rules
 | **G-4** | Preserve bit-identical per-turn `sim_core::WorldStateHash` parity with `ground_and_supply::GroundSliceEngine` on land-only scenarios where non-land domains are inert, across identical action sequences and turn transitions. |
 | **G-5** | Provide a fail-closed, pure-Rust action-only replay runner (`ReplayStep`, `replay_steps`, `replay_from_static_scenario`) that reconstructs exact state hashes without invoking AI or tactical controllers and reports exact failing step indices. |
 | **G-6** | Verify cross-target bit-identical `WorldStateHash` determinism across native Rust and `wasm32-unknown-unknown`, plus deterministic multi-domain soak execution exercising `tactical_executor` strictly as a `[dev-dependency]`. |
-| **G-7** | Enforce a closed, strictly non-reflecting error taxonomy (`TurnEngineError`, `TurnEngineErrorCode`, `ReplayError`) and zero-mutation rejection on all invalid actions, stage violations, post-victory calls, and pre-checked sequence overflows. |
+| **G-7** | Enforce a closed, strictly non-reflecting error taxonomy (`TurnEngineError`, `TurnEngineErrorCode`, `ReplayError`) with fail-closed session poisoning on post-write closure faults and zero-mutation rejection on all invalid actions, stage violations, post-victory calls, and pre-checked sequence overflows. |
+
+### 1.4 References & Terminology
+
+* **Architecture Brief:** All `CINV-*` core invariant IDs and `RSK-*` risk traceability IDs cited in this specification resolve to `docs/openspec/architecture_brief.md` (`DEC-088` records surviving-minor transfer emitting `sim_core::DomainEvent::MinorAligned` during capitulation):
+  * `CINV-1`: Bit-identical deterministic `sim_core::WorldStateHash` across native, `wasm32`, and action-only replay (pure integer/fixed-point math, canonical ordering, stateless PRNG).
+  * `CINV-2`: Strict Fog-of-War isolation; zero unspotted enemy ground truth or `sim_core::WorldState::action_seq` exposure in player views, logs, or pre-victory observers.
+  * `CINV-3`: Zero credentials, tokens, or personally identifiable information persisted or reflected across simulation artifacts.
+  * `CINV-4`: Zero-mutation rejection of illegal/out-of-stage actions, map-frozen `Stage2Strategic` validation, and forward-only execution without rollback.
+  * `CINV-6`: Single-owner acyclic command trees, one primary ground unit per hex, and exact conservation of ships across ports and Task Forces.
+  * `CINV-8`: Viewport-bounded `RenderSlice` projection independent of total map size.
+* **Acronyms:** `ABI` (application binary interface), `CAS` (close air support), `FFI` (foreign function interface), `LRU` (least-recently-used), `O(H)` (linear in total map hex count `H`), `PBEM` (play-by-email), `R&D` (research and development), `VP` (victory point), `WASM` (WebAssembly).
+* **Upstream Crate Boundaries:** Existing frozen workspace crates are `scenario_schema`, `sim_core`, `fog_of_war`, `ground_and_supply`, `tactical_executor`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`, and `xtask`; planned downstream consumers are `match_protocol`, `standard_ai`, and `wasm_bridge`.
 
 ---
 
@@ -69,53 +81,58 @@ flowchart TD
 
 **Crate Placement & Dependencies:**
 * Workspace crate path: `crates/turn_engine` (added to root `Cargo.toml` `members` and `default-members`).
-* Production dependencies: `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`, `thiserror`. Zero WASM bindings, zero codegen features (`schemars`/`ts-rs`), zero `HashMap`/`HashSet`, zero floating-point math, and zero edits to Cuts 1–10 crates or `packages/**`.
+* Production dependencies: `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`, `thiserror`. Zero WASM bindings, zero codegen features (`schemars`/`ts-rs`), zero `HashMap`/`HashSet`, zero floating-point math, and zero edits to existing workspace crates (`scenario_schema`, `sim_core`, `fog_of_war`, `ground_and_supply`, `tactical_executor`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops`, `xtask`) or `packages/**`.
 * Development-only dependencies: `fog_of_war` (with `features = ["testkit"]`), `tactical_executor` (strictly under `[dev-dependencies]` per `RSK-070`, `RSK-095`), and `wasm-bindgen-test` under `wasm32-unknown-unknown` dev-dependencies.
 
 ### 2.2 Public Interface Contracts
 
 #### 2.2.1 `TurnEngine` Construction & Accessors
 
-`TurnEngine` wraps `fog_of_war::FowSession` and a `fog_of_war::CompositeActionValidator` configured with `GroundActionValidator`, `EconomyActionValidator`, `CampaignActionValidator`, and `NavalAirActionValidator`.
+`TurnEngine` wraps `fog_of_war::FowSession`, a `fog_of_war::CompositeActionValidator` configured with `GroundActionValidator`, `EconomyActionValidator`, `CampaignActionValidator`, and `NavalAirActionValidator`, and a fail-closed `poisoned: bool` fault latch (§2.3.2, §2.3.3). See §2.7 for trust boundaries and caller authorization covering privileged ground-truth accessors.
 
 | Entry Point | Signature | Observable Behavior & Error Contract |
 | :--- | :--- | :--- |
-| `TurnEngine::from_scenario` | `(bundle: ScenarioBundle, match_seed: u64) -> Result<Self, TurnEngineError>` | Validates `bundle` via `WorldState::from_scenario` and initializes Turn 1 via `TurnEngine::new`. |
-| `TurnEngine::from_static_scenario` | `(scenario: Arc<StaticScenario>, match_seed: u64) -> Result<Self, TurnEngineError>` | Seeds `WorldState::from_static_scenario` and initializes Turn 1 via `TurnEngine::new`. |
-| `TurnEngine::new` | `(world: WorldState) -> Result<Self, TurnEngineError>` | Wraps `world` in `FowSession::new` and runs the Turn-1 initialization sequence (§2.3.1) inside one `FowSession::mutate_world` closure so Turn-1 events populate per-side logs. Fails with `TurnEngineErrorCode::MatchEnded` if `world` already has a victor, or `PreconditionFailed` if `world.turn_meta().turn == 0` or the active power is unknown or capitulated. |
-| `TurnEngine::from_world_unmodified` | `(world: WorldState) -> Self` | Wraps an existing or checkpoint-restored `WorldState` with zero mutation (for checkpoint resume, replay keyframes, and test fixtures). |
-| `TurnEngine::session` | `(&self) -> &FowSession` | Read-only borrow of the underlying `FowSession`. |
-| `TurnEngine::world` | `(&self) -> &WorldState` | Read-only borrow of the authoritative `WorldState`. Never exposes `&mut WorldState`. |
-| `TurnEngine::victory_points` | `(&self) -> Result<(i64, i64), TurnEngineError>` | Read-only `(allies_vp, axis_vp)` scoreboard query delegating directly to `campaign_and_events::victory_points`. Safe mid-campaign and after victory without mutating state. |
+| `TurnEngine::from_scenario` | `(bundle: sim_core::ScenarioBundle, match_seed: u64) -> Result<Self, TurnEngineError>` | Validates `bundle` via `sim_core::WorldState::from_scenario` (mapping failures to `SimCoreError` or `IntegerOverflow`) and initializes Turn 1 via `TurnEngine::new`. |
+| `TurnEngine::from_static_scenario` | `(scenario: Arc<sim_core::StaticScenario>, match_seed: u64) -> Result<Self, TurnEngineError>` | Seeds `sim_core::WorldState::from_static_scenario` (mapping failures to `SimCoreError` or `IntegerOverflow`) and initializes Turn 1 via `TurnEngine::new`. |
+| `TurnEngine::new` | `(world: sim_core::WorldState) -> Result<Self, TurnEngineError>` | Wraps `world` in `FowSession::new` and runs Turn-1 initialization (§2.3.1) inside one `FowSession::mutate_world` closure so Turn-1 events populate per-side logs. Fails with `MatchEnded` if `world.turn_meta().victor.is_some()`, `PreconditionFailed` unless `turn == 1`, `action_seq == 0`, `active_side == PlayableSide::Allies`, `active_power` is the lexicographically smallest non-capitulated `Allies` major power, and `calendar.max_rounds >= 1`, or `Fow(FowErrorCode)` if `FowSession::mutate_world` fails (converting domain errors via `From<DomainError> for FowError`; failed sessions are discarded). Checkpoints and mid-round worlds must use `TurnEngine::from_world_unmodified`. |
+| `TurnEngine::from_world_unmodified` | `(world: sim_core::WorldState) -> Self` | Wraps an existing or checkpoint-restored `WorldState` with zero mutation (for checkpoint resume, replay keyframes, and test fixtures). Skips Turn-1 initialization and `MatchEnded`/`PreconditionFailed` checks, and initializes empty per-side turn log buffers. |
+| `TurnEngine::is_poisoned` | `(&self) -> bool` | Infallibly returns `true` iff a prior post-write closure fault latched the fail-closed poison bit (requiring recovery via checkpoint resume or action-only replay). |
+| `TurnEngine::session` | `(&self) -> &FowSession` | Privileged read-only borrow of the underlying `FowSession` (§2.7). |
+| `TurnEngine::world` | `(&self) -> &WorldState` | Privileged read-only borrow of the authoritative `WorldState` (§2.7). Never exposes `&mut WorldState`. |
+| `TurnEngine::victory_points` | `(&self) -> Result<(i64, i64), TurnEngineError>` | Read-only `(allies_vp, axis_vp)` scoreboard query delegating directly to `campaign_and_events::victory_points`. Fails with `SessionPoisoned` when poisoned, or `SimCoreError` if an underlying owner-slot lookup fails; safe mid-campaign and after victory without mutating state. |
 
 #### 2.2.2 `fog_of_war::SimulationEngine` Forwarding Contract
 
 `TurnEngine` implements every method of `fog_of_war::SimulationEngine` strictly by forwarding read, projection, Stage 2 lifecycle, validation, and hashing calls to `FowSession` (`RSK-068`):
 
-* **Direct forwards (zero added logic):** `static_scenario`, `role_topology`, `turn`, `active_side`, `active_side_id`, `active_power`, `victor`, `stage`, `state_hash`, `active_fow_view`, `fow_view`, `theater_fow_slice`, `render_slice`, `stage2_validation_view`, `observer_view`, `observer_render_slice`, `turn_event_log`, `combat_reports`, `begin_stage2`, `finish_stage2`, and `validate_action` (passing the mounted 4-domain `CompositeActionValidator`).
+* **Direct forwards (zero added logic):**
+  * Infallible metadata and hash queries: `static_scenario`, `role_topology`, `turn`, `active_side`, `active_side_id`, `active_power`, `victor`, `stage`, and `state_hash`.
+  * Fallible view and log queries (returning `Result<_, fog_of_war::FowError>`): `active_fow_view`, `fow_view`, `theater_fow_slice`, `render_slice`, `stage2_validation_view`, `observer_view`, `observer_render_slice`, `turn_event_log`, and `combat_reports`.
+  * Lifecycle and validation forwards: `begin_stage2(&mut self) -> Result<(), fog_of_war::FowError>`, `finish_stage2(&mut self) -> Result<fog_of_war::FowView, fog_of_war::FowError>`, and `validate_action(&self, action: &sim_core::TurnAction) -> Result<(), fog_of_war::ValidationError>` (passing the mounted 4-domain `CompositeActionValidator`).
 * **Observer gating (`RSK-134`):** `observer_view` and `observer_render_slice` succeed strictly after `victor().is_some()` and return `FowErrorCode::ObserverNotAllowed` pre-victory. `TurnEngine` never constructs or exposes `fog_of_war::ReplayObserverSession`; pre-terminal replay observer handles belong exclusively to `match_protocol`.
-* **Stateful orchestration methods:** `apply_action` (§2.3.2) and `end_turn` (§2.3.3).
+* **Stateful orchestration methods:** `apply_action(&mut self, action: &sim_core::TurnAction) -> Result<fog_of_war::ApplyActionResult, fog_of_war::ApplyActionError>` (§2.3.2; `ApplyActionError` splits into `Validation(fog_of_war::ValidationError)` and `Engine(fog_of_war::FowError)`) and `end_turn(&mut self) -> Result<fog_of_war::EndTurnResult, fog_of_war::FowError>` (§2.3.3).
+* **Poisoned-session guard:** When `self.is_poisoned()` is `true`, every fallible `SimulationEngine` method fails closed immediately with a static non-reflecting error (`FowError` with `FowErrorCode::SimCoreError`, `ApplyActionError::Engine`, or `ValidationError` with `ValidationErrorCode::RuleViolation`); callers check `TurnEngine::is_poisoned()` to distinguish poisoning from ordinary failures.
 
 #### 2.2.3 Action-Only Replay Interface (`RSK-034`, `RSK-133`)
 
 | Symbol | Contract |
 | :--- | :--- |
-| `ReplayStep` | Pure-Rust enum (`Debug, Clone, PartialEq, Eq`) with four variants: `BeginStage2`, `FinishStage2`, `Action(TurnAction)`, and `EndTurn`. |
+| `ReplayStep` | Pure-Rust enum (`Debug, Clone, PartialEq, Eq`) with four variants: `BeginStage2`, `FinishStage2`, `Action(sim_core::TurnAction)`, and `EndTurn`. |
 | `ReplayOutcome` | Pure-Rust struct (`Debug, Clone, PartialEq, Eq`) reporting `steps_applied: usize`, `final_turn: u32`, `final_active_side: PlayableSide`, `final_active_power: MajorPowerId`, `victor: Option<PlayableSide>`, and `final_state_hash: WorldStateHash`. |
-| `replay_steps` | `(engine: &mut TurnEngine, steps: &[ReplayStep]) -> Result<ReplayOutcome, ReplayError>` — applies each step in slice order strictly through `SimulationEngine` methods (`begin_stage2`, `finish_stage2`, `apply_action`, `end_turn`), never invoking AI or tactical planners. Stops immediately on the first error, returning `ReplayError { step_index, cause }`. |
-| `replay_from_static_scenario` | `(scenario: Arc<StaticScenario>, match_seed: u64, steps: &[ReplayStep]) -> Result<(TurnEngine, ReplayOutcome), ReplayError>` — initializes a fresh `TurnEngine::from_static_scenario`, executes `replay_steps`, and returns both the resulting `TurnEngine` (allowing callers such as `match_protocol` to inspect `engine.world()` or mint keyframes) and its `ReplayOutcome`. An initialization failure reports `step_index: 0` with `ReplayStepError::Initialization`. |
+| `replay_steps` | `pub fn replay_steps<E: SimulationEngine>(engine: &mut E, steps: &[ReplayStep]) -> Result<ReplayOutcome, ReplayError>` — applies each step in slice order strictly through `SimulationEngine` methods (`begin_stage2`, `finish_stage2`, `apply_action`, `end_turn`), never invoking AI or tactical planners. Maps `ApplyActionError::Validation(err)` to `ReplayStepError::Validation(err)` and `ApplyActionError::Engine(err)` plus `begin_stage2`/`finish_stage2`/`end_turn` errors to `ReplayStepError::Engine(err)`. Stops immediately on the first error, returning `ReplayError { step_index, cause }`. **Forward-only frame condition:** steps `0..step_index` remain committed in `engine`, while failing step `step_index` leaves `engine` unchanged unless it latched `SessionPoisoned` on a post-write closure fault. |
+| `replay_from_static_scenario` | `(scenario: Arc<sim_core::StaticScenario>, match_seed: u64, steps: &[ReplayStep]) -> Result<(TurnEngine, ReplayOutcome), ReplayError>` — initializes a fresh `TurnEngine::from_static_scenario`, executes `replay_steps`, and returns both the resulting `TurnEngine` (allowing callers such as `match_protocol` to inspect `engine.world()` or mint keyframes) and its `ReplayOutcome`. An initialization failure reports `step_index: 0` with `ReplayStepError::Initialization`. |
 
 ### 2.3 Authoritative Turn-Phase Schedule & Event Routing
 
 #### 2.3.1 Turn-1 Initialization (`TurnEngine::new`)
 
-Executed inside a single `FowSession::mutate_world` closure on a fresh Turn-1 world (where `turn == 1`, `victor.is_none()`, and `active_power` is active):
+Executed inside a single `FowSession::mutate_world` closure on a validated fresh Turn-1 world (`victor.is_none()`, `turn == 1`, `action_seq == 0`, `active_side == PlayableSide::Allies`, `active_power` equal to the lexicographically smallest non-capitulated `Allies` major power, and `max_rounds >= 1` per §2.2.1):
 
 1. **Initial Land Supply:** Call `ground_and_supply::initialize_land_state` (computes Turn-1 supply without rolling Turn-1 authored weather, preserving `GroundSliceEngine` parity).
-2. **Round-1 Campaign Events & Reconciliation:** Call `campaign_and_events::evaluate_campaign_events`. Run the post-event routing sequence (§2.3.4): reconcile captured facilities on `HexCaptured`, prune queues and expire missions on `NationCapitulated`, recompute supply if any ownership, diplomatic, or capitulation event fired, run `evaluate_capitulations` (plus routing/supply if any nation capitulated), and run `evaluate_victory(world, false)`.
-3. **Opening Power Activation:**
-   * If `victor.is_some()`, stop immediately and return prioritized events.
-   * If the opening `active_power` capitulated during Step 2 (while another major power on the same side and an opposing major power survive), advance cleanly to the next surviving power in Turn 1 via `compute_next_turn_cursor` -> `run_land_turn_transition` (same turn, so Turn-1 weather is not rolled) -> `expire_power_missions`.
+2. **Round-1 Campaign Events & Reconciliation *(shared round-start helper reused by §2.3.3 Phase B)*:** Call `campaign_and_events::evaluate_campaign_events`. Run §2.3.4 reconciliation (reconciling any `HexCaptured` emitted before `sim_core::EventEffect::TriggerVictory`). **Iff `world.turn_meta().victor.is_none()`**, call `campaign_and_events::evaluate_capitulations`, run §2.3.4 reconciliation if triggered, and call `campaign_and_events::evaluate_victory(world, false)`.
+3. **Opening Power Activation *(shared round-start helper)*:**
+   * If `victor.is_some()`, skip activation and proceed straight to Step 4.
+   * **While** `active_power` is capitulated and `victor.is_none()` (possible when Step 2 capitulated the opening power while another `Allies` major power and an `Axis` major power survive), advance cleanly to the next surviving Turn-1 power via `ground_and_supply::compute_next_turn_cursor` -> `ground_and_supply::run_land_turn_transition` (same turn, so Turn-1 weather is not rolled) -> `naval_and_air_ops::expire_power_missions`. (`expire_air_interdiction` is skipped on Turn 1 because Turn 1 starts with zero prior air interdiction and remains on `PlayableSide::Allies`.)
    * Call `economy_and_production::start_power_economy_turn` for the surviving opening `active_power`.
 4. **Headline Prioritization:** Order emitted events per §2.3.5 before returning to `FowSession::mutate_world`.
 
@@ -126,52 +143,66 @@ Executed inside `FowSession::execute_action(&self.validator, action, |world| ...
 1. **Sequence Headroom Pre-Check:** Verify `world.turn_meta().action_seq < u64::MAX`; otherwise fail with `FowErrorCode::IntegerOverflow` and zero mutation.
 2. **Domain Dispatch:**
    * **`TurnAction::Ground`:**
-     * For deliberate `GroundAction::AttackHex { target_hex, .. }` only: resolve `target_hex_id`, call `naval_and_air_ops::resolve_ground_attack_support(world, target_hex_id)` (recording support events and combat reports first), execute `ground_and_supply::execute_ground_action`, and **unconditionally** call `naval_and_air_ops::clear_ground_attack_support(world)` whether ground execution succeeded or returned an error (`RSK-074`, `RSK-120`).
+     * For deliberate `sim_core::GroundAction::AttackHex { target_hex, .. }` only: resolve `target_hex_id` fallibly (no panic) and pre-check all fallible `execute_attack_hex` preconditions not already covered by `GroundActionValidator` (live attacker/defender `strength_bps > 0`, defender `effective_ground_stats`, target weather zone) so invalid attacks reject with zero mutation and `poisoned == false`. Only after pre-checks pass, call `naval_and_air_ops::resolve_ground_attack_support(world, target_hex_id)` (recording support events and combat reports first), execute `ground_and_supply::execute_ground_action`, and **unconditionally** call infallible `naval_and_air_ops::clear_ground_attack_support(world)` even if either call returns `Err` (`RSK-074`, `RSK-120`). On any error after entering `resolve_ground_attack_support` (except pre-write `PreconditionFailed` from `resolve_ground_attack_support`), drop partial support events/reports, latch `poisoned = true`, and return the error.
      * For all other `GroundAction` variants (`MoveUnit` including `SurpriseEncounter` ambushes, `EntrenchUnit`, `MoveFieldHq`, `ReassignCommand`): execute `ground_and_supply::execute_ground_action` directly with zero combat support (`RSK-120`).
    * **`TurnAction::Economy`:** Execute `economy_and_production::execute_economy_action`.
    * **`TurnAction::Campaign`:** Execute `campaign_and_events::execute_campaign_action` and annotate returned events via `campaign_and_events::annotate_campaign_events`.
    * **`TurnAction::NavalAir`:** Execute `naval_and_air_ops::execute_naval_air_action` (`AmphibiousAssault` manages its own support internally).
 3. **Same-Closure Post-Action Routing:**
-   * **Facility Reconciliation (`RSK-011`):** For every distinct `HexCaptured` event emitted by `Ground`, `Campaign`, or `NavalAir` actions whose hex has a port or airfield, read the hex's live post-step owner and call `naval_and_air_ops::reconcile_captured_facility(world, hex_id, &live_owner)`, appending its already-attributed `FacilityReconciled` events. (If multiple effects inside one `RespondDecision` flip the same hex, reconciling once against the final live owner handles double-flips cleanly.)
-   * **Campaign Supply Refresh:** Only when a `TurnAction::Campaign` emitted at least one `HexCaptured`, `WarEntered`, `MinorAligned`, or `MinorSpawned` event and `victor.is_none()`, call `ground_and_supply::recompute_supply(world)` inside the same closure so newly allied, spawned, or transferred territory has up-to-date supply immediately. `Ground` and `NavalAir` actions do not recompute supply mid-turn, preserving `GroundSliceEngine` parity.
+   * **Facility Reconciliation (`RSK-011`):** Delegate all `HexCaptured` events emitted by `Ground`, `Campaign`, or `NavalAir` actions to §2.3.4 Item 1 (deduplicated ascending `HexId` order, skipping hexes with `owner.is_none()`; multiple effects flipping the same hex inside one `RespondDecision` reconcile once against the final live owner).
+   * **Campaign Supply Refresh:** Per §3.3, refresh supply via `ground_and_supply::recompute_supply(world)` only when a `TurnAction::Campaign` emitted at least one `HexCaptured`, `WarEntered`, `MinorAligned`, or `MinorSpawned` event and `victor.is_none()` (`Ground` and `NavalAir` actions never recompute supply mid-turn).
+   * **`NationCapitulated` Absence on `RespondDecision`:** Verified directly against `crates/campaign_and_events/src/events.rs` (`apply_single_event_effect`) and `actions.rs` (`execute_respond_decision_action`): all 11 `sim_core::EventEffect` variants (`SetBelligerent`, `DeclareWar`, `AlignMinor`, `SpawnMinorNation`, `TransferHexes`, `SpawnUnit`, `AdjustMorale`, `AdjustMobilization`, `SetDecisionFlag`, `GrantResources`, `TriggerVictory`) lack any capitulation effect, so `CampaignAction::RespondDecision` cannot emit `DomainEvent::NationCapitulated` mid-action; capitulation runs strictly via `evaluate_capitulations` at turn boundaries.
 4. **Sequence Increment & Headline Ordering:** Advance `world.advance_action_seq()` once on success, prioritize headline events (§2.3.5), and return `(events, combat_reports)`.
 
-*(Note: Capitulation evaluation runs at turn boundaries rather than mid-action so Stage 2 map freezing is never violated by mid-Stage-2 disbandments and `GroundSliceEngine` parity holds on mid-turn captures; `EventEffect::TriggerVictory` inside `RespondDecision` already declares victory immediately and causes `FowSession` to auto-exit `Stage2Strategic`.)*
+*(Binding rule: `evaluate_capitulations` runs solely at turn boundaries—preserving `Stage2Strategic` map freezing and `GroundSliceEngine` mid-turn parity per §3.3. `sim_core::EventEffect::TriggerVictory` inside `RespondDecision` declares victory immediately and causes `FowSession` to auto-exit `TurnExecutionStage::Stage2Strategic` to `TurnExecutionStage::LiveExecution`.)*
 
 #### 2.3.3 Turn Completion Lifecycle (`SimulationEngine::end_turn`)
 
-Executed inside `FowSession::complete_turn(|world| ...)` (which guarantees `victor.is_none()` and `stage != Stage2Strategic` before entry, ingests returned events and combat reports while `completed_side_id`'s transient reveals are still active, snapshots `completed_side_id`'s logs, and clears `completed_side_id`'s transient reveals and log buffer iff `is_last_active_power_on_side` holds after the closure returns, matching `GroundSliceEngine`'s exact `PHASE_SIDE_HALF_TRANSIENT_CLEAR` boundary per `RSK-067`, `RSK-073`, `RSK-121`):
+Pre-check `self.session.world_epoch().checked_add(2)` before entering `complete_turn` (returning `FowErrorCode::IntegerOverflow` with zero mutation and `poisoned == false` if exhausted) so round rollover always holds epoch headroom for both phases even if Step 1 or Step 3 capitulates remaining powers in the round. On any post-write closure error in Phase A, or any error in Phase B (since Phase A already committed Turn `T+1`), latch `poisoned = true` and return the error.
+
+**Phase A — Turn `T` Completion (`FowSession::complete_turn`):** Runs strictly for Turn `T` (Steps 1–7, plus Step 10 iff same-round) while `completed_side_id`'s transient reveals remain active. `FowSession::complete_turn` guarantees `victor.is_none()` and `stage != Stage2Strategic` before entry, ingests Turn `T` events/combat reports, snapshots `completed_side_id`'s logs stamped with `completed_turn`, and clears `completed_side_id`'s transient reveals and log buffer iff `is_last_active_power_on_side` holds afterward (matching `GroundSliceEngine`'s `ground_and_supply::PHASE_SIDE_HALF_TRANSIENT_CLEAR` boundary per `RSK-067`, `RSK-073`, `RSK-121`):
 
 | Step | Phase / Trigger Condition | Authoritative Calls & Short-Circuit Rules |
 | :-: | :--- | :--- |
-| **1** | End of `completed_power`'s turn (`victor.is_none()` and `completed_power` active) | Call `campaign_and_events::resolve_expired_pending_decisions(world, &completed_power)`. Route any `HexCaptured` facility reconciliations (reading live post-step owners) and `NationCapitulated` cleanup (§2.3.4). |
-| **2** | End of `completed_power`'s turn (`victor.is_none()` and `completed_power` active) | Call `economy_and_production::advance_power_production_queue(world, &completed_power)`. |
-| **3** | End of `completed_power`'s turn (`victor.is_none()`) | Call `campaign_and_events::evaluate_capitulations(world)`. Run §2.3.4 cleanup (`reconcile_captured_facility` for every captured port/airfield, `prune_capitulated_production_orders` for every capitulated nation, and `expire_power_missions` for every capitulated major power). Then call `campaign_and_events::evaluate_victory(world, false)`. **If `victor.is_some()`, return immediately** (skipping convoys and `advance_turn`). |
-| **4** | End of round (no surviving non-capitulated playable major power ranks after `(completed_side, completed_power)` in the current round) | Strictly in order: (a) `naval_and_air_ops::resolve_convoy_operations(world)` (appending naval convoy combat reports), (b) `economy_and_production::resolve_convoy_routes(world)`, (c) `campaign_and_events::evaluate_victory(world, true)` while `world.turn_meta().turn` is still `completed_turn` (evaluating `max_rounds` VP tiebreak before any `advance_turn`). **If `victor.is_some()`, return immediately** (skipping `advance_turn` and next-round weather). |
-| **5** | Turn cursor & side-half interdiction expiry | Call `ground_and_supply::compute_next_turn_cursor(world)` -> `next_cursor`. If `next_cursor.active_side != current_side` or `next_cursor.turn > current_turn` (start of a new side half), call `naval_and_air_ops::expire_air_interdiction(world, next_cursor.active_side)` **before** `run_land_turn_transition` recomputes supply. |
-| **6** | Canonical land transition (`RSK-067`) | Call `ground_and_supply::run_land_turn_transition(world, &next_cursor)` (advances `(turn, active_side, active_power)`, clears `combat_support`, refreshes `next_cursor.active_power` readiness, rolls round-start weather iff `next_cursor.turn > current_turn`, and recomputes full-map supply). |
-| **7** | Entering power mission expiry | Call `naval_and_air_ops::expire_power_missions(world, &next_cursor.active_power)`. |
-| **8** | Round-start campaign events (strictly once per round: iff `next_cursor.turn > current_turn`) | Call `campaign_and_events::evaluate_campaign_events(world)`. Run §2.3.4 routing (facility reconciliation, capitulation pruning/mission expiry, supply recomputation if ownership/diplomacy/capitulation changed), then if `victor.is_none()` run `evaluate_capitulations` (plus §2.3.4 routing and supply recomputation if triggered) and `evaluate_victory(world, false)`. **If `victor.is_some()`, return immediately.** |
-| **9** | Capitulated-power skip check (only possible if Step 8 capitulated `next_cursor.active_power` without ending the match) | While `next_cursor.active_power` is capitulated and `victor.is_none()`, advance to the next surviving active power in the same round via Steps 5–7 (same `turn`, so weather and Step 8 do not re-run). Because `victor.is_none()` guarantees at least one surviving power on each side, this loop strictly terminates within the same round. |
-| **10** | Entering power economy & R&D tick | Call `economy_and_production::start_power_economy_turn(world, &active_power)`. |
-| **11** | Finalize closure output | Prioritize headline events ahead of bulk `HexCaptured` (§2.3.5) and return `(events, combat_reports)`. |
+| **1** | End of `completed_power`'s turn (`victor.is_none()` and `completed_power` active) | Call `campaign_and_events::resolve_expired_pending_decisions(world, &completed_power)`, then run §2.3.4 reconciliation. **If `victor.is_some()`, route through Step 11 (§2.3.5) and return immediately.** |
+| **2** | Precondition: `victor.is_none()`; `completed_power` active (guards against Step 1 decision expiry capitulating `completed_power`) | Call `economy_and_production::advance_power_production_queue(world, &completed_power)`. |
+| **3** | Precondition: `victor.is_none()` | Call `campaign_and_events::evaluate_capitulations(world)`, run §2.3.4 reconciliation, and call `campaign_and_events::evaluate_victory(world, false)`. **If `victor.is_some()`, route through Step 11 (§2.3.5) and return immediately** (skipping convoys and `advance_turn`). |
+| **4** | Cursor probe & end-of-round trigger (precondition: `victor.is_none()`) | Call `ground_and_supply::compute_next_turn_cursor(world)` once. If `Ok(cursor)` with `cursor.turn == completed_turn`, skip convoys and pass `next_cursor = cursor` to Step 5. If `Ok(cursor)` with `cursor.turn > completed_turn` **or** `Err(GroundErrorCode::MaxRoundsReached)` (including `max_rounds == u32::MAX`), run strictly in order: (a) `naval_and_air_ops::resolve_convoy_operations(world)` (appending convoy combat reports), (b) `economy_and_production::resolve_convoy_routes(world)`, (c) `campaign_and_events::evaluate_victory(world, true)` while `world.turn_meta().turn` is still `completed_turn` (evaluating `max_rounds` `VP` tiebreak before Step 6's `run_land_turn_transition` invokes `WorldState::advance_turn`). **If `victor.is_some()`, route through Step 11 (§2.3.5) and return immediately** (`MaxRoundsReached` always triggers victory here). Otherwise pass `next_cursor = cursor` to Step 5. |
+| **5** | Side-half interdiction expiry (precondition: `victor.is_none()`) | If `next_cursor.active_side != completed_side` or `next_cursor.turn > completed_turn` (start of a new side half), call `naval_and_air_ops::expire_air_interdiction(world, next_cursor.active_side)` **before** Step 6 recomputes supply. |
+| **6** | Canonical land transition (`RSK-067`; precondition: `victor.is_none()`) | Call `ground_and_supply::run_land_turn_transition(world, &next_cursor)` (calls `WorldState::advance_turn`, clears `combat_support`, refreshes `next_cursor.active_power` readiness, rolls round-start weather iff `next_cursor.turn > completed_turn`, and recomputes full-map supply). |
+| **7** | Entering power mission expiry (precondition: `victor.is_none()`) | Call `naval_and_air_ops::expire_power_missions(world, &next_cursor.active_power)`. |
+| **10 (same-round)** | Iff `next_cursor.turn == completed_turn` (precondition: `victor.is_none()`) | Call `economy_and_production::start_power_economy_turn(world, &next_cursor.active_power)`. *(Deferred to Phase B on round rollover so Round `T+1` Step 8 runs first.)* |
+| **11** | Turn `T` closure exit (also entered by every early victory short-circuit in Steps 1, 3, and 4) | Prioritize Turn `T` emitted events per §2.3.5 and return `(events, combat_reports)`. |
 
-**Campaign Event Cadence Rule:** `evaluate_campaign_events` runs **strictly once per round**—during Turn-1 initialization (§2.3.1) and on round rollover (§2.3.3 Step 8), before any major power takes its turn in that round. Consequently, `one_shot == false` recurring events fire exactly once per round independent of surviving major-power count, and every newly registered pending decision is guaranteed to remain open for its owning power's `Stage2Strategic` phase before `resolve_expired_pending_decisions` runs at the end of that power's turn.
+**Phase B — Round `T+1` Start (`FowSession::mutate_world`):** Immediately after Phase A returns, **iff `result.next_turn > result.completed_turn && self.session.victor().is_none()`**, invoke the shared §2.3.1 round-start helper inside `self.session.mutate_world` (so expired Round `T` transient reveals are already cleared and Round `T+1` events populate `Allies`, `Axis`, and active neutral Turn `T+1` logs instead of being misattributed or wiped by `complete_turn`, while `world_epoch` stays outside `WorldStateHash` to preserve `G-4`/`INV-1` parity):
+
+| Step | Phase / Trigger Condition | Authoritative Calls & Short-Circuit Rules |
+| :-: | :--- | :--- |
+| **8** | Round-start campaign events (strictly once per round per §3.3) | Run §2.3.1 Step 2 (`evaluate_campaign_events`, §2.3.4 reconciliation, and gated `evaluate_capitulations` + §2.3.4 + `evaluate_victory(world, false)` iff `victor.is_none()`). **If `victor.is_some()`, route through Step 11 (§2.3.5) and return immediately.** |
+| **9** | Capitulated-power skip loop (precondition: `victor.is_none()`, only reachable if Step 8 capitulated the entering power) | Initialize `(cursor_turn, cursor_side)` from the **post-Step-6** cursor values (never `completed_turn`/`completed_side`). While `world.turn_meta().active_power` is capitulated and `victor.is_none()`, compute `next_cursor = compute_next_turn_cursor(world)`, re-run Step 5's `expire_air_interdiction` check against `(cursor_turn, cursor_side)`, run Step 6 `run_land_turn_transition(world, &next_cursor)`, update `(cursor_turn, cursor_side)` from `next_cursor`, and run Step 7 `expire_power_missions(world, &next_cursor.active_power)`. Because `victor.is_none()` guarantees at least one surviving power per side, this loop strictly terminates within Round `T+1` without re-rolling weather or re-running Step 8. |
+| **10 (rollover)** | Entering power economy & `R&D` tick (precondition: `victor.is_none()`) | Call `economy_and_production::start_power_economy_turn(world, &active_power)`. |
+| **11** | Round `T+1` closure exit (also entered by Step 8 early victory short-circuit) | Prioritize Round `T+1` emitted events per §2.3.5 and return `(events, Vec::new())`. |
+
+After Phase B completes, refresh `EndTurnResult`'s `next_turn`, `next_active_side`, and `next_active_power` fields from the post-Step-9 session cursor before returning `Ok(result)`.
+
+**Campaign Event Cadence Rule:** `evaluate_campaign_events` runs strictly once per round (§2.3.1 / §2.3.3 Phase B Step 8), before any major power's `Stage2Strategic` phase (rationale in §3.3).
 
 #### 2.3.4 Cross-Domain Reconciliation Sequence (`RSK-011`, `RSK-133`)
 
 Whenever a campaign event pass, decision timeout, or capitulation pass completes inside a closure:
 
-1. **Facility Reconciliation (`HexCaptured`):** Collect distinct captured `HexId`s with `port_level > 0` or `airfield_level > 0` in ascending `HexId` order. For each hex that currently has an owner in live `WorldState`, call `naval_and_air_ops::reconcile_captured_facility(world, hex_id, &live_owner)` and append its attributed `FacilityReconciled` events. (Because `reconcile_captured_facility` works after victory as well as before, facility conservation holds even if an earlier effect declared victory.)
+1. **Facility Reconciliation (`HexCaptured`):** Collect distinct captured `HexId`s with `port_level > 0` or `airfield_level > 0` in ascending `HexId` order. For each hex whose live `WorldState` owner is `Some(live_owner)` (skipping `owner.is_none()`), call `naval_and_air_ops::reconcile_captured_facility(world, hex_id, &live_owner)` (note: the realized `naval_and_air_ops` signature drops `old_owner` compared to `architecture_brief.md`'s conceptual `(hex, old_owner, new_owner)` sketch) and append its attributed `FacilityReconciled` events. *(Works after victory as well as before, preserving facility conservation even if an earlier effect declared victory.)*
 2. **Capitulation Cleanup (`NationCapitulated`):** For each capitulated nation emitted in the step:
-   * If `victor.is_none()`, call `economy_and_production::prune_capitulated_production_orders(world, nation)`.
-   * If the nation is a `NationId::Major { id }`, call `naval_and_air_ops::expire_power_missions(world, id)` (clearing directives and convoy missions of the major power and any surviving controlled minor nations).
-   * *(At-sea Task Forces, port ships, ground units, air wings, `FieldHq`s, and attachments of capitulating nations are removed by `campaign_and_events::evaluate_capitulations` prior to emitting `NationCapitulated`.)*
-3. **Supply Recomputation:** If `victor.is_none()` and the step emitted any `HexCaptured`, `WarEntered`, `MinorAligned`, `MinorSpawned`, or `NationCapitulated` event, call `ground_and_supply::recompute_supply(world)` before returning control or running subsequent phases (skipped only if a later phase in the same closure immediately runs `run_land_turn_transition`).
+   * If `victor.is_none()`, call `economy_and_production::prune_capitulated_production_orders(world, &nation)`.
+   * If the nation is a `NationId::Major { id }`, call `naval_and_air_ops::expire_power_missions(world, &id)` (clearing directives and convoy missions of the major power and any surviving controlled minor nations).
+   * *(At-sea Task Forces, port ships, ground units, air wings, `FieldHq`s, and attachments of capitulating major powers and capitulating minor nations are already removed by `campaign_and_events::evaluate_capitulations` prior to emitting `NationCapitulated`; surviving minors of a capitulating major transfer to a surviving allied major emitting `DomainEvent::MinorAligned` per `DEC-088`.)*
+3. **Supply Recomputation:** Always call `ground_and_supply::recompute_supply(world)` whenever `victor.is_none()` and the step emitted any `HexCaptured`, `WarEntered`, `MinorAligned` (including surviving-minor transfer during capitulation), `MinorSpawned`, or `NationCapitulated` event—omitting it solely if a later phase in the same closure **unconditionally** runs `run_land_turn_transition` with zero intervening victory short-circuits (so `end_turn` Steps 1, 3, and 8 always recompute supply when triggered).
 
 #### 2.3.5 Headline-Event Log Prioritization
 
-`fog_of_war::FowSession` retains the first `MAX_TURN_EVENT_LOG_ENTRIES` (`4_096`) entries per side per turn and drops excess entries (`RSK-076`). Before returning `(events, combat_reports)` from any `FowSession` closure (`TurnEngine::new`, `apply_action`, `end_turn`), `turn_engine` stably partitions the emitted event vector so all non-`HexCaptured` headline events (`VictoryTriggered`, `NationCapitulated`, `FacilityReconciled`, `WarEntered`, `MinorAligned`, `MinorSpawned`, `SurpriseEncounter`, `ZocContact`, `NonCombatSeaContact`) appear ahead of bulk `DomainEvent::HexCaptured` entries, preserving exact relative order within each group. Massive territorial collapses therefore never crowd out `NationCapitulated`, `FacilityReconciled`, or `VictoryTriggered` from player event logs.
+`fog_of_war::FowSession` retains the first `MAX_TURN_EVENT_LOG_ENTRIES` (`4_096`) entries per side per turn in a cross-closure drop-newest `SideLogBuffer` (`RSK-076`). Before returning `(events, combat_reports)` from **any** `FowSession` closure exit (`TurnEngine::new`, `apply_action`, and every normal or early-victory exit in `end_turn` Phase A and Phase B), `turn_engine` stably partitions the emitted event vector using the single negation predicate `!matches!(event, DomainEvent::HexCaptured { .. })`, placing every non-`HexCaptured` headline event ahead of bulk `DomainEvent::HexCaptured` entries while preserving exact relative order within each group.
+
+**Scope of guarantee:** Per-closure partitioning ensures headline events precede `HexCaptured` entries emitted *within the same closure* while `SideLogBuffer` headroom remains; it cannot override `FowSession`'s cross-closure drop-newest `4_096`-entry cap across a full side-half. Callers requiring guaranteed terminal or per-action event awareness must inspect `ApplyActionResult.events`, `SimulationEngine::victor()`, and `FowView` diplomacy state rather than relying solely on `TurnEventLog`.
 
 ### 2.4 Error Taxonomy
 
@@ -179,55 +210,56 @@ All errors are closed, strictly non-reflecting (static `&'static str` templates,
 
 | Type | Variants / Fields | Meaning |
 | :--- | :--- | :--- |
-| `TurnEngineErrorCode` | `MatchEnded`, `StageViolation`, `PreconditionFailed`, `IntegerOverflow`, `SimCoreError`, `Fow(FowErrorCode)`, `Ground(GroundErrorCode)`, `Economy(EconomyErrorCode)`, `Campaign(CampaignErrorCode)`, `NavalAir(NavalAirErrorCode)` | Machine-readable failure classification for `TurnEngine` constructors and read helpers. |
+| `TurnEngineErrorCode` | `MatchEnded`, `PreconditionFailed`, `IntegerOverflow`, `SessionPoisoned`, `SimCoreError`, `Fow(fog_of_war::FowErrorCode)` | Closed 6-variant domain-agnostic failure classification for `TurnEngine` constructors, read helpers, and poisoned-session guards. Domain errors inside `FowSession::mutate_world` convert via `From<DomainError> for FowError` and surface under `Fow(FowErrorCode)`. |
 | `TurnEngineError` | `{ code: TurnEngineErrorCode, message: &'static str }` | Error returned by `TurnEngine::new`, `from_scenario`, `from_static_scenario`, and `victory_points`. |
-| `ReplayStepError` | `Initialization(TurnEngineError)`, `Validation(ValidationError)`, `Engine(FowError)` | Root cause of a failed step in action-only replay. |
+| `ReplayStepError` | `Initialization(TurnEngineError)`, `Validation(fog_of_war::ValidationError)`, `Engine(fog_of_war::FowError)` | Root cause of a failed step in action-only replay (`ApplyActionError::{Validation, Engine}` maps directly to `ReplayStepError::{Validation, Engine}`; `begin_stage2`/`finish_stage2`/`end_turn` map to `Engine`). |
 | `ReplayError` | `{ step_index: usize, cause: ReplayStepError }` | Error returned by `replay_steps` and `replay_from_static_scenario`, identifying the 0-based failing step index. |
 
 ### 2.5 System Invariants
 
 | Invariant ID | Rule & Core Invariant Traceability |
 | :--- | :--- |
-| **INV-1** | **Deterministic Hashing & Land-Only Parity (`CINV-1`):** Identical scenario + `match_seed` + `ReplayStep` sequences produce bit-identical `sim_core::WorldStateHash` values across native Rust, `wasm32-unknown-unknown`, and action-only replay without invoking AI or tactical controllers. On land-only scenarios with non-land domains inert (no mines, military factories, VP/mobilized manpower gain, active tech affinity/progress, production queues, convoy routes, campaign events, ships, or air wings, and no capitulation/victory trigger), `TurnEngine` and `ground_and_supply::GroundSliceEngine` produce bit-identical `WorldStateHash` values after initialization, every action, and every `end_turn` (`RSK-067`, `RSK-070`, `RSK-073`, `RSK-121`). |
-| **INV-2** | **Sole `FowSession` Projection, Observer Gating & Bounded Logs (`CINV-2`):** `turn_engine` contains zero duplicate `FowView` projection, Fog-of-War filtering, or validation logic (`RSK-068`); every view, `RenderSlice`, `TheaterFowSlice`, `TurnEventLog`, `CombatReportLog`, and terminal-only live `ObserverView` routes strictly through `FowSession` (`RSK-134`); turn logs remain turn-cleared outside hashed `WorldState` checkpoints (`RSK-076`); and headline events (`NationCapitulated`, `VictoryTriggered`, `FacilityReconciled`, diplomatic/contact events) always precede bulk `HexCaptured` entries in emitted closure logs. |
-| **INV-3** | **4-Domain Validation, Stage 2 Freeze & Atomic Rejection (`CINV-4`):** All four domain validators are mounted into `CompositeActionValidator`; illegal, out-of-stage, post-victory, or sequence-overflowing actions fail with zero `WorldState` mutation; `action_seq` advances strictly once per committed `apply_action` and never during `end_turn` or rejected calls; `Stage2Strategic` map freeze and single refresh on `finish_stage2` pass `fog_of_war::testkit::run_simulation_engine_conformance_suite` with all three optional capabilities enabled. |
-| **INV-4** | **Cross-Domain Ownership & Facility Conservation (`CINV-6`):** Every `HexCaptured` port or airfield emitted by `Ground`, `Campaign`, or `NavalAir` actions or turn phases reconciles docked ships and air wings via `reconcile_captured_facility` in the same closure using live post-step ownership (`RSK-011`); every `NationCapitulated` prunes production orders and (for major powers) clears missions of the power and its controlled minors (`RSK-133`), followed by supply recomputation; ships never duplicate between ports and Task Forces across multi-turn play. |
+| **INV-1** | **Deterministic Hashing & Land-Only Parity (`CINV-1`):** Identical scenario + `match_seed` + `ReplayStep` sequences produce bit-identical `sim_core::WorldStateHash` values across native Rust, `wasm32-unknown-unknown`, and action-only replay without invoking AI or tactical controllers. On land-only scenarios with non-land domains inert (no mines, military factories, `VP`/mobilized manpower gain, active tech affinity/progress, production queues, convoy routes, campaign events, ships, or air wings, and no capitulation/victory trigger), `TurnEngine` and `ground_and_supply::GroundSliceEngine` produce bit-identical `WorldStateHash` values after initialization, every action, and every `end_turn` (`RSK-067`, `RSK-070`, `RSK-073`, `RSK-121`; `world_epoch` is unhashed). |
+| **INV-2** | **Sole `FowSession` Projection, Observer Gating & Intra-Closure Log Priority (`CINV-2`):** Every player view, render slice, log, and terminal-only live observer query routes strictly through `FowSession` with zero duplicated filtering/validation, keeping turn logs turn-cleared outside hashed checkpoints and partitioning headline events ahead of bulk `HexCaptured` within each closure while `SideLogBuffer` headroom remains (§2.2.2, §2.3.5, §2.7). |
+| **INV-3** | **4-Domain Validation, Stage 2 Freeze, Atomic Rejection & Poison Latch (`CINV-4`):** All four domain validators mount into `CompositeActionValidator` with zero-mutation pre-write rejection, single `action_seq` increment per committed `apply_action`, `Stage2Strategic` freeze compliance, and fail-closed `SessionPoisoned` latching on any post-write closure fault (§2.2.1, §2.2.2, §2.3.2, §2.3.3). |
+| **INV-4** | **Cross-Domain Ownership & Facility Conservation (`CINV-6`):** Every `HexCaptured` port or airfield reconciles via `reconcile_captured_facility` in ascending `HexId` order against live ownership in the same closure, every `NationCapitulated` completes cleanup and supply recomputation per §2.3.4, and ships never duplicate between ports and Task Forces. |
 | **INV-5** | **Viewport-Bounded Rendering & Revision Passthrough (`CINV-8`):** `render_slice` and `observer_render_slice` forward directly to `FowSession` without full-map iteration, preserving per-side monotonic `state_revision` and dirty-chunk revision stamps (`RSK-046`). |
-| **INV-6** | **Deliberate Combat Support & Surprise Isolation (`RSK-074`, `RSK-120`):** Every deliberate `GroundAction::AttackHex` resolves CAS and shore bombardment before ground combat and unconditionally clears `combat_support` afterward (on success or error), emitting support events/reports before combat events/reports; `SurpriseEncounter` ambushes from `GroundAction::MoveUnit` never invoke combat support; `AmphibiousAssault` manages its own support without double-invocation. |
-| **INV-7** | **Phase Cadence, Victory Short-Circuiting & Non-Reflecting Errors:** Convoy naval/air operations run strictly before convoy economic transfers once per round; `expire_air_interdiction` runs strictly before `run_land_turn_transition` at each side-half start; `expire_power_missions` runs at each power's turn start and on major capitulation; `evaluate_campaign_events` runs strictly once per round before any power's `Stage2Strategic`, and `resolve_expired_pending_decisions` runs at end of each power's turn; `evaluate_victory(world, true)` runs while `turn` is still the finished round and `advance_turn` is skipped once `victor.is_some()`; all error messages are static non-reflecting templates. |
-| **INV-8** | **Pure-Rust Hygiene & Upstream Contract Preservation:** `crates/turn_engine` compiles cleanly with `-D warnings` across native all-targets and `wasm32-unknown-unknown`, passes `cargo fmt --all -- --check` and `RUSTDOCFLAGS=-D warnings cargo doc`, forbids panics/unwraps/slicing in production code, introduces zero WASM/codegen exports, keeps `xtask check` (`PROTOCOL_ABI_VERSION` and 151 generated protocol files) up to date, and leaves Cuts 1–10 crates and `packages/**` unmodified. |
+| **INV-6** | **Deliberate Combat Support & Surprise Isolation (`RSK-074`, `RSK-120`):** Only deliberate `AttackHex` resolves close air support and shore bombardment after fallible pre-checks, clearing `combat_support` unconditionally afterward, while `SurpriseEncounter` never invokes support and `AmphibiousAssault` manages its own (§2.3.2). |
+| **INV-7** | **Phase Cadence, Victory Short-Circuiting & Non-Reflecting Errors:** Phase ordering, round-rollover closure splitting, `victor.is_none()` short-circuits (all routed through §2.3.5), `max_rounds` tiebreak prior to `advance_turn`, and static non-reflecting errors follow §2.3.1–§2.3.4 and §2.4 verbatim. |
+| **INV-8** | **Pure-Rust Hygiene & Upstream Contract Preservation:** `crates/turn_engine` satisfies §2.1 packaging constraints, compiles warning-free (`-D warnings`) on native and `wasm32-unknown-unknown`, passes `cargo fmt --all -- --check` and `RUSTDOCFLAGS=-D warnings cargo doc`, forbids panics/unwraps/slicing in production code, and keeps `PROTOCOL_ABI_VERSION`, generated output under `cargo run -p xtask -- check`, upstream crates, and `packages/**` unchanged. |
 
 ### 2.6 External Versions
 
-| Dependency / Platform | Version | Source |
-| :--- | :--- | :--- |
-| Rust Toolchain & `wasm32-unknown-unknown` | Pinned in workspace `rust-toolchain.toml` (`1.100.1`, Edition `2024`) | Local workspace `rust-toolchain.toml` |
-| External HTTP APIs / SDKs / Models | None (pure-Rust offline library crate) | N/A |
+Pinned to the local workspace `rust-toolchain.toml` (`1.100.1`, Edition `2024`, including `wasm32-unknown-unknown`); zero external HTTP APIs, SDKs, or models (pure-Rust offline library crate).
+
+### 2.7 Trust Boundaries & Caller Authorization
+
+* **Untrusted Inputs:** `sim_core::ScenarioBundle`, `sim_core::TurnAction`, and `ReplayStep` inputs are treated as untrusted and validated fail-closed via `WorldState::from_scenario`, `fog_of_war::CompositeActionValidator`, and `FowSession` guards. Zero credentials, tokens, or personally identifiable information cross `turn_engine` (`CINV-3`).
+* **Privileged Persistence Accessors (`CINV-2`, `RSK-134`):** `TurnEngine::world()`, `TurnEngine::session()`, and `TurnEngine::from_world_unmodified()` expose or ingest unmasked ground-truth `WorldState` (including unspotted entities, hidden stockpiles/decisions, transient reveals, and `action_seq`) and are authorized strictly for `match_protocol` (checkpoints, resume, `ReplayObserverSession` minting) and test fixtures, with matching `CINV-2`/`RSK-134` rustdoc notices.
+* **Live, AI & `FFI` Callers:** `standard_ai`, `tactical_executor`, and `wasm_bridge` live match handles must operate strictly through `&dyn SimulationEngine` / `&mut dyn SimulationEngine`.
 
 ---
 
 ## 3. Scope Boundaries, Non-Goals & Deferred Options
 
 ### 3.1 In Scope
-* `crates/turn_engine` implementing `TurnEngine` (`SimulationEngine`), Turn-1 initialization, 4-domain action dispatch with deliberate `AttackHex` combat-support wrapping, full sequential Major Power turn-phase orchestration, cross-domain `HexCaptured`/`NationCapitulated` reconciliation, headline-event log prioritization, action-only replay (`ReplayStep`, `replay_steps`, `replay_from_static_scenario`), and closed non-reflecting error types.
-* Workspace `Cargo.toml` registration (`members` and `default-members`) for `crates/turn_engine`.
-* Native and `wasm32-unknown-unknown` determinism parity tests, `fog_of_war::testkit` conformance suite, `GroundSliceEngine` parity tests, and `[dev-dependencies]` multi-domain soak tests with `tactical_executor`.
+* `crates/turn_engine` implementation and workspace registration per §2.1–§2.4.
+* Verification suites per §4.3.1.
 
 ### 3.2 Explicit Non-Goals
-* **Save Containers, PBEM Bundles, LRU Keyframes & Replay Observer Minting:** Owned exclusively by Cut 12 (`match_protocol`). `turn_engine` does not serialize save files, compute hash chains, cache keyframes, or mint `fog_of_war::ReplayObserverSession`.
-* **Strategic AI / Fallback Policy & Multi-Core Batch Driver:** Owned exclusively by Cut 13 (`standard_ai`).
-* **WebAssembly / JS Bindings & Codegen:** Owned exclusively by Cut 14 (`wasm_bridge`) and `crates/xtask`. `turn_engine` adds zero `wasm-bindgen`, `ts-rs`, or `schemars` exports and keeps `PROTOCOL_ABI_VERSION` unchanged.
-* **Upstream Crate Mutations:** Zero changes to Cuts 1–10 crates or `packages/**`.
-* **New Gameplay Mechanics:** Zero new combat, supply, economic, diplomatic, or naval/air formulas; all rules delegate to Cuts 4, 8, 9, and 10.
+* **Save Containers, `PBEM` Bundles, `LRU` Keyframes & Replay Observer Minting:** Owned exclusively by `match_protocol`. `turn_engine` does not serialize save files, compute hash chains, cache keyframes, or mint `fog_of_war::ReplayObserverSession`.
+* **Strategic AI / Fallback Policy & Multi-Core Batch Driver:** Owned exclusively by `standard_ai`.
+* **Packaging, WebAssembly Exports & Upstream Crates:** Governed by §2.1 (`wasm_bridge` and `xtask` own `WASM`/codegen exports and `PROTOCOL_ABI_VERSION`).
+* **New Gameplay Mechanics:** Zero new combat, supply, economic, diplomatic, or naval/air formulas; all rules delegate to `ground_and_supply`, `economy_and_production`, `campaign_and_events`, and `naval_and_air_ops`.
 
 ### 3.3 Deferred Options
 
 | Option | Decision | Rationale |
 | :--- | :--- | :--- |
-| Running `evaluate_campaign_events` once per power turn vs. once per round | **Deferred / Rejected per-power-turn; adopted once per round** | Running once per round keeps `one_shot == false` recurring events independent of surviving major-power count and guarantees every power sees newly registered decisions in `Stage2Strategic` before its end-of-turn timeout. |
+| Running `evaluate_campaign_events` once per power turn vs. once per round | **Deferred / Rejected per-power-turn; adopted once per round** | Running once per round keeps `one_shot == false` recurring events independent of surviving major-power count and guarantees every newly registered pending decision stays open for its owning power's `Stage2Strategic` phase before `resolve_expired_pending_decisions` runs at end of turn. |
 | Mid-turn `recompute_supply` after `GroundAction` / `NavalAirAction` captures | **Deferred / Rejected** | `GroundSliceEngine::apply_action` does not recompute supply mid-turn; matching that behavior preserves bit-exact `GroundSliceEngine` parity (`RSK-067`) and avoids `O(H)` supply passes on every unit move, while still refreshing supply on `CampaignAction` diplomatic/territory shifts and every turn transition. |
-| Player-facing `DomainEvent` for surviving allied forces lost aboard a capitulating ally's Task Force | **Deferred post-v1** | Preserves frozen `sim_core::DomainEvent` and `PROTOCOL_ABI_VERSION`; Cut 9 already enforces `CINV-6` disbandment cleanly. |
-| Exposing per-phase telemetry getters (`PowerEconomyTickReport`, `ProductionQueueTickReport`, `ConvoyPhaseReport`) on `TurnEngine` | **Deferred** | All authoritative state changes are already observable through `FowView`, `TurnEventLog`, `CombatReportLog`, and `WorldState`; adding transient non-`SimulationEngine` report buffers is speculative YAGNI in v1. |
+| Player-facing `DomainEvent` for surviving allied forces lost aboard a capitulating ally's Task Force | **Deferred post-v1** | Preserves frozen `sim_core::DomainEvent` and `PROTOCOL_ABI_VERSION`; `campaign_and_events` already enforces `CINV-6` disbandment cleanly. |
+| Exposing per-phase telemetry getters (`economy_and_production::PowerEconomyTickReport`, `economy_and_production::ProductionQueueTickReport`, `economy_and_production::ConvoyPhaseReport`) on `TurnEngine` | **Deferred** | All authoritative state changes are already observable through `FowView`, `TurnEventLog`, `CombatReportLog`, and `WorldState`; adding transient non-`SimulationEngine` report buffers is speculative and unnecessary for v1. |
 
 ---
 
@@ -246,23 +278,25 @@ All errors are closed, strictly non-reflecting (static `&'static str` templates,
 
 ### 4.2 Invariant & Requirement Coverage Table
 
-| Requirement / Invariant | Primary Verification Tier | Grading / Verification Policy |
-| :--- | :--- | :--- |
-| **G-1** (4-domain `TurnEngine` & `testkit` conformance) | `unit` | Deterministic Assertion |
-| **G-2** (Sequential turn lifecycle & victory short-circuiting) | `unit` | Deterministic Assertion |
-| **G-3** (Cross-domain routing, support wrapping, reconciliation, headline priority) | `unit` | Deterministic Assertion |
-| **G-4** (`GroundSliceEngine` land-only hash parity) | `unit` | Deterministic Assertion |
-| **G-5** (Action-only replay & failing step diagnostics) | `unit` | Deterministic Assertion |
-| **G-6** (Native/`wasm32` parity & multi-domain `tactical_executor` soak) | `unit` | Deterministic Assertion |
-| **G-7** (Non-reflecting errors & zero-mutation rejection) | `unit` | Deterministic Assertion |
-| **INV-1** (`CINV-1` determinism, replay & `GroundSliceEngine` parity) | `unit` | Deterministic Assertion |
-| **INV-2** (`CINV-2` `FowSession` forwarding, observer gating, headline log priority) | `unit` | Deterministic Assertion |
-| **INV-3** (`CINV-4` 4-domain validation, Stage 2 freeze, `action_seq` bounds) | `unit` | Deterministic Assertion |
-| **INV-4** (`CINV-6` facility capture reconciliation & capitulation cleanup) | `unit` | Deterministic Assertion |
-| **INV-5** (`CINV-8` viewport `RenderSlice` & revision passthrough) | `unit` | Deterministic Assertion |
-| **INV-6** (Deliberate `AttackHex` support wrapping & `SurpriseEncounter` isolation) | `unit` | Deterministic Assertion |
-| **INV-7** (Phase cadence, `max_rounds` tiebreak before `advance_turn`, non-reflection) | `unit` | Deterministic Assertion |
-| **INV-8** (Pure-Rust hygiene, `wasm32` lint/doc clean, unchanged `xtask` ABI & upstream crates) | `linter` | Deterministic Assertion |
+All requirements and invariants below are verified via deterministic assertions.
+
+| Requirement / Invariant | Primary Verification Tier |
+| :--- | :--- |
+| **G-1** | `unit` |
+| **G-2** | `unit` |
+| **G-3** | `unit` |
+| **G-4** | `unit` |
+| **G-5** | `unit` |
+| **G-6** | `unit` |
+| **G-7** | `unit` |
+| **INV-1** | `unit` |
+| **INV-2** | `unit` |
+| **INV-3** | `unit` |
+| **INV-4** | `unit` |
+| **INV-5** | `unit` |
+| **INV-6** | `unit` |
+| **INV-7** | `unit` |
+| **INV-8** | `linter` |
 
 ### 4.3 Verification Plan & Evaluation Harness Architecture
 
@@ -270,17 +304,20 @@ All errors are closed, strictly non-reflecting (static `&'static str` templates,
 
 1. **Native unit & integration tests:** `cargo test -p turn_engine` covering:
    * `fog_of_war::testkit::run_simulation_engine_conformance_suite` with `supports_economy = true`, `supports_campaign = true`, `supports_naval_air = true`;
+   * `TurnEngine::new` fresh Turn-1 preconditions (rejecting `turn != 1`, `action_seq != 0`, non-`Allies` side, non-first active `Allies` power, and `max_rounds == 0` with `PreconditionFailed`) and `from_world_unmodified` empty-log checkpoint wrapping;
    * land-only multi-turn hash parity against `ground_and_supply::GroundSliceEngine` across initialization, actions, side-half transient-reveal clears, and round rollovers;
-   * deliberate `AttackHex` CAS/shore-bombardment setup, support-before-combat report ordering, unconditional `combat_support` clearing (including error paths), `SurpriseEncounter` support isolation, and `AmphibiousAssault` single-support resolution;
-   * `HexCaptured` facility reconciliation across `GroundAction`, `CampaignAction::RespondDecision` (including double-flipped hex in one pass during `Stage2Strategic`), `AmphibiousAssault`, and `evaluate_capitulations`;
-   * `NationCapitulated` queue pruning, major-power + controlled-minor mission expiry, supply recomputation, capitulated-power turn skipping (including round-start event capitulating the entering power), and massive `> 4_096`-hex capitulation verifying headline events (`NationCapitulated`, `FacilityReconciled`, `VictoryTriggered`) survive log truncation;
-   * round-end convoy phase ordering (`resolve_convoy_operations` before `resolve_convoy_routes`), side-half `expire_air_interdiction` before supply recomputation, power-start `expire_power_missions`, round-start once-per-round `evaluate_campaign_events` vs. end-of-turn `resolve_expired_pending_decisions`, and `max_rounds` VP tiebreak occurring while `turn == max_rounds` without calling `advance_turn`;
-   * `Stage2Strategic` `TriggerVictory` auto-exit, post-victory `observer_view` / `observer_render_slice` unlock (and pre-victory `ObserverNotAllowed`), `victory_points()` mid-campaign and post-victory reads, `action_seq == u64::MAX` overflow guard, and non-reflecting error checks;
-   * action-only replay (`replay_steps`, `replay_from_static_scenario`) reproducing exact per-turn and final `WorldStateHash` across Stage-2-framed and direct turns and reporting exact failing `step_index` on invalid steps;
+   * deliberate `AttackHex` `CAS`/shore-bombardment setup, support-before-combat report ordering, pre-checked invalid `AttackHex` zero-mutation rejection (`is_poisoned() == false`), unconditional `combat_support` clearing (including error paths), fail-closed `SessionPoisoned` latch on post-write closure faults, `SurpriseEncounter` support isolation, and `AmphibiousAssault` single-support resolution;
+   * `HexCaptured` facility reconciliation across `GroundAction`, `CampaignAction::RespondDecision` (including double-flipped hex in one pass during `Stage2Strategic`), `AmphibiousAssault`, and `evaluate_capitulations` (verifying deduplicated ascending `HexId` order and `owner.is_none()` skip);
+   * `NationCapitulated` queue pruning, major-power + controlled-minor mission expiry, surviving-minor `MinorAligned` transfer, supply recomputation, capitulated-power turn skipping (including Turn-1 and round-start event capitulating the entering power), and `> 4_096`-hex capitulation (including early-victory Step 3 short-circuit) verifying non-`HexCaptured` headline events survive intra-closure partitioning while `SideLogBuffer` headroom remains;
+   * round-rollover closure splitting (`complete_turn` + `mutate_world`): Round `T+1` start-of-round events survive in `Allies`, `Axis`, and active neutral Turn `T+1` `turn_event_log()`s, are absent from Turn `T`'s `EndTurnResult.turn_event_log`, do not observe expired Round `T` transient reveals, and pre-check `world_epoch.checked_add(2)` with zero mutation on exhaustion;
+   * `sim_core::EventEffect::TriggerVictory` during Turn-1 initialization (`TurnEngine::new`) and Step 1 expired pending decisions (mid-round and end-of-round), plus `Stage2Strategic` `TriggerVictory` auto-exit to `TurnExecutionStage::LiveExecution`;
+   * round-end convoy phase ordering (`resolve_convoy_operations` before `resolve_convoy_routes`), side-half `expire_air_interdiction` before supply recomputation, power-start `expire_power_missions`, round-start once-per-round `evaluate_campaign_events` vs. end-of-turn `resolve_expired_pending_decisions`, and `max_rounds` `VP` tiebreak (including `max_rounds == u32::MAX`) occurring while `turn == max_rounds` without calling `advance_turn`;
+   * post-victory `observer_view` / `observer_render_slice` unlock (and pre-victory `ObserverNotAllowed`), `victory_points()` mid-campaign and post-victory reads, `action_seq == u64::MAX` overflow guard, and non-reflecting error checks;
+   * generic action-only replay (`replay_steps<E: SimulationEngine>`, `replay_from_static_scenario`) reproducing exact per-turn and final `WorldStateHash` across Stage-2-framed and direct turns (and `GroundSliceEngine`), verifying forward-only partial mutation and exact failing `step_index` on invalid steps;
    * multi-domain soak test driving `TurnEngine` with `tactical_executor` (`[dev-dependencies]` only) across ground, economy, campaign, naval, and air turns asserting `CINV-6` ship/entity conservation and deterministic replay parity.
 2. **WebAssembly parity:** `cargo test --target wasm32-unknown-unknown -p turn_engine` asserting bit-identical canonical `WorldStateHash` against recorded native multi-domain replay output.
 3. **Static lint, formatting & docs:** `cargo fmt --all -- --check`, `cargo clippy -p turn_engine --all-targets -- -D warnings`, `cargo clippy --target wasm32-unknown-unknown -p turn_engine --lib -- -D warnings`, `RUSTDOCFLAGS=-D warnings cargo doc -p turn_engine --no-deps`.
-4. **Workspace & contract preservation:** Full workspace `cargo test` across `default-members`, `cargo run -p xtask -- check` (unchanged `PROTOCOL_ABI_VERSION` and 151 generated files), and zero edits to Cuts 1–10 crates or `packages/**`.
+4. **Workspace & contract preservation:** Full workspace `cargo test` across `default-members`, `cargo run -p xtask -- check` (unchanged `PROTOCOL_ABI_VERSION` and generated output), and zero edits to existing upstream crates (§2.1) or `packages/**`.
 
 #### 4.3.2 Behavioral Evaluation Harness Architecture
 
