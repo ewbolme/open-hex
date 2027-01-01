@@ -3,22 +3,83 @@
 //! [`fog_of_war::ReplayObserverSession`] (`G-6`, `INV-1`, `INV-2`, `RSK-083`, `RSK-134`).
 
 use std::collections::BTreeMap;
+use std::io;
 use std::sync::Arc;
 
 use fog_of_war::{
     FowError, FowView, ObserverView, RenderSlice, ReplayObserverSession, SimulationEngine,
 };
+use serde::Serialize;
 use sim_core::{
     HexRect, MajorPowerId, MemoryBankKind, MemoryEnvelope, PlayableSide, RoleTopology, SideId,
     StaticScenario, WorldDynamicState, WorldState, WorldStateHash,
 };
 use turn_engine::{ReplayStep, TurnEngine, replay_steps};
 
-use crate::codec::decode_save_container;
 use crate::error::{MatchProtocolError, MatchProtocolErrorCode, map_replay_snapshot_error};
-use crate::hash_chain::measure_canonical_json_bytes;
+use crate::save_validation::decode_save_container;
 use crate::session::MatchSession;
 use crate::wire::{CommittedTurnRecord, ReplayCacheStats, RetainedCheckpoint, StaffDispatchRecord};
+
+/// Zero-allocation [`io::Write`] sink counting emitted canonical JSON bytes with checked `u64`
+/// arithmetic.
+struct ByteCountingWriter {
+    /// Total bytes written so far.
+    count: u64,
+    /// Set if byte counting would overflow `u64::MAX`.
+    overflowed: bool,
+}
+
+impl io::Write for ByteCountingWriter {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        let chunk_length = u64::try_from(buffer.len()).map_err(|_| {
+            self.overflowed = true;
+            io::Error::other("byte length overflow")
+        })?;
+        self.count = self.count.checked_add(chunk_length).ok_or_else(|| {
+            self.overflowed = true;
+            io::Error::other("byte count overflow")
+        })?;
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Measures the exact compact canonical UTF-8 JSON byte size of `value` without allocating a
+/// throwaway JSON buffer.
+fn measure_canonical_json_bytes<T: Serialize>(value: &T) -> Result<u64, MatchProtocolError> {
+    let mut writer = ByteCountingWriter {
+        count: 0,
+        overflowed: false,
+    };
+    let serialize_result = serde_json::to_writer(&mut writer, value);
+    if writer.overflowed {
+        return Err(MatchProtocolError::new(
+            MatchProtocolErrorCode::IntegerOverflow,
+            "canonical JSON byte count overflowed u64",
+        ));
+    }
+    if serialize_result.is_err() {
+        return Err(MatchProtocolError::new(
+            MatchProtocolErrorCode::SerializationError,
+            "failed to measure canonical JSON byte size",
+        ));
+    }
+    Ok(writer.count)
+}
+
+/// Checks and returns `clock + increment`, returning `IntegerOverflow` on `u64::MAX` exhaustion.
+fn checked_lru_clock(clock: u64, increment: u64) -> Result<u64, MatchProtocolError> {
+    clock.checked_add(increment).ok_or_else(|| {
+        MatchProtocolError::new(
+            MatchProtocolErrorCode::IntegerOverflow,
+            "replay LRU clock overflowed u64",
+        )
+    })
+}
 
 /// One cached `WorldDynamicState` keyframe entry inside the unified LRU cache.
 #[derive(Debug, Clone)]
@@ -29,6 +90,18 @@ struct CachedKeyframe {
     byte_size: u64,
     /// Monotonic `u64` LRU recency stamp (`higher == more recently used`).
     last_used: u64,
+}
+
+/// Reconstructed target state returned by a cache-miss action-only replay before final commit.
+struct ReplayMissOutcome {
+    /// Reconstructed target authoritative world state.
+    target_world: WorldState,
+    /// Serializable dynamic snapshot of `target_world`.
+    target_dynamic_state: WorldDynamicState,
+    /// Exact canonical JSON byte size of `target_dynamic_state`.
+    target_byte_size: u64,
+    /// Optional base cache key used to start partial replay.
+    touched_base_key: Option<u32>,
 }
 
 /// Strictly read-only keyframed replay observer session with bounded unified LRU memory accounting.
@@ -75,13 +148,15 @@ fn seed_unified_lru_cache(
     max_cache_bytes: u64,
 ) -> Result<(BTreeMap<u32, CachedKeyframe>, u64, u64), MatchProtocolError> {
     let mut priority_order: Vec<&RetainedCheckpoint> = Vec::with_capacity(checkpoints.len());
-    if let Some(genesis_cp) = checkpoints.iter().find(|cp| cp.turn_seq == 0) {
-        priority_order.push(genesis_cp);
+    if let Some(genesis_checkpoint) = checkpoints.iter().find(|entry| entry.turn_seq == 0) {
+        priority_order.push(genesis_checkpoint);
     }
     if latest_turn_seq != 0
-        && let Some(latest_cp) = checkpoints.iter().find(|cp| cp.turn_seq == latest_turn_seq)
+        && let Some(latest_checkpoint) = checkpoints
+            .iter()
+            .find(|entry| entry.turn_seq == latest_turn_seq)
     {
-        priority_order.push(latest_cp);
+        priority_order.push(latest_checkpoint);
     }
     for checkpoint in checkpoints.iter().rev() {
         if checkpoint.turn_seq != 0 && checkpoint.turn_seq != latest_turn_seq {
@@ -109,7 +184,7 @@ fn seed_unified_lru_cache(
         }
     }
 
-    // Assign ascending monotonic recency in reverse priority order:
+    // Assign ascending monotonic recency so admitted endpoints outrank interiors:
     // lowest interior < ... < highest interior < 0 < latest.
     let mut keyframes = BTreeMap::new();
     let mut lru_clock = 0u64;
@@ -119,12 +194,7 @@ fn seed_unified_lru_cache(
         .chain(admitted_zero)
         .chain(admitted_latest)
     {
-        lru_clock = lru_clock.checked_add(1).ok_or_else(|| {
-            MatchProtocolError::new(
-                MatchProtocolErrorCode::IntegerOverflow,
-                "replay LRU clock overflowed u64",
-            )
-        })?;
+        lru_clock = checked_lru_clock(lru_clock, 1)?;
         keyframes.insert(
             checkpoint.turn_seq,
             CachedKeyframe {
@@ -152,7 +222,13 @@ fn build_genesis_engine(
 
 impl ReplaySession {
     /// Validates `save_bytes` through `design.md` §2.4 steps 1–13 and opens a read-only
-    /// [`ReplaySession`] at `current_turn_seq == 0`.
+    /// [`ReplaySession`] positioned at `current_turn_seq == 0` with unified LRU byte ceiling
+    /// `max_cache_bytes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns any `SaveContainer` validation error from steps 1–13, `IntegerOverflow`, or
+    /// `EngineError`.
     pub fn from_save_bytes(
         scenario: Arc<StaticScenario>,
         save_bytes: &[u8],
@@ -174,8 +250,14 @@ impl ReplaySession {
         )
     }
 
-    /// Opens a read-only [`ReplaySession`] at `current_turn_seq == 0` from a sealed victorious
-    /// [`MatchSession`].
+    /// Opens a read-only [`ReplaySession`] positioned at `current_turn_seq == 0` from a sealed
+    /// victorious [`MatchSession`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MatchProtocolErrorCode::SessionPoisoned`] if `session` is poisoned, or
+    /// [`MatchProtocolErrorCode::InvalidBoundary`] if `session` is non-terminal, has unsealed
+    /// pending steps, or contains any unsealed dispatch (`turn_seq > current_turn_seq`).
     pub fn from_completed_session(
         session: &MatchSession,
         max_cache_bytes: u64,
@@ -205,66 +287,15 @@ impl ReplaySession {
         )
     }
 
-    /// Shared constructor seeding the unified LRU cache and Turn-0 `ReplayObserverSession`.
-    #[allow(clippy::too_many_arguments)]
-    fn build_from_parts(
-        scenario: Arc<StaticScenario>,
-        match_id: String,
-        match_seed: u64,
-        latest_turn_seq: u32,
-        turn_records: Vec<CommittedTurnRecord>,
-        checkpoints: &[RetainedCheckpoint],
-        staff_dispatches: Vec<StaffDispatchRecord>,
-        memory_envelopes: Vec<MemoryEnvelope>,
-        max_cache_bytes: u64,
-    ) -> Result<Self, MatchProtocolError> {
-        let (keyframes, cached_bytes, lru_clock) =
-            seed_unified_lru_cache(checkpoints, latest_turn_seq, max_cache_bytes)?;
-        let turn_zero_world = match keyframes.get(&0) {
-            Some(cached_zero) => {
-                WorldState::from_checkpoint(scenario.clone(), cached_zero.dynamic_state.clone())
-                    .map_err(|_| {
-                        MatchProtocolError::new(
-                            MatchProtocolErrorCode::EngineError,
-                            "failed to restore cached Turn-0 replay snapshot",
-                        )
-                    })?
-            }
-            None => {
-                let genesis_engine = build_genesis_engine(&scenario, match_seed)?;
-                genesis_engine
-                    .world()
-                    .map_err(|_| {
-                        MatchProtocolError::new(
-                            MatchProtocolErrorCode::EngineError,
-                            "failed to borrow regenerated Turn-0 replay world",
-                        )
-                    })?
-                    .clone()
-            }
-        };
-        let observer = ReplayObserverSession::from_replay_snapshot(turn_zero_world);
-        Ok(Self {
-            scenario,
-            match_id,
-            match_seed,
-            latest_turn_seq,
-            current_turn_seq: 0,
-            turn_records,
-            observer,
-            staff_dispatches,
-            memory_envelopes,
-            keyframes,
-            cached_bytes,
-            max_cache_bytes,
-            lru_clock,
-            hits: 0,
-            misses: 0,
-        })
-    }
-
     /// Moves the replay cursor to `turn_seq` using cached keyframes or deterministic action-only
-    /// `turn_engine::replay_steps`, updating unified LRU stats only on atomic commit.
+    /// `turn_engine::replay_steps`. Calling `jump_to_turn(self.current_turn_seq())` is a no-op that
+    /// leaves stats, LRU recency, cache contents, and the observer snapshot unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ReplayTurnOutOfRange`, `InvalidBoundary`, `StateHashMismatch`,
+    /// `ScenarioMismatch`, `IntegerOverflow`, or `EngineError` with zero mutation to cursor,
+    /// cache, stats, or observer snapshot.
     pub fn jump_to_turn(&mut self, turn_seq: u32) -> Result<(), MatchProtocolError> {
         if turn_seq > self.latest_turn_seq {
             return Err(MatchProtocolError::new(
@@ -275,116 +306,19 @@ impl ReplaySession {
         if turn_seq == self.current_turn_seq {
             return Ok(());
         }
-
-        // Exact cache hit path: restore, swap observer, then commit recency & stats.
         if let Some(exact_entry) = self.keyframes.get(&turn_seq) {
-            let target_world = WorldState::from_checkpoint(
-                self.scenario.clone(),
-                exact_entry.dynamic_state.clone(),
-            )
-            .map_err(|_| {
-                MatchProtocolError::new(
-                    MatchProtocolErrorCode::EngineError,
-                    "cached replay keyframe failed restoration",
-                )
-            })?;
-            self.observer
-                .load_replay_snapshot(target_world)
-                .map_err(map_replay_snapshot_error)?;
-            self.touch_entry_recency(turn_seq)?;
-            self.hits = self.hits.saturating_add(1);
-            self.current_turn_seq = turn_seq;
-            return Ok(());
+            return self.commit_exact_hit(turn_seq, exact_entry.dynamic_state.clone());
         }
-
-        // Miss path: find highest cached keyframe <= turn_seq, else regenerate Turn 0.
-        let cached_base = self
-            .keyframes
-            .range(..=turn_seq)
-            .next_back()
-            .map(|(&key_turn, entry)| (key_turn, entry.dynamic_state.clone()));
-        let (base_turn_seq, touched_base_key, mut replay_engine) = match cached_base {
-            Some((key_turn, dynamic_state)) => {
-                let base_world = WorldState::from_checkpoint(self.scenario.clone(), dynamic_state)
-                    .map_err(|_| {
-                        MatchProtocolError::new(
-                            MatchProtocolErrorCode::EngineError,
-                            "cached base replay keyframe failed restoration",
-                        )
-                    })?;
-                (
-                    key_turn,
-                    Some(key_turn),
-                    TurnEngine::from_world_unmodified(base_world),
-                )
-            }
-            None => (
-                0,
-                None,
-                build_genesis_engine(&self.scenario, self.match_seed)?,
-            ),
-        };
-
-        for record_turn in base_turn_seq..turn_seq {
-            let Some(record) = self.turn_records.get(record_turn as usize) else {
-                return Err(MatchProtocolError::new(
-                    MatchProtocolErrorCode::InvalidBoundary,
-                    "missing committed turn record during replay",
-                ));
-            };
-            if record.campaign_turn != replay_engine.turn()
-                || record.active_side != replay_engine.active_side()
-                || record.active_power != *replay_engine.active_power()
-            {
-                return Err(MatchProtocolError::new(
-                    MatchProtocolErrorCode::InvalidBoundary,
-                    "replayed turn metadata disagrees with engine cursor",
-                ));
-            }
-            let converted_steps: Vec<ReplayStep> =
-                record.steps.iter().cloned().map(ReplayStep::from).collect();
-            let outcome = replay_steps(&mut replay_engine, &converted_steps).map_err(|_| {
-                MatchProtocolError::new(
-                    MatchProtocolErrorCode::EngineError,
-                    "action-only replay failed on committed turn record",
-                )
-            })?;
-            if outcome.final_state_hash != record.post_state_hash {
-                return Err(MatchProtocolError::new(
-                    MatchProtocolErrorCode::StateHashMismatch,
-                    "replayed turn post_state_hash diverged from committed record",
-                ));
-            }
-        }
-
-        let target_world = replay_engine
-            .world()
-            .map_err(|_| {
-                MatchProtocolError::new(
-                    MatchProtocolErrorCode::EngineError,
-                    "failed to borrow replayed target world",
-                )
-            })?
-            .clone();
-        let target_dynamic_state = target_world.to_dynamic_state();
-        let target_byte_size = measure_canonical_json_bytes(&target_dynamic_state)?;
-
-        // Swap observer before touching cache/stats/cursor so errors leave zero mutation.
-        self.observer
-            .load_replay_snapshot(target_world)
-            .map_err(map_replay_snapshot_error)?;
-
-        // Final infallible commit.
-        if let Some(base_key) = touched_base_key {
-            self.touch_entry_recency(base_key)?;
-        }
-        self.misses = self.misses.saturating_add(1);
-        self.insert_target_keyframe(turn_seq, target_dynamic_state, target_byte_size)?;
-        self.current_turn_seq = turn_seq;
-        Ok(())
+        let outcome = self.reconstruct_target_on_miss(turn_seq)?;
+        self.commit_target_miss(turn_seq, outcome)
     }
 
     /// Advances the replay cursor by one power turn (`current_turn_seq + 1`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MatchProtocolErrorCode::ReplayTurnOutOfRange`] when already at
+    /// `latest_turn_seq`, or any error from [`Self::jump_to_turn`].
     pub fn step_forward(&mut self) -> Result<(), MatchProtocolError> {
         let next_turn_seq = self.current_turn_seq.checked_add(1).ok_or_else(|| {
             MatchProtocolError::new(
@@ -396,6 +330,11 @@ impl ReplaySession {
     }
 
     /// Moves the replay cursor backward by one power turn (`current_turn_seq - 1`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MatchProtocolErrorCode::ReplayTurnOutOfRange`] when already at `0`, or any
+    /// error from [`Self::jump_to_turn`].
     pub fn step_backward(&mut self) -> Result<(), MatchProtocolError> {
         let previous_turn_seq = self.current_turn_seq.checked_sub(1).ok_or_else(|| {
             MatchProtocolError::new(
@@ -497,55 +436,258 @@ impl ReplaySession {
         })
     }
 
-    /// Projects an unmasked full-map [`ObserverView`] at `current_turn_seq`.
+    /// Projects an unmasked full-map [`ObserverView`] at `current_turn_seq`, including pre-terminal
+    /// snapshots (`RSK-134`).
+    ///
+    /// # Errors
+    ///
+    /// Preserves typed [`FowError`] codes from [`ReplayObserverSession::observer_view`].
     pub fn observer_view(&self) -> Result<ObserverView, FowError> {
         self.observer.observer_view()
     }
 
     /// Projects an unmasked viewport-bounded [`RenderSlice`] at `current_turn_seq`.
+    ///
+    /// # Errors
+    ///
+    /// Preserves typed [`FowError`] codes from [`ReplayObserverSession::observer_render_slice`].
     pub fn observer_render_slice(&self, viewport: HexRect) -> Result<RenderSlice, FowError> {
         self.observer.observer_render_slice(viewport)
     }
 
     /// Projects a faction-scoped [`FowView`] for `side` at `current_turn_seq`.
+    ///
+    /// # Errors
+    ///
+    /// Preserves typed [`FowError`] codes from [`ReplayObserverSession::fow_view`].
     pub fn fow_view(&self, side: &SideId) -> Result<FowView, FowError> {
         self.observer.fow_view(side)
     }
 
     /// Projects a faction-scoped viewport-bounded [`RenderSlice`] for `side` at `current_turn_seq`.
+    ///
+    /// # Errors
+    ///
+    /// Preserves typed [`FowError`] codes from [`ReplayObserverSession::render_slice`].
     pub fn render_slice(&self, side: &SideId, viewport: HexRect) -> Result<RenderSlice, FowError> {
         self.observer.render_slice(side, viewport)
     }
 
-    /// Advances the monotonic LRU clock and stamps `turn_seq` if cached.
-    fn touch_entry_recency(&mut self, turn_seq: u32) -> Result<(), MatchProtocolError> {
-        let next_clock = self.lru_clock.checked_add(1).ok_or_else(|| {
+    /// Shared constructor seeding the unified LRU cache and Turn-0 `ReplayObserverSession`.
+    #[allow(clippy::too_many_arguments)]
+    fn build_from_parts(
+        scenario: Arc<StaticScenario>,
+        match_id: String,
+        match_seed: u64,
+        latest_turn_seq: u32,
+        turn_records: Vec<CommittedTurnRecord>,
+        checkpoints: &[RetainedCheckpoint],
+        staff_dispatches: Vec<StaffDispatchRecord>,
+        memory_envelopes: Vec<MemoryEnvelope>,
+        max_cache_bytes: u64,
+    ) -> Result<Self, MatchProtocolError> {
+        let (keyframes, cached_bytes, lru_clock) =
+            seed_unified_lru_cache(checkpoints, latest_turn_seq, max_cache_bytes)?;
+        let turn_zero_world = match keyframes.get(&0) {
+            Some(cached_zero) => {
+                WorldState::from_checkpoint(scenario.clone(), cached_zero.dynamic_state.clone())
+                    .map_err(|_| {
+                        MatchProtocolError::new(
+                            MatchProtocolErrorCode::EngineError,
+                            "failed to restore cached Turn-0 replay snapshot",
+                        )
+                    })?
+            }
+            None => build_genesis_engine(&scenario, match_seed)?
+                .world()
+                .map_err(|_| {
+                    MatchProtocolError::new(
+                        MatchProtocolErrorCode::EngineError,
+                        "failed to borrow regenerated Turn-0 replay world",
+                    )
+                })?
+                .clone(),
+        };
+        let observer = ReplayObserverSession::from_replay_snapshot(turn_zero_world);
+        Ok(Self {
+            scenario,
+            match_id,
+            match_seed,
+            latest_turn_seq,
+            current_turn_seq: 0,
+            turn_records,
+            observer,
+            staff_dispatches,
+            memory_envelopes,
+            keyframes,
+            cached_bytes,
+            max_cache_bytes,
+            lru_clock,
+            hits: 0,
+            misses: 0,
+        })
+    }
+
+    /// Restores an exact cached keyframe, pre-checks counters, swaps observer, and commits.
+    fn commit_exact_hit(
+        &mut self,
+        turn_seq: u32,
+        dynamic_state: WorldDynamicState,
+    ) -> Result<(), MatchProtocolError> {
+        let target_world = WorldState::from_checkpoint(self.scenario.clone(), dynamic_state)
+            .map_err(|_| {
+                MatchProtocolError::new(
+                    MatchProtocolErrorCode::EngineError,
+                    "cached replay keyframe failed restoration",
+                )
+            })?;
+        let next_clock = checked_lru_clock(self.lru_clock, 1)?;
+        let next_hits = self.hits.checked_add(1).ok_or_else(|| {
             MatchProtocolError::new(
                 MatchProtocolErrorCode::IntegerOverflow,
-                "replay LRU clock overflowed u64",
+                "replay cache hit counter overflowed u64",
             )
         })?;
+        self.observer
+            .load_replay_snapshot(target_world)
+            .map_err(map_replay_snapshot_error)?;
         self.lru_clock = next_clock;
         if let Some(entry) = self.keyframes.get_mut(&turn_seq) {
             entry.last_used = next_clock;
         }
+        self.hits = next_hits;
+        self.current_turn_seq = turn_seq;
         Ok(())
     }
 
-    /// Inserts target `turn_seq` into the unified LRU cache, skipping admission without eviction
-    /// if `byte_size` alone exceeds `max_cache_bytes`.
-    fn insert_target_keyframe(
+    /// Reconstructs `turn_seq` on a cache miss via highest cached keyframe or Turn-0 genesis.
+    fn reconstruct_target_on_miss(
+        &self,
+        turn_seq: u32,
+    ) -> Result<ReplayMissOutcome, MatchProtocolError> {
+        let cached_base = self
+            .keyframes
+            .range(..=turn_seq)
+            .next_back()
+            .map(|(&key_turn, entry)| (key_turn, entry.dynamic_state.clone()));
+        let (base_turn_seq, touched_base_key, mut replay_engine) = match cached_base {
+            Some((key_turn, dynamic_state)) => {
+                let base_world = WorldState::from_checkpoint(self.scenario.clone(), dynamic_state)
+                    .map_err(|_| {
+                        MatchProtocolError::new(
+                            MatchProtocolErrorCode::EngineError,
+                            "cached base replay keyframe failed restoration",
+                        )
+                    })?;
+                (
+                    key_turn,
+                    Some(key_turn),
+                    TurnEngine::from_world_unmodified(base_world),
+                )
+            }
+            None => (
+                0,
+                None,
+                build_genesis_engine(&self.scenario, self.match_seed)?,
+            ),
+        };
+        for record_turn in base_turn_seq..turn_seq {
+            let Some(record) = self.turn_records.get(record_turn as usize) else {
+                return Err(MatchProtocolError::new(
+                    MatchProtocolErrorCode::InvalidBoundary,
+                    "missing committed turn record during replay",
+                ));
+            };
+            if record.campaign_turn != replay_engine.turn()
+                || record.active_side != replay_engine.active_side()
+                || record.active_power != *replay_engine.active_power()
+            {
+                return Err(MatchProtocolError::new(
+                    MatchProtocolErrorCode::InvalidBoundary,
+                    "replayed turn metadata disagrees with engine cursor",
+                ));
+            }
+            let converted_steps: Vec<ReplayStep> =
+                record.steps.iter().cloned().map(ReplayStep::from).collect();
+            let outcome = replay_steps(&mut replay_engine, &converted_steps).map_err(|_| {
+                MatchProtocolError::new(
+                    MatchProtocolErrorCode::EngineError,
+                    "action-only replay failed on committed turn record",
+                )
+            })?;
+            if outcome.final_state_hash != record.post_state_hash {
+                return Err(MatchProtocolError::new(
+                    MatchProtocolErrorCode::StateHashMismatch,
+                    "replayed turn post_state_hash diverged from committed record",
+                ));
+            }
+        }
+        let target_world = replay_engine
+            .world()
+            .map_err(|_| {
+                MatchProtocolError::new(
+                    MatchProtocolErrorCode::EngineError,
+                    "failed to borrow replayed target world",
+                )
+            })?
+            .clone();
+        let target_dynamic_state = target_world.to_dynamic_state();
+        let target_byte_size = measure_canonical_json_bytes(&target_dynamic_state)?;
+        Ok(ReplayMissOutcome {
+            target_world,
+            target_dynamic_state,
+            target_byte_size,
+            touched_base_key,
+        })
+    }
+
+    /// Pre-checks clock and miss counters, swaps observer, then commits cache updates infallibly.
+    fn commit_target_miss(
         &mut self,
         turn_seq: u32,
-        dynamic_state: WorldDynamicState,
-        byte_size: u64,
+        outcome: ReplayMissOutcome,
     ) -> Result<(), MatchProtocolError> {
-        if byte_size > self.max_cache_bytes {
-            return Ok(());
+        let should_cache = outcome.target_byte_size <= self.max_cache_bytes;
+        let needed_ticks = u64::from(outcome.touched_base_key.is_some()) + u64::from(should_cache);
+        let _ = checked_lru_clock(self.lru_clock, needed_ticks)?;
+        let next_misses = self.misses.checked_add(1).ok_or_else(|| {
+            MatchProtocolError::new(
+                MatchProtocolErrorCode::IntegerOverflow,
+                "replay cache miss counter overflowed u64",
+            )
+        })?;
+        self.observer
+            .load_replay_snapshot(outcome.target_world)
+            .map_err(map_replay_snapshot_error)?;
+        if let Some(base_key) = outcome.touched_base_key {
+            self.lru_clock = self.lru_clock.saturating_add(1);
+            if let Some(entry) = self.keyframes.get_mut(&base_key) {
+                entry.last_used = self.lru_clock;
+            }
         }
+        self.misses = next_misses;
+        if should_cache {
+            self.evict_to_fit(outcome.target_byte_size);
+            self.lru_clock = self.lru_clock.saturating_add(1);
+            self.cached_bytes = self.cached_bytes.saturating_add(outcome.target_byte_size);
+            self.keyframes.insert(
+                turn_seq,
+                CachedKeyframe {
+                    dynamic_state: outcome.target_dynamic_state,
+                    byte_size: outcome.target_byte_size,
+                    last_used: self.lru_clock,
+                },
+            );
+        }
+        self.current_turn_seq = turn_seq;
+        Ok(())
+    }
+
+    /// Evicts least-recently-used keyframes until `incoming_bytes` fits within `max_cache_bytes`.
+    fn evict_to_fit(&mut self, incoming_bytes: u64) {
         while self
             .cached_bytes
-            .checked_add(byte_size)
+            .checked_add(incoming_bytes)
             .is_none_or(|projected| projected > self.max_cache_bytes)
         {
             let Some((&evict_turn, _)) = self
@@ -553,28 +695,11 @@ impl ReplaySession {
                 .iter()
                 .min_by_key(|(_, entry)| entry.last_used)
             else {
-                return Ok(());
+                return;
             };
             if let Some(removed) = self.keyframes.remove(&evict_turn) {
                 self.cached_bytes = self.cached_bytes.saturating_sub(removed.byte_size);
             }
         }
-        let next_clock = self.lru_clock.checked_add(1).ok_or_else(|| {
-            MatchProtocolError::new(
-                MatchProtocolErrorCode::IntegerOverflow,
-                "replay LRU clock overflowed u64",
-            )
-        })?;
-        self.lru_clock = next_clock;
-        self.cached_bytes = self.cached_bytes.saturating_add(byte_size);
-        self.keyframes.insert(
-            turn_seq,
-            CachedKeyframe {
-                dynamic_state,
-                byte_size,
-                last_used: next_clock,
-            },
-        );
-        Ok(())
     }
 }

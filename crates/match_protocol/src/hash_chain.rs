@@ -1,13 +1,9 @@
-//! Domain-tagged binary `SHA-256` hash-chain computation (`§2.2.4`) and zero-allocation canonical
-//! JSON byte counting (`§2.2.6`).
+//! Domain-tagged binary `SHA-256` hash-chain computation and checked length framing (`§2.2.4`).
 
-use std::io;
-
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sim_core::{DigestHex, MajorPowerId, PlayableSide, ScenarioBundleHash, WorldStateHash};
 
-use crate::error::{MatchProtocolError, MatchProtocolErrorCode, encode_checked_u32_length};
+use crate::error::{MatchProtocolError, MatchProtocolErrorCode};
 use crate::wire::ProtocolReplayStep;
 
 /// Raw ASCII domain-separation prefix for all `match_protocol` hash-chain digests.
@@ -17,6 +13,17 @@ const HASH_CHAIN_DOMAIN_TAG: &[u8] = b"open-hex:match-protocol:chain:v1";
 pub(crate) fn sha256_digest(bytes: &[u8]) -> DigestHex {
     let raw_digest: [u8; 32] = Sha256::digest(bytes).into();
     DigestHex(raw_digest)
+}
+
+/// Encodes `byte_length` as big-endian `u32`, failing with `IntegerOverflow` if it exceeds `u32`.
+pub(crate) fn encode_checked_u32_length(byte_length: usize) -> Result<[u8; 4], MatchProtocolError> {
+    let encoded_length = u32::try_from(byte_length).map_err(|_| {
+        MatchProtocolError::new(
+            MatchProtocolErrorCode::IntegerOverflow,
+            "length-prefixed field exceeds the 4 GiB wire ceiling",
+        )
+    })?;
+    Ok(encoded_length.to_be_bytes())
 }
 
 /// Feeds a checked big-endian `u32` byte length followed by raw UTF-8 bytes into `hasher`.
@@ -95,56 +102,4 @@ pub(crate) fn compute_turn_chain_hash(
     update_length_prefixed(&mut hasher, &steps_json)?;
     let raw_digest: [u8; 32] = hasher.finalize().into();
     Ok(DigestHex(raw_digest))
-}
-
-/// Zero-allocation [`io::Write`] sink counting emitted canonical JSON bytes with checked `u64`
-/// arithmetic.
-struct ByteCountingWriter {
-    /// Total bytes written so far.
-    count: u64,
-    /// Set if byte counting would overflow `u64::MAX`.
-    overflowed: bool,
-}
-
-impl io::Write for ByteCountingWriter {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let chunk_len = u64::try_from(buffer.len()).map_err(|_| {
-            self.overflowed = true;
-            io::Error::other("byte length overflow")
-        })?;
-        self.count = self.count.checked_add(chunk_len).ok_or_else(|| {
-            self.overflowed = true;
-            io::Error::other("byte count overflow")
-        })?;
-        Ok(buffer.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// Measures the exact compact canonical UTF-8 JSON byte size of `value` without allocating a
-/// throwaway JSON buffer.
-pub(crate) fn measure_canonical_json_bytes<T: Serialize>(
-    value: &T,
-) -> Result<u64, MatchProtocolError> {
-    let mut writer = ByteCountingWriter {
-        count: 0,
-        overflowed: false,
-    };
-    let serialize_result = serde_json::to_writer(&mut writer, value);
-    if writer.overflowed {
-        return Err(MatchProtocolError::new(
-            MatchProtocolErrorCode::IntegerOverflow,
-            "canonical JSON byte count overflowed u64",
-        ));
-    }
-    if serialize_result.is_err() {
-        return Err(MatchProtocolError::new(
-            MatchProtocolErrorCode::SerializationError,
-            "failed to measure canonical JSON byte size",
-        ));
-    }
-    Ok(writer.count)
 }

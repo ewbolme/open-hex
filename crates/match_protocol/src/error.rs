@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use sim_core::{SimError, SimErrorCode};
 use turn_engine::{TurnEngineError, TurnEngineErrorCode};
 
-use crate::{MAX_SAVE_BODY_UNCOMPRESSED_BYTES, MAX_SAVE_HEADER_BYTES};
+#[cfg(test)]
+pub(crate) use crate::hash_chain::encode_checked_u32_length;
+#[cfg(test)]
+pub(crate) use crate::save_codec::validate_save_frame_sizes;
 
 /// Closed 17-variant machine-readable failure classification returned across fallible
 /// `match_protocol` framing, persistence, `PBEM`, metadata, and replay APIs.
@@ -77,10 +80,7 @@ pub(crate) const fn poisoned_session_error() -> MatchProtocolError {
 /// Maps a [`TurnEngineError`] returned by `TurnEngine::victory_points` to [`MatchProtocolError`].
 pub(crate) fn map_turn_engine_error(error: TurnEngineError) -> MatchProtocolError {
     match error.code {
-        TurnEngineErrorCode::SessionPoisoned => MatchProtocolError::new(
-            MatchProtocolErrorCode::SessionPoisoned,
-            "match session is poisoned after a prior engine fault",
-        ),
+        TurnEngineErrorCode::SessionPoisoned => poisoned_session_error(),
         TurnEngineErrorCode::Fow(FowErrorCode::StageViolation) => MatchProtocolError::new(
             MatchProtocolErrorCode::InvalidBoundary,
             "operation violates the current turn execution stage boundary",
@@ -124,7 +124,7 @@ pub(crate) fn map_memory_sim_error(error: SimError) -> MatchProtocolError {
         ),
         SimErrorCode::PayloadTooLarge => MatchProtocolError::new(
             MatchProtocolErrorCode::InvalidFormat,
-            "memory envelope payload exceeds maximum allowed byte length",
+            "memory envelope payload exceeds the 4 MiB byte ceiling",
         ),
         SimErrorCode::UnknownEntity
         | SimErrorCode::ImmutableSideViolation
@@ -137,35 +137,4 @@ pub(crate) fn map_memory_sim_error(error: SimError) -> MatchProtocolError {
             "memory envelope verification failed",
         ),
     }
-}
-
-/// Encodes `byte_length` as big-endian `u32`, failing with `IntegerOverflow` if it exceeds `u32`.
-pub(crate) fn encode_checked_u32_length(byte_length: usize) -> Result<[u8; 4], MatchProtocolError> {
-    let encoded_length = u32::try_from(byte_length).map_err(|_| {
-        MatchProtocolError::new(
-            MatchProtocolErrorCode::IntegerOverflow,
-            "length-prefixed field exceeds u32 byte ceiling",
-        )
-    })?;
-    Ok(encoded_length.to_be_bytes())
-}
-
-/// Validates outbound `SaveHeader` and uncompressed `SaveBody` byte lengths against protocol caps.
-pub(crate) fn validate_save_frame_sizes(
-    header_bytes: usize,
-    body_uncompressed_bytes: usize,
-) -> Result<(), MatchProtocolError> {
-    if header_bytes > MAX_SAVE_HEADER_BYTES {
-        return Err(MatchProtocolError::new(
-            MatchProtocolErrorCode::InvalidFormat,
-            "encoded save header exceeds MAX_SAVE_HEADER_BYTES",
-        ));
-    }
-    if body_uncompressed_bytes > MAX_SAVE_BODY_UNCOMPRESSED_BYTES {
-        return Err(MatchProtocolError::new(
-            MatchProtocolErrorCode::InvalidFormat,
-            "uncompressed save body exceeds MAX_SAVE_BODY_UNCOMPRESSED_BYTES",
-        ));
-    }
-    Ok(())
 }

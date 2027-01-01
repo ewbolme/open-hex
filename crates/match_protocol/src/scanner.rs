@@ -1,17 +1,16 @@
-//! Identifier/seed grammars, metadata byte caps, streaming zero-DOM `CINV-3` credential and URL
-//! scanner, and raw-JSON version pre-checks (`G-4`, `INV-3`, `INV-4`, `§2.2.1`, `§2.4`).
+//! Identifier/seed grammars, metadata byte caps, and streaming zero-DOM `CINV-3` credential and
+//! URL scanner (`G-4`, `INV-3`, `§2.2.1`, `§2.4`).
 
 use std::fmt;
 
 use serde::Deserialize;
-use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use sim_core::{CANONICAL_HASH_VERSION, MEMORY_SCHEMA_VERSION, RULESET_VERSION, SCHEMA_VERSION};
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
 
 use crate::error::{MatchProtocolError, MatchProtocolErrorCode};
 use crate::wire::StaffDispatchRecord;
 use crate::{
     MAX_DISPATCH_TEXT_BYTES, MAX_FALLBACK_CAUSE_BYTES, MAX_IDEMPOTENCY_KEY_BYTES,
-    MAX_MATCH_ID_BYTES, MAX_PROVIDER_OR_MODEL_ID_BYTES, PROTOCOL_VERSION,
+    MAX_MATCH_ID_BYTES, MAX_PROVIDER_OR_MODEL_ID_BYTES,
 };
 
 /// Canonical normalized forbidden JSON object keys (`ASCII lowercase`, `_` and `-` stripped).
@@ -68,7 +67,7 @@ pub(crate) fn validate_match_id(match_id: &str) -> Result<(), MatchProtocolError
     if match_id.is_empty() || match_id.len() > MAX_MATCH_ID_BYTES {
         return Err(MatchProtocolError::new(
             MatchProtocolErrorCode::InvalidFormat,
-            "match_id length must be between 1 and MAX_MATCH_ID_BYTES",
+            "match_id length must be between 1 and 128 bytes",
         ));
     }
     if !match_id
@@ -88,7 +87,7 @@ pub(crate) fn validate_idempotency_key(idempotency_key: &str) -> Result<(), Matc
     if idempotency_key.is_empty() || idempotency_key.len() > MAX_IDEMPOTENCY_KEY_BYTES {
         return Err(MatchProtocolError::new(
             MatchProtocolErrorCode::InvalidFormat,
-            "idempotency_key length must be between 1 and MAX_IDEMPOTENCY_KEY_BYTES",
+            "idempotency_key length must be between 1 and 128 bytes",
         ));
     }
     if !idempotency_key.bytes().all(|byte| {
@@ -127,14 +126,15 @@ pub(crate) fn parse_match_seed(seed_hex: &str) -> Result<u64, MatchProtocolError
     })
 }
 
-/// Validates metadata byte caps and runs `CINV-3` string scanning across a staff dispatch record.
+/// Validates metadata byte caps and runs `CINV-3` string scanning across all staff dispatch fields,
+/// including unvalidated `role_id` and `stage_id` slugs.
 pub(crate) fn validate_dispatch_caps_and_scan(
     dispatch: &StaffDispatchRecord,
 ) -> Result<(), MatchProtocolError> {
     if dispatch.summary_text.len() > MAX_DISPATCH_TEXT_BYTES {
         return Err(MatchProtocolError::new(
             MatchProtocolErrorCode::InvalidFormat,
-            "staff dispatch summary_text exceeds MAX_DISPATCH_TEXT_BYTES",
+            "staff dispatch summary_text exceeds 2048 bytes",
         ));
     }
     if dispatch.provenance.provider_id.len() > MAX_PROVIDER_OR_MODEL_ID_BYTES
@@ -142,7 +142,7 @@ pub(crate) fn validate_dispatch_caps_and_scan(
     {
         return Err(MatchProtocolError::new(
             MatchProtocolErrorCode::InvalidFormat,
-            "staff dispatch provider_id or model_id exceeds byte cap",
+            "staff dispatch provider_id or model_id exceeds 128 bytes",
         ));
     }
     if dispatch
@@ -153,9 +153,11 @@ pub(crate) fn validate_dispatch_caps_and_scan(
     {
         return Err(MatchProtocolError::new(
             MatchProtocolErrorCode::InvalidFormat,
-            "staff dispatch fallback_cause exceeds MAX_FALLBACK_CAUSE_BYTES",
+            "staff dispatch fallback_cause exceeds 64 bytes",
         ));
     }
+    scan_string_value(dispatch.role_id.as_str())?;
+    scan_string_value(dispatch.stage_id.as_str())?;
     scan_string_value(&dispatch.summary_text)?;
     scan_string_value(&dispatch.provenance.provider_id)?;
     scan_string_value(&dispatch.provenance.model_id)?;
@@ -178,20 +180,31 @@ pub(crate) fn is_forbidden_key(key: &str) -> bool {
     FORBIDDEN_KEYS.contains(&normalized.as_str())
 }
 
-/// Returns `true` if `text` contains a URL-authority `userinfo@` pattern (`://[^/\s]*@` or
-/// `//[^/\s]*@`).
+/// Returns `true` if `text` contains a URL-authority `userinfo@` pattern after any run of two or
+/// more consecutive slashes (avoiding non-overlapping match skipping on odd slash counts).
 fn contains_url_userinfo(text: &str) -> bool {
-    for (byte_index, _) in text.match_indices("//") {
-        let Some(after_slashes) = text.get(byte_index + 2..) else {
-            continue;
-        };
-        for character in after_slashes.chars() {
-            if character == '@' {
-                return true;
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let mut slash_count = 0usize;
+        while bytes.get(index) == Some(&b'/') {
+            slash_count = slash_count.saturating_add(1);
+            index = index.saturating_add(1);
+        }
+        if slash_count >= 2
+            && let Some(after_slashes) = text.get(index..)
+        {
+            for character in after_slashes.chars() {
+                if character == '@' {
+                    return true;
+                }
+                if character == '/' || character.is_whitespace() {
+                    break;
+                }
             }
-            if character == '/' || character.is_whitespace() {
-                break;
-            }
+        }
+        if slash_count == 0 {
+            index = index.saturating_add(1);
         }
     }
     false
@@ -207,10 +220,10 @@ fn contains_boundary_key_prefix(lowered: &str) -> bool {
                 break;
             };
             let match_start = search_offset.saturating_add(relative_index);
-            let prior_char = lowered
+            let prior_character = lowered
                 .get(..match_start)
                 .and_then(|head| head.chars().next_back());
-            if prior_char.is_none_or(|character| !character.is_ascii_alphanumeric()) {
+            if prior_character.is_none_or(|character| !character.is_ascii_alphanumeric()) {
                 return true;
             }
             search_offset = match_start.saturating_add(prefix.len());
@@ -245,50 +258,14 @@ const fn credential_rejected_error() -> MatchProtocolError {
     )
 }
 
-/// Returns the shared non-reflecting `IncompatibleVersion` error for version pre-check hits.
-const fn incompatible_version_error() -> MatchProtocolError {
-    MatchProtocolError::new(
-        MatchProtocolErrorCode::IncompatibleVersion,
-        "artifact version metadata does not match exact supported v1 versions",
-    )
-}
-
-/// Stateless streaming JSON scanner inspecting every key (and optionally every decoded string
-/// value) without building a DOM or allowing duplicate-key last-key-wins shadowing.
-struct StreamingJsonScanState {
-    /// Set whenever any forbidden key or secret string value is observed.
-    credential_rejected: bool,
-    /// When `true`, every decoded JSON string value is also scanned with [`scan_string_value`].
-    scan_values: bool,
-}
-
-impl StreamingJsonScanState {
-    /// Records whether `key` matches the canonical forbidden key set.
-    fn visit_key(&mut self, key: &str) {
-        if is_forbidden_key(key) {
-            self.credential_rejected = true;
-        }
-    }
-
-    /// Records whether decoded string `value` triggers `CINV-3` value scanning.
-    fn visit_string_value(&mut self, value: &str) {
-        if self.scan_values && scan_string_value(value).is_err() {
-            self.credential_rejected = true;
-        }
-    }
-}
-
-/// `serde::de::DeserializeSeed` capturing one map key without allocating a DOM.
-struct KeyScanner<'state>(&'state mut StreamingJsonScanState);
+/// Owned key string decoded by serde so JSON escapes like `\u005f` are unescaped before scanning.
+pub(crate) struct KeyToken(pub(crate) String);
 
 impl<'de> Deserialize<'de> for KeyToken {
     fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_str(KeyTokenVisitor)
     }
 }
-
-/// Owned key string decoded by serde so JSON escapes like `\u005f` are unescaped before scanning.
-struct KeyToken(String);
 
 /// Visitor decoding a JSON object key into [`KeyToken`].
 struct KeyTokenVisitor;
@@ -308,6 +285,34 @@ impl Visitor<'_> for KeyTokenVisitor {
         Ok(KeyToken(value))
     }
 }
+
+/// Stateless streaming JSON scanner inspecting every key (and, when `scan_values` is `true`,
+/// running `scan_string_value` over every key and decoded string value) without building a DOM.
+struct StreamingJsonScanState {
+    /// Set whenever any forbidden key or secret string value is observed.
+    credential_rejected: bool,
+    /// Enables `scan_string_value` over both object keys and decoded string values.
+    scan_values: bool,
+}
+
+impl StreamingJsonScanState {
+    /// Records whether `key` triggers the forbidden key denylist or (in value mode) string rules.
+    fn visit_key(&mut self, key: &str) {
+        if is_forbidden_key(key) || (self.scan_values && scan_string_value(key).is_err()) {
+            self.credential_rejected = true;
+        }
+    }
+
+    /// Records whether decoded string `value` triggers `CINV-3` value scanning.
+    fn visit_string_value(&mut self, value: &str) {
+        if self.scan_values && scan_string_value(value).is_err() {
+            self.credential_rejected = true;
+        }
+    }
+}
+
+/// `serde::de::DeserializeSeed` capturing one map key without allocating a DOM.
+struct KeyScanner<'state>(&'state mut StreamingJsonScanState);
 
 impl<'de> de::DeserializeSeed<'de> for KeyScanner<'_> {
     type Value = ();
@@ -377,8 +382,8 @@ impl<'de> Visitor<'de> for ValueScanner<'_> {
         Ok(())
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-        while seq.next_element_seed(ValueScanner(self.0))?.is_some() {}
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
+        while sequence.next_element_seed(ValueScanner(self.0))?.is_some() {}
         Ok(())
     }
 
@@ -429,326 +434,6 @@ pub(crate) fn scan_memory_payload_strict_json(
             MatchProtocolErrorCode::SerializationError,
             "memory envelope payload_utf8 must be a single valid JSON value within depth limit",
         ));
-    }
-    Ok(())
-}
-
-/// Decodes one JSON value as an exact-match version string comparison without building a DOM.
-struct VersionMatchSeed<'expected>(&'expected str);
-
-impl<'de> de::DeserializeSeed<'de> for VersionMatchSeed<'_> {
-    type Value = bool;
-
-    fn deserialize<D: de::Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> Result<Self::Value, D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for VersionMatchSeed<'_> {
-    type Value = bool;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a version value")
-    }
-
-    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
-        Ok(value == self.0)
-    }
-
-    fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
-        Ok(value == self.0)
-    }
-
-    fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-    where
-        A: SeqAccess<'de>,
-    {
-        while seq.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(false)
-    }
-
-    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-    where
-        A: MapAccess<'de>,
-    {
-        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Ok(false)
-    }
-}
-
-/// Decodes `memory_envelope_count` strictly as a positive integer check without failing on other
-/// JSON types so strict parse handles syntax/type errors.
-struct PositiveCountSeed;
-
-impl<'de> de::DeserializeSeed<'de> for PositiveCountSeed {
-    type Value = bool;
-
-    fn deserialize<D: de::Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> Result<Self::Value, D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for PositiveCountSeed {
-    type Value = bool;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a JSON count value")
-    }
-
-    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
-        Ok(value > 0)
-    }
-
-    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
-        Ok(value > 0)
-    }
-
-    fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_str<E: de::Error>(self, _value: &str) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-    where
-        A: SeqAccess<'de>,
-    {
-        while seq.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(false)
-    }
-
-    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-    where
-        A: MapAccess<'de>,
-    {
-        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Ok(false)
-    }
-}
-
-/// Checks whether a top-level key name is one of the four mandatory exact-match v1 version fields.
-fn expected_required_version(key: &str) -> Option<&'static str> {
-    match key {
-        "schema_version" => Some(SCHEMA_VERSION),
-        "protocol_version" => Some(PROTOCOL_VERSION),
-        "ruleset_version" => Some(RULESET_VERSION),
-        "canonical_hash_version" => Some(CANONICAL_HASH_VERSION),
-        _ => None,
-    }
-}
-
-/// Streams top-level `SaveHeader` version fields (checking every duplicate occurrence) ahead of
-/// `deny_unknown_fields` (`design.md` §2.4 Step 3). Malformed JSON falls through to `Ok(())`.
-pub(crate) fn precheck_save_header_versions(bytes: &[u8]) -> Result<(), MatchProtocolError> {
-    struct SaveHeaderVersionVisitor {
-        version_mismatch: bool,
-        saw_positive_memory_count: bool,
-        saw_memory_schema_version: bool,
-        memory_schema_version_valid: bool,
-    }
-
-    impl<'de> Visitor<'de> for &mut SaveHeaderVersionVisitor {
-        type Value = ();
-
-        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a JSON SaveHeader object")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            while let Some(key_token) = map.next_key::<KeyToken>()? {
-                if let Some(expected) = expected_required_version(&key_token.0) {
-                    if !map.next_value_seed(VersionMatchSeed(expected))? {
-                        self.version_mismatch = true;
-                    }
-                } else if key_token.0 == "memory_schema_version" {
-                    self.saw_memory_schema_version = true;
-                    if !map.next_value_seed(VersionMatchSeed(MEMORY_SCHEMA_VERSION))? {
-                        self.memory_schema_version_valid = false;
-                    }
-                } else if key_token.0 == "memory_envelope_count" {
-                    if map.next_value_seed(PositiveCountSeed)? {
-                        self.saw_positive_memory_count = true;
-                    }
-                } else {
-                    let _ = map.next_value::<IgnoredAny>()?;
-                }
-            }
-            Ok(())
-        }
-    }
-
-    let mut state = SaveHeaderVersionVisitor {
-        version_mismatch: false,
-        saw_positive_memory_count: false,
-        saw_memory_schema_version: false,
-        memory_schema_version_valid: true,
-    };
-    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let _ = deserializer.deserialize_map(&mut state);
-    if state.version_mismatch
-        || (state.saw_positive_memory_count
-            && (!state.saw_memory_schema_version || !state.memory_schema_version_valid))
-    {
-        return Err(incompatible_version_error());
-    }
-    Ok(())
-}
-
-/// Streams top-level `PbemTurnBundle` `header` version fields (checking every duplicate
-/// occurrence) ahead of `deny_unknown_fields` (`design.md` §2.4 Step 2). Malformed JSON falls
-/// through to `Ok(())`.
-pub(crate) fn precheck_pbem_bundle_versions(bytes: &[u8]) -> Result<(), MatchProtocolError> {
-    struct InnerHeaderVersionVisitor<'flag>(&'flag mut bool);
-
-    impl<'de> Visitor<'de> for InnerHeaderVersionVisitor<'_> {
-        type Value = ();
-
-        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a JSON PbemTurnBundleHeader object")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            while let Some(key_token) = map.next_key::<KeyToken>()? {
-                if let Some(expected) = expected_required_version(&key_token.0) {
-                    if !map.next_value_seed(VersionMatchSeed(expected))? {
-                        *self.0 = true;
-                    }
-                } else {
-                    let _ = map.next_value::<IgnoredAny>()?;
-                }
-            }
-            Ok(())
-        }
-    }
-
-    struct HeaderFieldSeed<'flag>(&'flag mut bool);
-
-    impl<'de> de::DeserializeSeed<'de> for HeaderFieldSeed<'_> {
-        type Value = ();
-
-        fn deserialize<D: de::Deserializer<'de>>(
-            self,
-            deserializer: D,
-        ) -> Result<Self::Value, D::Error> {
-            deserializer.deserialize_any(self)
-        }
-    }
-
-    impl<'de> Visitor<'de> for HeaderFieldSeed<'_> {
-        type Value = ();
-
-        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a bundle header value")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-            InnerHeaderVersionVisitor(self.0).visit_map(map)
-        }
-
-        fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
-            Ok(())
-        }
-
-        fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
-            Ok(())
-        }
-
-        fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
-            Ok(())
-        }
-
-        fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
-            Ok(())
-        }
-
-        fn visit_str<E: de::Error>(self, _value: &str) -> Result<Self::Value, E> {
-            Ok(())
-        }
-
-        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(())
-        }
-
-        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(())
-        }
-
-        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            while seq.next_element::<IgnoredAny>()?.is_some() {}
-            Ok(())
-        }
-    }
-
-    struct BundleRootVisitor<'flag>(&'flag mut bool);
-
-    impl<'de> Visitor<'de> for BundleRootVisitor<'_> {
-        type Value = ();
-
-        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a JSON PbemTurnBundle object")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            while let Some(key_token) = map.next_key::<KeyToken>()? {
-                if key_token.0 == "header" {
-                    map.next_value_seed(HeaderFieldSeed(self.0))?;
-                } else {
-                    let _ = map.next_value::<IgnoredAny>()?;
-                }
-            }
-            Ok(())
-        }
-    }
-
-    let mut version_mismatch = false;
-    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let _ = deserializer.deserialize_map(BundleRootVisitor(&mut version_mismatch));
-    if version_mismatch {
-        return Err(incompatible_version_error());
     }
     Ok(())
 }

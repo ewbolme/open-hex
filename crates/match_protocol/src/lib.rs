@@ -16,14 +16,17 @@
 //! streaming credential scanner, and RAM-bounded keyframed replay subsystem for `open-hex`
 //! (`CINV-1`, `CINV-2`, `CINV-3`, `CINV-4`, `CINV-7`).
 
-mod codec;
 mod error;
 mod hash_chain;
+mod pbem_codec;
 mod replay;
+mod save_codec;
+mod save_validation;
 mod scanner;
 mod session;
 #[cfg(test)]
 mod unit_tests;
+mod version_precheck;
 mod wire;
 
 pub use error::{MatchProtocolError, MatchProtocolErrorCode};
