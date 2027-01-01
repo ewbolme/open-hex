@@ -106,3 +106,32 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Confirmation 1:** option 1, proceed to implementation and practical verification. The tests are locked at revision `911261d`.
 - **Build deviation, disclosed:** the map outlines, the network data and the pack content were drafted by Opus subagents in scratch, on the user's instruction that straightforward work goes to Opus; the Elephant reviews, integrates and verifies.
 - **How to Revisit:** `test_audit_report.md`; `design.md` §4.
+
+### DEC-M2-111 — Implementation decisions, practical verification and Confirmation 2
+- **Authority:** Elephant decision at Confirmation 2, never human approval
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Medium
+- **Implementation decisions (deferred by the design review to the build):**
+  - Nearest hex means nearest hex centre; the half-row shift of odd columns counts.
+  - The embedded archive is packed by the crate's build script from the pack on disk on every build, so it is never committed and never stale. Both recorded hashes and the update rule live in `crates/europe_atlantic_harness/src/recorded.rs`; the match seed is `1939`.
+  - `regenerate-map` writes beside the old file and renames, so every failure keeps the old map. Its messages name the table and line and say what to do.
+  - Where a site and a line put a depot on one hex, the higher level wins. Grids accept LF and CRLF.
+  - The harness holds the allowed materials (`oil`, `iron_ore`, `coal`).
+  - Lakes stay land with rivers along their shores; Labrador stays land; attacks on neutrals are dated alignment events.
+  - The authoring scripts that drew the coasts and fitted the rail lines stay outside the repository. The repository holds the map source tables, which a person edits by hand.
+  - The hand-off notes are `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md`, written at finalization.
+  - INV-3 is checked with `cargo metadata` (the harness depends on `scenario_schema`, `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events` only). INV-6 is a one-time gate before merge: `git diff --stat 1010cbf -- crates packages Cargo.toml` shows only the harness crate and the workspace member line.
+- **Practical verification log (all on commit `af0db23`):**
+  - Map picture drawn from `data/map.json` in headless Chrome: coasts, the six straits, rivers, rail and the 68 named places read as Europe; Gibraltar, Dover, the Danish straits, Messina, the Dardanelles and the Bosporus are open by sea (also asserted by the Sea zones check).
+  - Node packer of `llm-orchestrator` packs a scratch copy (117,957 bytes); the archive validates with the recorded bundle hash.
+  - Every README command runs as written: validate exit 0, pack exit 0 (12 entries, 107,399 bytes), validate the archive exit 0, `regenerate-map` exit 0 with identical bytes.
+  - `regenerate-map` against a write-protected data folder: exit 1, message printed, old file kept, no leftover file. Found and fixed: the message did not say what to do next.
+  - Player text read: four decisions, each prompt names the deciding power and each default option says it happens without an answer.
+  - Timings, release builds, 10 runs, median / worst: load 72.7 / 86.6 ms native and 220.4 / 298.5 ms `wasm32` under Node; supply 2.7 / 3.3 ms and 5.5 / 8.1 ms; one side's view 2.4 / 3.6 ms and 11.8 / 16.6 ms. Limits 250 ms and 1 s. Measured on a loaded machine (Ryzen 5 3600X).
+  - Supply at the start (threshold 50): 426 of 426 ground units stand on hexes at 50 or more; 4 units in the 50s and 4 in the 60s are the closest to the line. Under snow 409 of 426 stay in supply (lowest power 94%).
+  - Calendar sweep without orders: 150 rounds in 0.7 s, 21 events, each history event in its expected round, none twice; 5 conditional events not reached.
+  - Clean-room read: names are places, formations and ship classes from general history; numbers are the pack's own scale; no text, table or identifier follows another game.
+  - Not run: a browser game on this pack (no renderer or client exists yet; Cuts 14 to 16).
+- **Environment note:** `cargo run -p xtask -- check` first failed on a stale build of `xtask` left by the removed Cut 10 scratch worktree (a path baked in at compile time). `cargo clean -p xtask` fixed it; exit 0 afterwards. No source changed.
+- **Confirmation 2:** option 1, proceed to the code critic swarm.
+- **How to Revisit:** commit `af0db23`; `design.md` §4.3.3.
