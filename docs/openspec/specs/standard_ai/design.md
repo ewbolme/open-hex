@@ -18,7 +18,7 @@ The crate has three layers:
 
 1. **Planners.** Pure functions from a side's `FowView` to proposed actions and theatre plans.
 2. **Turn player.** One function that plays the active power's turn through any `SimulationEngine`.
-3. **Match runner** (native only). Plays whole AI-versus-AI games on `turn_engine`, alone or as a parallel batch, and a command-line tool that prints one summary per game.
+3. **Match runner.** Plays whole AI-versus-AI games on `turn_engine`, on native targets and `wasm32`. The parallel batch and the command-line tool that prints one summary per game are native only.
 
 The cut also adds a full AI-versus-AI game on the released pack `scenarios/europe_atlantic` to `crates/europe_atlantic_harness`.
 
@@ -40,11 +40,13 @@ Three callers use the crate: the match runner itself, `wasm_bridge` (computer op
 | G-1 | Legal turns | Over every game in verification, `apply_action` never returns a validation error for an AI action and no session is poisoned. |
 | G-2 | Games end | For each recorded seed, a game on the real pack ends with a victor and no error. |
 | G-3 | Determinism | The same scenario and seed give the same step log and final state hash on every run, with 1 worker and with several. Replaying a game's step log without the AI gives the same hash. A 3-round game on the real pack gives the same hash on native Rust and on `wasm32`. |
-| G-4 | The AI fights a war | In each recorded-seed game: every major power that is at war for 10 rounds or more commits at least one ground attack, one production order and one research investment; Poland capitulates by round 26. |
+| G-4 | The AI fights a war | In each recorded-seed game: every major power that is at war for 10 rounds or more commits at least one production order and one research investment; every major power that has land contact (§1.4) in 10 rounds or more commits at least one ground attack; Poland capitulates by round 26. |
 | G-5 | Fog of war | No planner or turn-player signature takes `WorldState`. Planning twice from equal inputs gives equal output. |
 | G-6 | Standing orders | Every AI power turn returns a standing-order summary in the shape of §2.4, within its caps. |
 | G-7 | Cost on the real pack | Native release build: median AI power turn at most 500 ms and worst at most 3 s; a 150-round game at most 10 minutes on one thread. `wasm32` under Node: median AI power turn at most 2 s. |
 | G-8 | Parallel batch | A batch of the eight recorded seeds with four workers takes at most half the time of the same batch with one worker, and returns the same summaries in the same order. |
+
+The build measures G-7 early, on the largest power at war, before the heuristics are tuned. If a figure is missed, the build raises a design amendment that either caps the actions of a power turn by a fixed number or revises the goal. The crate never cuts a turn short by the clock.
 
 ### 1.4 References & Terminology
 
@@ -53,6 +55,8 @@ Three callers use the crate: the match runner itself, `wasm_bridge` (computer op
 * **Theatre:** a `TheaterBranchCommand` node of the active power's command tree, with its commander role.
 * **Candidate:** an action a planner proposes. A candidate becomes an applied action only after the engine validates it.
 * **Step log:** the ordered `turn_engine::ReplayStep` values that reproduce a game without the AI.
+* **Land contact:** a round in which the power is at war and at least one of its theatres has a hostile hex in reach by land (§2.3.2).
+* `CINV-` invariants and `RSK-` decisions are defined in `docs/openspec/architecture_brief.md`.
 * Upstream contracts: `docs/openspec/specs/turn_engine/design.md` (turn lifecycle, caller tiers), `docs/openspec/specs/tactical_executor/design.md` (plan DTOs, executor behaviour), `docs/openspec/specs/fog_of_war/design.md` (`FowView`, `SimulationEngine`), and `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md`.
 
 ## 2. Architecture, Interfaces & System Invariants
@@ -62,36 +66,44 @@ Three callers use the crate: the match runner itself, `wasm_bridge` (computer op
 ```mermaid
 flowchart TD
     subgraph standard_ai["crates/standard_ai"]
-        strategic["Strategic planner<br/>(decisions, economy, research)"]
-        theatre["Theatre planner<br/>(ground, air, naval plans)"]
+        strategic["Strategic planner<br/>plan_strategic_turn<br/>(decisions, economy, research)"]
+        directives["Directive planner<br/>plan_theater_directives<br/>(postures, priorities, focus)"]
+        theatre["Theatre planner<br/>plan_theater<br/>(ground, air, naval plans)"]
         summary["Standing-order summary"]
         player["Turn player<br/>play_power_turn"]
-        runner["Match runner and batch<br/>(native only)"]
+        runner["Match runner<br/>run_match"]
+        batch["Parallel batch<br/>run_batch, run_batch_timed<br/>(native only)"]
         tool["standard-ai-batch<br/>(native only, feature cli)"]
     end
     view["FowView + StaticScenario + RoleTopology"] --> strategic
+    view --> directives
     view --> theatre
+    directives -->|directive, national_focus| theatre
+    directives --> summary
     strategic --> player
+    directives --> player
     theatre --> player
-    strategic --> summary
-    theatre --> summary
     player -->|validate_action, apply_action| engine["any SimulationEngine"]
     player -->|execute_theater_plan| executor["tactical_executor"]
     executor --> engine
     runner --> player
     runner -->|from_static_scenario, end_turn, victory_points, replay| turn_engine["turn_engine::TurnEngine"]
-    tool --> runner
+    batch --> runner
+    tool --> batch
     harness["europe_atlantic_harness<br/>AI game on the real pack"] --> runner
     bridge["wasm_bridge (later cut)"] -.-> player
     bridge -.-> strategic
+    bridge -.-> directives
     bridge -.-> theatre
 ```
 
-The planners read; the turn player writes, and only through the engine's own action interface. The runner owns the game loop, which `turn_engine` leaves to its caller.
+The runner owns the game loop, which `turn_engine` leaves to its caller.
 
 ### 2.2 Public Interface Contracts
 
-All public functions return `Result<_, StandardAiError>` (§2.5) and never panic. All public data types derive `serde` serialization with `snake_case` field names. The one exception is a step log: `turn_engine::ReplayStep` has no serialized form, so `steps` fields are left out when a report or summary is serialized, and `wasm_bridge`, which owns the wire format, decides how steps travel.
+All public functions return `Result<_, StandardAiError>` (§2.5) and never panic. The one exception to the return type is `run_match`, which always returns a `MatchSummary` and reports a failure in `outcome`.
+
+The data types a caller receives or stores derive `serde` serialization with `snake_case` field names: `StrategicTurnPlan`, `TheaterDirectivePlan`, `TheaterDirective`, `StandingOrderSummary`, `PowerTurnReport`, `TurnOptions`, `MatchOptions`, `MatchSummary` and its parts, `TimedMatch`, `MatchTimings` (never serialized into a `MatchSummary`), and `StandardAiErrorCode`. `PlannerInput`, `MatchJob` and `StandardAiError` do not. A step log has no serialized form (`turn_engine::ReplayStep`), so `steps` fields are left out when a report or summary is serialized, and `wasm_bridge`, which owns the wire format, decides how steps travel.
 
 #### 2.2.1 Planner input
 
@@ -104,25 +116,33 @@ All public functions return `Result<_, StandardAiError>` (§2.5) and never panic
 | `role_topology` | `&RoleTopology` | Staff roles and command tree. |
 | `major_power_id` | `&MajorPowerId` | The power to plan for. Must be the view's active power. |
 | `match_seed` | `u64` | Seed of the AI's random streams (INV-3). |
-| `prior_standing_orders` | `Option<&StandingOrderSummary>` | Orders to carry forward (§2.4). |
+| `prior_standing_orders` | `Option<&StandingOrderSummary>` | High Command orders that may bind posture and priority (§2.4). |
 
-#### 2.2.2 `plan_strategic_turn`
+#### 2.2.2 `plan_strategic_turn` and `plan_theater_directives`
 
 `plan_strategic_turn(input: &PlannerInput) -> Result<StrategicTurnPlan, StandardAiError>`
 
 | Field of `StrategicTurnPlan` | Type | Contract |
 | :--- | :--- | :--- |
 | `candidates` | `Vec<TurnAction>` | Ordered candidates: decision answers first, then economy actions by the rules of §2.3.1. Only `Campaign::RespondDecision` and `Economy` actions. At most 64. |
-| `theater_directives` | `Vec<TheaterDirective>` | One per theatre of the power, in command-node order: `theater_command_id`, `role_id`, `posture` (`OperationalPosture`), `priority` (1 is highest), `main_effort: bool`. |
-| `standing_orders` | `StandingOrderSummary` | §2.4. |
 
 The function does not validate candidates against the engine. The caller validates each one and drops those the engine refuses.
+
+`plan_theater_directives(input: &PlannerInput) -> Result<TheaterDirectivePlan, StandardAiError>`
+
+| Field of `TheaterDirectivePlan` | Type | Contract |
+| :--- | :--- | :--- |
+| `theater_directives` | `Vec<TheaterDirective>` | One per theatre of the power, in command-node order: `theater_command_id`, `role_id`, `posture` (`OperationalPosture`), `priority` (an integer from 1 to 5, ties allowed), `main_effort: bool`. |
+| `national_focus` | `Option<HexCoord>` | The power's main capture target (§2.3.2). |
+| `standing_orders` | `StandingOrderSummary` | §2.4. |
+
+`priority` is 1 for the main-effort theatre; 2 for other theatres with a hostile hex in reach; 3 for theatres that advance with no hostile hex in reach; 4 for theatres of a power at war that hold; and 5 for every theatre of a power not at war. A bound High Command entry (§2.4) replaces the computed value.
 
 #### 2.2.3 `plan_theater`
 
 `plan_theater(input: &PlannerInput, directive: &TheaterDirective, national_focus: Option<HexCoord>) -> Result<TheaterPlanBundle, StandardAiError>`
 
-Returns the `tactical_executor` plan for one theatre for the view's turn, by the rules of §2.3.2. `national_focus` is the power's main capture target, which air and naval theatres support. A domain with no forces in the theatre is `None` in the bundle. The bundle respects the executor's caps (128 objectives per plan, 64 waypoints, 256 units per objective) and names every assigned unit explicitly.
+Returns the `tactical_executor` plan for one theatre for the view's turn, by the rules of §2.3.2. `national_focus` is the power's main capture target, which air and naval theatres support; its source is `TheaterDirectivePlan.national_focus`. A caller that holds no focus passes `None`, and air and naval theatres then support the nearest capture target of their own power that the view shows. A domain with no forces in the theatre is `None` in the bundle. The bundle respects the executor's caps (128 objectives per plan, 64 waypoints, 256 units per objective) and names every assigned unit explicitly.
 
 #### 2.2.4 `play_power_turn`
 
@@ -130,20 +150,31 @@ Returns the `tactical_executor` plan for one theatre for the view's turn, by the
 
 `TurnOptions`: `match_seed: u64`, `prior_standing_orders: Option<StandingOrderSummary>`.
 
-Plays the active power's turn and returns without calling `end_turn`; the caller ends the turn. The function is generic over the engine type because `tactical_executor` needs a sized engine.
+Plays the active power's turn and returns without calling `end_turn`; the caller ends the turn. The function is generic over the engine type because `tactical_executor` needs a sized engine. It runs these steps:
 
-| Stage on entry | What the function does |
+1. Check the options and that the game has no victor (`MatchEnded`). Every check of what the caller passed happens here, before any engine change.
+2. Enter the strategic stage.
+3. Call `plan_strategic_turn` on the current view (the Stage 2 validation view while in the strategic stage), then validate and apply its candidates in order.
+4. Leave the strategic stage if it is open.
+5. Call `plan_theater_directives` on the view as it now stands, so that directives, national focus and summary reflect a war or an alignment that a decision has just brought.
+6. Plan each theatre with `plan_theater` and execute it, in priority order and then by command-node identifier. Every theatre plan reads the view of step 5, so that each duty of §2.3.2 keeps one owner; the executor follows the live view while it runs.
+7. Return the report.
+
+The stage on entry changes these steps only as follows:
+
+| Stage on entry | Difference |
 | :--- | :--- |
-| `TurnStart` | Enters the strategic stage, plans and applies strategic candidates, leaves the strategic stage, then plans and executes every theatre. |
-| `Stage2Strategic` | Plans and applies strategic candidates on top of what is already committed, leaves the strategic stage, then plans and executes every theatre. |
-| `LiveExecution` | Plans and applies strategic candidates as live actions, then plans and executes every theatre. Units that have already acted are left alone by the executor. |
+| `TurnStart` | None. |
+| `Stage2Strategic` | Step 2 is skipped; candidates are applied on top of what is already committed. |
+| `LiveExecution` | Steps 2 and 4 are skipped; candidates are applied as live actions. Units that have already acted are left alone by the executor. |
 
 Rules:
 
 * Every candidate is passed to `validate_action` first. A refused candidate is dropped and counted; it is never applied.
-* After each applied action the function reads `victor()`. When the game has ended it stops and reports `match_ended: true`.
-* Theatres are executed in priority order, one `execute_theater_plan` call each, with `fallback_mode: Hold` and no prior plan.
+* After each applied action the function reads `victor()`. When the game has ended it applies nothing more, executes no further theatre and reports `match_ended: true`. If this happens in step 3, step 4 is skipped, because the engine refuses to leave the stage after a victory, and step 5 reads `active_fow_view` so that the report still holds a summary.
+* Each theatre gets one `execute_theater_plan` call, with `fallback_mode: Hold` and no prior plan.
 * An engine error other than a validation refusal, a poisoned session, or an executor response with `halted_error` ends the call with an error (§2.5). Actions already applied stay applied; the report is lost, so a caller that needs the step log after an error reads it from `StandardAiError::steps_applied`.
+* When an error arises while the strategic stage is open and the session is not poisoned, the function leaves the strategic stage before it returns the error, so that the caller can still call `end_turn`; that stage change is part of `steps_applied`. A poisoned session cannot be recovered.
 
 | Field of `PowerTurnReport` | Type | Meaning |
 | :--- | :--- | :--- |
@@ -154,30 +185,39 @@ Rules:
 | `degraded_objectives` | `u32` | Objectives the executor degraded, summed over theatres. |
 | `theaters_executed` | `u32` | Executor calls made. |
 | `match_ended` | `bool` | The game ended during the call. |
+| `land_contact` | `bool` | The power was at war and at least one theatre had a hostile hex in reach when step 5 ran (§1.4). |
 
-#### 2.2.5 Match runner (native only)
+#### 2.2.5 Match runner
 
 `run_match(job: &MatchJob, options: &MatchOptions) -> MatchSummary`
 
-`run_batch(jobs: &[MatchJob], options: &MatchOptions, worker_count: NonZeroUsize) -> Result<Vec<MatchSummary>, StandardAiError>`
+`run_batch(jobs: &[MatchJob], options: &MatchOptions, worker_count: NonZeroUsize) -> Result<Vec<MatchSummary>, StandardAiError>` (native only)
+
+`run_batch_timed(jobs: &[MatchJob], options: &MatchOptions, worker_count: NonZeroUsize) -> Result<Vec<TimedMatch>, StandardAiError>` (native only)
 
 | Type | Fields |
 | :--- | :--- |
 | `MatchJob` | `scenario_id: String`, `scenario: Arc<StaticScenario>`, `seed: u64` |
-| `MatchOptions` | `round_limit: Option<u32>` (stop after this round), `verify_replay: bool`, `keep_steps: bool`, `record_rounds: bool` |
+| `MatchOptions` | `round_limit: Option<u32>` (see below), `verify_replay: bool`, `keep_steps: bool`, `record_rounds: bool` |
 | `MatchSummary` | `scenario_id`, `seed`, `outcome`, `final_turn: u32`, `final_state_hash` (lower-case hex), `allied_victory_points: i64`, `axis_victory_points: i64`, `power_turns: u32`, `applied_actions: u64`, `ground_attacks: u64`, `dropped_candidates: u64`, `degraded_objectives: u64`, `capitulations: Vec<CapitulationRecord>`, `power_activity: Vec<PowerActivity>`, `replay_verified: Option<bool>`, `rounds: Option<Vec<RoundDigest>>`, `steps: Option<Vec<ReplayStep>>` |
-| `MatchOutcome` | `Victory { side }`, `RoundLimitReached`, `Failed { code: StandardAiErrorCode, message: String, turn: u32, major_power_id: MajorPowerId }` |
+| `MatchOutcome` | `Victory { side }`, `RoundLimitReached`, `Failed { code: StandardAiErrorCode, message: String, turn: Option<u32>, major_power_id: Option<MajorPowerId> }` |
 | `CapitulationRecord` | `nation: NationId`, `turn: u32` (first round in which the public diplomacy view shows the nation as capitulated) |
-| `PowerActivity` | `major_power_id`, `rounds_at_war: u32`, `ground_attacks: u64`, `production_orders: u64`, `research_investments: u64` |
+| `PowerActivity` | `major_power_id`, `rounds_at_war: u32`, `rounds_with_land_contact: u32` (§1.4), `ground_attacks: u64`, `production_orders: u64`, `research_investments: u64` |
 | `RoundDigest` | `turn`, `allied_victory_points`, `axis_victory_points`, `applied_actions`, `ground_attacks` |
+| `TimedMatch` | `summary: MatchSummary`, `timings: MatchTimings` |
+| `MatchTimings` | `power_turn_median_micros: u64`, `power_turn_worst_micros: u64`, `total_micros: u64` |
 
-`run_match` creates a `TurnEngine` from the job, then repeats `play_power_turn` and `end_turn` for the active power until the engine reports a victor or the round limit is passed. Every power of both sides is played by the Standard AI. The standing-order summary of a power's turn is handed to that power's next turn. A failure never panics and never stops a batch: it becomes `MatchOutcome::Failed`.
+`run_match` creates a `TurnEngine` from the job, then repeats `play_power_turn` and `end_turn` for the active power until the engine reports a victor or the round limit is passed. This is the only game loop of the cut, and it runs on native targets and on `wasm32`. Every power of both sides is played by the Standard AI. The runner passes no prior standing orders, so every runner turn is planned from the situation. A failure never panics and never stops a batch: it becomes `MatchOutcome::Failed`. The counters of a failed game hold what was counted up to the failure.
+
+With `round_limit` N the game stops at the start of the first power turn of round N + 1, after the last `end_turn` of round N; the final state hash and the victory points are read there.
 
 A game that has no victor after the scenario's `max_rounds` plus one round is a failure (`GameDidNotEnd`); the engine's own round-limit victory check makes this unreachable unless a rule crate is broken.
 
 With `verify_replay`, the runner replays the step log through `turn_engine::replay_from_static_scenario` and sets `replay_verified` to whether the hashes are equal. A mismatch also makes the outcome `Failed` with `ReplayMismatch`.
 
 `run_batch` plays the jobs on `worker_count` operating-system threads and returns the summaries sorted by `(scenario_id, seed)` after all workers have finished (RSK-025). Two jobs with the same `(scenario_id, seed)` are refused before any game starts (`DuplicateJob`). The order in which workers finish never changes the result.
+
+`run_batch_timed` plays the jobs as `run_batch` does and also times each game; `run_batch` returns the same summaries without timings. `MatchTimings` is not deterministic, is never part of a `MatchSummary` and is what the tool's `--timings` prints.
 
 #### 2.2.6 Command-line tool `standard-ai-batch` (native only, feature `cli`)
 
@@ -188,10 +228,15 @@ With `verify_replay`, the runner replays the step log through `turn_engine::repl
 | `--workers <n>` | Worker threads, at least 1. | Number of available processor threads |
 | `--round-limit <n>` | Stop each game after this round. | None |
 | `--verify-replay` | Replay each game's step log and compare hashes. | Off |
-| `--rounds` | Include one digest per round in each record. | Off |
-| `--format <text\|json>` | `text`: one line per game and a closing line with counts. `json`: one JSON array of `MatchSummary`, without step logs. | `text` |
+| `--round-digests` | Include one digest per round in each record. | Off |
+| `--timings` | Print to standard error, per game, its `MatchTimings` (§2.2.5): the median and worst wall time of an AI power turn and the game's total wall time. | Off |
+| `--format <text\|json>` | `text`: readable lines, described below. `json`: one JSON array of `MatchSummary`, without step logs. | `text` |
 
-The scenario's `scenario_id` from its metadata is the `scenario_id` of every job. Results go to standard output, diagnostics to standard error.
+The scenario's `scenario_id` from its metadata is the `scenario_id` of every job. Results go to standard output, diagnostics to standard error. Timings never enter a `MatchSummary`, which stays deterministic.
+
+A seed list may name at most 4,096 games, counted before any range is expanded. A duplicate seed, a range whose end is below its start, or a list over the limit gives exit code 2 with a message that names the entry.
+
+A `text` line carries the scenario identifier, seed, outcome (the winning side, `round limit reached`, or `failed` with the error code, its message and, when known, the round and power), final round, both victory-point totals, the final state hash and, with `--verify-replay`, `replay ok` or `replay MISMATCH`. Round digests are printed as indented lines under their game. The closing line counts games, victories per side and failures. Example line: `europe_atlantic seed 1939: allies win in round 150, VP 640 to 410, hash 3f9a..., replay ok`.
 
 | Exit code | Meaning |
 | :-: | :--- |
@@ -201,11 +246,11 @@ The scenario's `scenario_id` from its metadata is the `scenario_id` of every job
 
 #### 2.2.7 Game on the real pack (`crates/europe_atlantic_harness`)
 
-The harness gains a native-only function that loads the real pack and plays it through `run_match`, and `recorded.rs` gains the final state hash of a 3-round AI game for match seed 1939, checked on native Rust and on `wasm32`. The harness's `Cargo.toml` gains `standard_ai` and `turn_engine`. The crate's calendar sweep stays.
+The harness gains a native-only function that loads the real pack and plays it through `run_match`, and `recorded.rs` gains the final state hash of a 3-round AI game for match seed 1939. Native Rust and `wasm32` both produce that hash with `run_match` and `round_limit` 3; on `wasm32` the test loads the embedded `recorded::PACK_ARCHIVE` and calls `run_match` itself. The harness's `Cargo.toml` gains `standard_ai` and `turn_engine`. The crate's calendar sweep stays.
 
 ### 2.3 Behaviour of the Heuristics
 
-The rules below are the contract. Numbers marked *(tuning)* are starting values held as named constants in one module; the build may change a tuning value, and records each final value in that module's documentation. Ties between equal candidates are broken first by a fixed order (identifier or hex), and by an AI random draw only where a rule says so.
+The rules below are the contract. Numbers marked *(tuning)* are starting values held as named constants in one module; the build may change a tuning value, and records each final value in that module's documentation. Ties are broken by a fixed order (identifier, then hex); a rule that names an AI random draw uses the draw in place of the fixed order.
 
 "At war" means the power is belligerent and at least one other nation is one it may attack (`sim_core::can_attack_or_raid`). A "hostile hex" is a land hex owned by such a nation.
 
@@ -215,10 +260,12 @@ The rules below are the contract. Numbers marked *(tuning)* are starting values 
 | :-: | :--- |
 | 1 | **Decisions.** Every pending decision of the power is answered with the event's default option. |
 | 2 | **Upkeep.** Ground units, port ships and air wings of the power below 70% strength *(tuning)* on hexes in supply are reinforced or repaired, weakest first, at most 16 per turn *(tuning)*. |
-| 3 | **Production.** The power keeps its production queue filled to the length its available industrial capacity can work on in one turn, plus one item, and never beyond the engine's queue cap. Each new item is of the force class (ground, naval, air) that is furthest below the power's class shares at scenario start, and of the newest unlocked unit type of that class that the power can pay for. Ground units arrive at the capital or the nearest supplied own city; ships at the power's largest supplied port; air wings at a supplied own airfield. The item joins the theatre whose units are nearest to the arrival hex. |
+| 3 | **Production.** The power keeps its production queue filled to the length its available industrial capacity can work on in one turn, plus one item, and never beyond the engine's queue cap. Each new item is of the force class (ground, air, naval) that is furthest below its target share of the power's current forces, counted as the ground units, air wings and ships the power owns in the view together with the items already in its production queue; items proposed earlier in the same plan count as queued when the next item's class is chosen. The target shares are ground 60%, air 20% and naval 20% *(tuning)*. A class is skipped when the power has no type of that class it can pay for, or no supplied port (naval) or airfield (air) of its own. The item is of the costliest unit type of that class whose requirements the view shows as met (technology tier, manpower, materials), ties by unit-type identifier. Ground units arrive at the capital or the nearest supplied own city; ships at the power's largest supplied port; air wings at a supplied own airfield. The item joins the theatre whose units are nearest to the arrival hex. |
 | 4 | **Research.** A fixed share of available industrial capacity, 10% at war and 15% at peace *(tuning)*, is invested in the technology track with the lowest unlocked tier. |
 | 5 | **Industry.** When the power is at war and the pack's mobilization threshold allows it, one civilian factory per turn is converted to military use while the view reports that raw materials covered last turn's industrial capacity in full. When coverage was short, the power instead develops one undeveloped deposit on an own supplied hex. |
 | 6 | **Refit.** Up to 4 units per turn *(tuning)* with an older refit tier than their unit type allows, in supply and not adjacent to a spotted enemy, are refitted. |
+
+Of the 64 candidates, decisions come first and are limited only by the total; upkeep takes at most 16, production at most 24, research 1, industry 1 and refit at most 4. A rule's candidates beyond its share are not proposed.
 
 The Standard AI never declares war, never spends on influencing a minor nation and never reassigns command (§3.3).
 
@@ -226,21 +273,25 @@ The Standard AI never declares war, never spends on influencing a minor nation a
 
 A theatre's **free units** are its ready ground units that do not garrison. One unit garrisons each own hex with victory points that lies within 4 hexes *(tuning)* of a hostile hex or a spotted enemy.
 
+**One owner per duty.** The garrison of a victory hex belongs to the theatre whose unit stands on it, or else whose unit is nearest. The escort or raid duty of a convoy route belongs to the theatre that commands the task force it is given to or, when no task force at sea is free for it, the port ships assembled for it (see **Sea** below). Ties go to the lower command-node identifier.
+
+**Reach and strength ratio.** A hostile hex is in reach of a theatre when a land route of at most 8 hexes *(tuning)* leads to it from one of the theatre's ground units, over land the power may enter and hostile land, so a hostile hex across water is never in reach. Capture targets are chosen only among hostile hexes in reach. The strength ratio is own strength over enemy strength: own strength is that of the theatre's ground units that have such a route to a hostile hex, and enemy strength is that of the spotted hostile ground units within 8 hexes *(tuning)* of the theatre's units, counted by distance.
+
 | Situation of the theatre | Posture | Ground objectives |
 | :--- | :--- | :--- |
 | Power not at war | `Hold` | Every unit holds and entrenches where it stands. |
-| At war; a hostile hex within 8 hexes *(tuning)* of a unit; own strength at least 1.5 times the spotted enemy strength in that reach | `Offensive` | Up to 3 capture targets *(tuning)*: the hostile hexes in reach with the best score (victory points, capital, port or airfield, weighed against distance). Free units are split among the targets by distance. Garrisons hold and entrench. |
-| As above, strength ratio from 0.8 to 1.5 | `Balanced` | One capture target, the best by the same score; the rest as above. |
+| At war; a hostile hex in reach; strength ratio at least 1.5, or no spotted hostile ground unit within 8 hexes | `Offensive` | Up to 3 capture targets *(tuning)*: the hostile hexes in reach with the best score (victory points, capital, port or airfield, weighed against distance). Free units are split among the targets by distance. Garrisons hold and entrench. |
+| As above, strength ratio at least 0.8 and below 1.5 | `Balanced` | One capture target, the best by the same score; the rest as above. |
 | As above, strength ratio below 0.8 | `Defensive` | Units hold the own hexes nearest the enemy, victory hexes first, and entrench. |
-| At war; no hostile hex in reach | `Balanced` | Free units advance along a land route toward the nearest hostile hex with victory points that land connects. Garrisons hold. With no such hex, every unit holds. |
+| At war; no hostile hex in reach | `Balanced` | The shared target is the hostile hex with victory points nearest to the theatre's units by a land route over land the power may enter and hostile land. Each turn the theatre planner itself traces such a route from each free unit to that target, and the unit's intermediate objective is the point of its own route at most 12 hexes *(tuning)* ahead of it; units with the same point share one objective, of a kind that the executor moves toward on friendly ground. Garrisons hold. A unit with no land route to the target holds; with no such target, every unit holds. |
 
-Strength is the sum of the units' strength weighted by their effective attack and defence values from the unit catalogue. A posture given by carried-forward standing orders (§2.4) replaces the posture of this table, except that a power not at war always holds.
+Strength is the sum of the units' strength weighted by their effective attack and defence values from the unit catalogue. A binding High Command entry (§2.4) replaces the posture of this table, except that a power not at war always holds. Under a bound posture the ground objectives follow that posture: `Offensive` and `Balanced` use capture targets in reach when there are any (up to 3 and 1 respectively) and otherwise the advance rule (the last row); `Defensive` and `Hold` use their own rows.
 
-The power's **main effort** is the theatre whose best capture target has the highest score; that target is the `national_focus`. Equal scores are broken by an AI random draw.
+The power's **main effort** is the theatre whose best capture target has the highest score; that target is the `national_focus`. Equal scores are broken by an AI random draw. With no capture target there is no main effort and `national_focus` is `None`.
 
-**Air.** Every air wing of the theatre gets a directive each turn, because directives lapse at the owner's next turn. A power not at war stands its wings down. At war: fighters fly air superiority over the nearest capture target of their power in range, or over their own base when none is in range; tactical bombers fly close air support at that target; strategic bombers bomb the nearest hostile hex with factories in range, or else interdict around the target; naval patrol aircraft fly reconnaissance patrol. A wing with no target in range rebases to the own airfield nearest the `national_focus`.
+**Air.** Every air wing of the theatre gets a directive each turn, because directives lapse at the owner's next turn. A power not at war stands its wings down. At war: fighters fly air superiority over the nearest capture target of their power in range, or over their own base when none is in range; tactical bombers fly close air support at that target; strategic bombers bomb the nearest hostile hex with factories in range, or else interdict around the target; naval patrol aircraft fly reconnaissance patrol. A wing with no target in range rebases to the own airfield nearest the `national_focus`. When `plan_theater` is given no `national_focus`, the nearest capture target of the power that the view shows stands in for it; with no capture target at all, the wing stays at its base.
 
-**Sea.** A power not at war keeps its ships in port and its task forces where they are. At war: for each active convoy route it sends or receives, the power keeps one escort task force on an escort mission; for each active hostile route within reach, a power whose fleet has submarines or raiders keeps one task force on a raid mission. Task forces are assembled from port ships when one is missing. Missions are reissued each turn because they lapse. The Standard AI carries no ground units by sea and makes no landings (§3.3).
+**Sea.** A power not at war keeps its ships in port and its task forces where they are. At war: for each active convoy route it sends or receives, the power keeps one escort task force on an escort mission; for each active hostile route within reach, a power whose fleet has submarines or raiders keeps one task force on a raid mission. A hostile route is in reach when one of its sea zones has a hex within 24 hexes *(tuning)* of a port where the power holds ships or of the position of one of its task forces. These duties are handed out anew every turn, so the planner needs no memory of them. Routes are taken in identifier order, and each duty goes to the power's task force at sea that is nearest to the route, at any distance, and has no duty yet this turn, ties by task-force identifier. Only when the power has no task force at sea without a duty is one assembled from port ships, at the nearest port that holds suitable ships. A task force that is not in or next to a sea zone of its route is ordered to move toward the nearest sea zone of the route, and gets the convoy mission in the first turn in which it is in range. A task force assembled this turn gets its first order next turn. Missions are reissued each turn because they lapse. The Standard AI carries no ground units by sea and makes no landings (§3.3).
 
 Classes of unit (fighter, tactical bomber, strategic bomber, naval patrol, submarine or raider, escort) are read from the unit catalogue's statistics, not from unit-type names, so the rules hold for any pack.
 
@@ -253,25 +304,26 @@ Classes of unit (fighter, tactical bomber, strategic bomber, naval patrol, subma
 | `side_id` | `SideId` | The power's side. |
 | `major_power_id` | `MajorPowerId` | The power. |
 | `turn` | `u32` | The round planned. |
-| `source` | `carried_forward` or `fallback_synthesized` | `carried_forward` when `prior_standing_orders` was given for this power; else `fallback_synthesized`. The Standard AI never emits `high_command`. |
-| `fallback_reason` | `Option<String>` | Copied from the prior summary when carried forward; else `None`. The orchestrator fills in its own reason. |
+| `source` | `carried_forward` or `fallback_synthesized` | `carried_forward` when a High Command summary bound at least one theatre this turn; else `fallback_synthesized`. The Standard AI never emits `high_command`. |
+| `fallback_reason` | `Option<String>` | `None` from the Standard AI; the orchestrator fills in its own reason. At most 256 bytes. |
 | `national_intent` | `String` | One or two English sentences: whether the power is at war, and the main effort with its target hex. At most 1,024 bytes. |
-| `theater_directives` | list | One entry per theatre, at most 32: `theater_command_id`, `posture_guidance`, `priority`, `objectives_summary` (English, at most 1,024 bytes, naming targets by coordinates), `constraints` (at most 8 strings of at most 256 bytes). |
+| `theater_directives` | list | One entry per theatre, at most 32: `theater_command_id`, `posture_guidance`, `priority` (1 to 5, §2.2.2), `objectives_summary` (English, at most 256 bytes, naming targets by coordinates), `constraints` (always empty in this release). |
 
-Carrying forward: when a prior summary for the same power is given, each theatre that has an entry in it keeps that entry's `posture_guidance` and `priority`; the objectives are planned afresh from the current view and the texts are rewritten to match. Theatres without an entry are planned by §2.3.2. A prior summary for another power, or with more entries or longer texts than the caps, is refused (`InvalidStandingOrders`).
+**Binding orders.** A prior summary is a hint and never an error. It binds a theatre's posture and priority only when its `source` is `high_command` and the current round is from its `turn` to 3 rounds *(tuning)* after it. Any other summary, including one for another power, is treated as absent, and the theatre is planned from the situation by §2.3.2. A power not at war always holds.
 
-The serialized summary is at most 16,384 bytes. The texts state only the power's own plans and facts present in its side's view.
+The planner reads only `major_power_id`, `turn`, `source` and, per entry, `theater_command_id`, `posture_guidance` and `priority`; it ignores the texts. An entry that names no theatre of the power, or has a priority outside 1 to 5, is ignored, as are entries beyond the first 32. A bound theatre's objectives are planned afresh from the current view and the texts are written to match. A summary that the Standard AI returned never binds, so a caller that wants High Command orders to bind on later turns passes the High Command summary itself.
+
+**Caps.** A text is cut at a character boundary to its cap. An `objectives_summary` that cannot name all targets names the highest-scored ones and ends with the count of the rest. With these caps the serialized summary stays under 16,384 bytes. The texts state only the power's own plans and facts present in its side's view.
 
 ### 2.5 Error Taxonomy
 
-`StandardAiError` carries `code: StandardAiErrorCode`, a message for a developer, and `steps_applied: Vec<ReplayStep>` (empty for planner errors).
+`StandardAiError` carries `code: StandardAiErrorCode`, a message for a developer, `steps_applied: Vec<ReplayStep>` (empty when a planner function returns the error to its own caller) and `stage_on_return: Option<TurnExecutionStage>`. `play_power_turn` sets `stage_on_return` to the engine's stage as it returns an error; it is `None` for every other error, including those a planner function returns to its own caller. All option checks happen before the first engine change (§2.2.4). A poisoned session cannot be recovered, and the message says so.
 
 | Code | Raised when |
 | :--- | :--- |
 | `MatchEnded` | The engine already has a victor on entry. |
 | `NotActivePower` | `PlannerInput.major_power_id` is not the view's active power. |
 | `UnknownTheater` | A directive names a node that is not a theatre of the power. |
-| `InvalidStandingOrders` | The prior summary breaks §2.4. |
 | `EngineFault` | The engine returned an error that is not a validation refusal, or the session is poisoned. |
 | `TacticalFault` | The executor returned an error or a response with `halted_error`. |
 | `IntegerOverflow` | A checked calculation overflowed. |
@@ -282,15 +334,15 @@ The serialized summary is at most 16,384 bytes. The texts state only the power's
 
 ### 2.6 System Invariants
 
-* **INV-1 (CINV-1) — Pure and repeatable.** Planner output depends only on `PlannerInput`. The crate reads no clock, no environment and no thread identity when it decides, iterates only ordered collections, and uses integer arithmetic only.
+* **INV-1 (CINV-1) — Pure and repeatable.** Planner output depends only on `PlannerInput`. The crate reads no environment and no thread identity when it decides, iterates only ordered collections, and uses integer arithmetic only. It reads the clock only to fill `MatchTimings` (§2.2.5), never to decide. No AI turn is shortened by elapsed time, and wall-clock time never enters a `MatchSummary`.
 * **INV-2 (CINV-1) — Replay without the AI.** The step log of a game, replayed through `turn_engine` alone, gives the game's final state hash.
-* **INV-3 (CINV-1, RSK-122) — AI random streams.** Every random draw uses `sim_core::AiRngKey`, keyed by `(match_seed, turn, major_power_id, role_id, ai_step_seq)` with a draw index. Strategic planning draws under the power's high-command role (or the fixed role `standard_ai_high_command` when the topology binds none); theatre planning draws under the theatre commander's role with step numbers from 2^32 upward, which the executor, counting its own steps from 0 in 32 bits, never reaches. No draw depends on `WorldState::action_seq`.
-* **INV-4 (CINV-2) — Fog of war.** Planners and the turn player read only `FowView`, `StaticScenario` and `RoleTopology`, and reach the engine only through `SimulationEngine`. No public signature of theirs names `WorldState`. The summaries hold no fact that is absent from the side's view.
-* **INV-5 (CINV-4) — Legal and bounded.** The turn player applies an action only after `validate_action` accepted it, proposes at most 64 strategic candidates, makes one executor call per theatre, and returns from any entry stage. It never treats validation as proof that the session is alive: every engine error ends the call.
+* **INV-3 (CINV-1, RSK-122) — AI random streams.** Every random draw uses `sim_core::AiRngKey`, keyed by `(match_seed, turn, major_power_id, role_id, ai_step_seq)` with a draw index. Strategic planning, including the main-effort draw of `plan_theater_directives`, draws under the power's high-command role (or the fixed role `standard_ai_high_command` when the topology binds none); theatre planning draws under the theatre commander's role with step numbers from 2^32 upward, which the executor, counting its own steps from 0 in 32 bits, never reaches. No draw depends on `WorldState::action_seq`.
+* **INV-4 (CINV-2) — Fog of war.** Planners and the turn player read only `FowView`, `StaticScenario` and `RoleTopology`, and reach the engine only through `SimulationEngine`. No public signature of theirs names `WorldState`. To decide, the turn player and the runner's loop call only these `SimulationEngine` methods: `static_scenario`, `role_topology`, `turn`, `active_power`, `active_side_id`, `stage`, `victor`, `active_fow_view`, `stage2_validation_view`, `begin_stage2`, `finish_stage2`, `validate_action`, `apply_action` (the loop also calls `end_turn`). They never call `fow_view` for a named side, `theater_fow_slice`, `render_slice`, the observer methods, `turn_event_log` or `combat_reports`, and never decide on `state_hash`. The runner reads `state_hash` and the public diplomacy of the active view only to fill its summary. The summaries hold no fact that is absent from the side's view.
+* **INV-5 (CINV-4) — Legal and bounded.** The turn player validates each action before it applies it, keeps to the candidate cap of §2.2.2 and the call rules of §2.2.4, and returns from any entry stage. Validation is never proof that the session is alive. After an error of the turn player, unless the session is poisoned or the game has a victor, the engine accepts `end_turn`.
 * **INV-6 (CINV-6) — Command tree.** The crate changes the world only through engine actions, so the command-tree invariant holds after every AI power turn.
-* **INV-7 (CINV-7) — Standing orders.** Every successful strategic plan and every power-turn report holds a summary within the caps of §2.4, scoped to one power.
+* **INV-7 (CINV-7) — Standing orders.** Every successful `plan_theater_directives` result and every power-turn report holds a summary within the caps of §2.4, scoped to one power, with theatre priorities from 1 to 5. A theatre's posture is re-planned from the situation every turn unless a High Command summary at most 3 rounds old binds it (a power not at war always holds), and no content of a prior summary can make an AI turn fail.
 * **INV-8 — Deterministic batch.** `run_batch` returns the same summaries in `(scenario_id, seed)` order for every worker count (RSK-025).
-* **INV-9 — `wasm32`.** The planners and the turn player compile and run on `wasm32-unknown-unknown`. The match runner, the batch and the tool are compiled for native targets only, and the `wasm32` build starts no thread.
+* **INV-9 — `wasm32`.** The planners, the turn player and `run_match` compile and run on `wasm32-unknown-unknown`, so the game loop exists once. `run_batch`, `run_batch_timed`, their threads and the tool are compiled for native targets only, and the `wasm32` build starts no thread and reads no clock.
 * **INV-10 — Scope.** The cut changes no source file of an earlier crate except `crates/europe_atlantic_harness`, adds only its own crate to the root `Cargo.toml`, and changes nothing under `packages/`.
 
 ### 2.7 External Versions
@@ -312,13 +364,14 @@ The cut calls no external service and adds no third-party crate that the workspa
 
 ### 3.1 In Scope
 
-* `crates/standard_ai`: planners, turn player, standing-order summary, native match runner, batch, tool.
+* `crates/standard_ai`: planners, turn player, standing-order summary, match runner, batch, tool.
 * The AI game on the real pack in `crates/europe_atlantic_harness`, with its recorded hash.
-* A correction to `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md`: the mocked staff-cycle run belongs to `web_client`, as that cut's design says.
+* A correction to `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md`, so that it names the owner of the mocked staff-cycle run given in §3.2.
+* The root `Cargo.toml` member lines for the new crate, and `Cargo.lock`.
 
 ### 3.2 Explicit Non-Goals
 
-* **No language model, prompt or memory bank.** Memory banks and the staff cycle stay in `agent_prompts_and_memory` and `llm_orchestrator`. The mocked staff-cycle run on the real pack is TypeScript work and stays with `web_client`.
+* **No language model, prompt or memory bank.** Memory banks and the staff cycle stay in `agent_prompts_and_memory` and `llm_orchestrator`. The mocked staff-cycle run on the real pack is TypeScript work and stays with `web_client`, as that cut's design says.
 * **No TypeScript and no wire change.** Nothing under `packages/` changes and `PROTOCOL_ABI_VERSION` stays as it is. `wasm_bridge` exports this crate's types and connects the orchestrator's `FallbackPolicy` seam.
 * **No asynchronous interface.** `wasm_bridge` wraps the synchronous functions.
 * **No saved games.** Saving and resuming belong to `match_protocol`. The runner plays each game from its start.
@@ -335,6 +388,7 @@ The cut calls no external service and adds no third-party crate that the workspa
 | Moving units between theatres (`ReassignCommand`) | Theatres follow the enemy by advancing (§2.3.2), which needs no reassignment. | Theatres are seen to starve or idle in play. |
 | A thread-pool crate for the batch | Standard-library threads meet G-8 without a new dependency. | Batches of hundreds of games. |
 | Repairing infrastructure (`RepairInfra`) | No rule of §2.3 needs it to finish a game. | Strategic bombing is seen to decide games. |
+| Building new military factories (`BuildMilitaryFactory`) | Conversion of civilian factories covers wartime industry in this release. | Games show powers with idle raw materials. |
 
 ## 4. Implementation Plan & Verification Strategy
 
@@ -343,11 +397,13 @@ The cut calls no external service and adds no third-party crate that the workspa
 | Done | Deliverable | Test Tier |
 |---|---|---|
 | [ ] | `plan_strategic_turn` | unit |
+| [ ] | `plan_theater_directives` | unit |
 | [ ] | `plan_theater` | unit |
 | [ ] | `StandingOrderSummary` | unit |
 | [ ] | `play_power_turn` | unit |
 | [ ] | `run_match` | unit, probe |
 | [ ] | `run_batch` | unit, probe |
+| [ ] | `run_batch_timed` | unit, probe |
 | [ ] | `standard-ai-batch` | unit, probe |
 | [ ] | `StandardAiError` | unit |
 | [ ] | AI game on the real pack in `crates/europe_atlantic_harness` | unit, probe |
@@ -375,16 +431,20 @@ The cut calls no external service and adds no third-party crate that the workspa
 | INV-6 | unit | Deterministic Assertion |
 | INV-7 | unit | Deterministic Assertion |
 | INV-8 | unit | Deterministic Assertion |
-| INV-9 | linter | Deterministic Assertion |
+| INV-9 | unit | Deterministic Assertion |
 | INV-10 | linter | Deterministic Assertion |
 
 ### 4.3 Verification Plan & Evaluation Harness Architecture
 
 #### 4.3.1 Offline Verification Plan
 
-* `cargo test -p standard_ai --no-fail-fast` — planners, turn player, summary, runner, batch and tool on small scenarios built for the tests, and on the real pack for the first rounds.
+* `cargo test -p standard_ai --no-fail-fast` — planners, turn player, summary, runner and batch on small scenarios built for the tests, and on the real pack for the first rounds. These tests include:
+  * An advance on a target more than 16 hexes away around a concave coast (§2.3.2).
+  * Fault injection in the turn player, each case ending with a successful `end_turn`.
+  * Fog of war (INV-4): a wrapper engine that fails on a forbidden call (the executor's own `state_hash` call is allowed), and a canary in which two games that differ only in enemy units no unit of the side can see give equal plans and summaries.
+* `cargo test -p standard_ai --features cli --no-fail-fast` — the same, and the command-line tool.
 * `cargo test -p europe_atlantic_harness --no-fail-fast` — a game of the first rounds on the real pack in a debug build: legality, determinism, replay, command-tree check after every power turn, and the recorded 3-round hash.
-* `cargo test --release -p europe_atlantic_harness --test ai_full_game` — full 150-round games on the real pack for the recorded seeds (G-2, G-3, G-4). These tests are marked to run only in a release build, because a debug build takes too long; this command is part of every verification run of the cut.
+* `cargo test --release -p europe_atlantic_harness --test ai_full_game` — full 150-round games on the real pack. The test plays the eight recorded-seed games once, as one batch with replay verification, and checks every full-game goal (G-2, G-3, G-4) on that one result; seed 1939 is played a second time for the repeat-run check. These tests are marked to run only in a release build, because a debug build takes too long; this command is part of every verification run of the cut. Its budget is 30 minutes on the build machine, and a run over budget is handled like a G-7 miss (§1.3).
 * `cargo test --target wasm32-unknown-unknown -p standard_ai -p europe_atlantic_harness` — the 3-round hash on `wasm32` (G-3, INV-9).
 * `cargo build --target wasm32-unknown-unknown -p standard_ai` — the crate builds without the native-only parts (INV-9).
 * `cargo test --workspace --no-fail-fast`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo clippy --target wasm32-unknown-unknown -p standard_ai -- -D warnings`, `cargo run -p xtask -- check`.
@@ -399,6 +459,6 @@ Eval Scope: None (Purely Deterministic Cut — No Runtime LLM/Agent Behavior)
 | Outcome | What must be demonstrated | Executor | Environment and limits |
 | :--- | :--- | :--- | :--- |
 | The tool works as an operator would use it | `standard-ai-batch` on the real pack with the recorded seeds, `--verify-replay`, in `text` and `json`; a bad seed list and a missing scenario path give exit code 2 with a message that says what to correct. | Agent, command line | Release build in the repository; output to a scratch directory that is deleted afterward. |
-| Cost (G-7) | Median and worst AI power-turn time and whole-game time on the real pack, native release; median AI power-turn time on `wasm32` under Node for the first rounds. | Agent, command line | Local machine; timings recorded in the build's verification log. |
+| Cost (G-7) | Median and worst AI power-turn time and whole-game time on the real pack, native release, from `--timings` with `--workers 1`; median AI power-turn time on `wasm32` under Node for the first rounds, from a scratch Node program that is not added to the repository. | Agent, command line | Local machine; timings recorded in the build's verification log. |
 | Parallel batch (G-8) | Wall time of the eight-seed batch with 1 and with 4 workers, and equal output. | Agent, command line | Local machine with at least 4 processor threads. |
 | The game reads as a war | From the per-round digests and capitulation records of one recorded-seed game, a reader can follow the campaign: who attacked, which nations fell and when, how the score moved. The agent writes a short account and names anything implausible. | Agent, reading tool output | No pack or engine change to improve the story; findings go to the hand-off notes. |

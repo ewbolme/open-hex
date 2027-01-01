@@ -23,3 +23,21 @@ Every entry is an Elephant decision made under the user's delegation, never huma
   14. **External versions and probes.** No external service, no new third-party crate; no probe needed.
 - **Stage approvals:** Stage 1 (problem and goals), Stage 2 (architecture, interfaces, scope) and Stage 3 (deliverables and verification) approved by the Elephant; the draft was promoted to `design.md`. Structure check and link check exit 0.
 - **How to Revisit:** `docs/openspec/specs/standard_ai/design.md`; the design review that follows.
+
+### DEC-M2-115 — Design review iteration 1: triage (`standard_ai`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `standard_ai`
+- **Impact:** High
+- **Review:** iteration 1 verdict BLOCKED: 3 blockers, 19 majors, 24 nits (46 findings). ReviewDispatch: `batch; peak 4/4; eligible 7; delivery`.
+- **Dispositions:** 28 ACCEPTED, 8 ACCEPTED (MODIFIED), 7 DEFERRED_TO_IMPLEMENTATION, 3 REJECTED.
+- **Blockers:**
+  1. REV-001 (carried standing orders froze every posture): ACCEPTED (MODIFIED). Only a High Command summary at most 3 rounds old binds a theatre's posture; the runner passes no prior orders.
+  2. REV-002 (G-4 asked the USA for a ground attack it cannot make): ACCEPTED. The ground-attack clause applies to powers with land contact in 10 rounds or more.
+  3. REV-003 (production rule needed starting force shares no planner can read): ACCEPTED (MODIFIED). Fixed target shares (ground 60%, air 20%, naval 20%) against the power's current forces in the view.
+- **Majors accepted as proposed or modified:** REV-004 (priority 1 to 5 with a rule), REV-005 and REV-006 (new `plan_theater_directives`, run after strategic actions), REV-007 (`run_match` on every target), REV-008 (planner computes the land route and gives one near objective per turn), REV-009 (costliest affordable type), REV-010 (approach step for convoy missions), REV-011 (a prior summary is a hint, never an error), REV-012 (caps that add up, truncation rule), REV-013 (leave the strategic stage on error), REV-014 (list of allowed engine methods, wrapper test, canary test), REV-015, REV-016, REV-017 (text output), REV-018 (`--features cli` test command), REV-019 (`--timings` on standard error), REV-020 (measure early; amendment on a miss; never cut a turn by the clock).
+- **Rejected:** REV-021 (unverified `serde_json` advisory: outside this cut, already passed to the integration branch), REV-039 (reopens the required AI random stream), REV-044 (the structure check needs both columns).
+- **Deferred to implementation:** REV-032 to REV-038 (dependency list, harness function name, pack loader, source of the scenario identifier, coverage field, recorded-hash update rule, progress output).
+- **Nits accepted:** REV-022 to REV-031, REV-040 to REV-043, REV-045, REV-046.
+- **Next:** the design changed materially, so the review runs again (iteration 2 of at most 3).
+- **How to Revisit:** `docs/openspec/specs/standard_ai/goldfish_review_report.md`.
+- **Remediation (added after the batches ran):** four batches through the design remediator, each acknowledged, then a closing audit with status SUCCESS. Batches 2 to 4 refined REV-001, REV-002, REV-003, REV-008, REV-019, REV-023, REV-025, REV-042 and REV-043 where the remediator found gaps: reach is by land route; force counts include queued items; each unit traces its own route; a bound posture sets its objectives; `run_batch_timed` carries timings; sea duties are handed out anew each turn to the nearest free task force, and one is assembled only when none is at sea; one tier per row in §4.2. Open point taken to round 2: a distant task force may stall on a long sea move.
