@@ -6,11 +6,11 @@
 
 mod common;
 
+use common::catalog::{ARMOR, BATTLESHIP, DESTROYER, FIGHTER, INFANTRY};
 use common::planning::{proposed_items, strategic_candidates};
 use common::scenario::{
-    ARMOR, BATTLESHIP, DESTROYER, FIGHTER, INFANTRY, UK_MAIN, add_air_wing, add_ground_unit,
-    add_port_ship, add_theater, at, front_bundle, give_hexes, hex_mut, major_nation, make_sea,
-    set_british_factories, set_peace, slug, start,
+    UK_MAIN, add_air_wing, add_ground_unit, add_port_ship, add_theater, at, front_bundle,
+    give_hexes, hex_mut, major_nation, make_sea, set_british_factories, set_peace, slug, start,
 };
 use economy_and_production::{MAX_PRODUCTION_IC_PER_ITEM_PER_TURN, MAX_PRODUCTION_QUEUE_LEN};
 use fog_of_war::SimulationEngine;

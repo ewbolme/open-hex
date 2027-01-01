@@ -1,15 +1,17 @@
 //! Calls of the planners on a running game and short readers of what they return.
 
-use fog_of_war::SimulationEngine;
-use sim_core::{CampaignAction, CommandNodeId, EconomyAction, HexCoord, TurnAction, UnitId};
+use fog_of_war::{FowView, SimulationEngine};
+use sim_core::{
+    CampaignAction, CommandNodeId, EconomyAction, HexCoord, NationId, TurnAction, UnitId,
+};
 use standard_ai::{
-    PlannerInput, TheaterDirective, TheaterDirectivePlan, TheaterOrders, plan_strategic_turn,
-    plan_theater, plan_theater_directives,
+    PlannerInput, TheaterDirective, TheaterDirectivePlan, TheaterOrders, TurnOptions,
+    plan_strategic_turn, plan_theater, plan_theater_directives,
 };
 use tactical_executor::{GroundObjective, OperationalPosture};
 use turn_engine::TurnEngine;
 
-use super::scenario::{MATCH_SEED, commander_role, slug};
+use super::scenario::{MATCH_SEED, UK_MAIN, commander_role, slug};
 
 /// Builds the input for the active power, without prior standing orders.
 pub fn planner_input(engine: &TurnEngine) -> PlannerInput<'_> {
@@ -20,6 +22,14 @@ pub fn planner_input(engine: &TurnEngine) -> PlannerInput<'_> {
         scenario: engine.static_scenario(),
         role_topology: engine.role_topology(),
         major_power_id: engine.active_power(),
+        match_seed: MATCH_SEED,
+        prior_standing_orders: None,
+    }
+}
+
+/// Builds the options of a turn without prior standing orders.
+pub fn turn_options() -> TurnOptions {
+    TurnOptions {
         match_seed: MATCH_SEED,
         prior_standing_orders: None,
     }
@@ -76,6 +86,33 @@ pub fn directive(theater: &str, posture: OperationalPosture) -> TheaterDirective
         priority: 2,
         main_effort: false,
     }
+}
+
+/// Tells whether `action` answers a decision or spends the economy, as every candidate must.
+pub fn is_decision_or_economy(action: &TurnAction) -> bool {
+    matches!(
+        action,
+        TurnAction::Economy { .. }
+            | TurnAction::Campaign {
+                action: CampaignAction::RespondDecision { .. }
+            }
+    )
+}
+
+/// Tells whether `action` invests in research.
+pub fn is_research(action: &TurnAction) -> bool {
+    matches!(
+        action,
+        TurnAction::Economy {
+            action: EconomyAction::InvestResearch { .. }
+        }
+    )
+}
+
+/// Returns the nation that holds `coord` as `view` shows it.
+pub fn owner_in_view(view: &FowView, coord: HexCoord) -> Option<NationId> {
+    let hex = view.hexes.iter().find(|hex| hex.coord == coord);
+    hex.and_then(|hex| hex.owner.clone())
 }
 
 /// Lists the economy actions among `candidates`, in order.
@@ -189,4 +226,9 @@ pub fn all_assigned_units(orders: &TheaterOrders) -> Vec<String> {
         .collect();
     units.sort();
     units
+}
+
+/// Plans `uk_main` with `posture`.
+pub fn british_orders(engine: &TurnEngine, posture: OperationalPosture) -> TheaterOrders {
+    theater_orders(engine, UK_MAIN, posture)
 }

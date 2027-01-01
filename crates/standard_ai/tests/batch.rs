@@ -1,5 +1,9 @@
 //! Batches: order, worker counts, refused and failing jobs, and timings (design §2.2.5, goal G-3,
 //! invariants INV-1 and INV-8).
+//!
+//! The codes `GameDidNotEnd`, `ReplayMismatch`, `WorkerFailed` and `IntegerOverflow`, and a failure
+//! in the middle of a game, have no test here or in `match_runner.rs`: with a sound engine the public
+//! interface gives no way to reach them.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -68,8 +72,7 @@ fn the_number_of_workers_does_not_change_the_records() {
     }
 }
 
-/// Two jobs with the same scenario identifier and seed are refused; the same seed on two
-/// scenarios is not.
+/// Two jobs with the same scenario identifier and seed are refused.
 #[test]
 fn a_duplicate_job_refuses_the_batch() {
     let twice = [
@@ -79,13 +82,17 @@ fn a_duplicate_job_refuses_the_batch() {
     ];
     let error = run_batch(&twice, &short_games(), workers(2)).expect_err("a duplicate");
     assert_eq!(error.code, StandardAiErrorCode::DuplicateJob);
+}
 
+/// The same seed on two scenarios makes two games.
+#[test]
+fn one_seed_may_be_played_on_two_scenarios() {
     let same_seed = [named_job("west", 4), named_job("east", 4)];
     let summaries = run_batch(&same_seed, &short_games(), workers(2)).expect("two scenarios");
     assert_eq!(summaries.len(), 2);
 }
 
-/// A game that cannot start leaves a failed record without final values, and the other game of
+/// A game that cannot start leaves a failed record with its code and without final values, and the other game of
 /// the batch is played.
 #[test]
 fn a_failed_start_does_not_stop_the_batch() {
@@ -100,7 +107,10 @@ fn a_failed_start_does_not_stop_the_batch() {
     let [failed, played] = summaries.as_slice() else {
         panic!("one record per job: {summaries:?}");
     };
-    assert!(matches!(failed.outcome, MatchOutcome::Failed { .. }));
+    let MatchOutcome::Failed { code, .. } = failed.outcome else {
+        panic!("no game can start: {:?}", failed.outcome);
+    };
+    assert_eq!(code, StandardAiErrorCode::EngineFault);
     assert_eq!(failed.final_turn, None);
     assert_eq!(failed.final_state_hash, None);
     assert_eq!(failed.allied_victory_points, None);

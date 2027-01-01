@@ -4,10 +4,11 @@
 
 mod common;
 
+use common::catalog::{DESTROYER, FIGHTER, INFANTRY};
 use common::planning::{ProposedItem, candidates_for, planner_input, proposed_items};
 use common::scenario::{
-    DESTROYER, FIGHTER, INFANTRY, UK_MAIN, add_air_wing, add_city, add_ground_unit, add_port_ship,
-    add_theater, at, front_bundle, hex_mut, major_nation, make_sea, set_peace, slug, start,
+    UK_MAIN, add_air_wing, add_city, add_ground_unit, add_port_ship, add_theater, at, front_bundle,
+    hex_mut, major_nation, make_sea, set_peace, slug, start,
 };
 use fog_of_war::FowView;
 use sim_core::{HexCoord, ScenarioBundle};

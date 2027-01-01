@@ -6,9 +6,8 @@
 mod common;
 
 use common::planning::{directives_for, planner_input};
-use common::scenario::{
-    INFANTRY, UK_MAIN, add_ground_unit, at, front_bundle, set_peace, slug, start,
-};
+use common::scenario::{UK_MAIN, attacking_britain_bundle, set_peace, slug, start};
+use common::standing_orders::{high_command_summary, standing_order};
 use fog_of_war::FowView;
 use standard_ai::tuning::HIGH_COMMAND_BINDING_ROUNDS;
 use standard_ai::{
@@ -23,8 +22,7 @@ const CURRENT_ROUND: u32 = 10;
 
 /// Starts a game in which the situation alone would make `uk_main` attack Berlin with priority 1.
 fn attacking_britain(at_peace: bool) -> TurnEngine {
-    let mut bundle = front_bundle(16, 4);
-    add_ground_unit(&mut bundle, "british", INFANTRY, UK_MAIN, at(12, 0));
+    let mut bundle = attacking_britain_bundle();
     if at_peace {
         set_peace(&mut bundle);
     }
@@ -51,26 +49,12 @@ fn plan_after(engine: &TurnEngine, prior: Option<&StandingOrderSummary>) -> Thea
 
 /// Builds an order of High Command: `theater` defends with priority 4.
 fn defend(theater: &str) -> StandingOrderEntry {
-    StandingOrderEntry {
-        theater_command_id: slug(theater),
-        posture_guidance: OperationalPosture::Defensive,
-        priority: 4,
-        objectives_summary: "Hold the line.".to_owned(),
-        constraints: vec!["No withdrawal.".to_owned()],
-    }
+    standing_order(theater, OperationalPosture::Defensive, 4)
 }
 
 /// Builds a High Command summary of the current round that makes `uk_main` defend.
 fn binding_summary() -> StandingOrderSummary {
-    StandingOrderSummary {
-        side_id: slug("allies"),
-        major_power_id: slug("uk"),
-        turn: CURRENT_ROUND,
-        source: StandingOrderSource::HighCommand,
-        fallback_reason: None,
-        national_intent: "Wait for the Americans.".to_owned(),
-        theater_directives: vec![defend(UK_MAIN)],
-    }
+    high_command_summary(CURRENT_ROUND, vec![defend(UK_MAIN)])
 }
 
 /// A binding order replaces posture and priority from its own round to the last round of the

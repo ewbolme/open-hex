@@ -6,34 +6,27 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
+use common::catalog::INFANTRY;
+use common::planning::{is_decision_or_economy, is_research, turn_options};
 use common::scenario::{
-    INFANTRY, MATCH_SEED, UK_MAIN, add_city, add_decision, add_event, add_ground_unit, add_theater,
-    at, front_bundle, major_nation, set_peace, slug, small_war, start, static_scenario,
+    MATCH_SEED, UK_MAIN, add_city, add_decision, add_event, add_ground_unit, add_theater, at,
+    attacking_britain_bundle, front_bundle, major_nation, set_peace, slug, small_war, start,
+    static_scenario,
 };
+use common::standing_orders::{high_command_summary, standing_order};
 use common::watched_engine::{EngineCall, WatchedEngine};
 use fog_of_war::{SimulationEngine, TurnExecutionStage};
 use scenario_schema::EventEffect;
-use sim_core::{
-    CampaignAction, EconomyAction, GroundAction, PlayableSide, ScenarioBundle, TurnAction,
-};
-use standard_ai::{
-    PowerTurnReport, StandardAiErrorCode, StandingOrderEntry, StandingOrderSource,
-    StandingOrderSummary, TurnOptions, play_power_turn,
-};
+use sim_core::{CampaignAction, GroundAction, PlayableSide, ScenarioBundle, TurnAction};
+use standard_ai::{PowerTurnReport, StandardAiErrorCode, TurnOptions, play_power_turn};
 use tactical_executor::OperationalPosture;
 use turn_engine::{ReplayStep, TurnEngine, replay_from_static_scenario};
 
-/// Options without prior orders.
-fn options() -> TurnOptions {
-    TurnOptions {
-        match_seed: MATCH_SEED,
-        prior_standing_orders: None,
-    }
-}
-
 /// Plays the active power's turn and returns the report.
 fn play(engine: &mut impl SimulationEngine) -> PowerTurnReport {
-    play_power_turn(engine, &options()).expect("the turn is played")
+    play_power_turn(engine, &turn_options()).expect("the turn is played")
 }
 
 /// Starts a game on `bundle` and brings it to `stage`.
@@ -55,17 +48,6 @@ fn stage_changes(steps: &[ReplayStep]) -> Vec<&ReplayStep> {
         .iter()
         .filter(|step| !matches!(step, ReplayStep::Action(_)))
         .collect()
-}
-
-/// Tells whether `action` answers a decision or spends the economy.
-fn is_strategic(action: &TurnAction) -> bool {
-    matches!(
-        action,
-        TurnAction::Economy { .. }
-            | TurnAction::Campaign {
-                action: CampaignAction::RespondDecision { .. }
-            }
-    )
 }
 
 /// Each entry stage gives its own stage changes; the turn can always be ended afterwards.
@@ -106,7 +88,7 @@ fn candidates_are_applied_before_the_theatres_act() {
             .steps
             .iter()
             .filter_map(|step| match step {
-                ReplayStep::Action(action) => Some(is_strategic(action)),
+                ReplayStep::Action(action) => Some(is_decision_or_economy(action)),
                 _ => None,
             })
             .collect();
@@ -129,8 +111,7 @@ fn the_strategic_stage_holds_exactly_the_candidates() {
         .iter()
         .position(|step| *step == ReplayStep::FinishStage2)
         .expect("the stage is closed");
-    let is_candidate =
-        |step: &ReplayStep| matches!(step, ReplayStep::Action(action) if is_strategic(action));
+    let is_candidate = |step: &ReplayStep| matches!(step, ReplayStep::Action(action) if is_decision_or_economy(action));
     assert!(report.steps[1..finish].iter().all(is_candidate));
     assert!(!report.steps[finish + 1..].iter().any(is_candidate));
 }
@@ -146,16 +127,6 @@ fn the_turn_player_never_ends_the_turn() {
     assert!(!report.steps.contains(&ReplayStep::EndTurn));
     assert_eq!(*engine.engine.active_power(), slug("uk"));
     assert_eq!(engine.engine.turn(), 1);
-}
-
-/// Tells whether `action` invests in research.
-fn is_research(action: &TurnAction) -> bool {
-    matches!(
-        action,
-        TurnAction::Economy {
-            action: EconomyAction::InvestResearch { .. }
-        }
-    )
 }
 
 /// An engine that refuses research makes the player drop that candidate, count it and go on.
@@ -174,59 +145,44 @@ fn a_refused_candidate_is_dropped_and_counted() {
     assert!(report.theaters_executed > 0, "the turn goes on");
 }
 
-/// Every applied action was validated first: the engine sees no fewer validations than
-/// applications, and the two never come in the wrong order.
+/// The engine validates every action right before it applies that same action.
 #[test]
 fn every_action_is_validated_before_it_is_applied() {
     let mut engine = WatchedEngine::new(start(small_war()));
 
     play(&mut engine);
 
-    let calls = engine.calls();
-    let mut applied = 0;
-    let mut validations_since_last_application = 0;
-    for call in calls {
-        match call {
-            EngineCall::ValidateAction => validations_since_last_application += 1,
-            EngineCall::ApplyAction => {
-                assert!(validations_since_last_application > 0);
-                validations_since_last_application = 0;
-                applied += 1;
-            }
-            _ => {}
-        }
-    }
-    assert!(applied > 0);
+    assert!(engine.calls().contains(&EngineCall::ApplyAction));
+    assert_eq!(engine.unvalidated_actions(), []);
 }
 
-/// A decision whose default option ends the game stops the call at once: no further action, no
-/// closed stage, no theatre, and still a summary.
+/// A decision whose default option ends the game stops the call at once, as a strategic and as a
+/// live action: no further action, no closed stage, no theatre, and still a summary.
 #[test]
-fn a_victory_in_the_strategic_stage_stops_the_turn() {
-    let mut bundle = small_war();
-    let allied_victory = EventEffect::TriggerVictory {
-        winner: PlayableSide::Allies,
-    };
-    add_decision(&mut bundle, "aid_offer", "uk", vec![allied_victory]);
-    let mut engine = start(bundle);
+fn a_victory_by_a_decision_stops_the_turn() {
+    for (entry_stage, steps_before) in [
+        (TurnExecutionStage::TurnStart, vec![ReplayStep::BeginStage2]),
+        (TurnExecutionStage::LiveExecution, vec![]),
+    ] {
+        let mut bundle = small_war();
+        let allied_victory = EventEffect::TriggerVictory {
+            winner: PlayableSide::Allies,
+        };
+        add_decision(&mut bundle, "aid_offer", "uk", vec![allied_victory]);
 
-    let report = play(&mut engine);
+        let report = play(&mut engine_in_stage(bundle, entry_stage));
 
-    assert!(report.match_ended);
-    assert_eq!(
-        report.steps,
-        [
-            ReplayStep::BeginStage2,
-            ReplayStep::Action(TurnAction::Campaign {
-                action: CampaignAction::RespondDecision {
-                    event_id: slug("aid_offer"),
-                    option_id: slug("take"),
-                },
-            }),
-        ]
-    );
-    assert_eq!(report.theaters_executed, 0);
-    assert_eq!(report.standing_orders.major_power_id, slug("uk"));
+        let answer = ReplayStep::Action(TurnAction::Campaign {
+            action: CampaignAction::RespondDecision {
+                event_id: slug("aid_offer"),
+                option_id: slug("take"),
+            },
+        });
+        assert!(report.match_ended, "{entry_stage:?}");
+        assert_eq!(report.steps, [steps_before, vec![answer]].concat());
+        assert_eq!(report.theaters_executed, 0, "{entry_stage:?}");
+        assert_eq!(report.standing_orders.major_power_id, slug("uk"));
+    }
 }
 
 /// A game that is already over is refused before anything changes.
@@ -240,7 +196,7 @@ fn a_finished_game_is_refused() {
     let mut engine = start(bundle);
     assert_eq!(engine.victor(), Some(PlayableSide::Axis), "fixture");
 
-    let error = play_power_turn(&mut engine, &options()).expect_err("the game is over");
+    let error = play_power_turn(&mut engine, &turn_options()).expect_err("the game is over");
 
     assert_eq!(error.code, StandardAiErrorCode::MatchEnded);
     assert_eq!(error.steps_applied, []);
@@ -259,6 +215,31 @@ fn the_report_names_power_round_and_theatres() {
     assert!(!report.match_ended);
     assert_eq!(report.standing_orders.major_power_id, slug("uk"));
     assert_eq!(report.standing_orders.theater_directives.len(), 2);
+}
+
+/// The serialized report has every field but the step log, which has no serialized form.
+#[test]
+fn a_serialized_report_leaves_out_the_steps() {
+    let report = play(&mut start(small_war()));
+    assert!(!report.steps.is_empty());
+
+    let json = serde_json::to_value(&report).expect("serializable");
+
+    let fields = json.as_object().expect("a JSON object").keys();
+    assert_eq!(
+        fields.map(String::as_str).collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            "degraded_objectives",
+            "dropped_candidates",
+            "land_contact",
+            "major_power_id",
+            "match_ended",
+            "standing_orders",
+            "theaters_executed",
+            "turn",
+            "units_without_orders",
+        ])
+    );
 }
 
 /// Land contact needs war and a hostile hex in reach by land.
@@ -324,33 +305,15 @@ fn garrison_actions_are_applied() {
     assert_eq!(times.count(), 1);
 }
 
-/// Builds a High Command summary of the first round that gives each theatre a priority.
-fn high_command_priorities(priorities: [(&str, u8); 2]) -> StandingOrderSummary {
-    let entries = priorities.map(|(theater, priority)| StandingOrderEntry {
-        theater_command_id: slug(theater),
-        posture_guidance: OperationalPosture::Balanced,
-        priority,
-        objectives_summary: String::new(),
-        constraints: Vec::new(),
-    });
-    StandingOrderSummary {
-        side_id: slug("allies"),
-        major_power_id: slug("uk"),
-        turn: 1,
-        source: StandingOrderSource::HighCommand,
-        fallback_reason: None,
-        national_intent: String::new(),
-        theater_directives: entries.into(),
-    }
-}
-
-/// The theatre with the better priority acts first, whichever of the two it is. Each theatre has
-/// one unit, a garrison, whose order tells when its theatre acted.
+/// The theatre with the better priority acts first, whichever of the two it is, and equal
+/// priorities leave the order to the identifiers. Each theatre has one unit, a garrison, whose order
+/// tells when its theatre acted.
 #[test]
 fn theatres_act_in_the_order_of_their_priorities() {
-    for (priorities, expected) in [
-        ([(UK_MAIN, 2), ("uk_north", 3)], ["main_unit", "north_unit"]),
-        ([(UK_MAIN, 3), ("uk_north", 2)], ["north_unit", "main_unit"]),
+    for (main_priority, north_priority, expected) in [
+        (2, 3, ["main_unit", "north_unit"]),
+        (3, 2, ["north_unit", "main_unit"]),
+        (2, 2, ["main_unit", "north_unit"]),
     ] {
         let mut bundle = front_bundle(16, 4);
         add_theater(&mut bundle, "uk", "uk_north");
@@ -361,9 +324,13 @@ fn theatres_act_in_the_order_of_their_priorities() {
             add_city(&mut bundle, hex, unit, 1);
             add_ground_unit(&mut bundle, unit, INFANTRY, theater, hex);
         }
+        let orders =
+            [(UK_MAIN, main_priority), ("uk_north", north_priority)].map(|(theater, priority)| {
+                standing_order(theater, OperationalPosture::Balanced, priority)
+            });
         let options = TurnOptions {
-            prior_standing_orders: Some(high_command_priorities(priorities)),
-            ..options()
+            prior_standing_orders: Some(high_command_summary(1, orders.into())),
+            ..turn_options()
         };
 
         let report = play_power_turn(&mut start(bundle), &options).expect("the turn is played");
@@ -378,15 +345,17 @@ fn theatres_act_in_the_order_of_their_priorities() {
                 _ => None,
             })
             .collect();
-        assert_eq!(entrenched, expected);
+        assert_eq!(
+            entrenched, expected,
+            "priorities {main_priority} and {north_priority}"
+        );
     }
 }
 
 /// A decision that brings war is answered first; the same turn is then planned for war.
 #[test]
 fn directives_reflect_a_war_that_a_decision_has_just_brought() {
-    let mut bundle = front_bundle(16, 4);
-    add_ground_unit(&mut bundle, "british", INFANTRY, UK_MAIN, at(12, 0));
+    let mut bundle = attacking_britain_bundle();
     set_peace(&mut bundle);
     let joins_war = ["uk", "germany"].map(|power| EventEffect::SetBelligerent {
         nation: major_nation(power),

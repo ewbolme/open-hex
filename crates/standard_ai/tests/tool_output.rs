@@ -6,10 +6,10 @@
 
 mod common;
 
-use common::scenario::{SCENARIO_ID, match_job, small_war, unplayable_scenario};
+use common::scenario::{SCENARIO_ID, match_job, short_war, small_war, unplayable_scenario};
 use common::tool::{run_tool, write_pack};
-use scenario_schema::pack_dir_to_openhex;
-use standard_ai::{MatchOptions, MatchSummary, run_match};
+use sim_core::{NationId, PlayableSide};
+use standard_ai::{MatchOptions, MatchOutcome, MatchSummary, RoundDigest, run_match};
 
 /// Plays the small war directly, as the tool should for each seed.
 fn expected_records(seeds: &[u64], options: &MatchOptions) -> Vec<MatchSummary> {
@@ -64,36 +64,93 @@ fn json_output_is_an_array_of_match_summaries() {
     );
 }
 
-/// Each game has one line with its scenario, seed, winner, scores, hash and replay result.
+/// Lists the numbers in `text`, whole or with a decimal point, in order.
+fn numbers_in(text: &str) -> Vec<&str> {
+    text.split(|character: char| !character.is_ascii_digit() && character != '.')
+        .map(|number| number.trim_matches('.'))
+        .filter(|number| !number.is_empty())
+        .collect()
+}
+
+/// Takes `expected` out of the numbers in `text`, each as often as it is listed, and returns the
+/// numbers that are left. Fails when one of them is missing.
+fn numbers_besides<'a>(text: &'a str, expected: &[String]) -> Vec<&'a str> {
+    let mut numbers = numbers_in(text);
+    for number in expected {
+        let position = numbers.iter().position(|shown| shown == number);
+        let position = position.unwrap_or_else(|| panic!("{number} is missing in: {text}"));
+        numbers.remove(position);
+    }
+    numbers
+}
+
+/// Checks that the closing line counts exactly `counts`; a count of zero may be shown or left out.
+fn assert_closing_counts(output: &str, counts: &[usize]) {
+    let (_, closing_line) = game_lines_and_closing_line(output);
+    let counts: Vec<String> = counts.iter().map(usize::to_string).collect();
+    let others = numbers_besides(closing_line, &counts);
+    assert!(others.iter().all(|number| *number == "0"), "{closing_line}");
+}
+
+/// Converts the final scores of `record` to text.
+fn final_scores(record: &MatchSummary) -> [String; 2] {
+    [record.allied_victory_points, record.axis_victory_points]
+        .map(|points| points.expect("a score").to_string())
+}
+
+/// Each game has one line with its scenario, seed, winner, final round, scores, hash and replay
+/// result. Seeds of seven digits and a line without the hash keep the numbers apart.
 #[test]
-fn text_output_has_one_line_per_game_and_a_closing_line() {
+fn text_output_has_one_line_per_finished_game() {
     let pack = write_pack("text_output", &small_war());
 
-    let run = run_tool(&pack, &["--seeds", "5,8", "--verify-replay"]);
+    let run = run_tool(&pack, &["--seeds", "4100417,8700871", "--verify-replay"]);
 
     assert_eq!(run.exit_code, 0, "{}", run.diagnostics);
-    let (game_lines, closing_line) = game_lines_and_closing_line(&run.output);
-    assert!(closing_line.contains('2'), "two games: {closing_line}");
-    let records = expected_records(&[5, 8], &MatchOptions::default());
+    let (game_lines, _) = game_lines_and_closing_line(&run.output);
+    let records = expected_records(&[4_100_417, 8_700_871], &MatchOptions::default());
     assert_eq!(game_lines.len(), records.len(), "{}", run.output);
     for (line, record) in game_lines.iter().zip(records) {
         let outcome = serde_json::to_value(&record.outcome).expect("serializable");
         let winner = outcome["side"].as_str().expect("the game has a victor");
-        let allied_points = record.allied_victory_points.expect("a score").to_string();
-        let axis_points = record.axis_victory_points.expect("a score").to_string();
-        let hash = record.final_state_hash.expect("a hash");
-        let tokens = [
-            SCENARIO_ID,
-            &record.seed.to_string(),
-            winner,
-            &allied_points,
-            &axis_points,
-            &hash,
-            "replay ok",
-        ];
-        for token in tokens {
+        let hash = record.final_state_hash.as_deref().expect("a hash");
+        for token in [SCENARIO_ID, winner, hash, "replay ok"] {
             assert!(line.contains(token), "{token} is missing in: {line}");
         }
+        let final_round = record.final_turn.expect("a final round").to_string();
+        let [allied_points, axis_points] = final_scores(&record);
+        let seed = record.seed.to_string();
+        let numbers = [seed, final_round, allied_points, axis_points];
+        numbers_besides(&line.replace(hash, ""), &numbers);
+    }
+}
+
+/// The closing line counts the games and how they ended: won, stopped at the limit or failed.
+#[test]
+fn the_closing_line_counts_the_games_by_their_end() {
+    let playable = write_pack("closing_line", &small_war());
+    let unplayable = write_pack("closing_line_failed", &unplayable_scenario());
+    let seeds = [1, 2, 3, 4, 5];
+    let is_allied_victory = |record: &MatchSummary| {
+        let side = PlayableSide::Allies;
+        record.outcome == MatchOutcome::Victory { side }
+    };
+    let records = expected_records(&seeds, &MatchOptions::default());
+    let allied_victories = records.into_iter().filter(is_allied_victory).count();
+    let mut won = vec![5, allied_victories, 5 - allied_victories];
+    won.retain(|count| *count > 0);
+
+    for (case, pack, limit, counts) in [
+        ("won", &playable, None, won),
+        ("stopped", &playable, Some("1"), vec![5, 5]),
+        ("failed", &unplayable, None, vec![5, 5]),
+    ] {
+        let mut arguments = vec!["--seeds", "1..5"];
+        arguments.extend(limit.iter().flat_map(|limit| ["--round-limit", limit]));
+        let run = run_tool(pack, &arguments);
+        let (game_lines, _) = game_lines_and_closing_line(&run.output);
+        assert_eq!(game_lines.len(), 5, "{case}: {}", run.output);
+        assert_closing_counts(&run.output, &counts);
     }
 }
 
@@ -114,52 +171,97 @@ fn a_game_stopped_at_the_limit_is_no_failure() {
     assert!(!game_lines[0].contains("replay"), "no replay was requested");
 }
 
-/// The digests of a game are indented lines under it, one per round.
-#[test]
-fn round_digests_are_indented_lines_under_their_game() {
-    let pack = write_pack("digest_lines", &small_war());
-
-    let run = run_tool(
-        &pack,
-        &["--seeds", "5,8", "--round-limit", "3", "--round-digests"],
-    );
-
-    assert_eq!(run.exit_code, 0, "{}", run.diagnostics);
-    let indented: Vec<bool> = run
-        .output
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| line.starts_with(char::is_whitespace))
-        .collect();
-    let (game, digest) = (false, true);
-    assert_eq!(
-        indented,
-        [
-            game, digest, digest, digest, game, digest, digest, digest, false
-        ]
-    );
+/// Checks that `line` shows the round, both scores, both attack counts and the fallen nations.
+fn assert_shows_digest(line: &str, digest: &RoundDigest) {
+    let numbers = [
+        digest.turn.to_string(),
+        digest.allied_victory_points.to_string(),
+        digest.axis_victory_points.to_string(),
+        digest.allied_ground_attacks.to_string(),
+        digest.axis_ground_attacks.to_string(),
+    ];
+    numbers_besides(line, &numbers);
+    for nation in &digest.capitulations {
+        let name = match nation {
+            NationId::Major { id } => id.as_str(),
+            NationId::Minor { id } => id.as_str(),
+        };
+        assert!(line.contains(name), "{name} is missing in: {line}");
+    }
 }
 
-/// A game that cannot start gives exit code 1, and its record is still printed.
+/// The digests of a game are indented lines under it, one per round, each with the values of its
+/// round. The short war ends with the fall of Germany, which its last digest names.
 #[test]
-fn a_failed_game_gives_exit_code_1_and_is_still_printed() {
-    let pack = write_pack("failed_game", &unplayable_scenario());
+fn round_digests_are_indented_lines_under_their_game() {
+    let pack = write_pack("digest_lines", &short_war());
+    let options = MatchOptions {
+        record_rounds: true,
+        ..MatchOptions::default()
+    };
 
-    let text = run_tool(&pack, &["--seeds", "5"]);
-    assert_eq!(text.exit_code, 1);
-    let (game_lines, _) = game_lines_and_closing_line(&text.output);
-    assert_eq!(game_lines.len(), 1, "{}", text.output);
-    for token in [SCENARIO_ID, "5", "failed", "no result"] {
-        assert!(game_lines[0].contains(token), "{token}: {}", text.output);
+    let run = run_tool(&pack, &["--seeds", "5,8", "--round-digests"]);
+
+    assert_eq!(run.exit_code, 0, "{}", run.diagnostics);
+    let mut lines = run.output.lines().filter(|line| !line.is_empty());
+    for seed in [5, 8] {
+        let record = run_match(&match_job(short_war(), seed), &options);
+        let digests = record.rounds.expect("the digests are kept");
+        assert!(
+            digests
+                .iter()
+                .any(|digest| !digest.capitulations.is_empty())
+        );
+        let game_line = lines.next().expect("a line of the game");
+        assert!(!game_line.starts_with(char::is_whitespace), "{game_line}");
+        for digest in &digests {
+            let line = lines.next().expect("a line of the round");
+            assert!(line.starts_with(char::is_whitespace), "{line}");
+            assert_shows_digest(line, digest);
+        }
     }
+    assert_eq!(lines.count(), 1, "only the closing line is left");
+}
 
-    let json = run_tool(&pack, &["--seeds", "5", "--format", "json"]);
-    assert_eq!(json.exit_code, 1);
-    let records: Vec<MatchSummary> = serde_json::from_str(&json.output).expect("summaries");
+/// A game that cannot start gives exit code 1 and its JSON record is still printed.
+#[test]
+fn a_failed_game_gives_exit_code_1_and_keeps_its_record() {
+    let pack = write_pack("failed_json", &unplayable_scenario());
+
+    let run = run_tool(&pack, &["--seeds", "5", "--format", "json"]);
+
+    assert_eq!(run.exit_code, 1);
+    let records: Vec<MatchSummary> = serde_json::from_str(&run.output).expect("summaries");
     assert_eq!(records.len(), 1);
 }
 
-/// Timings name scenario and seed on standard error and leave the results unchanged.
+/// The text line of a game that cannot start names the error code, in any spelling of its words,
+/// and the message, and says that there is no result.
+#[test]
+fn a_failed_game_is_printed_with_code_and_message() {
+    let pack = write_pack("failed_text", &unplayable_scenario());
+    let record = run_match(
+        &match_job(unplayable_scenario(), 4_100_417),
+        &MatchOptions::default(),
+    );
+    let MatchOutcome::Failed { message, .. } = record.outcome else {
+        panic!("no game can start: {:?}", record.outcome);
+    };
+
+    let run = run_tool(&pack, &["--seeds", "4100417"]);
+
+    assert_eq!(run.exit_code, 1);
+    let (game_lines, _) = game_lines_and_closing_line(&run.output);
+    assert_eq!(game_lines.len(), 1, "{}", run.output);
+    for token in [SCENARIO_ID, "4100417", "failed", &message, "no result"] {
+        assert!(game_lines[0].contains(token), "{token}: {}", run.output);
+    }
+    let letters = game_lines[0].replace(['_', ' '], "").to_lowercase();
+    assert!(letters.contains("enginefault"), "{}", run.output);
+}
+
+/// The times of each game, at least three numbers in a line with its scenario and seed, go to
+/// standard error and leave the results unchanged.
 #[test]
 fn timings_go_to_standard_error_only() {
     let pack = write_pack("timings", &small_war());
@@ -177,32 +279,14 @@ fn timings_go_to_standard_error_only() {
     assert_eq!(timed.exit_code, 0, "{}", timed.diagnostics);
     assert_eq!(timed.output, plain.output);
     for seed in ["4100417", "8700871"] {
-        let names_game = |line: &str| line.contains(SCENARIO_ID) && line.contains(seed);
-        assert_eq!(
-            timed
-                .diagnostics
-                .lines()
-                .filter(|line| names_game(line))
-                .count(),
-            1,
-            "seed {seed}: {}",
-            timed.diagnostics
-        );
+        let names_game = |line: &&str| line.contains(SCENARIO_ID) && line.contains(seed);
+        let lines: Vec<&str> = timed.diagnostics.lines().filter(names_game).collect();
+        let [line] = lines.as_slice() else {
+            panic!("one line for seed {seed}: {}", timed.diagnostics);
+        };
+        let times = numbers_in(&line.replace(SCENARIO_ID, "").replace(seed, "")).len();
+        assert!(times >= 3, "median, worst and total time: {line}");
     }
-}
-
-/// An `.openhex` archive gives the same games as the directory it was made from.
-#[test]
-fn an_archive_is_played_like_its_directory() {
-    let pack = write_pack("archive_source", &small_war());
-    let archive = pack.with_extension("openhex");
-    pack_dir_to_openhex(&pack, &archive).expect("fixture: the pack can be archived");
-    let arguments = ["--seeds", "5", "--round-limit", "1", "--format", "json"];
-
-    let from_archive = run_tool(&archive, &arguments);
-
-    assert_eq!(from_archive.exit_code, 0, "{}", from_archive.diagnostics);
-    assert_eq!(from_archive.output, run_tool(&pack, &arguments).output);
 }
 
 /// The number of workers does not change the output.

@@ -5,11 +5,15 @@
 
 mod common;
 
-use common::scenario::{MATCH_SEED, at, hex_mut, small_war, start};
+use common::catalog::INFANTRY;
+use common::planning::turn_options;
+use common::scenario::{
+    UK_MAIN, add_city, add_ground_unit, at, front_bundle, hex_mut, small_war, start,
+};
 use common::watched_engine::{EngineCall, Fault, WatchedEngine};
 use fog_of_war::{SimulationEngine, TurnExecutionStage};
 use sim_core::ScenarioBundle;
-use standard_ai::{StandardAiError, StandardAiErrorCode, TurnOptions, play_power_turn};
+use standard_ai::{StandardAiError, StandardAiErrorCode, play_power_turn};
 use turn_engine::{ReplayStep, replay_steps};
 
 /// Plays one turn of the small war on an engine with `fault` and returns the engine and the error.
@@ -24,11 +28,8 @@ fn play_bundle_with_fault(
 ) -> (WatchedEngine, StandardAiError) {
     let mut engine = WatchedEngine::new(start(bundle));
     engine.fault = Some(fault);
-    let options = TurnOptions {
-        match_seed: MATCH_SEED,
-        prior_standing_orders: None,
-    };
-    let error = play_power_turn(&mut engine, &options).expect_err("the injected error is returned");
+    let error =
+        play_power_turn(&mut engine, &turn_options()).expect_err("the injected error is returned");
     assert!(
         engine.calls_after_fault().is_some(),
         "the injected error happened: {error}"
@@ -107,17 +108,22 @@ fn a_stage_that_closes_at_the_second_attempt_leaves_a_usable_session() {
     engine.end_turn().expect("the turn ends");
 }
 
-/// A stage that never closes is tried once more and then reported as possibly unusable.
-#[test]
-fn a_stage_that_never_closes_is_reported() {
-    let (engine, error) = play_with_fault(Fault {
+/// Every attempt to close the strategic stage fails.
+fn stage_never_closes() -> Fault {
+    Fault {
         repeats: true,
         ..single_fault(
             EngineCall::FinishStage2,
             TurnExecutionStage::Stage2Strategic,
             0,
         )
-    });
+    }
+}
+
+/// A stage that never closes is tried once more and then left open.
+#[test]
+fn a_stage_that_never_closes_is_reported() {
+    let (engine, error) = play_with_fault(stage_never_closes());
 
     assert_eq!(error.code, StandardAiErrorCode::EngineFault);
     assert_eq!(error.stage_on_return, None);
@@ -165,6 +171,51 @@ fn an_error_while_a_theatre_acts_is_a_tactical_fault() {
     assert!(!later_calls.contains(&EngineCall::FinishStage2));
     assert!(!later_calls.contains(&EngineCall::ApplyAction));
     engine.end_turn().expect("the turn ends");
+}
+
+/// Builds a Britain whose only unit is the garrison of York, so that its first live action is the
+/// garrison action of the turn player and not one of the executor.
+fn lone_garrison() -> ScenarioBundle {
+    let mut bundle = front_bundle(16, 4);
+    add_city(&mut bundle, at(12, 1), "York", 3);
+    add_ground_unit(&mut bundle, "garrison", INFANTRY, UK_MAIN, at(12, 1));
+    bundle
+}
+
+/// The turn player's own first live view and first live action fail: an engine fault, after which
+/// it makes no call at all, because no stage is open. The turn can be ended.
+#[test]
+fn an_error_of_the_turn_player_in_the_live_stage_is_an_engine_fault() {
+    for call in [EngineCall::ActiveFowView, EngineCall::ApplyAction] {
+        let fault = single_fault(call, TurnExecutionStage::LiveExecution, 0);
+
+        let (mut engine, error) = play_bundle_with_fault(lone_garrison(), fault);
+
+        assert_eq!(error.code, StandardAiErrorCode::EngineFault, "{call:?}");
+        assert_eq!(error.stage_on_return, None, "{call:?}");
+        assert_eq!(engine.calls_after_fault(), Some(vec![]), "{call:?}");
+        engine.end_turn().expect("the turn ends");
+    }
+}
+
+/// Without a closed stage the message warns that the session may be unusable: the stage did not
+/// open, did not close, or was not open.
+#[test]
+fn an_error_without_a_closed_stage_warns_of_an_unusable_session() {
+    for fault in [
+        single_fault(EngineCall::BeginStage2, TurnExecutionStage::TurnStart, 0),
+        stage_never_closes(),
+        single_fault(
+            EngineCall::ActiveFowView,
+            TurnExecutionStage::LiveExecution,
+            0,
+        ),
+    ] {
+        let (_, error) = play_with_fault(fault);
+
+        assert_eq!(error.stage_on_return, None, "{fault:?}");
+        assert!(error.message.contains("unusable"), "{fault:?}: {error}");
+    }
 }
 
 /// The steps of an error are complete: replaying them on a fresh engine gives the same state.

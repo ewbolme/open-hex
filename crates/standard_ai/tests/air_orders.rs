@@ -5,14 +5,16 @@
 
 mod common;
 
-use common::planning::{directive, orders_for, planner_input, theater_orders};
+use common::catalog::{
+    FIGHTER, INFANTRY, NAVAL_PATROL, STRATEGIC_BOMBER, TACTICAL_BOMBER, WING_RANGE,
+};
+use common::planning::{directive, orders_for, planner_input, theater_orders, turn_options};
 use common::scenario::{
-    FIGHTER, INFANTRY, MATCH_SEED, NAVAL_PATROL, STRATEGIC_BOMBER, TACTICAL_BOMBER, UK_MAIN,
-    WING_RANGE, add_air_wing, add_city, add_ground_unit, add_theater, at, front_bundle, give_hexes,
+    UK_MAIN, add_air_wing, add_city, add_ground_unit, add_theater, at, front_bundle, give_hexes,
     hex_mut, set_peace, start,
 };
 use sim_core::{AirDirectiveKind, HexCoord, ScenarioBundle, hex_distance};
-use standard_ai::{TheaterOrders, TurnOptions, plan_theater, play_power_turn};
+use standard_ai::{TheaterOrders, plan_theater, play_power_turn};
 use tactical_executor::{AirWingObjective, OperationalPosture};
 
 /// Hex of the German capital and only capture target unless a test adds another.
@@ -196,31 +198,72 @@ fn a_wing_never_rebases_away_from_its_target() {
     assert_eq!(order.target_hex, base);
 }
 
-/// Strategic bombers interdict around a target without factories, and bomb a hostile factory hex
-/// in range even where the power has no capture target.
-#[test]
-fn strategic_bombers_need_factories_to_bomb() {
-    let mut no_factories = wing_in(Situation::TargetInRange, STRATEGIC_BOMBER);
-    hex_mut(&mut no_factories, BERLIN).civilian_factories = 0;
-    hex_mut(&mut no_factories, BERLIN).military_factories = 0;
-    let mut no_capture_target = wing_in(Situation::TargetInRange, STRATEGIC_BOMBER);
-    no_capture_target.oob.ground_units.clear();
-    // The bomber itself sees the factories now that no ground unit does.
-    let bomber_type = no_capture_target.unit_types.air.get_mut(STRATEGIC_BOMBER);
-    bomber_type.expect("fixture: bomber type").sensor_range = 6;
+/// Places a strategic bomber in range of Berlin that sees as far as it flies, and takes the factories
+/// of Berlin away unless `berlin_has_factories`.
+fn bomber_before_berlin(berlin_has_factories: bool) -> ScenarioBundle {
+    let mut bundle = wing_in(Situation::TargetInRange, STRATEGIC_BOMBER);
+    let bomber_type = bundle.unit_types.air.get_mut(STRATEGIC_BOMBER);
+    bomber_type.expect("fixture: bomber type").sensor_range = WING_RANGE as u8;
+    if !berlin_has_factories {
+        let berlin = hex_mut(&mut bundle, BERLIN);
+        berlin.civilian_factories = 0;
+        berlin.military_factories = 0;
+    }
+    bundle
+}
 
-    for (case, bundle, expected_kind) in [
-        ("no factories", no_factories, AirDirectiveKind::Interdiction),
-        (
-            "no capture target",
-            no_capture_target,
-            AirDirectiveKind::StrategicBombing,
-        ),
+/// Gives Germany a hex with factories in range of [`FRONT_AIRFIELD`].
+fn add_german_works(bundle: &mut ScenarioBundle, hex: HexCoord) {
+    assert!(hex_distance(FRONT_AIRFIELD, hex) <= WING_RANGE, "fixture");
+    give_hexes(bundle, "germany", vec![hex]);
+    hex_mut(bundle, hex).military_factories = 5;
+}
+
+/// Without a hostile factory in range the bombers interdict around the capture target.
+#[test]
+fn strategic_bombers_interdict_when_no_factory_is_in_range() {
+    let order = order_of_only_wing(bomber_before_berlin(false));
+
+    assert_eq!(order.directive, AirDirectiveKind::Interdiction);
+    assert_eq!(order.target_hex, BERLIN);
+}
+
+/// The bombers attack the nearest hostile factories in range, whether or not that hex is the
+/// capture target and even where the power has none.
+#[test]
+fn strategic_bombers_bomb_the_nearest_factories() {
+    let mut elsewhere = bomber_before_berlin(false);
+    add_german_works(&mut elsewhere, at(23, 3));
+    let mut two_sites = bomber_before_berlin(true);
+    add_german_works(&mut two_sites, at(22, 2));
+    let mut no_capture_target = bomber_before_berlin(true);
+    no_capture_target.oob.ground_units.clear();
+
+    for (case, bundle, expected_target) in [
+        ("factories beside the capture target", elsewhere, at(23, 3)),
+        ("two factory hexes", two_sites, at(22, 2)),
+        ("no capture target", no_capture_target, BERLIN),
     ] {
         let order = order_of_only_wing(bundle);
-        assert_eq!(order.directive, expected_kind, "{case}");
-        assert_eq!(order.target_hex, BERLIN, "{case}");
+        assert_eq!(
+            order.directive,
+            AirDirectiveKind::StrategicBombing,
+            "{case}"
+        );
+        assert_eq!(order.target_hex, expected_target, "{case}");
     }
+}
+
+/// A wing without a target stays at its base, although an airfield is in ferry range.
+#[test]
+fn a_wing_without_a_target_does_not_rebase() {
+    let mut bundle = wing_in(Situation::HopAvailable, FIGHTER);
+    bundle.oob.ground_units.clear();
+
+    let order = order_of_only_wing(bundle);
+
+    assert_eq!(order.rebase_to_airfield, None);
+    assert_eq!(order.target_hex, HOME_AIRFIELD);
 }
 
 /// The national focus is the target only in a theatre without ground units; without a focus such
@@ -300,12 +343,8 @@ fn wings_are_ordered_by_identifier_up_to_the_cap() {
 #[test]
 fn wings_beyond_the_cap_are_counted_in_the_report() {
     let mut engine = start(crowded_airfield());
-    let options = TurnOptions {
-        match_seed: MATCH_SEED,
-        prior_standing_orders: None,
-    };
 
-    let report = play_power_turn(&mut engine, &options).expect("the turn is played");
+    let report = play_power_turn(&mut engine, &turn_options()).expect("the turn is played");
 
     assert_eq!(report.units_without_orders, 2);
 }

@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::scenario::{match_job, short_war, small_war};
+use common::scenario::{MATCH_SEED, match_job, short_war, small_war};
 use sim_core::PlayableSide;
 use standard_ai::{MatchOptions, MatchOutcome, MatchSummary, run_match};
 
@@ -15,7 +15,7 @@ const MAX_ROUNDS: u32 = 4;
 
 /// Plays the small war with `options`.
 fn play_small_war(options: &MatchOptions) -> MatchSummary {
-    run_match(&match_job(small_war(), 1939), options)
+    run_match(&match_job(small_war(), MATCH_SEED), options)
 }
 
 /// Options that stop the game after `round_limit`.
@@ -53,7 +53,7 @@ fn taking_the_enemy_capital_wins_the_game() {
     let bundle = short_war();
     let max_rounds = bundle.meta.calendar.max_rounds;
 
-    let summary = run_match(&match_job(bundle, 1939), &MatchOptions::default());
+    let summary = run_match(&match_job(bundle, MATCH_SEED), &MatchOptions::default());
 
     assert_eq!(
         summary.outcome,

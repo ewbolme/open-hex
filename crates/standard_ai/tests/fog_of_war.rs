@@ -5,14 +5,17 @@
 
 mod common;
 
-use common::planning::{directives, directives_for, planner_input, strategic_candidates};
+use common::catalog::{FIGHTER, INFANTRY};
+use common::planning::{
+    directives, directives_for, planner_input, strategic_candidates, turn_options,
+};
 use common::scenario::{
-    FIGHTER, GERMANY_MAIN, INFANTRY, MATCH_SEED, UK_MAIN, add_air_wing, add_ground_unit, at,
-    front_bundle, give_hexes, hex_mut, rectangle, small_war, start,
+    GERMANY_MAIN, UK_MAIN, add_air_wing, add_ground_unit, at, front_bundle, give_hexes, hex_mut,
+    rectangle, small_war, start,
 };
 use common::watched_engine::{EngineCall, WatchedEngine};
 use fog_of_war::SimulationEngine;
-use standard_ai::{TheaterOrders, TurnOptions, plan_theater, play_power_turn};
+use standard_ai::{TheaterOrders, plan_theater, play_power_turn};
 use turn_engine::TurnEngine;
 
 /// Methods that INV-4 lets the turn player call, and `state_hash`, which the executor calls.
@@ -32,14 +35,6 @@ const ALLOWED_CALLS: [EngineCall; 14] = [
     EngineCall::ApplyAction,
     EngineCall::StateHash,
 ];
-
-/// Options without prior orders.
-fn options() -> TurnOptions {
-    TurnOptions {
-        match_seed: MATCH_SEED,
-        prior_standing_orders: None,
-    }
-}
 
 /// Plans every theatre of the active power from its own directives.
 fn all_theater_orders(engine: &TurnEngine) -> Vec<TheaterOrders> {
@@ -61,7 +56,7 @@ fn the_turn_player_calls_only_the_allowed_methods() {
     for power in ["uk", "germany"] {
         let mut watched = WatchedEngine::new(engine);
 
-        play_power_turn(&mut watched, &options()).expect("the turn is played");
+        play_power_turn(&mut watched, &turn_options()).expect("the turn is played");
 
         let mut forbidden_calls = watched.calls();
         forbidden_calls.retain(|call| !ALLOWED_CALLS.contains(call));
@@ -143,8 +138,9 @@ fn unseen_enemies_do_not_change_the_plans() {
 fn unseen_enemies_do_not_change_a_played_turn() {
     let [mut with_hidden, mut without_hidden] = games_with_and_without_hidden_forces();
 
-    let report_with_hidden = play_power_turn(&mut with_hidden, &options()).expect("the turn");
-    let report_without_hidden = play_power_turn(&mut without_hidden, &options()).expect("the turn");
+    let report_with_hidden = play_power_turn(&mut with_hidden, &turn_options()).expect("the turn");
+    let report_without_hidden =
+        play_power_turn(&mut without_hidden, &turn_options()).expect("the turn");
 
     assert_eq!(report_with_hidden, report_without_hidden);
 }

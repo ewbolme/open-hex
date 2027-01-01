@@ -1,5 +1,5 @@
-//! The `--seeds` and `--scenario` arguments of `standard-ai-batch`: accepted lists, and exit code
-//! 2 for a list or a scenario at fault (design §2.2.6).
+//! The `--seeds` and `--scenario` arguments of `standard-ai-batch`: accepted lists and both forms of
+//! a scenario, and exit code 2 for a list or a scenario at fault (design §2.2.6).
 
 #![cfg(feature = "cli")]
 #![cfg(not(target_arch = "wasm32"))]
@@ -11,6 +11,7 @@ use std::process::Command;
 
 use common::scenario::small_war;
 use common::tool::{ToolRun, run_tool, write_pack};
+use scenario_schema::pack_dir_to_openhex;
 use standard_ai::MatchSummary;
 
 /// Runs the tool for one round per game on the small war with the given seed list.
@@ -68,6 +69,11 @@ fn a_bad_seed_list_gives_exit_code_2_and_names_the_entry() {
             "{case}: {}",
             run.diagnostics
         );
+        assert!(
+            seeds == named_entry || !run.diagnostics.contains(seeds),
+            "{case}: the message repeats the whole list: {}",
+            run.diagnostics
+        );
         assert_eq!(run.output, "", "{case}");
     }
 }
@@ -89,6 +95,23 @@ fn a_scenario_that_cannot_be_loaded_gives_exit_code_2() {
         );
         assert_eq!(run.output, "");
     }
+}
+
+/// An `.openhex` archive gives the same games as the directory it was made from.
+#[test]
+fn an_archive_is_played_like_its_directory() {
+    let pack = write_pack("archive_source", &small_war());
+    let archive = pack.with_extension("openhex");
+    if archive.exists() {
+        std::fs::remove_file(&archive).expect("fixture: the old archive can be removed");
+    }
+    pack_dir_to_openhex(&pack, &archive).expect("fixture: the pack can be archived");
+    let arguments = ["--seeds", "5", "--round-limit", "1", "--format", "json"];
+
+    let from_archive = run_tool(&archive, &arguments);
+
+    assert_eq!(from_archive.exit_code, 0, "{}", from_archive.diagnostics);
+    assert_eq!(from_archive.output, run_tool(&pack, &arguments).output);
 }
 
 /// The built program passes the exit code and the message on to its caller.

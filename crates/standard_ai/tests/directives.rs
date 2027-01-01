@@ -7,27 +7,15 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use common::catalog::INFANTRY;
 use common::planning::{directives, directives_for, planner_input};
 use common::scenario::{
-    GERMANY_MAIN, INFANTRY, UK_MAIN, add_ground_unit, add_theater, at, front_bundle, give_hexes,
-    hex_mut, make_sea, set_ground_strength, set_peace, slug, start,
+    UK_MAIN, add_ground_unit, add_theater, at, duel, front_bundle, give_hexes, hex_mut, make_sea,
+    set_peace, slug, start,
 };
-use sim_core::{HexCoord, ScenarioBundle, hex_distance};
+use sim_core::{RoleArchetype, ScenarioBundle, hex_distance};
 use standard_ai::{PlannerInput, TheaterDirectivePlan, plan_theater};
 use tactical_executor::OperationalPosture;
-
-/// Places one British unit at `unit_hex` and, in Berlin at `(15, 0)`, one German unit of the given
-/// strength.
-fn duel(unit_hex: HexCoord, british_bps: u16, german_bps: Option<u16>) -> ScenarioBundle {
-    let mut bundle = front_bundle(16, 4);
-    add_ground_unit(&mut bundle, "british", INFANTRY, UK_MAIN, unit_hex);
-    set_ground_strength(&mut bundle, "british", british_bps);
-    if let Some(strength_bps) = german_bps {
-        add_ground_unit(&mut bundle, "german", INFANTRY, GERMANY_MAIN, at(15, 0));
-        set_ground_strength(&mut bundle, "german", strength_bps);
-    }
-    bundle
-}
 
 /// Names the theatres that the plan marks as the main effort.
 fn main_efforts(plan: &TheaterDirectivePlan) -> Vec<&str> {
@@ -39,7 +27,8 @@ fn main_efforts(plan: &TheaterDirectivePlan) -> Vec<&str> {
 }
 
 /// The posture follows the table of §2.3.2. Both sides use the same unit type, so the strength
-/// ratio is the ratio of the strengths, and each case lies far from the limits of its row.
+/// ratio is the ratio of the strengths, and each case lies far from the limits of its row, which
+/// `posture_boundaries.rs` covers.
 #[test]
 fn posture_follows_the_situation_of_the_theatre() {
     use OperationalPosture::{Balanced, Defensive, Hold, Offensive};
@@ -171,10 +160,8 @@ fn a_hostile_hex_across_water_is_not_in_reach() {
     );
 }
 
-/// Two theatres with equally good targets: every seed gives the same answer twice, and over many
-/// seeds each of the two is drawn.
-#[test]
-fn equal_scores_are_broken_by_a_repeatable_draw_from_the_seed() {
+/// Builds two British theatres that are equally far from Berlin, their only target.
+fn two_equal_theaters() -> ScenarioBundle {
     let mut bundle = front_bundle(16, 4);
     add_theater(&mut bundle, "uk", "uk_second");
     add_ground_unit(&mut bundle, "first", INFANTRY, UK_MAIN, at(12, 0));
@@ -185,7 +172,14 @@ fn equal_scores_are_broken_by_a_repeatable_draw_from_the_seed() {
         hex_distance(at(12, 1), berlin),
         "fixture: both units are equally far from Berlin"
     );
-    let engine = start(bundle);
+    bundle
+}
+
+/// Two theatres with equally good targets: every seed gives the same answer twice, and over many
+/// seeds each of the two is drawn.
+#[test]
+fn equal_scores_are_broken_by_a_repeatable_draw_from_the_seed() {
+    let engine = start(two_equal_theaters());
 
     let mut drawn = BTreeSet::new();
     for match_seed in 0..32 {
@@ -228,6 +222,23 @@ fn a_theatre_without_commander_gets_a_derived_role() {
     let ground_plan = orders.plan.and_then(|bundle| bundle.operational);
     let ground_plan = ground_plan.expect("the theatre attacks Berlin");
     assert_eq!(ground_plan.role_id, directive.role_id);
+}
+
+/// A topology that binds no high-command role still lets the main effort be drawn.
+#[test]
+fn a_power_without_a_high_command_role_draws_its_main_effort() {
+    let engine = start(two_equal_theaters());
+    let mut role_topology = engine_topology(&engine);
+    let britain = role_topology.major_powers.get_mut("uk").expect("fixture");
+    britain
+        .roles
+        .retain(|_, binding| binding.archetype != RoleArchetype::HighCommand);
+    let input = PlannerInput {
+        role_topology: &role_topology,
+        ..planner_input(&engine)
+    };
+
+    assert_eq!(main_efforts(&directives_for(&input)).len(), 1);
 }
 
 /// Copies the staff topology of a running game.

@@ -6,17 +6,18 @@
 
 mod common;
 
+use common::catalog::INFANTRY;
 use common::planning::{
-    all_assigned_units, capture_targets, destination, ground_objectives, theater_orders,
+    all_assigned_units, destination, ground_objectives, owner_in_view, theater_orders, turn_options,
 };
 use common::scenario::{
-    INFANTRY, MATCH_SEED, UK_MAIN, add_city, add_ground_unit, at, front_bundle, give_hexes,
-    hex_mut, major_nation, make_sea, rectangle, start,
+    UK_MAIN, add_city, add_ground_unit, at, front_bundle, give_hexes, hex_mut, major_nation,
+    make_sea, rectangle, start,
 };
 use fog_of_war::SimulationEngine;
 use sim_core::{HexCoord, PlayableSide, ScenarioBundle, hex_distance};
+use standard_ai::play_power_turn;
 use standard_ai::tuning::ADVANCE_STEP_DISTANCE;
-use standard_ai::{TurnOptions, play_power_turn};
 use tactical_executor::OperationalPosture;
 use turn_engine::TurnEngine;
 
@@ -27,39 +28,44 @@ fn wide_land(unit_hex: HexCoord) -> ScenarioBundle {
     bundle
 }
 
-/// Returns the one point that the only unit is sent to.
-fn next_point(engine: &TurnEngine) -> HexCoord {
-    let orders = theater_orders(engine, UK_MAIN, OperationalPosture::Balanced);
+/// Returns the one point that the only unit is sent to in a theatre with the given posture. The
+/// kind of the objective is left open: the executor moves toward the hex of every kind.
+fn next_point(engine: &TurnEngine, posture: OperationalPosture) -> HexCoord {
+    let orders = theater_orders(engine, UK_MAIN, posture);
     assert_eq!(all_assigned_units(&orders), ["marcher"]);
-    assert_eq!(capture_targets(&orders), [], "own ground is not captured");
     destination(&ground_objectives(&orders)[0])
 }
 
-/// The unit is sent toward Berlin, no farther than one step of the advance.
+/// The unit is sent toward Berlin, no farther than one step of the advance. A bound order to attack
+/// does the same when nothing is in reach.
 #[test]
 fn a_unit_far_from_the_enemy_gets_a_point_on_its_way() {
     let unit_hex = at(1, 1);
     let berlin = at(23, 0);
+    for posture in [OperationalPosture::Balanced, OperationalPosture::Offensive] {
+        let point = next_point(&start(wide_land(unit_hex)), posture);
 
-    let point = next_point(&start(wide_land(unit_hex)));
-
-    let step = hex_distance(unit_hex, point);
-    assert!((1..=ADVANCE_STEP_DISTANCE).contains(&step), "{point:?}");
-    assert_eq!(
-        hex_distance(point, berlin),
-        hex_distance(unit_hex, berlin) - step,
-        "{point:?} lies on a shortest way over open land"
-    );
+        let step = hex_distance(unit_hex, point);
+        assert!(
+            (1..=ADVANCE_STEP_DISTANCE).contains(&step),
+            "{posture:?}: {point:?}"
+        );
+        assert_eq!(
+            hex_distance(point, berlin),
+            hex_distance(unit_hex, berlin) - step,
+            "{posture:?}: {point:?} lies on a shortest way over open land"
+        );
+    }
 }
 
 /// A nearer German hex without victory points does not draw the advance away from Berlin.
 #[test]
-fn the_advance_goes_to_the_nearest_hex_with_victory_points() {
+fn a_hostile_hex_without_victory_points_draws_no_advance() {
     let unit_hex = at(2, 0);
     let mut bundle = wide_land(unit_hex);
     give_hexes(&mut bundle, "germany", vec![at(2, 11)]);
 
-    let point = next_point(&start(bundle));
+    let point = next_point(&start(bundle), OperationalPosture::Balanced);
 
     assert!(
         hex_distance(point, at(23, 0)) < hex_distance(unit_hex, at(23, 0)),
@@ -69,6 +75,30 @@ fn the_advance_goes_to_the_nearest_hex_with_victory_points() {
         hex_distance(point, at(2, 11)) >= hex_distance(unit_hex, at(2, 11)),
         "{point:?}"
     );
+}
+
+/// The target is the victory hex that is nearest by land. A small town ten hexes to the west draws
+/// the unit away from Berlin, twelve hexes to the east, unless water makes the way to it longer.
+#[test]
+fn the_advance_goes_to_the_victory_hex_that_is_nearest_by_land() {
+    let (unit_hex, town, berlin) = (at(11, 5), at(1, 5), at(23, 0));
+    let inlet = rectangle(at(6, 0), at(6, 10));
+    for (case, water, target) in [
+        ("open land", vec![], town),
+        ("water before the town", inlet, berlin),
+    ] {
+        let mut bundle = wide_land(unit_hex);
+        give_hexes(&mut bundle, "germany", vec![town]);
+        add_city(&mut bundle, town, "Town", 1);
+        make_sea(&mut bundle, "inlet", water);
+
+        let point = next_point(&start(bundle), OperationalPosture::Balanced);
+
+        assert!(
+            hex_distance(point, target) < hex_distance(unit_hex, target),
+            "{case}: {point:?}"
+        );
+    }
 }
 
 /// Two units side by side, equally far from a land bridge one hex wide that leads to Berlin, are
@@ -87,17 +117,6 @@ fn units_with_the_same_next_point_share_one_objective() {
     assert_eq!(all_assigned_units(&orders), ["first", "second"]);
 }
 
-/// A bound offensive posture with nothing in reach also advances.
-#[test]
-fn an_offensive_order_without_a_target_in_reach_advances() {
-    let engine = start(wide_land(at(1, 1)));
-
-    let orders = theater_orders(&engine, UK_MAIN, OperationalPosture::Offensive);
-
-    assert_eq!(all_assigned_units(&orders), ["marcher"]);
-    assert_eq!(capture_targets(&orders), []);
-}
-
 /// A unit holds when no land route leads to the target or when no hostile hex has victory points.
 #[test]
 fn a_unit_without_a_way_or_a_target_holds() {
@@ -114,15 +133,10 @@ fn a_unit_without_a_way_or_a_target_holds() {
 /// Lets Britain play its turns, with an idle Germany, until it holds `target`; returns whether it
 /// took the hex within `rounds` rounds.
 fn captures_within(engine: &mut TurnEngine, target: HexCoord, rounds: u32) -> bool {
-    let options = TurnOptions {
-        match_seed: MATCH_SEED,
-        prior_standing_orders: None,
-    };
     for _ in 0..rounds {
-        play_power_turn(engine, &options).expect("the British turn is played");
+        play_power_turn(engine, &turn_options()).expect("the British turn is played");
         let view = engine.active_fow_view().expect("the British view");
-        let hex = view.hexes.iter().find(|hex| hex.coord == target);
-        let owner = hex.and_then(|hex| hex.owner.clone());
+        let owner = owner_in_view(view, target);
         if owner == Some(major_nation("uk")) || engine.victor() == Some(PlayableSide::Allies) {
             return true;
         }

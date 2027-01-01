@@ -1,105 +1,29 @@
-//! Ground orders of `plan_theater` at the front: garrisons, capture targets, defence and theatres
-//! that only hold (design §2.2.3 and §2.3.2, goal G-4). Advances are in `advance_orders.rs`.
+//! Ground orders of `plan_theater` at the front: capture targets, defence, theatres that only hold
+//! and the caps of a plan (design §2.2.3 and §2.3.2, goal G-4). Garrisons are in
+//! `garrison_orders.rs` and advances in `advance_orders.rs`.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
+use common::catalog::{ARMOR, FIGHTER, INFANTRY};
 use common::planning::{
-    all_assigned_units, assigned_units, capture_targets, destination, ground_objectives,
-    orders_for, planner_input, theater_orders,
+    all_assigned_units, assigned_units, british_orders, capture_targets, destination,
+    ground_objectives, orders_for, owner_in_view, planner_input, turn_options,
 };
 use common::scenario::{
-    ARMOR, FIGHTER, GERMANY_MAIN, INFANTRY, UK_MAIN, add_air_wing, add_city, add_ground_unit, at,
-    front_bundle, give_hexes, major_nation, make_sea, set_peace, slug, start,
+    GERMANY_MAIN, UK_MAIN, add_air_wing, add_city, add_ground_unit, at, front_bundle,
+    front_with_units, give_hexes, major_nation, make_sea, set_peace, slug, start,
 };
+use common::standing_orders::{high_command_summary, standing_order};
 use fog_of_war::{DetailedGroundUnitView, FowView, GroundUnitLocationView};
-use sim_core::{GroundAction, ScenarioBundle, TurnAction, hex_distance};
-use standard_ai::tuning::{GARRISON_THREAT_DISTANCE, MAX_OFFENSIVE_CAPTURE_TARGETS};
-use standard_ai::{PlannerInput, TheaterOrders};
-use tactical_executor::{GroundObjective, OperationalPosture};
+use sim_core::{ScenarioBundle, hex_distance};
+use standard_ai::tuning::MAX_OFFENSIVE_CAPTURE_TARGETS;
+use standard_ai::{PlannerInput, TurnOptions, play_power_turn};
+use tactical_executor::{
+    GroundObjective, MAX_ASSIGNED_UNITS_PER_OBJECTIVE, MAX_PLAN_OBJECTIVES, OperationalPosture,
+};
 use turn_engine::TurnEngine;
-
-/// Most ground objectives in one plan, a cap of the tactical executor.
-const MAX_OBJECTIVES: usize = 128;
-/// Most units in one ground objective, a cap of the tactical executor.
-const MAX_ASSIGNED_UNITS: usize = 256;
-
-/// Builds a front of 16 by 4 hexes with Berlin at `(15, 0)` and British units at the given hexes,
-/// named `unit_0`, `unit_1` and so on.
-fn front_with_units(unit_hexes: &[(u16, u16)]) -> ScenarioBundle {
-    let mut bundle = front_bundle(16, 4);
-    for (number, &(x, y)) in unit_hexes.iter().enumerate() {
-        add_ground_unit(
-            &mut bundle,
-            &format!("unit_{number}"),
-            INFANTRY,
-            UK_MAIN,
-            at(x, y),
-        );
-    }
-    bundle
-}
-
-/// Plans `uk_main` with `posture`.
-fn british_orders(engine: &TurnEngine, posture: OperationalPosture) -> TheaterOrders {
-    theater_orders(engine, UK_MAIN, posture)
-}
-
-/// Lists the units that the garrison actions entrench.
-fn entrenched_garrisons(orders: &TheaterOrders) -> Vec<&str> {
-    orders
-        .garrison_actions
-        .iter()
-        .map(|action| match action {
-            TurnAction::Ground {
-                action: GroundAction::EntrenchUnit { unit_id },
-            } => unit_id.as_str(),
-            other => panic!("a garrison action only entrenches: {other:?}"),
-        })
-        .collect()
-}
-
-/// The unit on a threatened victory hex entrenches there and no objective names it, while the
-/// free unit beside it attacks.
-#[test]
-fn a_garrison_entrenches_and_stays_out_of_the_objectives() {
-    let mut bundle = front_with_units(&[(12, 1), (12, 2)]);
-    add_city(&mut bundle, at(12, 1), "York", 3);
-
-    let orders = british_orders(&start(bundle), OperationalPosture::Offensive);
-
-    assert_eq!(entrenched_garrisons(&orders), ["unit_0"]);
-    assert_eq!(all_assigned_units(&orders), ["unit_1"]);
-}
-
-/// A victory hex far from every enemy needs no garrison, so its unit is free.
-#[test]
-fn a_unit_on_a_safe_victory_hex_is_free() {
-    let safe_hex = at(9, 1);
-    assert!(hex_distance(safe_hex, at(15, 0)) > GARRISON_THREAT_DISTANCE);
-    let mut bundle = front_with_units(&[(9, 1)]);
-    add_city(&mut bundle, safe_hex, "York", 3);
-
-    let orders = british_orders(&start(bundle), OperationalPosture::Offensive);
-
-    assert!(entrenched_garrisons(&orders).is_empty());
-    assert_eq!(all_assigned_units(&orders), ["unit_0"]);
-}
-
-/// An attacking theatre sends nobody to a threatened victory hex on which no unit stands.
-#[test]
-fn no_unit_marches_to_an_empty_victory_hex() {
-    let mut bundle = front_with_units(&[(12, 1), (12, 2)]);
-    add_city(&mut bundle, at(13, 2), "York", 3);
-
-    let orders = british_orders(&start(bundle), OperationalPosture::Offensive);
-
-    let objectives = ground_objectives(&orders);
-    assert!(!objectives.is_empty());
-    assert!(objectives.iter().all(|goal| destination(goal) != at(13, 2)));
-    assert!(entrenched_garrisons(&orders).is_empty());
-}
 
 /// Builds a front on which six German hexes lie in reach of six British units.
 fn broad_front() -> ScenarioBundle {
@@ -125,8 +49,7 @@ fn an_offensive_takes_the_best_few_targets() {
     assert!(targets.contains(&at(15, 0)), "{targets:?}");
     let view = planner_input(&engine).view;
     for target in targets {
-        let hex = view.hexes.iter().find(|hex| hex.coord == target);
-        let owner = hex.and_then(|hex| hex.owner.clone());
+        let owner = owner_in_view(view, target);
         assert_eq!(owner, Some(major_nation("germany")));
     }
 }
@@ -149,6 +72,31 @@ fn every_free_unit_is_assigned_once() {
     assert_eq!(
         all_assigned_units(&orders),
         ["unit_0", "unit_1", "unit_2", "unit_3", "unit_4", "unit_5"]
+    );
+}
+
+/// Two targets eleven hexes apart, each with a unit before it: every unit gets the nearer one.
+#[test]
+fn free_units_are_split_among_the_targets_by_distance() {
+    let mut bundle = front_bundle(16, 12);
+    let southern_target = at(15, 11);
+    give_hexes(&mut bundle, "germany", vec![southern_target]);
+    add_ground_unit(&mut bundle, "northern", INFANTRY, UK_MAIN, at(12, 0));
+    add_ground_unit(&mut bundle, "southern", INFANTRY, UK_MAIN, at(12, 11));
+
+    let orders = british_orders(&start(bundle), OperationalPosture::Offensive);
+
+    let mut assignments: Vec<_> = ground_objectives(&orders)
+        .iter()
+        .map(|goal| (destination(goal), assigned_units(goal).to_vec()))
+        .collect();
+    assignments.sort();
+    assert_eq!(
+        assignments,
+        [
+            (at(15, 0), vec![slug("northern")]),
+            (southern_target, vec![slug("southern")]),
+        ]
     );
 }
 
@@ -190,7 +138,8 @@ fn only_ready_units_get_orders() {
     }
 }
 
-/// A defending theatre holds own hexes, entrenches there and attacks nothing.
+/// A defending theatre without victory hexes holds own hexes beside the enemy in Berlin, entrenches
+/// there and attacks nothing.
 #[test]
 fn a_defensive_theatre_holds_and_entrenches_own_hexes() {
     let mut bundle = front_with_units(&[(12, 1), (12, 2)]);
@@ -210,7 +159,7 @@ fn a_defensive_theatre_holds_and_entrenches_own_hexes() {
             panic!("a defender only holds: {objective:?}");
         };
         assert!(entrench);
-        assert_ne!(target_hex, at(15, 0), "Berlin is not an own hex");
+        assert_eq!(hex_distance(target_hex, at(15, 0)), 1, "{target_hex:?}");
     }
 }
 
@@ -278,10 +227,14 @@ fn a_plan_is_addressed_to_its_theatre_and_round() {
     assert_eq!(ground_plan.posture, OperationalPosture::Offensive);
 }
 
-/// Builds a defence of 160 British units against one German unit in Berlin.
+/// British units in [`crowded_defence`].
+const CROWD: u16 = 160;
+
+/// Builds a defence of more British units than one plan has objectives against one German unit in
+/// Berlin.
 fn crowded_defence() -> ScenarioBundle {
     let mut bundle = front_bundle(16, 12);
-    for number in 0..160 {
+    for number in 0..CROWD {
         let hex = at(number % 14, number / 14);
         add_ground_unit(
             &mut bundle,
@@ -295,19 +248,47 @@ fn crowded_defence() -> ScenarioBundle {
     bundle
 }
 
-/// A defence with more units than the executor takes objectives stays within its caps.
+/// A defence with more units than the executor takes objectives stays within its caps and leaves
+/// units out only when it is at one.
 #[test]
 fn a_ground_plan_keeps_to_the_caps_of_the_executor() {
     let orders = british_orders(&start(crowded_defence()), OperationalPosture::Defensive);
 
     let objectives = ground_objectives(&orders);
-    assert!(!objectives.is_empty());
-    assert!(objectives.len() <= MAX_OBJECTIVES, "{}", objectives.len());
+    let named = all_assigned_units(&orders).len();
+    assert!(
+        objectives.len() <= MAX_PLAN_OBJECTIVES,
+        "{}",
+        objectives.len()
+    );
+    assert!(
+        named == usize::from(CROWD) || objectives.len() == MAX_PLAN_OBJECTIVES,
+        "{named} units in {} objectives",
+        objectives.len()
+    );
     assert!(
         objectives
             .iter()
-            .all(|goal| assigned_units(goal).len() <= MAX_ASSIGNED_UNITS)
+            .all(|goal| assigned_units(goal).len() <= MAX_ASSIGNED_UNITS_PER_OBJECTIVE)
     );
+}
+
+/// The turn player counts the units that a crowded defence, here one that High Command orders,
+/// leaves without an order.
+#[test]
+fn units_beyond_the_caps_are_counted_in_the_report() {
+    let mut engine = start(crowded_defence());
+    let orders = british_orders(&engine, OperationalPosture::Defensive);
+    let left_out = usize::from(CROWD) - all_assigned_units(&orders).len();
+    let defend = standing_order(UK_MAIN, OperationalPosture::Defensive, 1);
+    let options = TurnOptions {
+        prior_standing_orders: Some(high_command_summary(1, vec![defend])),
+        ..turn_options()
+    };
+
+    let report = play_power_turn(&mut engine, &options).expect("the turn is played");
+
+    assert_eq!(report.units_without_orders as usize, left_out);
 }
 
 /// When the caps leave units without an order, these are the ones farthest from the enemy.

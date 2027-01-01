@@ -95,6 +95,25 @@ fn every_game_replays_to_the_same_hash() {
     }
 }
 
+/// Germany is at war and in contact by land for ten rounds or more in every game, so the two checks
+/// below cannot pass for want of a power that they apply to.
+#[test]
+fn germany_fights_long_enough_to_be_held_to_the_activity_goal() {
+    for game in recorded_games() {
+        let germany = game
+            .power_activity
+            .iter()
+            .find(|activity| activity.major_power_id.as_str() == "germany")
+            .unwrap_or_else(|| panic!("seed {}: no record of Germany", game.seed));
+        assert!(
+            germany.rounds_at_war >= ROUNDS_THAT_OBLIGE
+                && germany.rounds_with_land_contact >= ROUNDS_THAT_OBLIGE,
+            "seed {}: {germany:?}",
+            game.seed
+        );
+    }
+}
+
 /// A power that is at war for ten rounds or more orders production and invests in research.
 #[test]
 fn powers_at_war_produce_and_do_research() {

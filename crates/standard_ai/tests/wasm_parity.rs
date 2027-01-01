@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::scenario::{match_job, small_war};
+use common::scenario::{MATCH_SEED, match_job, small_war};
 use standard_ai::{MatchOptions, MatchOutcome, run_match};
 
 /// A small game ends with a victor, its log replays to the same hash, and a second game is equal.
@@ -15,7 +15,7 @@ fn a_small_game_is_played_and_repeated() {
         verify_replay: true,
         ..MatchOptions::default()
     };
-    let job = match_job(small_war(), 1939);
+    let job = match_job(small_war(), MATCH_SEED);
 
     let summary = run_match(&job, &options);
 

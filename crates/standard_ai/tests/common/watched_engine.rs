@@ -89,6 +89,8 @@ pub struct WatchedEngine {
     calls: RefCell<Vec<EngineCall>>,
     counted_calls: Cell<usize>,
     calls_before_fault: Cell<Option<usize>>,
+    last_validated_action: RefCell<Option<TurnAction>>,
+    unvalidated_actions: Vec<TurnAction>,
 }
 
 impl WatchedEngine {
@@ -101,6 +103,8 @@ impl WatchedEngine {
             calls: RefCell::new(Vec::new()),
             counted_calls: Cell::new(0),
             calls_before_fault: Cell::new(None),
+            last_validated_action: RefCell::new(None),
+            unvalidated_actions: Vec::new(),
         }
     }
 
@@ -113,6 +117,11 @@ impl WatchedEngine {
     pub fn calls_after_fault(&self) -> Option<Vec<EngineCall>> {
         let first_later_call = self.calls_before_fault.get()? + 1;
         Some(self.calls.borrow()[first_later_call..].to_vec())
+    }
+
+    /// Lists the actions that were applied although another action, or none, was validated last.
+    pub fn unvalidated_actions(&self) -> &[TurnAction] {
+        &self.unvalidated_actions
     }
 
     /// Records `call`.
@@ -145,6 +154,11 @@ impl WatchedEngine {
             message: "injected engine error",
         })
     }
+}
+
+/// Builds the refusal of an action that [`WatchedEngine::refuses`] names.
+fn injected_refusal() -> ValidationError {
+    ValidationError::new(ValidationErrorCode::RuleViolation, "injected refusal")
 }
 
 impl SimulationEngine for WatchedEngine {
@@ -257,11 +271,9 @@ impl SimulationEngine for WatchedEngine {
 
     fn validate_action(&self, action: &TurnAction) -> Result<(), ValidationError> {
         self.record(EngineCall::ValidateAction);
+        self.last_validated_action.replace(Some(action.clone()));
         if (self.refuses)(action) {
-            return Err(ValidationError::new(
-                ValidationErrorCode::RuleViolation,
-                "injected refusal",
-            ));
+            return Err(injected_refusal());
         }
         self.engine.validate_action(action)
     }
@@ -269,11 +281,11 @@ impl SimulationEngine for WatchedEngine {
     fn apply_action(&mut self, action: &TurnAction) -> Result<ApplyActionResult, ApplyActionError> {
         self.record_or_fail(EngineCall::ApplyAction)
             .map_err(ApplyActionError::Engine)?;
+        if self.last_validated_action.take().as_ref() != Some(action) {
+            self.unvalidated_actions.push(action.clone());
+        }
         if (self.refuses)(action) {
-            return Err(ApplyActionError::Validation(ValidationError::new(
-                ValidationErrorCode::RuleViolation,
-                "injected refusal",
-            )));
+            return Err(ApplyActionError::Validation(injected_refusal()));
         }
         self.engine.apply_action(action)
     }

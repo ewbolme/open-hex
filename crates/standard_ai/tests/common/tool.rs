@@ -35,9 +35,12 @@ pub fn run_tool(scenario: &Path, arguments: &[&str]) -> ToolRun {
 }
 
 /// Writes `bundle` as a pack directory and returns its path. `label` names the directory and must
-/// be unique among all tests.
+/// be unique among all tests. What an earlier test run left there is removed first.
 pub fn write_pack(label: &str, bundle: &ScenarioBundle) -> PathBuf {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(label);
+    if directory.exists() {
+        fs::remove_dir_all(&directory).expect("fixture: the old pack can be removed");
+    }
     fs::create_dir_all(directory.join("data")).expect("fixture: the pack directory");
     let write = |name: &str, content: Vec<u8>| {
         fs::write(directory.join(name), content).expect("fixture: a pack file");
@@ -127,8 +130,13 @@ fn map_file(bundle: &ScenarioBundle) -> RawMapSpec {
     }
 }
 
-/// Converts the economy to the form that packs have on disk; the small scenarios have no deposit.
+/// Converts the economy to the form that packs have on disk. It writes no deposits, so it refuses a
+/// scenario that has some.
 fn economy_file(bundle: &ScenarioBundle) -> RawEconomySpec {
+    assert!(
+        bundle.economy.deposit_hexes.is_empty(),
+        "fixture: a pack is written without deposits"
+    );
     RawEconomySpec {
         initial_stockpiles: bundle.economy.initial_stockpiles.clone(),
         factory_rules: bundle.economy.factory_rules.clone(),

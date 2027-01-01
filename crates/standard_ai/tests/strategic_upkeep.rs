@@ -5,10 +5,11 @@
 
 mod common;
 
+use common::catalog::{DESTROYER, FIGHTER, INFANTRY};
 use common::planning::{economy_actions, strategic_candidates};
 use common::scenario::{
-    DESTROYER, FIGHTER, INFANTRY, UK_MAIN, add_air_wing, add_ground_unit, add_port_ship, at,
-    front_bundle, hex_mut, make_sea, set_british_factories, set_ground_strength, set_peace, start,
+    UK_MAIN, add_air_wing, add_ground_unit, add_port_ship, at, front_bundle, hex_mut, make_sea,
+    set_british_factories, set_ground_strength, set_peace, start,
 };
 use sim_core::{EconomyAction, ScenarioBundle};
 use standard_ai::tuning::{MAX_UPKEEP_CANDIDATES, UPKEEP_STRENGTH_THRESHOLD_PERCENT};

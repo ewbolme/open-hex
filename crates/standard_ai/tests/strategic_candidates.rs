@@ -5,23 +5,15 @@
 
 mod common;
 
-use common::planning::{decision_answers, strategic_candidates};
-use common::scenario::{add_decision, front_bundle, small_war, start};
-use sim_core::{CampaignAction, TurnAction};
+use common::planning::{decision_answers, is_decision_or_economy, strategic_candidates};
+use common::scenario::{
+    add_decision, front_bundle, outdate_forces, set_british_factories, small_war, start,
+    strained_britain,
+};
+use sim_core::{CampaignAction, EconomyAction, TurnAction};
 
 /// Most candidates that one plan may hold.
 const MAX_CANDIDATES: usize = 64;
-
-/// Tells whether `candidate` is of one of the two kinds that the planner may propose.
-fn is_decision_or_economy(candidate: &TurnAction) -> bool {
-    matches!(
-        candidate,
-        TurnAction::Economy { .. }
-            | TurnAction::Campaign {
-                action: CampaignAction::RespondDecision { .. }
-            }
-    )
-}
 
 /// Every decision of the planned power is answered with the event's default option.
 #[test]
@@ -47,6 +39,44 @@ fn decision_answers_come_before_economy_actions() {
     assert!(candidates.len() > 1, "the plan also spends the economy");
     assert_eq!(decision_answers(&candidates[..1]), [("aid_offer", "take")]);
     assert_eq!(decision_answers(&candidates[1..]), []);
+}
+
+/// Returns the number that the rule behind `candidate` has in the table of §2.3.1.
+fn rule_number(candidate: &TurnAction) -> u8 {
+    use EconomyAction::{
+        ConvertCivilianFactory, DevelopMine, InvestResearch, QueueProduction, RefitEntity,
+        ReinforceAirWing, ReinforceGroundUnit, RepairPortShip,
+    };
+    match candidate {
+        TurnAction::Campaign {
+            action: CampaignAction::RespondDecision { .. },
+        } => 1,
+        TurnAction::Economy { action } => match action {
+            ReinforceGroundUnit { .. } | RepairPortShip { .. } | ReinforceAirWing { .. } => 2,
+            QueueProduction { .. } => 3,
+            InvestResearch { .. } => 4,
+            ConvertCivilianFactory { .. } | DevelopMine { .. } => 5,
+            RefitEntity { .. } => 6,
+            other => panic!("no rule proposes {other:?}"),
+        },
+        other => panic!("no rule proposes {other:?}"),
+    }
+}
+
+/// A Britain with work and capacity for all six rules gets the candidates of each, in the order of
+/// the rules, because the order decides what is paid for.
+#[test]
+fn candidates_follow_the_order_of_the_rules() {
+    let mut bundle = strained_britain();
+    set_british_factories(&mut bundle, 100);
+    add_decision(&mut bundle, "aid_offer", "uk", Vec::new());
+
+    let candidates = strategic_candidates(&outdate_forces(&start(bundle)));
+
+    let mut rules: Vec<u8> = candidates.iter().map(rule_number).collect();
+    assert!(rules.is_sorted(), "{rules:?}");
+    rules.dedup();
+    assert_eq!(rules, [1, 2, 3, 4, 5, 6]);
 }
 
 /// A power at war with something to decide and to spend proposes no war, influence or order.

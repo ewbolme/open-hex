@@ -7,12 +7,13 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use common::catalog::INFANTRY;
 use common::planning::directives;
 use common::scenario::{
-    INFANTRY, UK_MAIN, add_city, add_ground_unit, add_theater, at, front_bundle, give_hexes,
-    hex_mut, set_peace, slug, start,
+    UK_MAIN, add_city, add_ground_unit, add_theater, at, attacking_britain_bundle, duel,
+    front_bundle, give_hexes, hex_mut, set_peace, slug, start,
 };
-use sim_core::ScenarioBundle;
+use sim_core::{BPS_SCALE, HexCoord, ScenarioBundle};
 use standard_ai::{StandingOrderSource, StandingOrderSummary};
 use tactical_executor::OperationalPosture;
 
@@ -24,13 +25,6 @@ const MAX_OBJECTIVES_BYTES: usize = 256;
 const MAX_ENTRIES: usize = 32;
 /// Size that the serialized summary stays below.
 const MAX_SUMMARY_BYTES: usize = 16_384;
-
-/// Builds a Britain whose only theatre stands before Berlin at `(15, 0)`.
-fn attacking_britain() -> ScenarioBundle {
-    let mut bundle = front_bundle(16, 4);
-    add_ground_unit(&mut bundle, "british", INFANTRY, UK_MAIN, at(12, 0));
-    bundle
-}
 
 /// Returns the summary that the directive planner writes at the start of a game on `bundle`.
 fn summary_of(bundle: ScenarioBundle) -> StandingOrderSummary {
@@ -47,7 +41,7 @@ fn keys(json: &serde_json::Value) -> BTreeSet<&str> {
 /// `packages/agent-prompts-and-memory`, all of them and no other.
 #[test]
 fn json_form_has_exactly_the_fields_of_the_snapshot() {
-    let json = serde_json::to_value(summary_of(attacking_britain())).expect("serializable");
+    let json = serde_json::to_value(summary_of(attacking_britain_bundle())).expect("serializable");
 
     assert_eq!(
         keys(&json),
@@ -76,7 +70,8 @@ fn json_form_has_exactly_the_fields_of_the_snapshot() {
 /// The fields that do not depend on the plan hold the fixed values of §2.4.
 #[test]
 fn json_form_identifies_power_round_and_source() {
-    let mut json = serde_json::to_value(summary_of(attacking_britain())).expect("serializable");
+    let mut json =
+        serde_json::to_value(summary_of(attacking_britain_bundle())).expect("serializable");
     let object = json.as_object_mut().expect("a JSON object");
     object.remove("national_intent");
     let entry = object["theater_directives"][0]
@@ -105,7 +100,7 @@ fn json_form_identifies_power_round_and_source() {
 /// The summary repeats the posture and priority of every directive, in the same order.
 #[test]
 fn entries_match_the_directives() {
-    let mut bundle = attacking_britain();
+    let mut bundle = attacking_britain_bundle();
     add_theater(&mut bundle, "uk", "uk_reserve");
     let plan = directives(&start(bundle));
 
@@ -133,7 +128,7 @@ fn entries_match_the_directives() {
 /// Intent and objectives name the target by coordinates and by the place name of the static data.
 #[test]
 fn texts_name_the_main_target() {
-    let summary = summary_of(attacking_britain());
+    let summary = summary_of(attacking_britain_bundle());
 
     let objectives = &summary.theater_directives[0].objectives_summary;
     assert!(summary.national_intent.contains(UK_MAIN));
@@ -145,7 +140,7 @@ fn texts_name_the_main_target() {
 /// A power at peace returns a summary too, in which every theatre holds.
 #[test]
 fn a_power_at_peace_leaves_a_summary() {
-    let mut bundle = attacking_britain();
+    let mut bundle = attacking_britain_bundle();
     set_peace(&mut bundle);
 
     let summary = summary_of(bundle);
@@ -186,6 +181,52 @@ fn wordy_scenario(padding: usize) -> ScenarioBundle {
         );
     }
     bundle
+}
+
+/// Returns the last whole number in `text`.
+fn last_number(text: &str) -> Option<usize> {
+    let digits = text.split(|character: char| !character.is_ascii_digit());
+    digits.filter_map(|number| number.parse().ok()).next_back()
+}
+
+/// Three targets with names of 100 letters do not fit in one summary: it names the best of them,
+/// Berlin, and ends with the number of those it leaves out.
+#[test]
+fn a_crowded_summary_names_the_best_target_and_counts_the_rest() {
+    let targets = [at(15, 0), at(15, 2), at(15, 3)];
+    let mut bundle = attacking_britain_bundle();
+    give_hexes(&mut bundle, "germany", targets.to_vec());
+    for target in targets {
+        let victory_points = if target.y == 0 { 10 } else { 1 };
+        add_city(&mut bundle, target, &"n".repeat(100), victory_points);
+    }
+
+    let summary = summary_of(bundle);
+
+    let objectives = &summary.theater_directives[0].objectives_summary;
+    let is_named =
+        |target: &&HexCoord| objectives.contains(&format!("({}, {})", target.x, target.y));
+    let named = targets.iter().filter(is_named).count();
+    assert!(objectives.contains("(15, 0)"), "{objectives}");
+    assert!(named < targets.len(), "{objectives}");
+    assert_eq!(
+        last_number(objectives),
+        Some(targets.len() - named),
+        "{objectives}"
+    );
+}
+
+/// The intent says whether the power is at war, even when neither case has a main effort.
+#[test]
+fn the_intent_tells_war_from_peace() {
+    let war = duel(at(1, 1), BPS_SCALE, None);
+    let mut peace = war.clone();
+    set_peace(&mut peace);
+
+    assert_ne!(
+        summary_of(war).national_intent,
+        summary_of(peace).national_intent
+    );
 }
 
 /// Long multi-byte place names are cut at a character boundary, whatever their alignment, and the
