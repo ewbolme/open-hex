@@ -146,3 +146,73 @@ fn reconcile_captured_facilities_deduplicates_in_ascending_hex_id_order() {
         "captured facilities must reconcile once each in ascending HexId order"
     );
 }
+
+/// Verifies `reconcile_captured_facilities` rejects an out-of-bounds `HexCaptured` coordinate
+/// with `FowErrorCode::SimCoreError` instead of silently skipping it (`G-3`, `G-7`, `INV-4`).
+#[test]
+fn reconcile_captured_facilities_rejects_out_of_bounds_hex_captured() {
+    let mut world = compact_unit_test_world(705);
+    let capturing_nation = NationId::Major { id: slug("uk") };
+    let previous_owner = NationId::Major {
+        id: slug("germany"),
+    };
+    let out_of_bounds_events = vec![DomainEvent::HexCaptured {
+        hex: HexCoord::new(99, 99),
+        old_owner: Some(previous_owner),
+        new_owner: capturing_nation,
+        has_port: false,
+        has_airfield: true,
+    }];
+
+    let reconciliation_error = reconcile_captured_facilities(&mut world, &out_of_bounds_events)
+        .expect_err("out-of-bounds HexCaptured must fail with SimCoreError");
+    assert_eq!(reconciliation_error.code, FowErrorCode::SimCoreError);
+}
+
+/// Verifies `execute_attack_hex_fenced` clears stale `combat_support` without latching poison
+/// when `resolve_ground_attack_support` fails with `PreconditionFailed` (`G-3`, `G-7`, `INV-3`,
+/// `INV-6`).
+#[test]
+fn execute_attack_hex_fenced_clears_support_without_poison_on_support_precondition_failed() {
+    use std::collections::BTreeSet;
+
+    use sim_core::{CombatSupportInput, PlayableSide};
+
+    use crate::execute_attack_hex_fenced;
+
+    let mut world = compact_unit_test_world(706);
+    let target_hex = HexCoord::new(3, 0);
+    let target_hex_id = world.hex_id(target_hex).expect("target hex id");
+    world
+        .set_combat_support(CombatSupportInput {
+            target_hex: target_hex_id,
+            attacker_side: PlayableSide::Allies,
+            cas_attack_bonus_bps: 500,
+            cas_defense_penalty_bps: 250,
+            shore_bombardment_attack_bonus_bps: 0,
+            shore_bombardment_defense_penalty_bps: 0,
+            supporting_air_wings: BTreeSet::new(),
+            supporting_task_forces: BTreeSet::new(),
+        })
+        .expect("seed stale combat_support");
+    world
+        .set_victor(PlayableSide::Allies)
+        .expect("declare victor to trigger support PreconditionFailed");
+    assert!(
+        world.turn_meta().combat_support.is_some(),
+        "stale combat_support must remain present before execute_attack_hex_fenced"
+    );
+
+    let (fow_error, should_poison) =
+        execute_attack_hex_fenced(&mut world, &slug("uk_attacker"), target_hex)
+            .expect_err("support PreconditionFailed must fail execute_attack_hex_fenced");
+    assert_eq!(fow_error.code, FowErrorCode::SimCoreError);
+    assert!(
+        !should_poison,
+        "support PreconditionFailed must not latch session poison"
+    );
+    assert!(
+        world.turn_meta().combat_support.is_none(),
+        "stale combat_support must be cleared on support PreconditionFailed"
+    );
+}

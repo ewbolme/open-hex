@@ -661,3 +661,23 @@ fn engine_and_replay_errors_never_reflect_entity_or_side_strings() {
         );
     }
 }
+
+/// Verifies `TurnEngine::from_scenario` maps `SimErrorCode::IntegerOverflow` from a Turn-0
+/// `dyn_u_<u64::MAX>` unit identifier to `TurnEngineErrorCode::IntegerOverflow` (`G-1`, `G-7`).
+#[test]
+fn from_scenario_maps_sim_integer_overflow_to_turn_engine_integer_overflow() {
+    let mut overflow_bundle = sandbox_bundle();
+    let unit_placement = overflow_bundle
+        .oob
+        .ground_units
+        .remove("uk_infantry_1")
+        .expect("uk_infantry_1 placement");
+    overflow_bundle
+        .oob
+        .ground_units
+        .insert(slug("dyn_u_18446744073709551615"), unit_placement);
+
+    let overflow_error = TurnEngine::from_scenario(overflow_bundle, 113)
+        .expect_err("Turn-0 dyn_u_<u64::MAX> must fail with IntegerOverflow");
+    assert_eq!(overflow_error.code, TurnEngineErrorCode::IntegerOverflow);
+}
