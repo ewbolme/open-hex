@@ -135,3 +135,18 @@ No third swarm is planned: the remediation defines terms and outcomes and adds o
 * **Three cut-local design amendments** (`fe33019`, structure check exit 0): §2.10 names the system `tar` program, which unpacks the export of `git archive`; §2.6 names the root manifests of the clean check (`Cargo.toml`, `Cargo.lock`, the toolchain file, `.cargo`); §3.1 says why the gym reads seed lists and scenario paths with its own code.
 * **The copied seed-list parser and scenario loader.** The worker copied both from the Standard AI's tool, which the repository rules forbid. Sharing them through `standard_ai` is not possible: the gym is compiled against older revisions of that crate (every `rev:` entry), so it may use only the stable entry of §2.7. A shared home would be an earlier crate (`scenario_schema` for the loader), which this cut may not change. Decision: the gym keeps its own code, each file says why, and the hand-off notes ask for a public loader in `scenario_schema`.
 * **Accepted choices of the worker:** percentages round down; empty `nations` or `hexes` lists are refused; a round partly played before a forfeit counts in `final_round`; an AI panic is the fault `AiError` with code `PANIC`; a seat with an identity file is refused when the run has no baseline commit; `entries` lists the entries that could play and `excluded` the others; seat and compiler text is cut at 500 characters in text and Markdown; a program path that does not exist gives `Start` forfeits; the builder recompiles `standard_ai` and `ai_gym` for every seat.
+
+## DEC-M2-138 — Practical Verification Log and Confirmation 2 (Elephant decisions)
+
+All five live checks of design §4.3.3 were run on the real pack with a release build (2027-01-01). Figures are in `handoff_notes.md`.
+
+| Check | What was tried | Result |
+| :--- | :--- | :--- |
+| Two committed versions play (G-1) | `ai-gym tournament`, `rev:974c1b5` (version 1) against a candidate commit, seeds 1939 to 1946, draft milestone file, 32 games to round 150 | Ran to the end in 18 min 12 s with no forfeit. The table reads sensibly: the candidate won all eight seeds, margin 2,470. Only one playable commit exists on the Standard AI's branch (the one before it lacks the gym's hooks), so the second entry is a candidate commit based on it. |
+| A candidate from elsewhere | The candidate was committed in a scratch clone, fetched as a branch and entered as `rev:` | Built and played; `git status` of the main working tree identical before and after. |
+| Cost (G-8) | One game in process and through process seats; the 32-game and the 40-game tournament | 266 s in process (the design assumed at most 240 s), 234 s through process seats with the same final hash; 18 min 12 s (limit 60 min); 28 min 58 s (limit 75 min). |
+| The record tells the war | Pictures at rounds 10, 30, 60, 100, 150 from one record's snapshots, its control changes and its milestone report | They agree (for example western Germany French by round 30, Berlin lost in round 56). |
+| The output can be read | Markdown of a tournament, `ai-gym score`, and a run with an entry that does not build and a seat that never answers | Read; six unclear points are listed in the hand-off notes. No process was left behind after the forfeits. |
+
+* A first run failed because `cargo` was not on the path; the tool said so plainly ("the program cargo cannot be run") and left the entries out.
+* **Confirmation 2: proceed to the code critic.** Elephant decision, never human approval. The user asked in chat for the code review to be run.
