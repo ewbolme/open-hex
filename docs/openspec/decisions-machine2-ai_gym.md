@@ -178,3 +178,8 @@ All five live checks of design §4.3.3 were run on the real pack with a release 
 * The test lock of this cut (`.test_lock_ai_gym.json`) is released. The lock of the unfinished `standard_ai` build (`.test_lock.json`) is untouched.
 * Scratch records, pictures and the stand-in clone are deleted. The two candidate branches `ai-candidate-m1-ground` and `ai-candidate-m1-economy` stay as local branches for the work on AI version 2; they are not pushed.
 * Next: push `cut-18-ai-gym`, move `cut-13-standard-ai` forward to it, then the pack's capitulation fault and AI version 2, judged by the gym.
+
+## DEC-M2-142 — `ai-gym merge` added after finalization, at the owner's request
+
+* On 2027-01-01 the owner asked for "the merge command", so that several machines can share one tournament (the processors of one machine are the limit). The deferred option "Rebuild a tournament table from saved records" of §3.3 moves into scope: `table_from_records` (§2.2.4), `ai-gym merge` (§2.2.5), two deliverable rows and one live check (§4.3.3).
+* The work is done on `cut-13-standard-ai`, which carries the gym since its finalization, as a direct task of the owner and not as a new run of the build skill: one worker writes code and tests, a code critic round reviews the diff, the Elephant verifies and tries it on the real pack.

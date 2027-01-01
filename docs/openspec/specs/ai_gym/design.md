@@ -196,6 +196,8 @@ A game is **complete** when its outcome is `Victory` or `RoundLimitReached`. In 
 
 A seed with no complete game has no entry in `seed_margins`. A seed is won by the entry its margin favours, and by neither when it is zero.
 
+**A table from saved records.** `table_from_records(scenario, records: &[GameRecord], candidate: Option<&str>, expectations: Option<&Expectations>) -> Result<TournamentTable, GymError>` builds the table that `run_tournament` gives for the same games, without playing: the entries are the entry names in the records, the seeds are the seeds in the records, the games called for are those of a full tournament or, with a `candidate`, those of a candidate tournament, and every pairing, self-play result, milestone count, check and forfeit count follows the rules of this section. An entry's AI version and commit come from the seat descriptions in its records; its source reads `records`, because a record does not hold it. No entry is listed as excluded. A game that the entries and seeds call for and no record holds is a missing game: it is listed with its two entries and its seed, it counts as incomplete, and its pairing or self-play result is not valid. Two records of the same game (the same two entries in the same seating and the same seed) with equal content count once. The call is refused with `BadArguments`, naming the records at fault, when a record is of another scenario, when the records name different baseline commits, when one entry name stands for different entry commits or AI versions, or when two records of the same game differ. The table's `baseline_clean` is true only when it is true in every record.
+
 Before the first game `run_tournament` resolves the run's baseline once, with `resolve_baseline(repository)`, puts its commit into `options.baseline_commit` and its `clean` into `options.baseline_clean`, takes `options.land_contact_reach` and `options.support_wing_min_ground_attack` from `expectations` when they hold thresholds, and builds the `Revision` entries under `work_dir`, giving every build that `Baseline`. An entry that cannot be built is left out: the other entries play, and `excluded` names it with the compiler's first error, or with the error that stopped the build before the compiler ran. A baseline that is not clean leaves every `Revision` entry out in this way, and the run keeps its commit. Only when `resolve_baseline` fails does the run have no baseline commit, and each `Revision` entry is left out with that error.
 
 A seat that cannot be started forfeits only its game (§2.2.2), and a worker that panics gives only its game `EngineFailure`. With `record_dir`, each game's record is written there as `<allies>+<axis>+<seed>.json` when the game ends, replacing a file of that name. `+` cannot occur in an entry name (§2.2.5), so two different games of a run never share a file. A record that cannot be written is reported on standard error and listed in `unwritten_records`, and the run goes on. `run_tournament` returns the table in all these cases; it returns a `GymError` only for a failure before any game starts.
@@ -209,6 +211,7 @@ An **entry** is written `name=source` or just `source`, where `source` is one of
 | `ai-gym play --scenario <path> --seeds <list> --allies <entry> --axis <entry>` | Plays one game per seed with that seating and prints the results. When one of its entries cannot be built, it plays nothing and exits with code 1. |
 | `ai-gym tournament --scenario <path> --seeds <list> --entry <entry> --entry <entry> ...` | Plays the games of §2.2.4 and prints the table. One entry gives self-play only, and `--candidate` limits play to one entry's games. |
 | `ai-gym score --scenario <path> --milestones <file> <record>...` | Scores saved records again, for example after a milestone file changed. A record of another scenario (`scenario_bundle_hash`), or one that §2.2.3 refuses, is refused with a message that names the file. Without a `[competence]` table no check runs and no value is compared. |
+| `ai-gym merge --scenario <path> <record or directory>...` | Builds one tournament table from saved records with `table_from_records` (§2.2.4) and prints it, for example from the record directories of several machines that each played some seeds of one tournament. A directory stands for every `.json` file in it. It takes `--milestones`, `--candidate` and `--format` as `ai-gym tournament` does, plays nothing and builds nothing. Records that do not belong together are refused as `ai-gym score` refuses a record of another scenario. |
 | `ai-gym build --rev <revision>` | Builds the seat program for a revision and prints its path. A build that fails is a `SeatBuild` error. |
 | `ai-gym seat --scenario <path> --seed <n>` | Serves one game as a seat over standard input and output (§2.5). Started by the gym, not by people. |
 
@@ -508,7 +511,6 @@ This cut changes nothing in `crates/europe_atlantic_harness`. The `standard_ai` 
 | A seat that plays from recorded orders or a language model | Needs an order format beyond `play_power_turn`. | The web client's playtest wants a thinking opponent in the gym. |
 | Different versions for different powers of one side | Two seats already answer which version is stronger. | A version is specialised by power. |
 | Rating system across many versions | Pairing margins of a handful of versions fit in one table. | More than about ten versions are kept. |
-| Rebuild a tournament table from saved records | The records of an interrupted run can be scored one by one with `ai-gym score`. | Long runs are interrupted often. |
 | Using the replay format of `match_protocol` for steps | That cut is not on the integration branch yet. | `match_protocol` is merged; then the step form of §2.5 follows its `ProtocolReplayStep`. |
 
 ## 4. Implementation Plan & Verification Strategy
@@ -524,11 +526,13 @@ This cut changes nothing in `crates/europe_atlantic_harness`. The `standard_ai` 
 | [x] | `load_record` | unit |
 | [x] | `measure_competence` and `check_competence` | unit |
 | [x] | `run_tournament` | unit, probe |
+| [ ] | `table_from_records` | unit |
 | [x] | `build_seat` | unit |
 | [x] | `resolve_baseline` | unit |
 | [x] | `ai-gym play` | unit, probe |
 | [x] | `ai-gym tournament` | unit, probe |
 | [x] | `ai-gym score` | unit, probe |
+| [ ] | `ai-gym merge` | unit, probe |
 | [x] | `ai-gym build` | unit, probe |
 | [x] | `ai-gym seat` | unit |
 | [x] | `GymError` | unit |
@@ -596,3 +600,4 @@ The live checks that need a milestone file use the draft of §3.1.
 | Cost (G-8) | Wall time of one real-pack game in process and through process seats, of the 32-game tournament and of the 40-game candidate tournament. | Agent, command line | Local machine with 12 processor threads; figures go to the hand-off notes. |
 | The record tells the war | From one record with snapshots, front-line pictures at a few rounds and the control changes of the victory hexes agree with each other and with the milestone report. | Agent, scratch drawing script | Scratch files deleted afterward. |
 | The output can be read | The Markdown form of a tournament, one `ai-gym score` output, and the output of a run with one entry that does not build and one game that forfeits (a short time limit) are read. What was unclear goes into the hand-off notes. | Agent, command line | Release build; records in a scratch directory that is deleted afterward. |
+| Records of several runs merge | Two runs of one tournament on the real pack, each with half of the seeds, are merged with `ai-gym merge`; the table equals the table of one run over all the seeds, apart from the entries' sources. | Agent, command line | Release build; a short round limit is enough; records in a scratch directory that is deleted afterward. |
