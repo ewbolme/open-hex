@@ -92,6 +92,7 @@ flowchart TD
     map_renderer["map_renderer (WebGL2 Renderer, Generated RenderSlice/AssetManifest DTOs & Art)"]
     web_client["web_client (Browser UI, PBEM, Text-Only DOM & Mode-Gated Inspector)"]
     europe_atlantic_scenario["europe_atlantic_scenario (Static European/Atlantic v1 Scenario Pack)"]
+    ai_gym["ai_gym (Referee, Seats, History Scoring & Tournaments for AI Versions)"]
 
     scenario_schema --> sim_core
     sim_core --> fog_of_war
@@ -133,6 +134,8 @@ flowchart TD
     llm_orchestrator --> web_client
     map_renderer --> web_client
     scenario_schema --> europe_atlantic_scenario
+    turn_engine --> ai_gym
+    standard_ai --> ai_gym
 ```
 
 ### Monorepo Workspace Layout, Language Ownership & Build Pipeline
@@ -153,6 +156,7 @@ flowchart TD
 | `crates/turn_engine` | `turn_engine` | **Rust** (pure Rust, zero WASM bindings; rule-free sequential Major Power turn loop, `DomainEvent` routing & atomic `HexCaptured`/`NationCapitulated` dispatch, per-battle CAS/shore-bombardment setup/clears on deliberate ground attacks, action-only replay execution; forwards `fog_of_war` validation/`FowView`/filtered logs/`role_topology()` and `sim_core` SHA-256 hashing) |
 | `crates/match_protocol` | `match_protocol` | **Rust** (strictly pure-Rust serialization, exact-match version checks with `#[serde(deny_unknown_fields)]`, hash-chain & header verification (`match_id`, `turn_seq`, `idempotency_key`), keyframe LRU replay & dedicated read-only replay-session handle minting, `wasm_bridge` surface constrained to opaque binary/JSON envelopes plus `wasm-bindgen`-exported header structs; TypeScript `StorageAdapter` implementations reside solely inside `packages/`) |
 | `crates/standard_ai` | `standard_ai` | **Rust** (heuristic Strategic AI; native multi-core batch runner gated behind `#[cfg(not(target_arch = "wasm32"))]` with deterministic `(scenario_id, seed)` sorting) |
+| `crates/ai_gym` | `ai_gym` | **Rust** (native-only tooling: referee, one seat process per AI version built from a git revision, game records, history scoring, tournaments; never compiled for `wasm32` and not bundled into `wasm_bridge`) |
 | `crates/wasm_bridge` (`packages/wasm-bridge`) | `wasm_bridge` | **Rust + Dual-Target WASM Package** (`wasm-bindgen` unified single-linear-memory facade with `wasm-opt = false` in `crates/wasm_bridge/Cargo.toml` emitting separate `dist/web` and `dist/nodejs` builds under a committed `packages/wasm-bridge/package.json` with conditional `"exports"` and uniform `async await initWasm()`, exact-fingerprint `abi_version()` from `PROTOCOL_ABI_VERSION`, single `.openhex` `Uint8Array` loader, separate live vs. `match_protocol` replay-session handles, panic-free fallible `Result` boundaries, async-wrapped `TacticalExecutor` DTOs, `role_topology()`, & copy-on-slice DTOs matching the Cuts 1–7 stdio message set) |
 | `packages/map-renderer` | `map_renderer` | **TypeScript + WebGL2** (viewport-culled renderer linking Rust strictly via `wasm_bridge` + `packages/protocol-types` generated TS `RenderSlice` & `AssetManifest` DTOs and PNG atlas blobs/object URLs from `wasm_bridge`'s `.openhex` loader, `asset_manifest_version`, VRAM budget cap, minimal badge-culling LOD) |
 | `packages/web-client` | `web_client` | **TypeScript** (browser SPA linking Rust strictly via `wasm_bridge` + `packages/protocol-types` generated TS DTOs, zero-`node:*` `llm_orchestrator` coordinator entrypoint, text-only DOM UI, PBEM import/export, mode-gated Staff Inspector, browser `StorageAdapter` & `EngineTransport` with `WebAssembly.RuntimeError` recovery) |
@@ -572,3 +576,67 @@ The following shared `WorldState` fields span multiple Rust simulation cuts via 
   * Explicit clean-room SPDX `license` attribution (`CC0-1.0`/`CC-BY-4.0`) and `scenario_schema` CLI compliance, keeping multi-turn `turn_engine`/`standard_ai`/`llm_orchestrator` E2E verification in a separate dev/test harness (`RSK-026`).
 * **Verification Invariant:** The static scenario pack passes `scenario_schema` CLI validation (including exact-match `schema_version`/`ruleset_version`/`canonical_hash_version`, strict `#[serde(deny_unknown_fields)]`, populated `license` metadata, and asset checks; `RSK-077`) with zero errors and zero dependencies outside `scenario_schema`, while the isolated external dev/test acceptance harness runs multi-turn headless `standard_ai` vs. `standard_ai` and mocked `llm_orchestrator` staff-cycle smoke campaigns to deterministic canonical state hashes.
 * **Upholds:** CINV-1, CINV-5
+
+### Cut: `ai_gym`
+* **Target Design:** `docs/openspec/specs/ai_gym/design.md`
+* **Core Role:** Judges versions of the Standard AI. A referee holds the one authoritative game; each side is played by a seat, a separate process built from a committed revision of `crates/standard_ai`. The gym keeps a record of each game, scores it against a pack's history milestones, measures how competently each power played, and runs tournaments between versions.
+* **Archetype:** `module`
+* **Status:** Proposed
+* **Depends on:** `turn_engine`, `standard_ai`
+* **Data Boundaries:** Reads a scenario pack, match seeds, a milestone file and git revisions of the repository. Calls only `standard_ai::play_power_turn`, `TurnOptions`, `PowerTurnReport` and `AI_VERSION`. Writes seat builds under its own work directory, game records as JSON, and tables to standard output. Seats exchange `TurnAction` steps and state hashes with the referee as JSON lines. Native only; no game client uses it.
+* **Key Capabilities:**
+  * Referee that validates and applies every step on its own engine, compares state hashes with both seats after every power turn, and ends a game by forfeit when a seat is at fault.
+  * Seat builder that lays the content of `crates/standard_ai` at any revision over the gym's own commit in a detached working copy, so two versions always play on the same rule crates and a candidate version is a branch that changes one directory.
+  * Game record with per-round strength, losses in a power's own turn, spending, supported attacks, capitulations and control changes of victory hexes; history score against a milestone file; competence measures per power.
+  * Tournaments: every pair of entries on every seed in both seatings, with pairing margins, forfeits and self-play history scores in one table.
+* **Verification Invariant:** The same seats, scenario, seed and seating give the same record on every run and for every worker count; a game between in-process seats equals the same game through process seats step for step; a faulty seat forfeits and never changes the authoritative game; building a seat never changes the caller's working tree, index or branches.
+* **Upholds:** CINV-1, CINV-2, CINV-4
+
+## 6. Notes from Machine 2's Cuts
+
+Written by Machine 2 on 2027-01-01 at the owner's request. Each entry says what the cut leaves to others and what is wrong or unfinished in it. Section 5 above keeps the cut definitions.
+
+### Notes: `naval_and_air_ops` (Cut 10, verified and merged)
+
+* **Calls for `turn_engine`.** The capture call is `reconcile_captured_facility(world, hex, new_owner)`; Sections 3 and 5 of this brief still show an `old_owner` input. `FacilityReconciled` events come back already attributed to a side and must not be attributed again. `expire_power_missions` is called at a power's turn start and right after a major power capitulates.
+* **Units of a capitulated nation.** `sim_core::capitulate_nation` alone leaves the nation's units on the map. This cut tolerates them (they are never fought and they stop a landing) and defines no combat against them; `campaign_and_events::evaluate_capitulations` removes them first.
+* **Drawbacks accepted in design that harm play.** The review named each one and the Elephant closed it as accepted instead of fixing it or asking the owner:
+  * No supply by sea lane. A unit that lands is out of supply until it takes a port, a city or a depot.
+  * The AI's carrier strikes reach only distance 1.
+  * Ships in port cannot be attacked.
+* **Open.** Whether landed units can fight at all under the supply rule is not yet tested in a game. It is tested when the AI moves armies by sea (see `standard_ai` below) and corrected in this crate if it fails.
+
+### Notes: `europe_atlantic_scenario` (Cut 17, verified and merged)
+
+* **Full notes:** `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md` (convoys start only when both ends are at war; decisions do not follow wars begun by order; the American coast block; straits; costs on `wasm32`).
+* **The pack was never balanced.** Its design named balance a non-goal, and no game had been played on it when it was verified. The first AI game shows Germany unable to take Warsaw and France in Munich by December 1939. Part of that is the AI and part may be the pack's numbers. The non-goal is withdrawn; the pack will be changed where the history milestones need it, through an amendment of its design in the `standard_ai` cut.
+* **Drawbacks accepted in design that harm play:**
+  * No trade with minor nations, so no Swedish iron ore for Germany.
+  * Straits stop land movement: no ground unit crosses Gibraltar, Messina, the Bosporus or the Dardanelles on foot.
+  * When France falls, the rule in `campaign_and_events` hands French North Africa to the conqueror and removes the French fleet. There is no Vichy and no Free France.
+* **Hashes will change.** The hashes recorded in `crates/europe_atlantic_harness/src/recorded.rs` change with every pack change.
+
+### Notes: `standard_ai` (Cut 13, build in progress, not verified, not pushed)
+
+* **State.** The first implementation is committed on `cut-13-standard-ai` and passes its 186 crate tests, formatting and lints. It is AI version 1.
+* **Version 1 plays a bad war.** One full game on the real pack (seed 1939) was legal, deterministic and fast (175 seconds, median power turn 124 ms) and not believable: Germany destroyed its own army in attacks at poor odds and never took Warsaw, France took Munich by round 8, Germany had no ground unit left by round 91, and the USA never left America because the AI moves nothing by sea. The Allies won 1,015 to 45.
+* **Redirected by the owner on 2027-01-01.** Believable, competent play is now the first goal of the cut: twelve history milestones (Poland, France, Italy and Germany fall in their historical windows; the United Kingdom and the USSR never fall), five competence checks, each version stronger than the last, and armies that cross the sea. The rules become numbered AI versions, one commit each, judged by `ai_gym`. Sea movement and landings, pack changes and corrections of simulation faults are in scope. A goal the release version misses is reported to the owner and not reworded.
+* **Order of work with `ai_gym`.** The gym builds on version 1 of this crate. This cut's history test in `crates/europe_atlantic_harness` uses the gym's library, so this cut is finalized after the gym is built.
+* **Elephant failings (full record: `docs/openspec/decisions-machine2-standard_ai.md`, DEC-M2-122).** A playable, believable game was never a stated design goal in Cuts 10, 13 and 17, so every goal could be met by a game nobody would play. Review findings that named harmful drawbacks, among them a blocker on sea transport in this cut, were closed by writing the drawback into the design as accepted. The reviewers did their job; the Elephant did not.
+* **Needs in other cuts found so far:**
+  * `tactical_executor`: a unit with an offensive or balanced order attacks an adjacent enemy at any odds. The planner works around it first; it may need a rule change.
+  * `campaign_and_events` (Machine 1): the fall of France, as above. Reported, not changed by Machine 2.
+  * `scenario_schema`: `cargo clippy --workspace --all-targets --all-features -- -D warnings` fails on `clippy::needless_bool` in `crates/scenario_schema/src/bin/open_hex_scenario.rs`, so the workspace lint runs without `--all-features` for now.
+  * `match_protocol` (Machine 1): review note `docs/openspec/peer-notes/m2-review-of-match_protocol.md` on branch `peer-notes-m2`. Two major findings: event logs and combat reports are lost on bundle import and save load, and a save on the real pack takes about 5.5 seconds where a buffered writer takes 0.22 seconds.
+  * `wasm_bridge`, `map_renderer`, `web_client`: their designs must state what a player can do and see as their first goal.
+
+### Notes: `ai_gym` (Cut 18, design in review, nothing built)
+
+* **Why it is a cut.** Added on 2027-01-01 at the owner's decision, so that AI versions can change freely without touching the tool that judges them.
+* **Candidates from the other machine.** A candidate is a branch that changes only `crates/standard_ai/src` and the AI's two version documents and passes `cargo test -p standard_ai`. The gym builds it from the branch name without touching anyone's working tree. The rules are in `docs/openspec/specs/standard_ai/design.md` §2.2.9. Candidates can start once the gym is pushed on `cut-18-ai-gym`.
+* **Core invariant lists.** Section 1 does not yet name `ai_gym` under "Applies to" for CINV-1, CINV-2 and CINV-4.
+
+### Notes: order and holds
+
+* Cuts 14 `wasm_bridge`, 15 `map_renderer` and 16 `web_client` are on hold for Machine 2 by the owner's decision of 2027-01-01, until the AI work is done.
+* Simulation faults found by games are corrected before further AI versions are judged.
