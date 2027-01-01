@@ -1484,6 +1484,20 @@
 - **Affected Contracts / Cuts:** `match_protocol` (Cut 12 build starting next), `wasm_bridge` (Cut 14), `web_client` (Cut 16).
 - **How to Revisit:** Any real contract mismatch uncovered during Cut 12 Red/Test Audit/Green/Code Critic is handled via SDD-EGM's Mid-Build Design Amendment protocol.
 
+### DEC-103 — Cut 12 (`match_protocol`) Test Audit Iteration 1 Triage (`TEST-001`–`TEST-033`)
+- **Authority:** Elephant decision (delegated upfront by user — Test Review Policy triage)
+- **Cut:** `match_protocol` (`crates/match_protocol/tests/*`; zero edits to `src/unit_tests/*.rs`, production stubs, or `design.md`)
+- **Impact:** Medium (closes all 5 Blockers, 20 Majors, `BuildPlan` Nit `TEST-026`, and 6 in-file Nits across `tests/`; defers optional `TEST-033` on untouched `src/unit_tests/fixtures.rs` so all 3 `src/unit_tests/*.rs` files stay byte-identical for delta Iteration 2)
+- **Related Findings:** `match_protocol` `test_audit_report.md` Iteration 1 (`CHANGES_REQUESTED`: `5` Blockers `TEST-001`–`TEST-005`, `20` Majors `TEST-006`–`TEST-025`, `8` Nits `TEST-026`–`TEST-033`; `0` compactions, `15/15` files cleanly full-audited)
+- **Decision:**
+  1. **`ACCEPTED` (`TEST-001`–`TEST-032`):** Reused `red_worker_id` (`5dc185b7-c25c-4a09-ba9a-a7fb2117cc46`) to close all 5 Blockers (untested `RecordingSimulationEngine` methods, vacuous LRU endpoint-first seeding & initial-recency assertions + pinned native constants in `wasm_parity.rs`, `forged_genesis_frame` chain recomputation & unmasked anchor check, true duplicate-key shadowing + Step 7/Step 4 scans, and `serde_json` 127-pass / 128-&-129-reject recursion depth boundary without amending `design.md`), all 10 coverage/fidelity Majors (`TEST-006`–`TEST-011`) + `TEST-027`–`TEST-029`, all 14 `AGENTS.md` maintainability/naming/splitting Majors (`TEST-012`–`TEST-025`) + `TEST-030`–`TEST-032`, and updated `BuildPlan` item 3 to explicitly name `cargo test --target wasm32-unknown-unknown -p match_protocol` (`TEST-026`).
+  2. **`DEFERRED` (`TEST-033`):** Deferred optional splitting of `src/unit_tests/fixtures.rs:78-326` per `procedural.md` Step 3.2 (leave untouched sibling test files byte-identical to prevent Nit churn).
+- **Rationale:** Every accepted finding fixes a real vacuous assertion, masked error code, untested public method, `serde_json` 1.0 depth-127 boundary mismatch, or `AGENTS.md` layout/naming violation. Leaving `design.md` unamended avoids unnecessary churn because testing `127` passing and BOTH `128` and `129` rejected honors both `serde_json`'s exact default limit and `design.md` §4.3.1's `depth-129` note.
+- **Main Alternative & Trade-off:** Amend `design.md` §4.3.1 `"depth-129"` -> `"depth-128"` or split `src/unit_tests/fixtures.rs`. Declined to preserve frozen `design.md` and keep all 3 `src/unit_tests/*.rs` files `"unchanged"` for delta Iteration 2.
+- **Affected Contracts / Cuts:** `match_protocol` tests only (`crates/match_protocol/tests/`).
+- **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 2 (`RepairBase = ad5bf4a`).
+
+
 
 
 
