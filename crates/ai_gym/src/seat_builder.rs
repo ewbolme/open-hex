@@ -185,8 +185,10 @@ impl Workshop {
     /// commits.
     fn open(work_dir: &Path, baseline_commit: &str, entry_commit: &str) -> Result<Self, GymError> {
         fs::create_dir_all(work_dir).map_err(file_error(work_dir))?;
-        // Cargo and tar run in other directories, where a relative path would be another place.
-        let work_dir = work_dir.canonicalize().map_err(file_error(work_dir))?;
+        // Cargo and git run in other directories, where a relative path would be another place.
+        // The path is made absolute without `canonicalize`, which on Windows gives the `\\?\` form
+        // that git does not take as the place of its archive.
+        let work_dir = std::path::absolute(work_dir).map_err(file_error(work_dir))?;
         let lock = wait_for_build_lock(&work_dir)?;
         let build_dir = work_dir.join("baselines").join(baseline_commit);
         let seat_dir = work_dir

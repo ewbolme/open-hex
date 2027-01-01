@@ -107,8 +107,26 @@ impl Repository {
             Some(path) => format!("export {path} of commit {commit}"),
             None => format!("export commit {commit}"),
         };
+        let unpacked = self
+            .write_archive(commit, path, &archive, lock, &purpose)
+            .and_then(|()| unpack_archive(&archive, directory, lock, &purpose));
+        // The archive goes whether or not it was unpacked, so that a failed export leaves none.
+        let removed = fs::remove_file(&archive);
+        unpacked?;
+        removed.map_err(|error| build_error(format!("cannot {purpose}: {error}")))
+    }
+
+    /// Has git write the tree of `commit`, or only what it has under `path`, into `archive`.
+    fn write_archive(
+        &self,
+        commit: &str,
+        path: Option<&str>,
+        archive: &Path,
+        lock: &BuildLock,
+        purpose: &str,
+    ) -> Result<(), GymError> {
         let mut output_argument = std::ffi::OsString::from("--output=");
-        output_argument.push(&archive);
+        output_argument.push(archive);
         let mut command = self.git();
         command
             .args(["archive", "--format=tar"])
@@ -116,14 +134,8 @@ impl Repository {
             .arg(commit)
             .args(path);
         lock.share_with(&mut command)?;
-        run_successfully(&mut command, GIT_AND_TAR_TIME_LIMIT, &purpose)?;
-        let mut unpack = prepare("tar");
-        unpack
-            .args([OsStr::new("-xf"), archive.as_os_str()])
-            .args([OsStr::new("-C"), directory.as_os_str()]);
-        lock.share_with(&mut unpack)?;
-        run_successfully(&mut unpack, GIT_AND_TAR_TIME_LIMIT, &purpose)?;
-        fs::remove_file(&archive).map_err(|error| build_error(format!("cannot {purpose}: {error}")))
+        run_successfully(&mut command, GIT_AND_TAR_TIME_LIMIT, purpose)?;
+        Ok(())
     }
 
     /// Lists the files of the AI's crate outside its sources in which the two commits differ.
@@ -160,6 +172,31 @@ impl Repository {
     fn git(&self) -> Command {
         git_in(&self.top)
     }
+}
+
+/// Has tar unpack `archive` into `directory`, which lies beside it.
+///
+/// Tar runs where the two lie and gets their names without a directory. A GNU tar on Windows reads
+/// the drive letter and colon of a full path as the name of another machine.
+fn unpack_archive(
+    archive: &Path,
+    directory: &Path,
+    lock: &BuildLock,
+    purpose: &str,
+) -> Result<(), GymError> {
+    let names = (archive.parent(), archive.file_name(), directory.file_name());
+    let (Some(parent), Some(archive_name), Some(directory_name)) = names else {
+        let message = format!("cannot {purpose}: {} has no name", directory.display());
+        return Err(build_error(message));
+    };
+    let mut unpack = prepare("tar");
+    unpack
+        .current_dir(parent)
+        .args([OsStr::new("-xf"), archive_name])
+        .args([OsStr::new("-C"), directory_name]);
+    lock.share_with(&mut unpack)?;
+    run_successfully(&mut unpack, GIT_AND_TAR_TIME_LIMIT, purpose)?;
+    Ok(())
 }
 
 /// Prepares git for the repository that holds `directory`. It takes no lock that it can do

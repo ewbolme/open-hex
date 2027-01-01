@@ -94,15 +94,15 @@ agreed with that record's list of control changes and with its milestone report.
 
 ## Limits to know
 
-* On targets other than Unix a child process of a killed seat may outlive it. On Unix the gym ends
-  the seat's whole process group.
+* On targets other than Unix a child process of a killed seat may outlive it (see "On Windows"
+  below). On Unix the gym ends the seat's whole process group.
 * A seat that no longer reads its input can outlive a run that was interrupted from the keyboard.
   Check for `ai-gym seat` processes after an interrupted run.
 * An interrupt from the keyboard ends the gym but not a `cargo`, `git` or `tar` that the seat
   builder had started. The build lock stays held until that program ends, so the next build prints
   "waiting for another build" and starts afterwards. In the trials an orphaned `cargo` ended by
-  itself within about 20 seconds. On Windows the lock is expected to end with the gym instead;
-  that was not tried.
+  itself within about 20 seconds. On Windows the lock ends with the gym instead, while that
+  program may still be writing (see "On Windows" below).
 * Every `git` and `tar` call of the builder has a limit of two minutes and every `cargo` call one
   of thirty minutes. A first seat build on a cold machine compiles the whole workspace and needs
   most of a minute here; a much slower machine could reach the limit.
@@ -135,9 +135,38 @@ so machines can share the work.
    copies of one record count once.
 
 Before trusting merged results from a machine of another kind (Windows, another processor
-family), play one seed on both and compare the records' `final_state_hash`. Only this machine
-(Linux, x86_64) has been tried. One game occupies one processor thread; twelve games at once
-used less than 8 GB of memory here.
+family), play one seed on both and compare the records' `final_state_hash`. That comparison
+between Linux and Windows has not been made yet. One game occupies one processor thread; twelve
+games at once used less than 8 GB of memory here.
+
+## On Windows
+
+Machine 1 ran the gym on Windows on 2027-01-01 (review note
+`docs/openspec/peer-notes/m1-review-of-ai_gym.md`). Machine 2 has no Windows, so everything below
+that was changed afterwards is checked on Linux only and waits for a run on Windows.
+
+* **What worked there:** `ai-gym play` with a process seat for one round on the real pack,
+  `ai-gym score` and `ai-gym merge`.
+* **What failed there and was repaired:** `ai-gym build`, and with it every `rev:` entry, failed
+  because the builder gave git the work directory in the `\\?\C:\...` form. The builder now makes
+  the path absolute without that form, and runs `tar` in the directory of the archive with plain
+  names, which the BSD `tar` of Windows and a GNU `tar` from a Git shell both take.
+* **Tests:** 29 tests failed there for the same path form in the test fixtures, for `/dev/null`
+  and for one expected path with `/`; these are corrected. Of the 97 tests that were compiled on
+  Unix only, 38 now run everywhere. 59 stay Unix-only, because their fake seats are shell scripts:
+  the faults of a process seat, the tournament results with faulty seats, and the time limit of
+  the builder's programs. Replacing the scripts by a small Rust program would let them run on
+  Windows too; that is not done.
+* **Limits that remain on Windows:**
+  * When a time limit ends a `cargo` or a seat, only that one program is ended. A `rustc` or a
+    linker under it, or a child of the seat, can run on.
+  * After an interrupt from the keyboard during a build the lock is free at once, while `cargo`
+    and `rustc` may still be writing. Before the next build, wait until no `cargo` or `rustc` of
+    the old one is left, or the two builds can collide in the same directory.
+  * Both need a Windows job object that ends the whole tree of programs. It is not built.
+* **Line ends.** With git's `core.autocrlf` on, the exported sources of a seat have Windows line
+  ends, like the working tree the referee is built from. A difference to Linux would show in the
+  comparison of `final_state_hash` named above.
 
 ## Requests to other cuts
 

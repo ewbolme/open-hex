@@ -218,15 +218,15 @@ An **entry** is written `name=source` or just `source`, where `source` is one of
 | Flag | Commands | Meaning | Default |
 | :--- | :--- | :--- | :--- |
 | `--seeds <list>` | play, tournament | Comma-separated seeds and inclusive ranges, as `standard-ai-batch` reads them. | Required |
-| `--milestones <file>` | play, tournament, score | Milestone file (§2.4). Adds the history score to each game, and the competence checks to `score` and to a tournament's self-play. For `play` and `tournament` it also sets `land_contact_reach` and `support_wing_min_ground_attack`. | None |
-| `--candidate <name>` | tournament | Play only this entry's pairings and self-play (§2.2.4). | None |
+| `--milestones <file>` | play, tournament, score, merge | Milestone file (§2.4). Adds the history score to each game, and the competence checks to `score` and to the self-play of a tournament or a merged table. For `play` and `tournament` it also sets `land_contact_reach` and `support_wing_min_ground_attack`. | None |
+| `--candidate <name>` | tournament, merge | Play only this entry's pairings and self-play (§2.2.4). For `merge`: make the table of this entry's games only. | None |
 | `--workers <n>` | play, tournament | Games played at once. | Processor threads |
 | `--round-limit <n>` | play, tournament | Stop each game after this round. | None |
 | `--turn-timeout-seconds <n>` | play, tournament | Time a process seat has for one exchange (§2.5). | 300 |
 | `--record-dir <dir>` | play, tournament | Write each game's record there as `<allies>+<axis>+<seed>.json`. The text output says where the records were written. | None |
 | `--snapshot-every <n>` | play, tournament | Put a map snapshot into the record every n rounds. | None |
 | `--keep-steps` | play, tournament | Keep every applied step in each game's record. | Off |
-| `--format <text\|json\|markdown>` | play, tournament, score | The form of the output, described below. `markdown` is for the versions log. | `text` |
+| `--format <text\|json\|markdown>` | play, tournament, score, merge | The form of the output, described below. `markdown` is for the versions log. | `text` |
 | `--work-dir <dir>` | tournament, play, build | Where seats are built and kept. | `target/ai-gym` under the repository |
 | `--repository <dir>` | tournament, play, build | The repository that revisions and the baseline come from. | The one that holds the current directory |
 
@@ -234,12 +234,13 @@ An **entry** is written `name=source` or just `source`, where `source` is one of
 | :--- | :--- | :--- | :--- |
 | `play`, `tournament` | Every game was complete (§2.2.4), no entry was excluded and every record asked for was written. | Otherwise, a record that could not be written included, because the run did not deliver everything it was asked for; everything that was played is printed. | Bad arguments, an unreadable scenario or milestone file, or a record directory that cannot be created. |
 | `score` | The records were scored. | Not used. | Bad arguments, an unreadable file, or a record that does not fit the scenario or the milestone file. |
+| `merge` | Every game that the table calls for (§2.2.4) is among the records and complete. | Otherwise: a game is missing or not complete. The table is printed and names each such game. | Bad arguments, an unreadable scenario, milestone file or record, a directory without a record, or records that do not belong together. |
 | `build` | The seat was built or reused. | `SeatBuild`. | Bad arguments. |
 | `seat` | It ends after `stop`, or when its standard input reaches its end. | It ends after a failure it reported. | Bad arguments or an unreadable scenario. |
 
 With exit code 2 the message says what to correct. Results go to standard output and diagnostics to standard error. `play` and `tournament` also print each game's line to standard error as the game ends. A seat's own standard error is passed through with the entry's name in front of each line.
 
-**Output.** Its reader is the person or agent comparing AI versions. `text` and `markdown` tell the same things, as lines and as Markdown tables. `json` is the library result: `Vec<PlayResult>` for `play`, the `TournamentTable` for `tournament`, and `Vec<ScoreResult>` for `score` (§2.2.3). Every form of a tournament's output starts with the header of the `TournamentTable`: the scenario, the baseline commit, the seeds and the entries.
+**Output.** Its reader is the person or agent comparing AI versions. `text` and `markdown` tell the same things, as lines and as Markdown tables. `json` is the library result: `Vec<PlayResult>` for `play`, the `TournamentTable` for `tournament` and for `merge`, and `Vec<ScoreResult>` for `score` (§2.2.3). Every form of a tournament's output starts with the header of the `TournamentTable`: the scenario, the baseline commit, the seeds and the entries.
 
 | About | What `text` and `markdown` tell |
 | :--- | :--- |
@@ -306,7 +307,7 @@ The referee takes these figures from its own world and from the steps it applies
 * **Values used in play.** `land_contact_reach` and `support_wing_min_ground_attack` are applied while the game is played, and the header holds the two values used (§2.2.3).
 * **Capacity.** `capacity_available` is the power's capacity (§1.4) before it spends any in the turn, and `capacity_unspent` is what is left once the engine has paid the production queue at the end of that turn. A power turn that ends the game with no `end_turn` has neither figure.
 * **Undefended losses.** A `lost_undefended` event is a victory hex that changed from one playable side to the other during the seat's applied steps, that is a change first seen in the read after the seat's steps (§2.2.2), although no ground unit of the losing side stood on it when that power turn began. A change from or to `neutral` is only a control change. A change first seen in the read after `end_turn` (a capitulation or an event hands the hex over) is recorded as a control change and is never a `lost_undefended` event. `major_power_id` is the major power that controlled the hex's owner, and `rear_idle_ground_units` is that power's figure from its most recent own power turn, 0 before its first.
-* **Final values.** For every outcome the final victory-point totals and `final_state_hash` are the last values the referee could read. A game that forfeits before any step (a `Start` or `Mismatch` fault) therefore has as its final values the totals and the state hash read right after the engine was created (§2.2.2). They are absent only when the engine could not be created.
+* **Final values.** For every outcome the final victory-point totals and `final_state_hash` are the last values the referee could read. When a fault cuts a power turn off after some of its steps were applied, those steps show in these final values only: the round rows, the control changes, the capitulations and the snapshots hold what the reads of §2.2.2 counted, so they agree with each other. A game that forfeits before any step (a `Start` or `Mismatch` fault) therefore has as its final values the totals and the state hash read right after the engine was created (§2.2.2). They are absent only when the engine could not be created.
 * **Repeatability.** `repeatable` is false when the outcome is a forfeit with fault `Timeout`, `Exited` or `Start`, and true otherwise.
 * **Snapshots.** `owners` holds, per hex, an index into the header's `nations`, or -1 for none. The `nation` of a ground unit is an index into the same list.
 
@@ -474,7 +475,7 @@ What the `ai_play_quality` cut adds for the gym is in §3.1.
 
 ### 2.10 External Versions
 
-The cut calls no external service. It runs the `git` and `cargo` programs already required to work on the repository. The seat builder unpacks the export of `git archive` with the system `tar` program. On Unix targets it ends a seat's process group (§2.5) with the system `kill` program, so no crate is added for that. It adds no third-party crate that the workspace does not already pin (`clap`, `serde`, `serde_json`, `toml`, `thiserror`).
+The cut calls no external service. It runs the `git` and `cargo` programs already required to work on the repository. The seat builder unpacks the export of `git archive` with the system `tar` program. It gives `git` the place of the archive as an ordinary absolute path, never in the `\\?\` form of Windows, and runs `tar` in the directory of the archive with names that have no directory part, so that both the BSD and the GNU `tar` found on Windows take them. On Unix targets it ends a seat's process group (§2.5) with the system `kill` program, so no crate is added for that. It adds no third-party crate that the workspace does not already pin (`clap`, `serde`, `serde_json`, `toml`, `thiserror`).
 
 ### 2.11 Trust Boundaries
 

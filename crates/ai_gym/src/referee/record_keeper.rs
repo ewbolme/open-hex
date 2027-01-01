@@ -70,6 +70,8 @@ pub(super) struct RecordKeeper {
     current_round: u32,
     /// Ground strength of every power at the start of the current round.
     round_strengths: BTreeMap<MajorPowerId, u64>,
+    /// Whether a step was applied that no read has counted yet.
+    has_uncounted_steps: bool,
 }
 
 /// Lists the nations that have capitulated in `world`.
@@ -97,6 +99,7 @@ impl RecordKeeper {
             fallen: BTreeSet::new(),
             current_round: 0,
             round_strengths: BTreeMap::new(),
+            has_uncounted_steps: false,
         }
     }
 
@@ -134,8 +137,9 @@ impl RecordKeeper {
         Ok(())
     }
 
-    /// Adds `step` to the record when the game keeps its steps.
+    /// Notes that `step` was applied, and adds it to the record when the game keeps its steps.
     pub(super) fn keep_step(&mut self, step: &ReplayStep) {
+        self.has_uncounted_steps = true;
         if let Some(steps) = &mut self.record.steps {
             steps.push(step.clone());
         }
@@ -163,6 +167,7 @@ impl RecordKeeper {
         self.record.final_round = turn.round;
         self.add_figures(turn.round, figures);
         self.read_totals(engine);
+        self.has_uncounted_steps = false;
         Ok(())
     }
 
@@ -189,6 +194,7 @@ impl RecordKeeper {
         if engine.turn() > turn.round {
             self.add_snapshot(world, options);
         }
+        self.has_uncounted_steps = false;
         Ok(())
     }
 
@@ -214,12 +220,22 @@ impl RecordKeeper {
     }
 
     /// Reads the last values of a game that has ended, as far as the engine still gives them.
+    ///
+    /// Steps that no read has counted, those of a power turn that a fault cut off, show in the final
+    /// totals and the final hash only. The round rows, the control changes, the capitulations and
+    /// the snapshots hold counted turns, so they keep agreeing with each other.
     pub(super) fn read_end(&mut self, engine: &TurnEngine, options: &GameOptions) {
-        self.read_totals(engine);
+        if self.has_uncounted_steps {
+            self.read_final_totals(engine);
+        } else {
+            self.read_totals(engine);
+        }
         if let Ok(world) = engine.world() {
             self.note_state_hash(engine.state_hash().to_hex());
-            // In the round in which the game ends, its end is the end of the round.
-            self.add_snapshot(world, options);
+            if !self.has_uncounted_steps {
+                // In the round in which the game ends, its end is the end of the round.
+                self.add_snapshot(world, options);
+            }
         }
     }
 
@@ -233,14 +249,20 @@ impl RecordKeeper {
         self.record
     }
 
-    /// Takes the victory-point totals, which also are the totals of the running round, unless the
-    /// engine does not show them now; then the last ones stay.
-    fn read_totals(&mut self, engine: &TurnEngine) {
-        let Ok((allies, axis)) = engine.victory_points() else {
-            return;
-        };
+    /// Takes the victory-point totals as the final ones and returns them, unless the engine does not
+    /// show them now; then the last ones stay.
+    fn read_final_totals(&mut self, engine: &TurnEngine) -> Option<(i64, i64)> {
+        let (allies, axis) = engine.victory_points().ok()?;
         self.record.allies_final_victory_points = Some(allies);
         self.record.axis_final_victory_points = Some(axis);
+        Some((allies, axis))
+    }
+
+    /// Takes the victory-point totals as the final ones and as the totals of the running round.
+    fn read_totals(&mut self, engine: &TurnEngine) {
+        let Some((allies, axis)) = self.read_final_totals(engine) else {
+            return;
+        };
         let final_round = self.record.final_round;
         if let Some(row) = self.record.rounds.last_mut()
             && self.current_round == final_round
