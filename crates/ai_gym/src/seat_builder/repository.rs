@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use super::build_lock::BuildLock;
 use super::command::{build_error, prepare, run_successfully};
 use crate::error::GymError;
 
 /// Time limit of each call of `git` and `tar`.
-const EXPORT_TIME_LIMIT: Duration = Duration::from_secs(2 * 60);
+const GIT_AND_TAR_TIME_LIMIT: Duration = Duration::from_secs(2 * 60);
 /// Directory of the AI's crate in the repository.
 const AI_CRATE: &str = "crates/standard_ai";
 /// Directory of the AI's sources, the only part of a seat that comes from its entry's commit.
@@ -43,7 +44,7 @@ impl Repository {
         let mut command = git_in(directory);
         command.args(["rev-parse", "--show-toplevel"]);
         let purpose = format!("find the repository that holds {}", directory.display());
-        let output = run_successfully(&mut command, EXPORT_TIME_LIMIT, &purpose)?;
+        let output = run_successfully(&mut command, GIT_AND_TAR_TIME_LIMIT, &purpose)?;
         Ok(Self {
             top: PathBuf::from(text_line(&output)),
         })
@@ -65,7 +66,7 @@ impl Repository {
             .args(["rev-parse", "--verify", "--end-of-options"])
             .arg(format!("{revision}^{{commit}}"));
         let purpose = format!("resolve the revision {revision} to a commit");
-        let output = run_successfully(&mut command, EXPORT_TIME_LIMIT, &purpose)?;
+        let output = run_successfully(&mut command, GIT_AND_TAR_TIME_LIMIT, &purpose)?;
         Ok(text_line(&output))
     }
 
@@ -82,13 +83,14 @@ impl Repository {
             .arg(format!(":(top,exclude){AI_SOURCES}"));
         let output = run_successfully(
             &mut command,
-            EXPORT_TIME_LIMIT,
+            GIT_AND_TAR_TIME_LIMIT,
             "look for uncommitted changes",
         )?;
         Ok(output.is_empty())
     }
 
-    /// Writes the tree of `commit`, or only what it has under `path`, into `directory`.
+    /// Writes the tree of `commit`, or only what it has under `path`, into `directory`. The programs
+    /// that do it keep `lock` until they end.
     ///
     /// # Errors
     ///
@@ -98,6 +100,7 @@ impl Repository {
         commit: &str,
         path: Option<&str>,
         directory: &Path,
+        lock: &BuildLock,
     ) -> Result<(), GymError> {
         let archive = directory.with_extension("tar");
         let purpose = match path {
@@ -112,16 +115,19 @@ impl Repository {
             .arg(output_argument)
             .arg(commit)
             .args(path);
-        run_successfully(&mut command, EXPORT_TIME_LIMIT, &purpose)?;
+        lock.share_with(&mut command)?;
+        run_successfully(&mut command, GIT_AND_TAR_TIME_LIMIT, &purpose)?;
         let mut unpack = prepare("tar");
         unpack
             .args([OsStr::new("-xf"), archive.as_os_str()])
             .args([OsStr::new("-C"), directory.as_os_str()]);
-        run_successfully(&mut unpack, EXPORT_TIME_LIMIT, &purpose)?;
+        lock.share_with(&mut unpack)?;
+        run_successfully(&mut unpack, GIT_AND_TAR_TIME_LIMIT, &purpose)?;
         fs::remove_file(&archive).map_err(|error| build_error(format!("cannot {purpose}: {error}")))
     }
 
     /// Lists the files of the AI's crate outside its sources in which the two commits differ.
+    /// Git keeps `lock` until it ends.
     ///
     /// # Errors
     ///
@@ -130,13 +136,19 @@ impl Repository {
         &self,
         baseline_commit: &str,
         entry_commit: &str,
+        lock: &BuildLock,
     ) -> Result<Vec<String>, GymError> {
         let mut command = self.git();
         command
             .args(["diff-tree", "-r", "-z", "--no-renames", "--name-only"])
             .args([baseline_commit, entry_commit, "--", AI_CRATE])
             .arg(format!(":(exclude){AI_SOURCES}"));
-        let output = run_successfully(&mut command, EXPORT_TIME_LIMIT, "compare the two commits")?;
+        lock.share_with(&mut command)?;
+        let output = run_successfully(
+            &mut command,
+            GIT_AND_TAR_TIME_LIMIT,
+            "compare the two commits",
+        )?;
         Ok(output
             .split(|byte| *byte == 0)
             .filter(|path| !path.is_empty())

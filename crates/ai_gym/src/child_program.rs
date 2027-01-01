@@ -59,17 +59,20 @@ fn finish_within(
     let output = read_in_background(child.stdout.take())?;
     let diagnostics = read_in_background(child.stderr.take())?;
     let passed_limit = || ProgramFailure::PassedLimit(time_limit);
-    let status = wait_within(child, start, time_limit)?.ok_or_else(passed_limit)?;
     let receive = |stream: Receiver<io::Result<Vec<u8>>>| {
         stream
             .recv_timeout(time_left(start, time_limit))
             .map_err(|_| passed_limit())?
             .map_err(ProgramFailure::System)
     };
+    let (stdout, stderr) = (receive(output)?, receive(diagnostics)?);
+    // The program is waited for last. Until then its number cannot belong to another process, so
+    // the group that is ended after a passed limit is surely its own.
+    let status = wait_within(child, start, time_limit)?.ok_or_else(passed_limit)?;
     Ok(Output {
         status,
-        stdout: receive(output)?,
-        stderr: receive(diagnostics)?,
+        stdout,
+        stderr,
     })
 }
 
@@ -115,9 +118,10 @@ pub(crate) fn time_left(start: Instant, time_limit: Duration) -> Duration {
 }
 
 /// Ends `child` and, on Unix, the process group that it leads. It waits neither for the streams of
-/// the processes nor for the processes themselves.
+/// the processes nor for the processes themselves. Nobody may have waited for `child` with success
+/// before.
 pub(crate) fn end_with_children(child: Child) {
-    // The group goes first: its number stays reserved only until its leader was waited for.
+    // The group goes first: its number is reserved until its leader has been waited for.
     end_group(child.id());
     end_alone(child);
 }
@@ -131,6 +135,10 @@ fn end_alone(mut child: Child) {
 }
 
 /// Starts a thread that nobody waits for.
+///
+/// # Errors
+///
+/// Returns the system's error when it cannot start the thread.
 pub(crate) fn start_thread(work: impl FnOnce() + Send + 'static) -> io::Result<()> {
     thread::Builder::new().spawn(work).map(drop)
 }

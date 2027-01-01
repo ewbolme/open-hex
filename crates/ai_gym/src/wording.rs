@@ -22,7 +22,7 @@ pub(crate) fn brief(text: &str) -> String {
 }
 
 /// Names a game by its seats and seed.
-fn game_name(allies: &str, axis: &str, seed: u64) -> String {
+pub(crate) fn game_name(allies: &str, axis: &str, seed: u64) -> String {
     format!("{allies} (allies) against {axis} (axis), seed {seed}")
 }
 

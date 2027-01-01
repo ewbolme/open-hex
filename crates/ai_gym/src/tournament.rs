@@ -82,9 +82,7 @@ pub(crate) fn run_on_scenario(
     check_candidate(plan)?;
     let run = Run::prepare(plan, scenario)?;
     let schedule = Schedule::new(plan, run.contestants());
-    let games = run.play(schedule.games(), worker_count, |game| {
-        FinishedGame::new(game)
-    });
+    let games = run.play(schedule.games(), worker_count, FinishedGame::new);
     Ok(TournamentTable {
         scenario_id: run.scenario().scenario_id.clone(),
         scenario_bundle_hash: run.scenario().scenario.bundle_hash().to_hex(),

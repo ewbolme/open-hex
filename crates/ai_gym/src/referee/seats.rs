@@ -7,6 +7,7 @@ use crate::panic_guard::guarded;
 use crate::protocol::PROTOCOL_VERSION;
 use crate::record::GameOutcome;
 use crate::seat::{Seat, SeatDescription, SeatFault, SeatFaultKind};
+use crate::sides::side_name;
 
 /// What a message says in place of a value that there is not.
 const UNKNOWN: &str = "unknown";
@@ -115,7 +116,10 @@ impl<'seat> Seats<'seat> {
                 description: None, ..
             } => {
                 return Err(GameOutcome::EngineFailure {
-                    message: "a seat panicked while it described itself".to_owned(),
+                    message: format!(
+                        "the seat of the {} panicked while it described itself",
+                        side_name(side)
+                    ),
                 });
             }
             SideSeat::NotStarted { fault, .. } => Err(fault.clone()),

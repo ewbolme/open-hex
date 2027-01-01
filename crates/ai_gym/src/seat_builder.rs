@@ -1,13 +1,15 @@
 //! Builds the seat program of a revision on the baseline commit (design §2.6).
 
+mod build_lock;
 mod command;
 mod compile;
 mod repository;
 
-use std::fs::{self, File, TryLockError};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use self::build_lock::{BuildLock, wait_for_build_lock};
 use self::command::build_error;
 use self::compile::{PROGRAM_NAME, compile_seat};
 use self::repository::{AI_SOURCES, Repository};
@@ -16,15 +18,13 @@ use crate::identity::{SeatIdentity, identity_path};
 use crate::standard_error::report;
 use crate::whole_file::write_whole_file;
 
-/// File in the work directory that is locked while a seat is built.
-const LOCK_FILE: &str = "build.lock";
-
 /// The commit that every seat of a run is built on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Baseline {
     /// Commit checked out in the repository.
     pub commit: String,
     /// Whether the crates and root manifests have no uncommitted change outside the AI's sources.
+    /// It is false as well when that could not be checked.
     pub clean: bool,
 }
 
@@ -47,15 +47,24 @@ pub struct BuiltSeat {
 
 /// Resolves the commit checked out in `repository` and checks it for uncommitted changes.
 ///
+/// When that check cannot be made, the baseline is not clean and standard error tells the reason.
+/// Each call of `git` may take two minutes.
+///
 /// # Errors
 ///
-/// Returns `SeatBuild` when the repository has no checked-out commit.
+/// Returns `SeatBuild` when the repository has no checked-out commit, or when the calls of `git`
+/// that look for it cannot be run or pass their time limit.
 pub fn resolve_baseline(repository: &Path) -> Result<Baseline, GymError> {
     let repository = Repository::find(repository)?;
-    Ok(Baseline {
-        commit: repository.resolve("HEAD")?,
-        clean: repository.is_clean()?,
-    })
+    let commit = repository.resolve("HEAD")?;
+    let clean = repository.is_clean().unwrap_or_else(|error| {
+        report(&format!(
+            "the baseline {commit} counts as not clean: {}",
+            error.message
+        ));
+        false
+    });
+    Ok(Baseline { commit, clean })
 }
 
 /// Returns the top directory of the repository that holds `directory`.
@@ -78,9 +87,14 @@ pub(crate) fn resolve_revision(repository: &Path, revision: &str) -> Result<Stri
 
 /// Builds the seat of `revision` on `baseline` under `work_dir`, or reuses the one that is there.
 ///
+/// Builds under one work directory run one at a time. This call waits, without a limit, until no
+/// other one runs there, and says on standard error that it is waiting. Each call of `git` and
+/// `tar` may then take two minutes and each call of `cargo` thirty.
+///
 /// # Errors
 ///
-/// Returns `SeatBuild` when `baseline` is not clean, the revision is unknown or it does not build.
+/// Returns `SeatBuild` when `baseline` is not clean, the revision is unknown or does not build, a
+/// program cannot be run or passes its time limit, or a file under `work_dir` cannot be written.
 pub fn build_seat(
     repository: &Path,
     work_dir: &Path,
@@ -91,8 +105,8 @@ pub fn build_seat(
     let entry_commit = repository.resolve(revision)?;
     if !baseline.clean {
         return Err(build_error(format!(
-            "the seat of {revision} is built from commits only, and the repository has uncommitted \
-             changes in its crates or manifests: commit them first"
+            "the seat of {revision} is built from commits only, and the crates or manifests of the \
+             repository have uncommitted changes or could not be checked for them: commit first"
         )));
     }
     let workshop = Workshop::open(work_dir, &baseline.commit, &entry_commit)?;
@@ -105,13 +119,17 @@ pub fn build_seat(
         baseline.commit
     ));
     let identity = SeatIdentity {
-        paths_not_applied: repository.changed_outside_sources(&baseline.commit, &entry_commit)?,
+        paths_not_applied: repository.changed_outside_sources(
+            &baseline.commit,
+            &entry_commit,
+            &workshop.lock,
+        )?,
         baseline_commit: baseline.commit.clone(),
         entry_commit,
     };
     warn_of_paths_not_applied(revision, &identity);
     workshop.export_sources(&repository, &identity)?;
-    let compiled = compile_seat(&workshop.source_dir, &workshop.target_dir)?;
+    let compiled = compile_seat(&workshop.source_dir, &workshop.target_dir, &workshop.lock)?;
     workshop.publish(&compiled, &identity)?;
     Ok(workshop.built_seat(identity, false))
 }
@@ -142,28 +160,13 @@ struct Workshop {
     baseline_commit: String,
     /// Commit of the AI's sources.
     entry_commit: String,
-    /// Keeps other builds out. The system releases the lock with the file, also after a crash.
-    _lock: File,
+    /// Keeps other builds out.
+    lock: BuildLock,
 }
 
 /// Converts a failure to write the file or directory at `path`.
 fn file_error(path: &Path) -> impl Fn(io::Error) -> GymError + '_ {
     move |error| build_error(format!("{}: {error}", path.display()))
-}
-
-/// Takes the `lock` of `work_dir`, and says so when it first has to wait for another build.
-fn take_turn(lock: &File, work_dir: &Path) -> io::Result<()> {
-    match lock.try_lock() {
-        Ok(()) => Ok(()),
-        Err(TryLockError::WouldBlock) => {
-            report(&format!(
-                "waiting for another build in {}",
-                work_dir.display()
-            ));
-            lock.lock()
-        }
-        Err(TryLockError::Error(error)) => Err(error),
-    }
 }
 
 /// Makes `directory` anew, without anything in it.
@@ -184,9 +187,7 @@ impl Workshop {
         fs::create_dir_all(work_dir).map_err(file_error(work_dir))?;
         // Cargo and tar run in other directories, where a relative path would be another place.
         let work_dir = work_dir.canonicalize().map_err(file_error(work_dir))?;
-        let lock_path = work_dir.join(LOCK_FILE);
-        let lock = File::create(&lock_path).map_err(file_error(&lock_path))?;
-        take_turn(&lock, &work_dir).map_err(file_error(&lock_path))?;
+        let lock = wait_for_build_lock(&work_dir)?;
         let build_dir = work_dir.join("baselines").join(baseline_commit);
         let seat_dir = work_dir
             .join("seats")
@@ -200,7 +201,7 @@ impl Workshop {
             seat_dir,
             baseline_commit: baseline_commit.to_owned(),
             entry_commit: entry_commit.to_owned(),
-            _lock: lock,
+            lock,
         })
     }
 
@@ -220,10 +221,20 @@ impl Workshop {
         identity: &SeatIdentity,
     ) -> Result<(), GymError> {
         make_empty(&self.source_dir)?;
-        repository.export(&identity.baseline_commit, None, &self.source_dir)?;
+        repository.export(
+            &identity.baseline_commit,
+            None,
+            &self.source_dir,
+            &self.lock,
+        )?;
         let ai_sources = self.source_dir.join(AI_SOURCES);
         make_empty(&ai_sources)?;
-        repository.export(&identity.entry_commit, Some(AI_SOURCES), &self.source_dir)
+        repository.export(
+            &identity.entry_commit,
+            Some(AI_SOURCES),
+            &self.source_dir,
+            &self.lock,
+        )
     }
 
     /// Moves the `compiled` program and its identity file into their place.

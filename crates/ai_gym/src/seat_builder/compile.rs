@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use super::build_lock::BuildLock;
 use super::command::{build_error, prepare, run, run_successfully};
 use crate::error::GymError;
 
@@ -26,14 +27,18 @@ struct CargoMessage {
 }
 
 /// Compiles the seat program of the tree at `source_dir` with `target_dir` as Cargo's target
-/// directory and returns where Cargo put it.
+/// directory and returns where Cargo put it. Cargo keeps `lock` until it ends.
 ///
 /// # Errors
 ///
 /// Returns `SeatBuild` with the compiler's first error.
-pub(super) fn compile_seat(source_dir: &Path, target_dir: &Path) -> Result<PathBuf, GymError> {
-    forget_compiled_ai(source_dir, target_dir)?;
-    let mut build = cargo("build", source_dir, target_dir);
+pub(super) fn compile_seat(
+    source_dir: &Path,
+    target_dir: &Path,
+    lock: &BuildLock,
+) -> Result<PathBuf, GymError> {
+    forget_compiled_ai(source_dir, target_dir, lock)?;
+    let mut build = cargo("build", source_dir, target_dir, lock)?;
     build.args(["--package", GYM_CRATE, "--bin", PROGRAM_NAME]);
     build.arg("--message-format=json-render-diagnostics");
     let output = run(&mut build, CARGO_TIME_LIMIT)?;
@@ -55,8 +60,12 @@ pub(super) fn compile_seat(source_dir: &Path, target_dir: &Path) -> Result<PathB
 ///
 /// An exported file has the time of its commit, so an older AI would look unchanged to Cargo after
 /// a newer one was compiled.
-fn forget_compiled_ai(source_dir: &Path, target_dir: &Path) -> Result<(), GymError> {
-    let mut clean = cargo("clean", source_dir, target_dir);
+fn forget_compiled_ai(
+    source_dir: &Path,
+    target_dir: &Path,
+    lock: &BuildLock,
+) -> Result<(), GymError> {
+    let mut clean = cargo("clean", source_dir, target_dir, lock)?;
     clean.args(["--package", AI_CRATE, "--package", GYM_CRATE]);
     run_successfully(
         &mut clean,
@@ -66,8 +75,14 @@ fn forget_compiled_ai(source_dir: &Path, target_dir: &Path) -> Result<(), GymErr
     .map(drop)
 }
 
-/// Prepares a command of Cargo for the release build of the tree at `source_dir`.
-fn cargo(command_name: &str, source_dir: &Path, target_dir: &Path) -> Command {
+/// Prepares a command of Cargo for the release build of the tree at `source_dir`. It keeps `lock`
+/// until it ends.
+fn cargo(
+    command_name: &str,
+    source_dir: &Path,
+    target_dir: &Path,
+    lock: &BuildLock,
+) -> Result<Command, GymError> {
     let mut command = prepare("cargo");
     command
         .current_dir(source_dir)
@@ -78,7 +93,8 @@ fn cargo(command_name: &str, source_dir: &Path, target_dir: &Path) -> Command {
         .env_remove("CARGO_BUILD_TARGET")
         .args([command_name, "--release", "--locked", "--target-dir"])
         .arg(target_dir);
-    command
+    lock.share_with(&mut command)?;
+    Ok(command)
 }
 
 /// Returns the first error in what Cargo and the compiler wrote, with its cause, or everything

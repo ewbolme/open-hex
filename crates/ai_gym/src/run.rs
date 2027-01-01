@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crate::competence::{CompetenceResult, check_competence};
 use crate::contestant::{BuildSite, Contestant};
-use crate::entry::check_names;
+use crate::entry::{check_name, check_names};
 use crate::error::{GymError, GymErrorCode};
 use crate::game::{GameJob, GameOptions, SeatSlot, play_game};
 use crate::history::{HistoryScore, score_history};
@@ -22,7 +22,7 @@ use crate::seat_builder::{Baseline, resolve_baseline, resolve_revision};
 use crate::standard_error::report;
 use crate::tournament::{ExcludedEntry, GameLine, TournamentPlan};
 use crate::whole_file::write_whole_file;
-use crate::wording::game_sentence;
+use crate::wording::{game_name, game_sentence};
 use crate::worker_pool::work_on_all;
 
 /// A run that is ready to play.
@@ -101,7 +101,11 @@ impl<'plan> Run<'plan> {
         let (mut contestants, mut excluded) = (Vec::new(), Vec::new());
         for entry in &plan.entries {
             match Contestant::prepare(entry, &site) {
-                Ok(contestant) => contestants.push(contestant),
+                Ok(contestant) => {
+                    // A revision that did not resolve at the first look may do so now.
+                    check_name(&entry.name)?;
+                    contestants.push(contestant);
+                }
                 Err(error) => {
                     report(&format!(
                         "entry {} is left out: {}",
@@ -163,7 +167,14 @@ impl<'plan> Run<'plan> {
         let record = self.play_guarded(seating);
         let (record, scores) = match guarded(|| self.score(&record)) {
             Ok(scores) => (record, scores),
-            Err(outcome) => (GameRecord { outcome, ..record }, Scores::default()),
+            Err(outcome) => {
+                let record = GameRecord {
+                    outcome,
+                    repeatable: true,
+                    ..record
+                };
+                (record, Scores::default())
+            }
         };
         report(&format!(
             "{}; {:.1} s",
@@ -195,8 +206,9 @@ impl<'plan> Run<'plan> {
             check_competence(record, thresholds)
                 .inspect_err(|error| {
                     report(&format!(
-                        "error: the competence checks of the seed {} were not run: {}",
-                        record.seed, error.message
+                        "error: {}: the competence checks were not run: {}",
+                        game_name(&record.allies_entry, &record.axis_entry, record.seed),
+                        error.message
                     ));
                 })
                 .ok()
