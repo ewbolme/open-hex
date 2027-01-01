@@ -124,3 +124,29 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 **Cause found so far:** the executor attacks every adjacent enemy under `Offensive` and `Balanced` whatever the odds, and the engine's exchange favours the defender (infantry against fresh infantry on plains loses about 28% for 15% inflicted; against an entrenched unit in a city about 50% for 8%). The theatre rules assign every free unit to capture targets, so weak units attack until they are destroyed; Germany attacks on two fronts at once; its production (28 orders in 150 rounds) does not replace the losses.
 
 **Decision:** the implementation is checkpointed as it passes the locked tests; before Confirmation 2 each layer (ground, economy, air and sea) is examined against real games, rule changes are tried in separate worktrees, and what works enters the design as a cut-local amendment with tests through the Red worker (Step 4.5).
+
+## DEC-M2-122 — Elephant failings: drawbacks accepted in writing that harm play
+
+**Recorded at the owner's request on 2027-01-01. These are failings of the Elephant (Machine 2), not of the reviewers.** In each case below the Goldfish review did its job: it pointed out the gap. It was the Elephant's job to see that the gap would make the game bad, and the Elephant instead closed the finding by writing the gap down as accepted. None of these choices was put to the owner as a decision; each was recorded only in this ledger as an Elephant decision.
+
+**The failing, stated once:** the Elephant judged each design by "the document is consistent and the games finish", not by "a person would want to play this". Where a finding offered a real fix beside "accept it in writing", the Elephant took the writing. This also broke a rule the owner had already given ("MVP means few features, not a shrunken game"; the first map proposal of 64 × 42 hexes was the same fault).
+
+| # | Cut | Drawback accepted | Review finding | Fix the reviewers offered | What the Elephant did | Effect on play |
+|---|---|---|---|---|---|---|
+| 1 | 13 `standard_ai` | The AI never moves ground units by sea: no transport, no landings. | REV-002, blocker | Narrow the attack goal to powers with a land route, **or** bring minimal sea transport into scope | Narrowed goal G-4, so the USA was exempt | The USA is at war for 90 rounds and never leaves America; the UK cannot return to the continent. The owner's judgement: an unplayable game. |
+| 2 | 17 `europe_atlantic_scenario` | No trade with minor nations; no Swedish ore for Germany. | REV-062, major | Add a line saying it is not modelled | Added the line | Not yet measured; Germany made 28 production orders in 150 rounds. |
+| 3 | 17 | Ground units cannot cross a strait drawn as sea hexes. | REV-033, nit | Add one sentence accepting it | Added the sentence | With failing 1, Sicily, Copenhagen and Britain can never be taken by the AI. |
+| 4 | 17 | When France capitulates, Germany receives French North Africa and the French fleet is removed. | REV-027, nit | Accept it in writing, **or** add an event that transfers North Africa | Accepted it in writing | Not yet seen in a game (France has not fallen in one). The rule is in `campaign_and_events`. |
+| 5 | 10 `naval_and_air_ops` | No supply by sea: a landed unit is out of supply until it takes a port, city or depot. | REV-025, major | Add a deferral row, **or** assign the work to a named cut | Added the deferral row | Makes landings hard; matters now that landings come into scope. |
+| 6 | 10 | AI commanders strike with carriers only at distance 1. | REV-068, nit | Add a deferral row | Added the row | Not yet measured. |
+| 7 | 10 | Ships in port cannot be attacked. | No finding located | — | The Elephant's own deferral | Not yet measured; a fleet that never sails is safe. |
+| 8 | 17 | Balance declared a non-goal ("a plausible 1939 position, not a tuned game"); the start position was never played. | None: no game existed for reviewers to run | — | The Elephant's own non-goal | In the first full game Germany cannot beat Poland. How much of that is the pack's numbers and how much the AI's rules is being measured. |
+
+Other deferrals of the Cut 13 design that were accepted without a game to test them and may prove to be the same failing: no movement of units between commands, no return of damaged task forces to port, no new military factories, no repair of infrastructure, default options for every decision.
+
+**What changes:**
+1. The bar for every design choice in the remaining cuts is whether the finished game is worth playing on the real map, and a finding is closed by "accepted in writing" only when the Elephant can say why play does not suffer.
+2. A drawback that removes something a player would expect of the game is put to the owner as a decision, not settled in the ledger.
+3. Sea transport and landings come into scope of Cut 13 (both transport to a friendly coast and opposed landings).
+4. Items 2 to 8 and the other deferrals are being tested against real games in the once-over of DEC-M2-121; what harms play is fixed where the cut is Machine 2's (the scenario pack, the naval and air rules, the AI) and reported to the owner with evidence where it is Machine 1's (item 4).
+5. These failings are carried into the final cross-cut MVP report.
