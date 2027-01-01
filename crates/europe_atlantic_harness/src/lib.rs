@@ -45,7 +45,7 @@ pub use self::{
     map_derivation::{MapDerivationError, derive_map_json},
     map_source::{MalformedSource, MapSource, MapSourceText, ReferencePlace, SourceTable},
     projection::{GridPosition, american_block_position, project},
-    regenerate_map::{RegenerateMapError, regenerate_map},
+    regenerate_map::{RegenerateMapError, regenerate_map, run_regenerate_map},
     release_lists::{HarnessLists, HistoryEvent},
     start_position::{
         StartPositionError, StartPositionReport, SupplyReport, UnitsInSupply, check_start_position,

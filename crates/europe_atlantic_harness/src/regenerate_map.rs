@@ -1,5 +1,6 @@
 //! The library side of the `regenerate-map` command.
 
+use std::io::Write;
 use std::path::Path;
 
 use crate::map_derivation::MapDerivationError;
@@ -31,4 +32,21 @@ pub fn regenerate_map(
 ) -> Result<(), RegenerateMapError> {
     MapSource::parse(source)?;
     Ok(())
+}
+
+/// Runs the `regenerate-map` command on `pack_directory` and returns its exit status: `0` on
+/// success, or `1` after writing the failure to `messages`.
+pub fn run_regenerate_map(
+    source: &MapSourceText,
+    pack_directory: &Path,
+    messages: &mut impl Write,
+) -> u8 {
+    match regenerate_map(source, pack_directory) {
+        Ok(()) => 0,
+        Err(failure) => {
+            // The exit status still reports the failure when the message cannot be written.
+            let _ = writeln!(messages, "{failure}");
+            1
+        }
+    }
 }

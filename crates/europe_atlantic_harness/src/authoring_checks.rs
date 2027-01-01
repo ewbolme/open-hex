@@ -63,17 +63,39 @@ pub struct AuthoringFailure {
 
 /// Runs `check` on `pack` and returns every fault it finds; a sound pack gives none.
 ///
-/// The Sea zones check names the zone whose hexes or declared neighbours are wrong, and a closed
-/// strait as `Gibraltar`, `Dover`, `Danish straits`, `Messina`, `Dardanelles` or `Bosporus`. The
-/// Coast check names a cut-off port by its hex and an unreached
-/// sea zone by its identifier. The Convoys check names the route, the Materials check the
-/// material, the Rail check the hex, and the Events check the event.
+/// Each check names its items as follows. No check panics on a pack that the schema would reject.
 ///
-/// The Text check names a zone by its identifier (every zone that shares a repeated name), a city
-/// by its name, the scenario's name as `display_name`, and a prompt or label by the event of its
-/// decision. The Licence check names the manifest field `license` or the file `LICENSE`.
-///
-/// No check panics on a pack that the schema would reject.
+/// - **Sea zones:** the zone that is empty or in pieces, both zones of a wrong adjacency, or the
+///   closed strait as `Gibraltar`, `Dover`, `Danish straits`, `Messina`, `Dardanelles` or
+///   `Bosporus`.
+/// - **Coast:** the hex of a port that cannot reach the open sea, or the zone that no open-sea
+///   port reaches.
+/// - **Convoys:** the route. **Materials:** the material. **Rail:** the hex. **Command:** the
+///   theatre or the force.
+/// - **Events:** the event. A listed event that the pack lacks and an event on both lists are
+///   faults too.
+/// - **Victory:** the objective at fault, `victory points` when the objectives are worth too
+///   little, or `allies` or `axis` for a side that has already won, also by the capitulations of
+///   round 1.
+/// - **Text:** a zone or other element by its identifier (every zone that shares a repeated
+///   name), a city by its name, the scenario's name as `display_name`, and a prompt or label by
+///   the event of its decision. A zone that only the legend has is named too.
+/// - **Licence:** the manifest field `license` or the file `LICENSE`.
+/// - **Scope**, where the item is exactly one of these:
+///   - `calendar` or `map size`;
+///   - for a count over the whole pack: `sea zones`, `weather zones`, `ground unit types`,
+///     `naval unit types`, `air unit types`, `ground units`, `ships`, `air wings`, `materials`,
+///     `deposits`, `convoy routes`, `technology tracks`, `events` or `decisions`;
+///   - for a rule about one nation, `nation: content`, where the content is `ground units`,
+///     `ships`, `air wings`, `theatres`, `field headquarters`, `mobilization forces`,
+///     `technology affinity`, `convoy route to ussr` (and so on) or a staff role as the pack
+///     writes it, such as `intelligence_office`;
+///   - the identifier of a nation that is missing or has a wrong place in the roster;
+///   - the name of a named place that is missing, has another owner, or is not the capital it
+///     should be;
+///   - a missing ship class or staff phase as the pack writes it, such as `carrier`;
+///   - the event of a faulty decision or of a victory effect;
+///   - the hex of victory points away from every named place.
 pub fn run_authoring_check(
     _check: AuthoringCheck,
     _pack: &LoadedPack,

@@ -1,17 +1,12 @@
 //! Rewrites `scenarios/europe_atlantic/data/map.json` from the harness's map source.
 
-/// Regenerates the map and exits `0`, or reports the failure and exits `1`.
+/// Runs the command on the released pack and exits with its status.
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
-    use europe_atlantic_harness::{MapSourceText, pack_directory, regenerate_map};
+    use europe_atlantic_harness::{MapSourceText, pack_directory, run_regenerate_map};
 
-    match regenerate_map(&MapSourceText::embedded(), &pack_directory()) {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(failure) => {
-            eprintln!("{failure}");
-            std::process::ExitCode::FAILURE
-        }
-    }
+    let source = MapSourceText::embedded();
+    run_regenerate_map(&source, &pack_directory(), &mut std::io::stderr()).into()
 }
 
 /// Does nothing: the command is native only.

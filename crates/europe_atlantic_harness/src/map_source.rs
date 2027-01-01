@@ -140,7 +140,8 @@ impl MapSource {
     ///
     /// Returns [`MalformedSource`] for the first fault: a grid of the wrong size, an unknown
     /// character or word, a missing or unreadable field, a coordinate off the map, an unnamed
-    /// site with victory points, or a waypoint that names no site.
+    /// site with victory points, or a waypoint that names no site. A grid with too few rows is
+    /// reported at the line of its first missing row, one with too many at its first extra row.
     pub fn parse(_text: &MapSourceText) -> Result<Self, MalformedSource> {
         Err(MalformedSource {
             table: SourceTable::Legend,
