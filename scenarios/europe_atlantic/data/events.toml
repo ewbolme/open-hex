@@ -324,3 +324,93 @@ effects = [
 kind = "hex_controlled_by"
 side = "allies"
 hex = { x = 115, y = 78 } # Naples
+
+# With Naples this takes Italy to its threshold even after it gained morale at Suez and by staying
+# out of the war in 1940.
+[events.allies_take_tripoli]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "italy" }, delta_bps = -1200 },
+]
+
+[events.allies_take_tripoli.condition]
+kind = "hex_controlled_by"
+side = "allies"
+hex = { x = 112, y = 99 } # Tripoli
+
+[events.allies_take_essen]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "germany" }, delta_bps = -1500 },
+]
+
+[events.allies_take_essen.condition]
+kind = "hex_controlled_by"
+side = "allies"
+hex = { x = 102, y = 52 } # Essen
+
+[events.allies_take_hamburg]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "germany" }, delta_bps = -1000 },
+]
+
+[events.allies_take_hamburg.condition]
+kind = "hex_controlled_by"
+side = "allies"
+hex = { x = 109, y = 46 } # Hamburg
+
+[events.allies_take_munich]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "germany" }, delta_bps = -1000 },
+]
+
+[events.allies_take_munich.condition]
+kind = "hex_controlled_by"
+side = "allies"
+hex = { x = 110, y = 60 } # Munich
+
+[events.allies_take_vienna]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "germany" }, delta_bps = -1000 },
+]
+
+[events.allies_take_vienna.condition]
+kind = "hex_controlled_by"
+side = "allies"
+hex = { x = 119, y = 60 } # Vienna
+
+[events.allies_take_koenigsberg]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "germany" }, delta_bps = -1000 },
+]
+
+[events.allies_take_koenigsberg.condition]
+kind = "hex_controlled_by"
+side = "allies"
+hex = { x = 125, y = 44 } # Koenigsberg
+
+[events.allies_take_prague]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "germany" }, delta_bps = -500 },
+]
+
+[events.allies_take_prague.condition]
+kind = "hex_controlled_by"
+side = "allies"
+hex = { x = 115, y = 55 } # Prague
+
+[events.allies_take_kiel]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "germany" }, delta_bps = -500 },
+]
+
+[events.allies_take_kiel.condition]
+kind = "hex_controlled_by"
+side = "allies"
+hex = { x = 108, y = 45 } # Kiel

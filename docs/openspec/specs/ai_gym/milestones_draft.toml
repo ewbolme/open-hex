@@ -1,0 +1,93 @@
+# Draft of the history milestones of the europe_atlantic pack. It transcribes the table H-1 to H-12
+# of docs/openspec/specs/standard_ai/design.md, §2.2.7. Round 1 is the first round of the game.
+# The standard_ai cut moves the file to the harness of the pack and adds the thresholds.
+
+[[milestone]]
+id = "H-1"
+text = "Poland capitulates in rounds 2 to 5"
+conditions = [
+  { kind = "capitulates", nations = [{ kind = "minor", id = "poland" }], from_round = 2, to_round = 5 },
+]
+
+[[milestone]]
+id = "H-2"
+text = "The Netherlands and Belgium capitulate in rounds 19 to 26"
+conditions = [
+  { kind = "capitulates", nations = [{ kind = "minor", id = "netherlands" }, { kind = "minor", id = "belgium" }], from_round = 19, to_round = 26 },
+]
+
+[[milestone]]
+id = "H-3"
+text = "France capitulates in rounds 20 to 30"
+conditions = [
+  { kind = "capitulates", nations = [{ kind = "major", id = "france" }], from_round = 20, to_round = 30 },
+]
+
+# The hex is London.
+[[milestone]]
+id = "H-4"
+text = "The United Kingdom never capitulates and the Axis never holds London"
+conditions = [
+  { kind = "never_capitulates", nation = { kind = "major", id = "uk" } },
+  { kind = "side_never_holds", side = "axis", hexes = [{ x = 91, y = 50 }] },
+]
+
+# The hexes are Minsk and Kiev.
+[[milestone]]
+id = "H-5"
+text = "The Axis holds Minsk and Kiev at round 65"
+conditions = [
+  { kind = "side_holds", side = "axis", hexes = [{ x = 137, y = 44 }, { x = 144, y = 52 }], at_round = 65 },
+]
+
+# The hex is Moscow.
+[[milestone]]
+id = "H-6"
+text = "The USSR never capitulates and the Axis never holds Moscow"
+conditions = [
+  { kind = "never_capitulates", nation = { kind = "major", id = "ussr" } },
+  { kind = "side_never_holds", side = "axis", hexes = [{ x = 152, y = 37 }] },
+]
+
+[[milestone]]
+id = "H-7"
+text = "The Axis victory points peak in rounds 40 to 90, at 150% of their starting total or more"
+conditions = [
+  { kind = "score_peaks", side = "axis", from_round = 40, to_round = 90, at_least_percent_of_start = 150 },
+]
+
+# The hex is Kiev.
+[[milestone]]
+id = "H-8"
+text = "The Allies hold Kiev again from some round between 85 and 125"
+conditions = [
+  { kind = "side_regains", side = "allies", hex = { x = 144, y = 52 }, from_round = 85, to_round = 125 },
+]
+
+[[milestone]]
+id = "H-9"
+text = "Italy capitulates in rounds 95 to 125"
+conditions = [
+  { kind = "capitulates", nations = [{ kind = "major", id = "italy" }], from_round = 95, to_round = 125 },
+]
+
+# The hex is Paris.
+[[milestone]]
+id = "H-10"
+text = "The Axis holds Paris at round 100 and the Allies hold it at round 140"
+conditions = [
+  { kind = "side_holds", side = "axis", hexes = [{ x = 93, y = 57 }], at_round = 100 },
+  { kind = "side_holds", side = "allies", hexes = [{ x = 93, y = 57 }], at_round = 140 },
+]
+
+[[milestone]]
+id = "H-11"
+text = "Germany capitulates in rounds 130 to 150"
+conditions = [
+  { kind = "capitulates", nations = [{ kind = "major", id = "germany" }], from_round = 130, to_round = 150 },
+]
+
+[[milestone]]
+id = "H-12"
+text = "The Allies win"
+conditions = [{ kind = "victor", side = "allies" }]

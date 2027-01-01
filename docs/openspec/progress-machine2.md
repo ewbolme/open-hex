@@ -4,10 +4,12 @@
 | :--- | :--- | :--- |
 | 10 `naval_and_air_ops` | `cut-10-naval-and-air-ops` | `VERIFIED` (171/171 native, 2/2 `wasm32`, test audit and code critic approved); pushed |
 | 17 `europe_atlantic_scenario` | `cut-17-europe-atlantic-scenario` | `VERIFIED` (155/155 native, 2/2 `wasm32`, test audit and code critic approved); peer-reviewed by Machine 1 and answered; merged into `goal-mode` |
-| 13 `standard_ai` | `cut-13-standard-ai` | Waiting for Cut 11 |
-| 14 `wasm_bridge` | `cut-14-wasm-bridge` | Waiting for Cuts 12 and 13 |
-| 15 `map_renderer` | `cut-15-map-renderer` | Waiting for Cut 14 |
-| 16 `web_client` | `cut-16-web-client` | Waiting for Cut 15 |
+| 13 `standard_ai` | `cut-13-standard-ai` | `VERIFIED` as the functional AI, version 1 (194 crate tests, 5 on `wasm32`, test audit and code critic approved, eight whole games on the real pack); play quality moved to Cut 19 (DEC-M2-145); reviewed by Machine 1 on 2027-01-01 (approved: 0 blockers, 0 majors, 2 medium, 4 low) and answered with one bounded revision (195 crate tests, DEC-M2-153); merged into `goal-mode` together with Cut 18 |
+| 18 `ai_gym` | `cut-18-ai-gym` | `VERIFIED` (315 native tests, empty on `wasm32`, test audit and code critic approved, live checks on the real pack); pushed. On 2027-01-01 the branch was moved forward to the head of `cut-13-standard-ai`, which carries the gym's `merge` command and its repairs, so both branches hold the same commit. Machine 1 reviewed it on Windows on 2027-01-01 (1 blocker, 2 majors, 1 medium, 2 low); answered with one bounded revision (317 native tests on Linux; DEC-M2-152). The revision is not run on Windows: Machine 1 is asked to run it there again. Merged into `goal-mode` together with Cut 13 |
+| 19 `ai_play_quality` | none yet | Registered in the brief; no design yet. Input: `docs/openspec/specs/ai_play_quality/scope_from_standard_ai.md`. Waits for the owner's go-ahead |
+| 14 `wasm_bridge` | `cut-14-wasm-bridge` | On hold by the owner's decision of 2027-01-01 |
+| 15 `map_renderer` | `cut-15-map-renderer` | On hold by the owner's decision of 2027-01-01 |
+| 16 `web_client` | `cut-16-web-client` | On hold by the owner's decision of 2027-01-01 |
 
 ## Checks on this computer
 
@@ -15,6 +17,12 @@
 - After Cut 10 (`a940c39`): 652 workspace tests passed, `wasm32` parity 2/2, `xtask check` up to date.
 
 - After Cut 17, with current `goal-mode` merged in (Cut 10 and DEC-088): 939 workspace tests passed, `wasm32` hash tests 2/2, `clippy` and `xtask check` clean.
+
+- After Cut 18 (`088db4a`, stacked on the unfinished Cut 13): 1,487 workspace tests passed and 2 failed (the harness's two AI hash tests, which wait on the recorded value of the Cut 13 build); `clippy` and `xtask check` clean. Gym figures on the real pack are in `docs/openspec/specs/ai_gym/handoff_notes.md`.
+
+- After Cut 13 (2027-01-01): 1,521 workspace tests passed, 5 `wasm32` tests passed (with both AI hash tests), `clippy` and `xtask check` clean, the harness's six release tests over eight whole games on the real pack passed. Cost figures and the faults of play are in `docs/openspec/specs/standard_ai/handoff_notes.md`.
+
+- After both review answers, with `goal-mode` (Cut 12 `match_protocol`) merged in (2027-01-01, Linux only): 1,633 workspace tests passed (109 of them in `match_protocol`), 6 `wasm32` tests passed, `clippy` on the workspace and on `wasm32` and `xtask check` clean, the harness's six release tests over eight whole games passed. What Machine 1 found on Windows and what is still open there is in `docs/openspec/specs/ai_gym/handoff_notes.md` ("On Windows").
 
 ## Open notes
 

@@ -161,3 +161,14 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Revision:** comments in `events.toml` and two lines in `handoff_notes.md`; the bundle hash is unchanged.
 - **Merge:** the cut is merged into `goal-mode` by its owner after the full checks on the merged result.
 - **How to Revisit:** the peer note's `## Owner Response`.
+
+### DEC-M2-143 — Capitulation in the pack corrected after the first tournaments
+- **Authority:** the owner's instruction of 2027-01-01 ("fix capitulation (add a regression test as well)"), following "fix issues with the simulation ASAP - this is priority over AI versions"; the numbers are an Elephant decision
+- **Cut:** `europe_atlantic_scenario` (verified and merged earlier; corrected on `cut-13-standard-ai`)
+- **Impact:** High: the bundle hash and the hash of the initial world change for everyone who records them
+- **Fault:** in 72 full games no nation capitulated, although Warsaw, Paris and Berlin fell. The thresholds lay far below the starting morale and too few events lowered morale.
+- **Correction:** thresholds Poland 7000 to 7500, Norway 6000 to 7000, Greece 6000 to 8000, France 5000 to 6500, Italy 3500 to 4000, Germany 1500 to 4000; eight one-shot events for Allied capture (Tripoli -1200; Essen -1500; Hamburg, Munich, Vienna, Koenigsberg -1000 each; Prague, Kiel -500 each). Tripoli was raised from the drafted -500 so that Italy can still fall after the morale it gains at Suez and by staying out of the war in 1940.
+- **Evidence:** 16 games (two AI versions, seeds 1939 to 1942): Poland fell in the round Warsaw fell in 11 of 11 games, France with Paris in 10 of 10; Germany in 9 games and Italy in 2, each after its capital and several cities; two games ended early by the fall of both Axis majors. Regression test `crates/europe_atlantic_harness/tests/capitulation.rs`, which fails on the old pack.
+- **Design:** §2.3.6 and G-9 added; the "Balance" non-goal reworded: numbers are corrected when games show that a rule cannot take effect.
+- **Open:** Germany once fought on without Berlin and five cities at higher morale; a threshold near 4,500 is the next number to try. The locked full-game test of `standard_ai` that expects Poland to fall early depends on the AI taking Warsaw. France's overseas land passing to the Axis now happens in most games (§3.2).
+- **How to Revisit:** `handoff_notes.md` ("Capitulation was corrected"); the scratch notes of the games are not kept.

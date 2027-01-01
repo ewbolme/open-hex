@@ -33,6 +33,7 @@ Every scenario in the repository so far is a test fixture of a few dozen hexes, 
 | **G-6** | The pack loads into `sim_core`, the start position is sound and the calendar sweep passes (§2.6) under the rule crates on the integration branch `goal-mode`, where verified cuts are merged. |
 | **G-7** | The bundle hash and the hash of the initial world state are the same on native Rust and `wasm32`, and equal the recorded values. |
 | **G-8** | On the finished pack, loading the scenario, recomputing supply and building one side's view stay within the time limits of §4.3.3 on native Rust and `wasm32`. |
+| **G-9** | Capitulation follows the loss of capitals and cities (§2.3.6): Poland, Norway, Greece and France fall with their capital; Germany and Italy fall only after they have lost their capital and other cities too. |
 
 ## 2. Architecture, Interfaces & Invariants
 
@@ -184,6 +185,17 @@ Exact lists and numbers are the pack's own content. The build tunes them within 
 
 The pack uses the engine's two routes only: a side wins when all opposing major powers capitulate; otherwise victory points decide at `max_rounds`, with ties to the Allies. No event triggers victory. Victory points sit on capitals and named places.
 
+#### 2.3.6 Capitulation
+
+The engine lets a nation capitulate when an enemy holds its capital and its morale is at or below its threshold, or when its morale is 0, and only events change morale. The pack sets its numbers so that this rule takes effect in play:
+
+- **Capital alone.** Poland, Norway, Greece and France start with their morale at their threshold. Each capitulates at the next evaluation once an enemy holds its capital.
+- **Capital and cities.** Germany and Italy start above their threshold (both at 4,000 basis points). One-shot events lower their morale when the Allies take a city: Naples and Tripoli for Italy; Essen, Hamburg, Munich, Vienna, Koenigsberg, Prague and Kiel for Germany. The amounts are set so that the loss of the capital alone never ends the war for either, that Italy falls once Rome, Naples and Tripoli are lost even at the highest morale the events can give it, and that Germany falls once Berlin, Essen, Hamburg, Munich, Vienna and Koenigsberg are lost even after the morale it gains from the fall of Poland and France.
+- A morale loss stays when the city is taken back.
+- The other nations keep their numbers of the first release; no case above depends on them.
+
+In 72 full games between two versions of the Standard AI on the first release no nation ever capitulated, although Warsaw, Paris and Berlin fell. That is the fault this section corrects.
+
 ### 2.4 Map source
 
 The harness keeps the map in a form that a person can read and review as a picture.
@@ -271,7 +283,7 @@ The pack of §2.2 and §2.3, the harness of §2.4 to §2.6, and the harness's me
 - **Multi-turn campaigns.** The roadmap's Verification Invariant for this cut, in the architecture brief, asks for headless `standard_ai` against `standard_ai` games and mocked staff-cycle runs on this pack. `turn_engine` and `standard_ai` do not exist yet. The `standard_ai` cut adds the headless multi-turn AI-versus-AI game on this pack to this harness. The `web_client` cut plays the pack in a browser and runs the mocked staff cycle of `llm_orchestrator` on it. Each hand-off is recorded in this cut's hand-off notes at finalization, and the invariant is met only when those two cuts are verified.
 - **Showing player text.** The same hand-off notes name `wasm_bridge` as well as `web_client`: the `prompt_key` and `label_key` of §2.2.3 reach the client unchanged through `wasm_bridge`.
 - **Naval and air rules.** `naval_and_air_ops` is not yet on the integration branch, so the start position is not checked against it here. The `standard_ai` game runs those rules on this pack.
-- **Balance.** The numbers aim at a plausible 1939 position, not at a tuned game.
+- **Balance between the sides.** The numbers aim at a plausible 1939 position. They are corrected when games between the AIs show that a rule of the pack cannot take effect, as with capitulation (§2.3.6); they are not tuned to make the sides even.
 - **Art.** No PNG atlas; the renderer draws its defaults.
 - **Other theatres and dates.** No Pacific, nothing south of the map's lower edge (about 29° N), no later start date.
 - **Breakaway nations.** This release departs from the brief (RSK-040): it has no breakaway nation. The engine's own fixtures cover that mechanic.
@@ -333,6 +345,7 @@ A row is graded by deterministic assertion unless its policy cell says otherwise
 | G-6 | unit | |
 | G-7 | unit | On native Rust and `wasm32`. |
 | G-8 | probe | Manual / Live Check |
+| G-9 | unit | On the released pack, through the campaign rules, with the cases of §2.3.6. |
 | INV-1 | unit | Over the pack's file list and types. |
 | INV-2 | unit | |
 | INV-3 | linter | Over the workspace's dependency graph. |
