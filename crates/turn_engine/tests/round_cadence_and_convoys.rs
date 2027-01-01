@@ -181,11 +181,9 @@ fn same_side_turn_transition_preserves_enemy_air_interdiction() {
     );
 }
 
-/// Verifies `evaluate_campaign_events` runs strictly once per round while pending decisions stay
-/// open across earlier powers' turns and resolve at the owning power's end-of-turn Step 1 (`G-2`,
-/// `INV-7`).
-#[test]
-fn campaign_events_run_once_per_round_and_decisions_expire_at_owner_end_turn() {
+/// Builds a canonical bundle with one recurring per-round UK lend-lease event and one pending
+/// USA decision event to verify round-start vs. end-of-turn cadence.
+fn build_campaign_cadence_bundle() -> sim_core::ScenarioBundle {
     let mut bundle = sandbox_bundle();
     bundle.events.events.insert(
         slug("ev_recurring_lend_lease"),
@@ -219,8 +217,16 @@ fn campaign_events_run_once_per_round_and_decisions_expire_at_owner_end_turn() {
         ),
     );
     scenario_schema::validate_canonical_bundle(&bundle).expect("cadence bundle must be canonical");
+    bundle
+}
 
-    let mut engine = TurnEngine::from_scenario(bundle, 408).expect("init engine");
+/// Verifies `evaluate_campaign_events` runs strictly once per round while pending decisions stay
+/// open across earlier powers' turns and resolve at the owning power's end-of-turn Step 1 (`G-2`,
+/// `INV-7`).
+#[test]
+fn campaign_events_run_once_per_round_and_decisions_expire_at_owner_end_turn() {
+    let mut engine =
+        TurnEngine::from_scenario(build_campaign_cadence_bundle(), 408).expect("init engine");
     assert_eq!(
         engine.world().expect("world").economy().stockpiles["uk"].fuel,
         250

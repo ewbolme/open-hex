@@ -9,15 +9,12 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{
-    add_atlantic_convoy_route, major_nation, make_decision_event, sandbox_bundle, sandbox_hex_id,
-    slug, spawn_air_wing, with_checkpoint_override,
+    add_atlantic_convoy_route, major_nation, make_decision_event, push_production_order,
+    sandbox_bundle, sandbox_hex_id, slug, spawn_air_wing, with_checkpoint_override,
 };
 use fog_of_war::{FilteredDomainEvent, SimulationEngine, TurnExecutionStage};
 use scenario_schema::{DeclarativeEventDef, EventEffect};
-use sim_core::{
-    CampaignAction, ConditionExpr, HexCoord, PlayableSide, ProductionQueueItem, TurnAction,
-    WorldState,
-};
+use sim_core::{CampaignAction, ConditionExpr, HexCoord, PlayableSide, TurnAction, WorldState};
 use turn_engine::TurnEngine;
 
 /// Verifies Phase A/B round-rollover splitting isolates Round `T+1` events into Turn `T+1` logs
@@ -261,19 +258,14 @@ fn step_1_expired_decision_victory_short_circuits_mid_round_skipping_queue() {
                 .get_mut("uk")
                 .expect("uk")
                 .available_ic = 40;
-            dynamic
-                .economy
-                .production_queue
-                .get_mut("uk")
-                .expect("uk queue")
-                .push(ProductionQueueItem {
-                    unit_type_id: slug("infantry_div"),
-                    target_hex: sandbox_hex_id(0, 0),
-                    command_node_id: slug("uk_theater_west"),
-                    owner_nation: major_nation("uk"),
-                    remaining_ic: 10,
-                    total_ic: 40,
-                });
+            push_production_order(
+                dynamic,
+                "uk",
+                major_nation("uk"),
+                HexCoord::new(0, 0),
+                "uk_theater_west",
+                10,
+            );
         },
     );
 
@@ -331,19 +323,14 @@ fn step_1_expired_decision_victory_short_circuits_end_of_round_skipping_queue_an
                 .get_mut("germany")
                 .expect("germany")
                 .available_ic = 40;
-            dynamic
-                .economy
-                .production_queue
-                .get_mut("germany")
-                .expect("germany queue")
-                .push(ProductionQueueItem {
-                    unit_type_id: slug("infantry_div"),
-                    target_hex: sandbox_hex_id(11, 0),
-                    command_node_id: slug("germany_theater_west"),
-                    owner_nation: major_nation("germany"),
-                    remaining_ic: 10,
-                    total_ic: 40,
-                });
+            push_production_order(
+                dynamic,
+                "germany",
+                major_nation("germany"),
+                HexCoord::new(11, 0),
+                "germany_theater_west",
+                10,
+            );
         },
     );
     let uk_fuel_before = world.economy().stockpiles["uk"].fuel;
@@ -549,19 +536,14 @@ fn end_turn_skips_steps_1_and_2_when_completed_power_is_already_capitulated() {
                 .get_mut("uk")
                 .expect("uk")
                 .available_ic = 40;
-            dynamic
-                .economy
-                .production_queue
-                .get_mut("uk")
-                .expect("uk queue")
-                .push(ProductionQueueItem {
-                    unit_type_id: slug("infantry_div"),
-                    target_hex: sandbox_hex_id(0, 0),
-                    command_node_id: slug("uk_theater_west"),
-                    owner_nation: major_nation("uk"),
-                    remaining_ic: 10,
-                    total_ic: 40,
-                });
+            push_production_order(
+                dynamic,
+                "uk",
+                major_nation("uk"),
+                HexCoord::new(0, 0),
+                "uk_theater_west",
+                10,
+            );
         },
     );
     let uk_fuel_before = world.economy().stockpiles["uk"].fuel;

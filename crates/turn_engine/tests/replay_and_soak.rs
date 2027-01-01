@@ -285,9 +285,9 @@ fn replay_steps_maps_all_engine_error_arms_with_exact_step_index() {
             FowErrorCode::IntegerOverflow,
         ),
         (
-            "action_post_victory",
-            TurnEngine::from_world_unmodified(victorious_world),
-            vec![entrench_step],
+            "end_turn_post_victory",
+            TurnEngine::from_world_unmodified(victorious_world.clone()),
+            vec![ReplayStep::EndTurn],
             0_usize,
             FowErrorCode::MatchEnded,
         ),
@@ -306,6 +306,18 @@ fn replay_steps_maps_all_engine_error_arms_with_exact_step_index() {
         );
         assert!(!engine.is_poisoned(), "{case_label}");
     }
+
+    // Post-victory ReplayStep::Action fails at FowSession's validation guard (`MatchEnded`).
+    let mut victorious_action_engine = TurnEngine::from_world_unmodified(victorious_world);
+    let action_error = replay_steps(&mut victorious_action_engine, &[entrench_step])
+        .expect_err("post-victory ReplayStep::Action must fail validation");
+    assert_eq!(action_error.step_index, 0);
+    assert!(matches!(
+        action_error.cause,
+        ReplayStepError::Validation(ref validation_error)
+            if validation_error.code() == ValidationErrorCode::MatchEnded
+    ));
+    assert!(!victorious_action_engine.is_poisoned());
 }
 
 /// Builds a Stage 3 [`TacticalExecuteRequest`] for `major_power_slug` / `theater_slug`.

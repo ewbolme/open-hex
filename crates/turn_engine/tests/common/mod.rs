@@ -20,8 +20,8 @@ use sim_core::{
     EconomyAction, EventsSpec, FactoryRules, GroundAction, GroundUnitLocation, GroundUnitState,
     GroundUnitTypeDef, HexCoord, HexId, HexRect, InitialAlignment, MajorPowerDef, MaterialMap,
     MinorNationDef, NationId, NavalAirAction, NavalShipClass, NavalShipTypeDef, PlayableSide,
-    RULESET_VERSION, RoleArchetype, RoleBindingDef, RoleId, SCHEMA_VERSION, SafeI64,
-    ScenarioBundle, ScenarioMeta, SeaZoneDef, Season, ShipRecord, SideDef, StaffStageDef,
+    ProductionQueueItem, RULESET_VERSION, RoleArchetype, RoleBindingDef, RoleId, SCHEMA_VERSION,
+    SafeI64, ScenarioBundle, ScenarioMeta, SeaZoneDef, Season, ShipRecord, SideDef, StaffStageDef,
     StaffStagePhase, TaskForceState, TechSpec, TechTierModifiers, TechTrackDef, TerrainType,
     TurnAction, UnitTypesSpec, VeterancyXp, WeatherSpec, WeatherState, WeatherZoneDef,
     WorldDynamicState, WorldState,
@@ -1210,6 +1210,31 @@ pub fn with_checkpoint_override(
     mutate_dynamic(&mut dynamic_state);
     WorldState::from_checkpoint(world.static_scenario().clone(), dynamic_state)
         .expect("modified checkpoint must restore cleanly")
+}
+
+/// Appends an `infantry_div` [`ProductionQueueItem`] (`total_ic == 40`) to `queue_power_slug`'s
+/// production queue on a `12x6` sandbox checkpoint.
+pub fn push_production_order(
+    dynamic: &mut WorldDynamicState,
+    queue_power_slug: &str,
+    owner_nation: NationId,
+    target_coordinate: HexCoord,
+    command_node_slug: &str,
+    remaining_ic: i64,
+) {
+    dynamic
+        .economy
+        .production_queue
+        .get_mut(queue_power_slug)
+        .expect("declared major power production queue")
+        .push(ProductionQueueItem {
+            unit_type_id: slug("infantry_div"),
+            target_hex: sandbox_hex_id(target_coordinate.x, target_coordinate.y),
+            command_node_id: slug(command_node_slug),
+            owner_nation,
+            remaining_ic,
+            total_ic: 40,
+        });
 }
 
 /// Spawns a full-strength land-deployed ground unit on `world`.

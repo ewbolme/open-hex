@@ -15,7 +15,7 @@ use common::{
 use fog_of_war::testkit::{
     ConformanceFixture, EngineCapabilities, run_simulation_engine_conformance_suite,
 };
-use fog_of_war::{ApplyActionError, FowErrorCode, SimulationEngine};
+use fog_of_war::{ApplyActionError, FowErrorCode, SimulationEngine, ValidationErrorCode};
 use sim_core::{
     CampaignAction, CommandableEntityRef, EconomyAction, GroundAction, HexCoord, HexId, HexRect,
     NavalAirAction, PlayableSide, SideDef, SideId, StaticScenario, TurnAction, WeatherState,
@@ -462,9 +462,10 @@ fn render_slice_forwards_sub_viewport_bounds_and_increments_dirty_chunk_revision
     );
 }
 
-/// Verifies post-victory calls to `begin_stage2`, `apply_action`, and `end_turn` reject with
-/// `FowErrorCode::MatchEnded`, zero state mutation, `!is_poisoned()`, and preserved read access
-/// to `observer_view()` and `victory_points()` (`G-7`, `INV-3`).
+/// Verifies post-victory calls reject with `MatchEnded` (`FowErrorCode::MatchEnded` on
+/// `begin_stage2`/`end_turn`, `ValidationErrorCode::MatchEnded` on `validate_action`/
+/// `apply_action`), zero state mutation, `!is_poisoned()`, and preserved read access to
+/// `observer_view()` and `victory_points()` (`G-7`, `INV-3`).
 #[test]
 fn post_victory_mutations_reject_with_match_ended_without_poisoning() {
     let mut victorious_world = sandbox_world(112);
@@ -473,6 +474,11 @@ fn post_victory_mutations_reject_with_match_ended_without_poisoning() {
         .expect("declare Allies victor");
     let mut engine = TurnEngine::from_world_unmodified(victorious_world);
     let hash_before = engine.state_hash();
+    let entrench_action = TurnAction::Ground {
+        action: GroundAction::EntrenchUnit {
+            unit_id: slug("uk_infantry_1"),
+        },
+    };
 
     assert_eq!(
         engine
@@ -481,16 +487,20 @@ fn post_victory_mutations_reject_with_match_ended_without_poisoning() {
             .code,
         FowErrorCode::MatchEnded
     );
+    assert_eq!(
+        engine
+            .validate_action(&entrench_action)
+            .expect_err("post-victory validate_action must fail")
+            .code(),
+        ValidationErrorCode::MatchEnded
+    );
     let apply_error = engine
-        .apply_action(&TurnAction::Ground {
-            action: GroundAction::EntrenchUnit {
-                unit_id: slug("uk_infantry_1"),
-            },
-        })
+        .apply_action(&entrench_action)
         .expect_err("post-victory apply_action must fail");
     assert!(matches!(
         apply_error,
-        ApplyActionError::Engine(ref fow_error) if fow_error.code == FowErrorCode::MatchEnded
+        ApplyActionError::Validation(ref validation_error)
+            if validation_error.code() == ValidationErrorCode::MatchEnded
     ));
     assert_eq!(
         engine

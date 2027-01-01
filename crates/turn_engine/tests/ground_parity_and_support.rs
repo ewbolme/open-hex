@@ -466,13 +466,10 @@ fn attack_hex_unconditionally_clears_stale_combat_support() {
     );
 }
 
-/// Verifies `SurpriseEncounter` ambushes triggered during `MoveUnit` never invoke CAS or shore
-/// bombardment combat support (`G-3`, `INV-6`).
-#[test]
-fn surprise_encounter_never_invokes_combat_support() {
+/// Builds a canonical world with a symmetric strait edge between `(4, 1)` and `(5, 1)` and an
+/// unseen German defender at `(5, 1)` covered by UK CAS and German Air Superiority wings.
+fn build_strait_surprise_world(match_seed: u64) -> WorldState {
     let mut bundle = sandbox_bundle();
-    // Add a symmetric strait edge between (4, 1) and (5, 1) so hostile ZOC does not halt the
-    // move at (4, 1) and the 4-MP path [(3, 1), (4, 1), (5, 1)] enters unseen (5, 1).
     bundle.map.hex_overrides.insert(
         sandbox_hex_id(4, 1),
         CanonicalHexOverride {
@@ -491,7 +488,7 @@ fn surprise_encounter_never_invokes_combat_support() {
     scenario_schema::validate_canonical_bundle(&bundle)
         .expect("strait-edged surprise ambush bundle must be canonical");
 
-    let mut world = WorldState::from_scenario(bundle, 205).expect("surprise ambush world");
+    let mut world = WorldState::from_scenario(bundle, match_seed).expect("surprise ambush world");
     spawn_land_unit(
         &mut world,
         "germany_ambush_defender",
@@ -524,8 +521,14 @@ fn surprise_encounter_never_invokes_combat_support() {
             1,
         )),
     );
+    world
+}
 
-    let mut engine = TurnEngine::new(world).expect("init TurnEngine");
+/// Verifies `SurpriseEncounter` ambushes triggered during `MoveUnit` never invoke CAS or shore
+/// bombardment combat support (`G-3`, `INV-6`).
+#[test]
+fn surprise_encounter_never_invokes_combat_support() {
+    let mut engine = TurnEngine::new(build_strait_surprise_world(205)).expect("init TurnEngine");
     let action_result = engine
         .apply_action(&TurnAction::Ground {
             action: GroundAction::MoveUnit {

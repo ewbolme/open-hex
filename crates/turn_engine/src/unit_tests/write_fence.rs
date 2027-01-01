@@ -1,72 +1,181 @@
-//! Crate-internal unit tests verifying `TurnEngine::run_write_fenced` latches `SessionPoisoned`
-//! on post-write `PreconditionFailed` errors mapped to `FowErrorCode::SimCoreError` (`G-7`,
-//! `INV-3`).
+//! Crate-internal unit tests driving real `TurnEngine::apply_action_with_validator` through
+//! read-only `AttackHex` pre-checks (unpoisoned) and post-write / executor `PreconditionFailed`
+//! faults across `AttackHex`, `RespondDecision`, and `EntrenchUnit` (poisoning `TurnEngine`)
+//! (`G-3`, `G-7`, `INV-3`, `INV-6`).
 
-use campaign_and_events::{CampaignError, CampaignErrorCode};
-use fog_of_war::{FowError, FowErrorCode, SimulationEngine, ValidationErrorCode};
-use ground_and_supply::{GroundError, GroundErrorCode};
-use sim_core::{GroundAction, TurnAction};
+use fog_of_war::{
+    ApplyActionError, DomainActionValidator, FowErrorCode, SimulationEngine, ValidationError,
+    ValidationView,
+};
+use sim_core::{CampaignAction, GroundAction, HexCoord, StaticScenario, TurnAction, WorldState};
 
-use super::attack_and_reconciliation::compact_unit_test_world;
+use super::fixtures::{
+    build_spent_supported_attack_world, compact_unit_test_world, slug,
+    support_air_combat_mutated_wings,
+};
 use crate::{TurnEngine, TurnEngineErrorCode};
 
-/// Verifies `TurnEngine::run_write_fenced` preserves unpoisoned state on `Ok` and latches
-/// `SessionPoisoned` on post-write `PreconditionFailed` faults from `ground_and_supply`
-/// (`apply_action`) and `campaign_and_events` (`end_turn` Step 1) (`G-7`, `INV-3`).
-#[test]
-fn run_write_fenced_latches_poison_on_post_write_precondition_errors() {
-    let ground_precondition = FowError::from(GroundError::new(
-        GroundErrorCode::PreconditionFailed,
-        "simulated post-write ground precondition fault",
-    ));
-    let campaign_precondition = FowError::from(CampaignError::new(
-        CampaignErrorCode::PreconditionFailed,
-        "simulated post-write step 1 campaign precondition fault",
-    ));
+/// Test-only pass-through [`DomainActionValidator`] that admits every action so crate-internal
+/// tests can drive `TurnEngine::apply_action_with_validator`'s read-only pre-checks and
+/// write-fence directly without duplicating production execution paths.
+struct AcceptAllValidator;
 
-    let fault_cases = [
-        ("apply_action_ground_precondition", ground_precondition),
+impl DomainActionValidator for AcceptAllValidator {
+    /// Unconditionally returns `Ok(())` to bypass domain pre-validation in white-box fault tests.
+    fn validate(
+        &self,
+        _view: &ValidationView<'_>,
+        _scenario: &StaticScenario,
+        _action: &TurnAction,
+    ) -> Result<(), ValidationError> {
+        Ok(())
+    }
+}
+
+/// Asserts that `engine` latched `SessionPoisoned` and fails closed on `world()`,
+/// `victory_points()`, and `end_turn()`.
+fn assert_unit_engine_poisoned(engine: &mut TurnEngine, case_label: &str) {
+    assert!(
+        engine.is_poisoned(),
+        "{case_label}: engine must latch poisoned"
+    );
+    assert_eq!(
+        engine.world().expect_err(case_label).code,
+        TurnEngineErrorCode::SessionPoisoned,
+        "{case_label}: world() must fail with SessionPoisoned"
+    );
+    assert_eq!(
+        engine.victory_points().expect_err(case_label).code,
+        TurnEngineErrorCode::SessionPoisoned,
+        "{case_label}: victory_points() must fail with SessionPoisoned"
+    );
+    assert_eq!(
+        engine.end_turn().expect_err(case_label).code,
+        FowErrorCode::SimCoreError,
+        "{case_label}: end_turn() must fail with SimCoreError"
+    );
+}
+
+/// Verifies `AttackHex` read-only pre-checks reject an out-of-bounds target with
+/// `FowErrorCode::SimCoreError`, zero state mutation, and `!is_poisoned()` (`G-3`, `G-7`,
+/// `INV-3`, `INV-6`).
+#[test]
+fn apply_action_attack_hex_read_only_precheck_rejects_without_poisoning() {
+    let mut engine = TurnEngine::from_world_unmodified(compact_unit_test_world(710));
+    let hash_before = engine.state_hash();
+
+    let error = engine
+        .apply_action_with_validator(
+            &AcceptAllValidator,
+            &TurnAction::Ground {
+                action: GroundAction::AttackHex {
+                    attacker_id: slug("uk_attacker"),
+                    target_hex: HexCoord::new(99, 99),
+                },
+            },
+        )
+        .expect_err("out-of-bounds AttackHex must fail read-only pre-check");
+
+    assert!(matches!(
+        error,
+        ApplyActionError::Engine(ref fow_error) if fow_error.code == FowErrorCode::SimCoreError
+    ));
+    assert!(!engine.is_poisoned());
+    assert_eq!(engine.state_hash(), hash_before);
+}
+
+/// Verifies `AttackHex` failing in `execute_ground_action` after `resolve_ground_attack_support`
+/// commits real air combat clears `combat_support`, returns `FowErrorCode::SimCoreError`, and
+/// latches `SessionPoisoned` (`G-3`, `G-7`, `INV-3`, `INV-6`).
+#[test]
+fn apply_action_attack_hex_post_support_fault_clears_support_and_poisons_session() {
+    let mut engine = TurnEngine::from_world_unmodified(build_spent_supported_attack_world(711));
+    let hash_before = engine.state_hash();
+
+    let error = engine
+        .apply_action_with_validator(
+            &AcceptAllValidator,
+            &TurnAction::Ground {
+                action: GroundAction::AttackHex {
+                    attacker_id: slug("uk_attacker"),
+                    target_hex: HexCoord::new(3, 0),
+                },
+            },
+        )
+        .expect_err("spent attacker must fail execute_ground_action after support commits");
+
+    assert!(matches!(
+        error,
+        ApplyActionError::Engine(ref fow_error) if fow_error.code == FowErrorCode::SimCoreError
+    ));
+    assert_ne!(
+        engine.session.world().compute_hash(),
+        hash_before,
+        "resolve_ground_attack_support must commit real air combat before ground combat fails"
+    );
+    assert!(
+        support_air_combat_mutated_wings(engine.session.world()),
+        "CAS interception must damage or destroy at least one participating air wing"
+    );
+    assert!(
+        engine.session.world().turn_meta().combat_support.is_none(),
+        "combat_support must be unconditionally cleared on post-support AttackHex error"
+    );
+    assert_unit_engine_poisoned(&mut engine, "attack_hex_post_support_fault");
+}
+
+/// Verifies `apply_action_with_validator` latches `SessionPoisoned` when real
+/// `execute_campaign_action` (`RespondDecision` missing event) or `execute_ground_action`
+/// (`EntrenchUnit` on a spent unit) returns `PreconditionFailed` (`G-7`, `INV-3`).
+#[test]
+fn apply_action_precondition_faults_in_campaign_and_ground_latch_poisoned() {
+    let base_world = compact_unit_test_world(712);
+    let mut spent_dynamic = base_world.to_dynamic_state();
+    spent_dynamic
+        .entities
+        .ground_units
+        .get_mut("uk_attacker")
+        .expect("uk_attacker")
+        .has_acted = true;
+    let spent_world =
+        WorldState::from_checkpoint(base_world.static_scenario().clone(), spent_dynamic)
+            .expect("spent checkpoint");
+
+    let cases = [
         (
-            "end_turn_step_1_campaign_precondition",
-            campaign_precondition,
+            "campaign_respond_decision_missing_event",
+            base_world,
+            TurnAction::Campaign {
+                action: CampaignAction::RespondDecision {
+                    event_id: slug("nonexistent_decision_event"),
+                    option_id: slug("missing_option"),
+                },
+            },
+        ),
+        (
+            "ground_entrench_spent_unit",
+            spent_world,
+            TurnAction::Ground {
+                action: GroundAction::EntrenchUnit {
+                    unit_id: slug("uk_attacker"),
+                },
+            },
         ),
     ];
 
-    for (case_label, injected_error) in fault_cases {
-        let mut engine = TurnEngine::from_world_unmodified(compact_unit_test_world(704));
-        assert_eq!(
-            engine
-                .run_write_fenced::<()>(Ok(()))
-                .expect("Ok outcome must pass through"),
-            ()
-        );
-        assert!(!engine.is_poisoned(), "{case_label}: Ok must not poison");
-
-        let returned = engine
-            .run_write_fenced::<()>(Err(injected_error))
+    for (case_label, world, action) in cases {
+        let mut engine = TurnEngine::from_world_unmodified(world);
+        let error = engine
+            .apply_action_with_validator(&AcceptAllValidator, &action)
             .expect_err(case_label);
-        assert_eq!(returned.code, FowErrorCode::SimCoreError, "{case_label}");
-        assert!(engine.is_poisoned(), "{case_label}: must latch poisoned");
-        assert_eq!(
-            engine.world().expect_err(case_label).code,
-            TurnEngineErrorCode::SessionPoisoned
+        assert!(
+            matches!(
+                error,
+                ApplyActionError::Engine(ref fow_error)
+                    if fow_error.code == FowErrorCode::SimCoreError
+            ),
+            "{case_label}: expected Engine(SimCoreError), got {error:?}"
         );
-        assert_eq!(
-            engine.victory_points().expect_err(case_label).code,
-            TurnEngineErrorCode::SessionPoisoned
-        );
-        let probe = TurnAction::Ground {
-            action: GroundAction::EntrenchUnit {
-                unit_id: "uk_attacker".parse().expect("valid unit id"),
-            },
-        };
-        assert_eq!(
-            engine.validate_action(&probe).expect_err(case_label).code(),
-            ValidationErrorCode::RuleViolation
-        );
-        assert_eq!(
-            engine.end_turn().expect_err(case_label).code,
-            FowErrorCode::SimCoreError
-        );
+        assert_unit_engine_poisoned(&mut engine, case_label);
     }
 }

@@ -6,14 +6,14 @@ mod common;
 
 use common::{
     insert_task_force_via_checkpoint, major_nation, make_decision_event, minor_nation,
-    sandbox_bundle, sandbox_hex_id, sandbox_viewport, sandbox_world, slug,
+    push_production_order, sandbox_bundle, sandbox_viewport, sandbox_world, slug,
     with_checkpoint_override,
 };
 use fog_of_war::{ApplyActionError, FowErrorCode, SimulationEngine, ValidationErrorCode};
 use scenario_schema::{DeclarativeEventDef, EventEffect, MobilizationUnitDef};
 use sim_core::{
     CampaignAction, ConditionExpr, GroundAction, HexCoord, NavalAirAction, PlayableSide,
-    ProductionQueueItem, TurnAction, WorldState,
+    TurnAction, WorldState,
 };
 use turn_engine::{TurnEngine, TurnEngineErrorCode};
 
@@ -147,19 +147,14 @@ fn build_production_queue_overflow_world(match_seed: u64) -> WorldState {
             .get_mut("uk")
             .expect("uk")
             .available_ic = 40;
-        dynamic
-            .economy
-            .production_queue
-            .get_mut("uk")
-            .expect("uk queue")
-            .push(ProductionQueueItem {
-                unit_type_id: slug("infantry_div"),
-                target_hex: sandbox_hex_id(3, 1),
-                command_node_id: slug("uk_theater_west"),
-                owner_nation: major_nation("uk"),
-                remaining_ic: 10,
-                total_ic: 40,
-            });
+        push_production_order(
+            dynamic,
+            "uk",
+            major_nation("uk"),
+            HexCoord::new(3, 1),
+            "uk_theater_west",
+            10,
+        );
     })
 }
 
