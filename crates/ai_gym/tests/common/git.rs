@@ -24,6 +24,9 @@ const LOCATION_VARIABLES: [&str; 14] = [
     "GIT_CONFIG_COUNT",
 ];
 
+/// The null device of the system, which git reads as a file without settings.
+const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
 /// Lets `command`, and every git that it starts, find a repository only by directory.
 pub fn forget_repository(command: &mut Command) -> &mut Command {
     for variable in LOCATION_VARIABLES {
@@ -57,7 +60,7 @@ pub fn run_git(directory: &Path, arguments: &[&str]) -> String {
 fn git() -> Command {
     let mut command = Command::new("git");
     forget_repository(&mut command)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
         .env("GIT_CONFIG_NOSYSTEM", "1");
     command
 }

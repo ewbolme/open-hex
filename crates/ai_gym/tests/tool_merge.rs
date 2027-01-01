@@ -5,6 +5,8 @@
 
 mod common;
 
+use std::path::Path;
+
 use ai_gym::{GameRecord, TournamentTable};
 use common::milestones::BORDER_MILESTONES;
 use common::records::{
@@ -169,12 +171,19 @@ fn unusable_input_is_refused() {
     bench.directory.write("empty/notes.txt", "no record");
     let empty = path_text(&bench.directory.path().join("empty")).to_owned();
     let broken = path_text(&bench.directory.write("broken.json", "{}")).to_owned();
+    // The message names a file with the separator of the system.
+    let [foreign_file, far_reaching_file] =
+        ["foreign", "far"].map(|directory| Path::new(directory).join("0.json"));
     for (case, arguments, named) in [
-        ("another scenario", vec![&*foreign], "foreign/0.json"),
+        (
+            "another scenario",
+            vec![&*foreign],
+            path_text(&foreign_file),
+        ),
         (
             "played with another value than the thresholds ask for",
             vec!["--milestones", path_text(&milestones), &*far_reaching],
-            "far/0.json",
+            path_text(&far_reaching_file),
         ),
         ("no record in a directory", vec![&*empty], "empty"),
         ("a file that is no record", vec![&*broken], "broken.json"),

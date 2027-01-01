@@ -1,14 +1,19 @@
 //! `ai-gym play`: output forms, records and exit codes (design §2.2.5).
 
-#![cfg(all(unix, not(target_arch = "wasm32")))]
+#![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use ai_gym::{GameOutcome, PlayResult, SeatFaultKind, load_record};
+#[cfg(unix)]
+use ai_gym::SeatFaultKind;
+use ai_gym::{GameOutcome, PlayResult, load_record};
+#[cfg(unix)]
 use common::games::{forfeit, job};
 use common::milestones::BORDER_MILESTONES;
+#[cfg(unix)]
 use common::scenario::small_war;
 use common::scratch::path_text;
+#[cfg(unix)]
 use common::seat_programs::{
     write_dead_seat, write_forwarding_seat, write_reacting_seat, write_stuck_seat,
 };
@@ -16,6 +21,7 @@ use common::tool::{
     GameWords, ToolBench, ToolRun, assert_line_of_game, assert_tells, parse_output,
     words_about_game,
 };
+#[cfg(unix)]
 use sim_core::PlayableSide;
 
 /// Arguments of a game between two seats of this build.
@@ -204,6 +210,7 @@ fn unwritten_record_gives_exit_code_one() {
 }
 
 /// A forfeit that a repetition need not show is marked, and the run exits with code 1.
+#[cfg(unix)]
 #[test]
 fn forfeit_that_may_not_recur_is_marked() {
     let bench = ToolBench::new();
@@ -214,6 +221,7 @@ fn forfeit_that_may_not_recur_is_marked() {
 }
 
 /// A forfeit that every repetition shows is told with its code and message, and is not marked.
+#[cfg(unix)]
 #[test]
 fn repeatable_forfeit_is_told_without_the_mark() {
     let bench = ToolBench::new();
@@ -226,6 +234,7 @@ fn repeatable_forfeit_is_told_without_the_mark() {
 }
 
 /// The time limit of an exchange is the asked one.
+#[cfg(unix)]
 #[test]
 fn silent_seat_is_given_up_after_the_asked_time() {
     let bench = ToolBench::new();
@@ -277,6 +286,7 @@ fn entry_that_cannot_be_built_leaves_nothing_to_play() {
 }
 
 /// What a seat writes to standard error is passed on with its entry's name before each line.
+#[cfg(unix)]
 #[test]
 fn diagnostics_of_a_seat_carry_its_name() {
     let bench = ToolBench::new();
@@ -308,6 +318,7 @@ fn diagnostics_of_a_seat_carry_its_name() {
 }
 
 /// A program without a given name is called after its file, made to fit the pattern of names.
+#[cfg(unix)]
 #[test]
 fn unnamed_program_is_called_after_its_file() {
     let bench = ToolBench::new();

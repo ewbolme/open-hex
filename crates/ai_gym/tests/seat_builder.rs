@@ -5,6 +5,7 @@
 mod common;
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ai_gym::{
@@ -301,6 +302,36 @@ fn revision_that_does_not_compile_is_refused_with_the_compiler_error() {
         .expect_err("no version");
     assert_eq!(error.code, GymErrorCode::SeatBuild);
     assert!(error.message.contains("AI_VERSION"), "{}", error.message);
+}
+
+/// Lists the tar archives below `directory`, at any depth.
+fn archives_below(directory: &Path) -> Vec<PathBuf> {
+    let (directories, files): (Vec<_>, Vec<_>) = fs::read_dir(directory)
+        .expect("a readable directory")
+        .map(|entry| entry.expect("a readable directory").path())
+        .partition(|path| path.is_dir());
+    let is_archive = |file: &PathBuf| file.extension().is_some_and(|extension| extension == "tar");
+    let deeper = directories.iter().flat_map(|path| archives_below(path));
+    files.into_iter().filter(is_archive).chain(deeper).collect()
+}
+
+/// A build that cannot export the AI's sources, because their commit has none, leaves no archive.
+#[test]
+fn failed_export_leaves_no_archive() {
+    let workshop = Workshop::new();
+    let baseline = workshop.baseline();
+    let ai_sources = "crates/standard_ai/src";
+    workshop
+        .repository
+        .git(&["rm", "-r", "--quiet", ai_sources]);
+    workshop.repository.commit("no sources");
+    let error = workshop
+        .build_on(&baseline, "HEAD")
+        .expect_err("no sources");
+    assert_eq!(error.code, GymErrorCode::SeatBuild);
+    assert!(error.message.contains(ai_sources), "{}", error.message);
+    let archives = archives_below(workshop.work_dir.path());
+    assert!(archives.is_empty(), "{archives:?}");
 }
 
 /// A revision that the repository does not know, or that looks like an option, is refused by name.

@@ -1,19 +1,22 @@
 //! Which games a tournament plays, in which order, and that its table repeats (design §2.2.4; G-6,
 //! G-3, INV-1).
 
-#![cfg(all(unix, not(target_arch = "wasm32")))]
+#![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use ai_gym::{GymErrorCode, PairingResult, TournamentPlan, TournamentTable, run_tournament};
+use ai_gym::{GymErrorCode, TournamentTable, run_tournament};
+#[cfg(unix)]
+use ai_gym::{PairingResult, TournamentPlan};
 use common::scenario::small_war;
 use common::scratch::ScratchDirectory;
-use common::seat_programs::write_idle_seat;
-use common::tool::PROGRAM;
-use common::tournaments::{plan, program, run, standard};
+use common::tournaments::{plan, run, standard};
+#[cfg(unix)]
+use common::{seat_programs::write_idle_seat, tool::PROGRAM, tournaments::program};
 
 /// Two seats of this build, one in process and one in its own, and one that never gives an order.
 /// The names are in alphabetical order.
+#[cfg(unix)]
 fn three_entries(directory: &ScratchDirectory) -> TournamentPlan {
     let entries = vec![
         standard("anvil"),
@@ -33,6 +36,7 @@ fn games(table: &TournamentTable) -> Vec<(&str, &str, u64)> {
 }
 
 /// Three entries on two seeds play every pair in both seatings and every entry against itself.
+#[cfg(unix)]
 #[test]
 fn every_pair_plays_both_seatings_on_every_seed() {
     let directory = ScratchDirectory::new();
@@ -62,6 +66,7 @@ fn every_pair_plays_both_seatings_on_every_seed() {
 }
 
 /// The table does not depend on the number of workers.
+#[cfg(unix)]
 #[test]
 fn one_and_four_workers_give_the_same_table() {
     let directory = ScratchDirectory::new();
@@ -70,6 +75,7 @@ fn one_and_four_workers_give_the_same_table() {
 }
 
 /// The two seats of this build play alike, so they get the same results against the third.
+#[cfg(unix)]
 #[test]
 fn seat_kinds_of_one_build_are_equal_contestants() {
     let directory = ScratchDirectory::new();
@@ -82,6 +88,7 @@ fn seat_kinds_of_one_build_are_equal_contestants() {
 }
 
 /// Seen from the second entry, a pairing has every figure exchanged.
+#[cfg(unix)]
 fn exchanged(pairing: &PairingResult) -> PairingResult {
     let mut seed_margins = pairing.seed_margins.clone();
     for seed_margin in &mut seed_margins {
@@ -123,6 +130,7 @@ fn games_are_listed_by_name_and_seed() {
 }
 
 /// Listing the entries the other way round plays the same games and negates every margin.
+#[cfg(unix)]
 #[test]
 fn reversed_entries_play_the_same_games_with_negated_margins() {
     let directory = ScratchDirectory::new();
@@ -138,6 +146,7 @@ fn reversed_entries_play_the_same_games_with_negated_margins() {
 }
 
 /// With a candidate only its own games are played.
+#[cfg(unix)]
 #[test]
 fn candidate_plays_only_its_own_games() {
     let directory = ScratchDirectory::new();

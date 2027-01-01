@@ -26,12 +26,21 @@ fn build(repository: &ScratchRepository, work_dir: &ScratchDirectory, revision: 
     ])
 }
 
-/// Asserts that `run` printed the path of a program below `directory` and nothing else.
+/// Asserts that `run` printed the absolute path of a program below `directory` and nothing else.
+///
+/// Git names a repository by its canonical path, which a directory for temporary files need not
+/// have, so the canonical forms are compared.
 fn assert_built_below(run: &ToolRun, directory: &Path) {
     assert_eq!(run.exit_code, Some(0), "{}", run.diagnostics);
     let program = Path::new(run.output.trim_end());
     assert!(program.is_file(), "{}", run.output);
-    assert!(program.starts_with(directory), "{}", run.output);
+    assert!(program.is_absolute(), "{}", run.output);
+    let canonical = |path: &Path| path.canonicalize().expect("the path exists");
+    assert!(
+        canonical(program).starts_with(canonical(directory)),
+        "{}",
+        run.output
+    );
 }
 
 /// The path of the built seat is printed, also when the seat is reused.

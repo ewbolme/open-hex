@@ -1,4 +1,5 @@
-//! Figures of a tournament's table in games whose results are known (design §2.2.4; G-6).
+//! Figures of a tournament's table in games whose results are known (design §2.2.4; G-6). Every
+//! tournament here has a seat that is a shell script, so the whole file is for Unix.
 
 #![cfg(all(unix, not(target_arch = "wasm32")))]
 

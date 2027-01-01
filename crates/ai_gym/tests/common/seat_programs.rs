@@ -1,4 +1,7 @@
 //! Seat programs written as shell scripts, for faults that only a process can have.
+//!
+//! Only Unix has this module, so every test that uses it is marked `#[cfg(unix)]`, alone or with
+//! its whole file.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

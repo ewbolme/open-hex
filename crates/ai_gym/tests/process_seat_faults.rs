@@ -1,4 +1,5 @@
-//! Faults that only a seat in another process can have (design §2.5; G-2, INV-3, INV-9).
+//! Faults that only a seat in another process can have (design §2.5; G-2, INV-3, INV-9). Every seat
+//! here is a shell script, so the whole file is for Unix.
 
 #![cfg(all(unix, not(target_arch = "wasm32")))]
 
@@ -320,14 +321,6 @@ fn seat_that_does_not_greet_cannot_be_started() {
         let error = bench.spawn(&program, SHORT).err().expect(case);
         assert_eq!(error.code, GymErrorCode::SeatStart, "{case}");
     }
-}
-
-/// A program that does not exist cannot be started.
-#[test]
-fn missing_program_cannot_be_started() {
-    let bench = Bench::new();
-    let error = bench.spawn(&bench.file("nothing"), AMPLE).err();
-    assert_eq!(error.map(|error| error.code), Some(GymErrorCode::SeatStart));
 }
 
 /// A seat of another protocol starts, so that the referee can name both numbers.

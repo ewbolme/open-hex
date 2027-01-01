@@ -1,18 +1,23 @@
 //! The baseline of a tournament's run, the revisions it leaves out and the identity of its seats
 //! (design §2.2.4, §2.6; G-6, G-7, INV-5).
 
-#![cfg(all(unix, not(target_arch = "wasm32")))]
+#![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use std::fs;
-use std::path::PathBuf;
+#[cfg(unix)]
+use std::{fs, path::PathBuf};
 
-use ai_gym::{GameOutcome, SeatFaultKind, TournamentTable, build_seat, resolve_baseline};
+use ai_gym::TournamentTable;
+#[cfg(unix)]
+use ai_gym::{GameOutcome, SeatFaultKind, build_seat, resolve_baseline};
 use common::scratch::ScratchDirectory;
 use common::scratch_repository::{AI_SOURCE, RULES_SOURCE, ScratchRepository, rules_source};
+#[cfg(unix)]
 use common::seat_programs::write_forwarding_seat;
-use common::tournaments::{plan_with_records, program, revision, run, written_record};
+#[cfg(unix)]
+use common::tournaments::program;
+use common::tournaments::{plan_with_records, revision, run, written_record};
 
 /// Returns the entry and the reason of the only entry that `table` left out.
 fn only_exclusion(table: &TournamentTable) -> (&str, &str) {
@@ -96,6 +101,7 @@ fn candidate_that_cannot_be_built_leaves_no_game() {
 
 /// Puts the program of this build into `directory` with the identity file of a seat that was built
 /// on the checked-out commit of `repository`.
+#[cfg(unix)]
 fn seat_with_identity(directory: &ScratchDirectory, repository: &ScratchRepository) -> PathBuf {
     let seat_program = write_forwarding_seat(directory, "seat", "");
     let baseline = resolve_baseline(repository.path()).expect("the repository has a commit");
@@ -112,6 +118,7 @@ fn seat_with_identity(directory: &ScratchDirectory, repository: &ScratchReposito
 
 /// A program with an identity file beside it plays when its baseline is that of the run, and is
 /// listed with its commit.
+#[cfg(unix)]
 #[test]
 fn program_with_the_identity_of_this_baseline_plays() {
     let repository = ScratchRepository::new();
@@ -131,6 +138,7 @@ fn program_with_the_identity_of_this_baseline_plays() {
 
 /// A program whose identity file names another baseline is refused before the first turn, and the
 /// message names both commits.
+#[cfg(unix)]
 #[test]
 fn program_with_the_identity_of_another_baseline_is_refused() {
     let repository = ScratchRepository::new();
@@ -154,6 +162,7 @@ fn program_with_the_identity_of_another_baseline_is_refused() {
 
 /// A program with a broken identity file beside it does not start; it is not taken for a program
 /// without one.
+#[cfg(unix)]
 #[test]
 fn program_with_a_broken_identity_file_does_not_start() {
     let directory = ScratchDirectory::new();

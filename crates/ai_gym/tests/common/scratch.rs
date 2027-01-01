@@ -12,7 +12,8 @@ static DIRECTORIES_MADE: AtomicU32 = AtomicU32::new(0);
 /// Directory that is removed with its content when it is dropped.
 ///
 /// It lies in the system's directory for temporary files, because Cargo's own one lies inside this
-/// repository, where a search for the surrounding repository would find it.
+/// repository, where a search for the surrounding repository would find it. Its path is absolute
+/// but not canonical, because git does not take the canonical form of Windows, `\\?\C:\...`.
 pub struct ScratchDirectory {
     path: PathBuf,
 }
@@ -23,12 +24,10 @@ impl ScratchDirectory {
         loop {
             let number = DIRECTORIES_MADE.fetch_add(1, Ordering::Relaxed);
             let name = format!("ai-gym-test-{}-{number}", process::id());
-            let path = std::env::temp_dir().join(name);
+            let path = std::path::absolute(std::env::temp_dir().join(name))
+                .expect("fixture: a directory for temporary files");
             match fs::create_dir(&path) {
-                Ok(()) => {
-                    let path = path.canonicalize().expect("fixture: the directory exists");
-                    return Self { path };
-                }
+                Ok(()) => return Self { path },
                 // A killed run with the same process number left it behind.
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 Err(error) => panic!("fixture: a scratch directory: {error}"),

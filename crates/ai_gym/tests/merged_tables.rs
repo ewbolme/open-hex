@@ -1,23 +1,28 @@
 //! The table of a tournament from saved records: what it shares with the table of the run, missing
 //! and repeated games, and records that do not belong together (goal G-6, design §2.2.4).
 
-#![cfg(all(unix, not(target_arch = "wasm32")))]
+#![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use std::fs;
-use std::path::Path;
+#[cfg(unix)]
+use std::{fs, path::Path};
 
 use ai_gym::{
     Expectations, GameOutcome, GameRecord, GymError, GymErrorCode, MissingGame, SeatFaultKind,
-    TournamentEntry, TournamentPlan, TournamentTable, load_record, table_from_records,
+    TournamentEntry, TournamentTable, table_from_records,
 };
+#[cfg(unix)]
+use ai_gym::{TournamentPlan, load_record};
 use common::games::fault;
 use common::records::{tournament_record, tournament_records, tournament_records_without};
 use common::scenario::{small_war, static_scenario};
 use common::scratch::ScratchDirectory;
+#[cfg(unix)]
 use common::seat_programs::write_idle_seat_that_quits_as_axis;
-use common::tournaments::{plan, program, run, standard, with_border_milestones};
+use common::tournaments::{plan, standard, with_border_milestones};
+#[cfg(unix)]
+use common::tournaments::{program, run};
 use sim_core::PlayableSide;
 
 /// Merges `records` of the small war.
@@ -40,6 +45,7 @@ fn merged(records: &[GameRecord], candidate: Option<&str>) -> TournamentTable {
 }
 
 /// Reads every record in `record_dir`, in no particular order.
+#[cfg(unix)]
 fn read_records(record_dir: &Path) -> Vec<GameRecord> {
     fs::read_dir(record_dir)
         .expect("the record directory was made")
@@ -50,6 +56,7 @@ fn read_records(record_dir: &Path) -> Vec<GameRecord> {
 
 /// Plans two entries, one of which forfeits as the Axis on the seed 1939, with milestones and
 /// thresholds.
+#[cfg(unix)]
 fn plan_with_forfeits(directory: &ScratchDirectory) -> TournamentPlan {
     let quitting_seat = write_idle_seat_that_quits_as_axis(directory, &[1939]);
     let entries = vec![standard("anvil"), program("quitter", quitting_seat)];
@@ -59,6 +66,7 @@ fn plan_with_forfeits(directory: &ScratchDirectory) -> TournamentPlan {
 }
 
 /// Plays `plan` on `seeds` and returns its table with the records that it wrote below `directory`.
+#[cfg(unix)]
 fn run_with_records(
     directory: &ScratchDirectory,
     plan: &TournamentPlan,
@@ -74,6 +82,7 @@ fn run_with_records(
 }
 
 /// Gives every entry of `table` the source that a merged table names.
+#[cfg(unix)]
 fn with_records_as_source(mut table: TournamentTable) -> TournamentTable {
     for entry in &mut table.entries {
         entry.source = "records".to_owned();
@@ -83,6 +92,7 @@ fn with_records_as_source(mut table: TournamentTable) -> TournamentTable {
 
 /// The records of a run give its table again, with its pairings, self-play, milestones, checks and
 /// forfeits; only the sources of the entries differ.
+#[cfg(unix)]
 #[test]
 fn records_of_a_run_give_its_table() {
     let directory = ScratchDirectory::new();
@@ -94,6 +104,7 @@ fn records_of_a_run_give_its_table() {
 }
 
 /// The records of two runs on a seed each give the table of one run on both seeds.
+#[cfg(unix)]
 #[test]
 fn records_of_two_runs_give_the_table_of_one_run() {
     let directory = ScratchDirectory::new();

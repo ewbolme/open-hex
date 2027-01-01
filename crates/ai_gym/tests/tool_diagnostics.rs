@@ -1,15 +1,16 @@
 //! What the runs of `ai-gym` tell on standard error (design §2.2.5).
 
-#![cfg(all(unix, not(target_arch = "wasm32")))]
+#![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use common::scratch::path_text;
-use common::seat_programs::write_forwarding_seat;
 use common::tool::{ToolBench, assert_tells};
+#[cfg(unix)]
+use common::{scratch::path_text, seat_programs::write_forwarding_seat};
 
 /// A line of a seat reaches standard error behind the entry's name and without the control
 /// characters that could overwrite that name or imitate other lines; a tab is kept.
+#[cfg(unix)]
 #[test]
 fn control_characters_of_a_seat_do_not_reach_standard_error() {
     let bench = ToolBench::new();
