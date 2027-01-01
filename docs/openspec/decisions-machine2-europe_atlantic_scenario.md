@@ -135,3 +135,19 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Environment note:** `cargo run -p xtask -- check` first failed on a stale build of `xtask` left by the removed Cut 10 scratch worktree (a path baked in at compile time). `cargo clean -p xtask` fixed it; exit 0 afterwards. No source changed.
 - **Confirmation 2:** option 1, proceed to the code critic swarm.
 - **How to Revisit:** commit `af0db23`; `design.md` §4.3.3.
+
+### DEC-M2-112 — Code critic triage, merge of `goal-mode` and Confirmation 3
+- **Authority:** Elephant decision at the code critic gate and Confirmation 3, never human approval
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Medium
+- **Review:** iteration 1 APPROVED on `af0db23` (0 blockers, 11 majors, 7 nits; `ReviewDispatch: batch; peak 4/4; eligible 5; delivery`; two lenses pruned as not applicable). No blocker, so no second swarm; the repairs were checked against the locked tests and by hand.
+- **Dispositions:**
+  - Accepted: `CODE-002`, `003`, `006`, `009`, `010`, `011`, `012`, `013`, `015`, `016`, `018`.
+  - Accepted in a smaller form: `CODE-001` (Italy also declares war on the UK; gating decisions on `not nation_belligerent` is not applied, because the schema has no "at war with" condition and the proxy misfires when the USSR fights someone else; recorded in the hand-off notes), `CODE-004` (the Scope check's doc comment says that the named members of §2.3 are asserted by the release tests), `CODE-005` (exclusive unfinished file and one test; further error-path tests rejected as scaffolding), `CODE-007` (rows that fit the existing tables and two depot-level cases), `CODE-017` (frame constants and hex labels only).
+  - Deferred: `CODE-008` (`serde_json` advisories; the version is shared by the workspace and the flagged feature is off; passed to Machine 1 in the hand-off notes).
+  - Rejected: `CODE-014` (the report's shape is the audited contract).
+- **Tests:** a fresh test author added rows and cases only (commit `2036280`, 155 tests); the tests were locked again before the production repairs.
+- **Pack change:** the repairs changed gameplay content (`events.toml`, `tech.toml`), so both recorded hashes changed: bundle `bda30f95…`, initial world `8069c4ba…`; native and `wasm32` agree.
+- **Merge:** current `origin/goal-mode` (`376720d`: Cut 10 and DEC-088) merged into the cut branch before the push (`a519f19`); one conflict in the root `Cargo.toml` member lists, resolved by keeping both crates. The recorded hashes did not change.
+- **Confirmation 3:** option 1, proceed to finalization. `sdd_impl_status: VERIFIED`; all 19 rows of §4.1 checked. The browser game on this pack is outside §4.1 and belongs to `web_client` (§3.2).
+- **How to Revisit:** `code_critic_report.md`; commits `b69336f`, `a519f19`.

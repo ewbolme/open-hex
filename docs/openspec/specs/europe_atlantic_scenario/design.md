@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-europe_atlantic_scenario
 sdd_level: COMPONENT
 sdd_implements: europe_atlantic_scenario
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 ---
 
 # `europe_atlantic_scenario` Technical Design Specification
@@ -299,25 +299,25 @@ The test tiers are `unit` (a harness test), `linter` (a static tool check) and `
 
 | Done | Deliverable | Test Tier |
 | :---: | :--- | :--- |
-| [ ] | `scenarios/europe_atlantic/scenario.toml` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/data/map.json` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/data/weather.toml` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/data/factions.toml` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/data/unit_types.toml` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/data/oob.toml` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/data/economy.toml` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/data/tech.toml` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/data/events.toml` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/data/roles.toml` | unit, linter, probe |
-| [ ] | `scenarios/europe_atlantic/LICENSE` | unit, probe |
-| [ ] | `scenarios/europe_atlantic/README.md` | linter, probe |
-| [ ] | Map source, its derivation and the map checks of G-3 and G-4, in `crates/europe_atlantic_harness` | unit, probe |
-| [ ] | `regenerate-map` | unit |
-| [ ] | Authoring checks | unit |
-| [ ] | Start position checks | unit |
-| [ ] | Calendar sweep | unit |
-| [ ] | Hash parity: native and `wasm32` hash tests with their recorded values | unit |
-| [ ] | `Cargo.toml` workspace membership for `crates/europe_atlantic_harness` | linter |
+| [x] | `scenarios/europe_atlantic/scenario.toml` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/data/map.json` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/data/weather.toml` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/data/factions.toml` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/data/unit_types.toml` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/data/oob.toml` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/data/economy.toml` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/data/tech.toml` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/data/events.toml` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/data/roles.toml` | unit, linter, probe |
+| [x] | `scenarios/europe_atlantic/LICENSE` | unit, probe |
+| [x] | `scenarios/europe_atlantic/README.md` | linter, probe |
+| [x] | Map source, its derivation and the map checks of G-3 and G-4, in `crates/europe_atlantic_harness` | unit, probe |
+| [x] | `regenerate-map` | unit |
+| [x] | Authoring checks | unit |
+| [x] | Start position checks | unit |
+| [x] | Calendar sweep | unit |
+| [x] | Hash parity: native and `wasm32` hash tests with their recorded values | unit |
+| [x] | `Cargo.toml` workspace membership for `crates/europe_atlantic_harness` | linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 
