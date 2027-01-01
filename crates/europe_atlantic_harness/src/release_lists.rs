@@ -98,6 +98,14 @@ const CONDITIONAL_EVENTS: &[&str] = &[
     "axis_takes_suez",
     "axis_takes_moscow",
     "allies_take_naples",
+    "allies_take_tripoli",
+    "allies_take_essen",
+    "allies_take_hamburg",
+    "allies_take_munich",
+    "allies_take_vienna",
+    "allies_take_koenigsberg",
+    "allies_take_prague",
+    "allies_take_kiel",
 ];
 
 /// Conditional events of the release that follow from a decision option.

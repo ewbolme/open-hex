@@ -12,6 +12,8 @@ These notes tell the cuts that build on the pack what this cut leaves to them. T
 - **Attacks on neutral nations** are dated alignment events: the attacked nation joins the other side on the historical date. No event moves units.
 - **Size.** The map has 20,736 hexes, 426 ground units, 170 ships and 82 air wings at the start. Loading takes about 75 ms and a supply pass about 3 ms in a native release build.
 
+- **Capitulation was corrected on 2027-01-01 (design §2.3.6).** Thresholds of Poland, Norway, Greece, France, Italy and Germany changed and eight city events were added, so the bundle hash and the hash of the initial world changed (`crates/europe_atlantic_harness/src/recorded.rs`). In 16 games between two AI versions afterwards, Poland and France capitulated in the round their capital fell in every game where it fell; Germany fell in 9 games and Italy in 2, each after its capital and several cities. What the games also showed: with the fall of France, French North Africa and every city France holds pass to the Axis at once (§3.2, "Finer capitulation rules"), and a city taken back does not restore morale. Germany once fought on without Berlin and five cities, because its morale had risen further; raise its threshold towards 4,500 if that proves too stubborn. `tests/capitulation.rs` guards the cases.
+
 ## For `wasm_bridge`
 
 - **Player text passes through unchanged.** The `prompt_key` and `label_key` of each decision hold the English text itself (design §2.2.3). The bridge must hand both to the client as they are.

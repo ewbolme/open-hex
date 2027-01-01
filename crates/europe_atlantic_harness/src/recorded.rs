@@ -12,12 +12,12 @@
 
 /// Canonical bundle hash of the released pack, as 64 lower-case hexadecimal digits.
 pub const RECORDED_BUNDLE_HASH: &str =
-    "bda30f9503ce04afaf9e2162c58c70f0762b62b1ba5b7f166878e8baf0e96052";
+    "09df1d5cf450e41e58506374cb3d68145253da9bd025670077b7466efbc31bdd";
 
 /// Hash of the initial world state built from the released pack with [`RECORDED_MATCH_SEED`], as
 /// 64 lower-case hexadecimal digits.
 pub const RECORDED_INITIAL_WORLD_HASH: &str =
-    "8069c4ba9530655c3196209ab621930f5b7453a471a13b108422713305b85a99";
+    "7236de931429b8bfed16433136a08065714dae9225ae3c4966374acd6fdaa523";
 
 /// Match seed of the world whose hash is [`RECORDED_INITIAL_WORLD_HASH`] and of the game whose hash
 /// is [`AI_THREE_ROUND_STATE_HASH`].
