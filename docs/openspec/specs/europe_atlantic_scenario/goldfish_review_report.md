@@ -1,0 +1,454 @@
+---
+sdd_spec_id: SPEC-europe_atlantic_scenario
+sdd_review_verdict: BLOCKED
+sdd_iteration: 1
+review_dispatch: "batch; peak 4/4; eligible 7; delivery (results returned grouped, 4 then 3, no individual refill)"
+sdd_timestamp: '2026-12-31'
+responsive_agents:
+  - sdd-egm-gr-zoom-out
+  - sdd-egm-gr-comprehension
+  - sdd-egm-gr-boundary
+  - sdd-egm-gr-codebase-details
+  - sdd-egm-gr-hostile-critic
+  - sdd-egm-gr-implementation-readiness
+  - sdd-egm-gr-conciseness
+dropped_agents: []
+---
+
+# Goldfish Review Swarm Report: Europe and the Atlantic 1939 Scenario (`europe_atlantic_scenario`)
+
+## Executive Summary
+
+**Verdict: BLOCKED** on one finding, REV-001: the map source of §2.4 has no proper way to describe rail or road lines, while INV-4 forbids editing `data/map.json` by hand and §2.5 and §2.6 depend on a connected rail network.
+
+| Table | Blocker | Major | Nit | Total |
+| :--- | ---: | ---: | ---: | ---: |
+| 1. Macro architecture | 1 | 22 | 15 | 38 |
+| 2. Implementation deferrals | 0 | 8 | 5 | 13 |
+| 3. Relitigations | 0 | 0 | 0 | 0 |
+| 4. Formatting and mechanical quality | 0 | 0 | 4 | 4 |
+| **All** | **1** | **30** | **24** | **55** |
+
+* 🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module).
+* All 7 eligible reviewers replied. No retries and no dropouts.
+* Severity is the highest that any contributing lens gave. Split items keep the severity of the finding they came from.
+* Claims about engine and repository code are as the reviewers reported them. The synthesizer did not re-check source files.
+* No `architecture_triage_log.md` and no earlier report exist. Settled decisions were taken from `architecture_brief.md` Section 2 and Section 4.
+
+## Executive Triage Table
+
+### Table 1: Macro Architecture Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-001 | 🔴 Blocker | Comprehension, Zoom-Out | **Hazard**: The map source carries rail and road only on named places, so lines across the unnamed hexes between cities cannot be described properly (§2.4, §2.5, §2.6, INV-4). | Add rail and road as text layers or as a table of line paths with a fixed path rule, and keep the Sites table for real places. | | |
+| REV-002 | 🟡 Major | Zoom-Out, Boundary, Comprehension, Codebase Details, Hostile Critic, Implementation Readiness, Conciseness | **Hazard**: The brief's mocked staff-cycle acceptance run is deferred with no owning cut, and neither hand-off is recorded where the receiving cut will see it (§3.2, RSK-026). | Name an owner and expected evidence for the staff-cycle run, or run it now with the existing mock CLI, and record both hand-offs. | | |
+| REV-003 | 🟡 Major | Zoom-Out | **Hazard**: The design never says how either side wins, and the engine's defaults are reported to favour the Allies (§2.3, §2.6, §3.2). | Add a Victory item with win conditions and victory-point spread, plus one authoring check on it. | | |
+| REV-004 | 🟡 Major | Boundary, Codebase Details, Hostile Critic, Implementation Readiness, Comprehension | **Hazard**: INV-6 allows only a root `Cargo.toml` edit, but a correct build must also change `Cargo.lock` and the cut's documents (INV-6, §4.2). | Add the harness's `Cargo.lock` entry and the cut's own documents to INV-6's allowed edits and to §4.1. | | |
+| REV-005 | 🟡 Major | Boundary, Codebase Details, Implementation Readiness | **Hazard**: The design does not say whether the harness joins `default-members`, so a normal `cargo test` may skip every pack check (§3.1, §4.1). | State the membership, and if it is a default member say which parts are native-only. | | |
+| REV-006 | 🟡 Major | Codebase Details, Hostile Critic, Comprehension, Zoom-Out | **Hazard**: "In supply" has no numeric threshold, so the start-position check can pass on a badly supplied army (§2.6, G-6). | Define in supply as `supply_level >= 50`, or state another number on purpose. | | |
+| REV-007 | 🟡 Major | Hostile Critic, Codebase Details | **Hazard**: Polish and Slovak units belong to minor nations, so the supply rule may never check the army attacked in round 1 (§2.6). | Apply the supply rule to aligned-minor units and list any permitted exceptions by unit. | | |
+| REV-008 | 🟡 Major | Hostile Critic | **Hazard**: Supply is checked only in opening weather, so sparse areas can fail in the first winter (§2.6). | Add a read-only supply check under snow with a stated lower floor. | | |
+| REV-009 | 🟡 Major | Hostile Critic, Comprehension | **Hazard**: "Open sea" and "reach" are undefined, and the Coast check cannot be satisfied for the Caspian inside the map window (§2.5, §2.3.1). | Define open sea as the sea connected to a named Atlantic zone, and either list exempt inland seas or say how the Caspian is drawn. | | |
+| REV-010 | 🟡 Major | Comprehension, Codebase Details, Implementation Readiness | **Hazard**: Nothing in the pack says which events "mark history", so the Events check cannot be written as stated (§2.5). | Apply the date rule to every event, or keep an explicit list of historical event identifiers. | | |
+| REV-011 | 🟡 Major | Hostile Critic | **Hazard**: A history event with `one_shot = false` passes every check and then fires again in every later round (§2.5, G-5). | Require `one_shot = true` for history events and for events with spawns, grants or decisions, unless listed as repeatable. | | |
+| REV-012 | 🟡 Major | Hostile Critic | **Hazard**: If a decision's target power has capitulated, its flags are never set and dependent events never fire (§2.5). | Require every flag-dependent event to have a path that works when the deciding power has fallen. | | |
+| REV-013 | 🟡 Major | Hostile Critic | **Hazard**: No event effect or decision option is ever run, because the only event check is that round 1 fires nothing (§2.6, G-6). | Add a calendar sweep to `max_rounds` that evaluates events, takes default decisions and checks firing rounds. | | |
+| REV-014 | 🟡 Major | Comprehension | **Hazard**: G-3 gives no real coordinates for the named places, so the harness could end up comparing the map source with itself (§1.3, §2.3). | Keep a separate harness table of latitude and longitude per place. | | |
+| REV-015 | 🟡 Major | Comprehension, Conciseness, Implementation Readiness | **Hazard**: The text requires "these 40 places" but the table lists 50, so the required set of G-3 anchors is unclear (§2.3.2). | Require all listed places and drop the number. | | |
+| REV-016 | 🟡 Major | Comprehension, Implementation Readiness | **Hazard**: The 14 minor-nation places have no stated owner, although G-3 tests "the stated owner" (§2.3.2). | Give the owner identifier beside each minor-nation place. | | |
+| REV-017 | 🟡 Major | Comprehension | **Hazard**: No capital is named for any power or minor nation, and several likely capitals are missing from the place list (§2.3.2, §2.5, §2.6). | Add a capital column for all 6 major powers and 19 minor nations, and add the missing places. | | |
+| REV-018 | 🟡 Major | Zoom-Out | **Hazard**: The map source does not say where sea-zone names and adjacency come from (§2.4, §2.5). | Take names from the legend, derive adjacency from touching hexes and drop the checks that then become redundant. | | |
+| REV-019 | 🟡 Major | Comprehension, Codebase Details, Boundary | **Hazard**: "The schema has no display names" is wrong, and city, sea-zone and weather-zone names have no text rule (§2.2.3, §2.5). | Correct the statement and extend the text rules and check to the existing name fields. | | |
+| REV-020 | 🟡 Major | Comprehension | **Hazard**: Decision prompts and option labels have no content rule, so a player may not learn what each choice does or what happens by default (§2.2.3). | Require each prompt and label set to state the decision, each effect and the default, with one example. | | |
+| REV-021 | 🟡 Major | Implementation Readiness | **Hazard**: No live check judges whether player-facing text reads well or whether the README's commands work (§4.3.3). | Add a §4.3.3 row that reads all prompts, labels and identifiers as shown and follows the README. | | |
+| REV-022 | 🟡 Major | Implementation Readiness | **Hazard**: Live checks in §4.3.3 do not line up with the tiers in §4.1 and §4.2, so they can be skipped while every row is marked done (§4). | Add `probe` to every deliverable INV-5 covers and map each live outcome to an ID. | | |
+| REV-023 | 🟡 Major | Comprehension | **Hazard**: `goal-mode` is never defined, so a reader cannot tell what G-6 and INV-6 refer to (§2.6, §3.2, INV-6). | Say at first use what `goal-mode` is. | | |
+| REV-024 | 🟢 Nit | Boundary, Zoom-Out | **Hazard**: The major powers differ from the brief's list (RSK-075) and the design does not say so (§2.3.3). | Add one sentence recording the refinement and its reason. | | |
+| REV-025 | 🟢 Nit | Boundary, Comprehension | **Hazard**: The brief asks the pack to exercise all v1 mechanics, but breakaway spawns are excluded without noting that (§3.2, RSK-040). | Record the departure and say that fixtures cover the spawn mechanic. | | |
+| REV-026 | 🟢 Nit | Comprehension | **Hazard**: The minimum content requires no Field HQ, so that mechanic may not appear in the pack (§2.3.4). | Require some Field HQs or record the omission. | | |
+| REV-027 | 🟢 Nit | Zoom-Out | **Hazard**: The design does not say that a French capitulation hands North Africa to the Axis and removes the French fleet (§3.2). | Accept this in writing, or add a hex-transfer event for North Africa. | | |
+| REV-028 | 🟢 Nit | Zoom-Out | **Hazard**: Both example convoy routes are idle in 1939, so the pack can meet the minimum with no working convoy (§2.3.4). | Require at least one route between powers at war at the start. | | |
+| REV-029 | 🟢 Nit | Zoom-Out, Comprehension, Codebase Details, Implementation Readiness, Hostile Critic | **Hazard**: The stated limits of 51° E and 34° N project just off the 64 by 42 grid (§2.3.1, G-3). | Narrow the limits or state an edge rule (reviewers disagree on clamping versus rejecting). | | |
+| REV-030 | 🟢 Nit | Comprehension | **Hazard**: The American ports belong in columns 0 to 1, but G-3 accepts any Atlantic strip column (§2.3.1, G-3). | Make G-3 check columns 0 to 1 for those ports. | | |
+| REV-031 | 🟢 Nit | Comprehension | **Hazard**: The starting forces and command placement of Poland and Slovakia are not described (§2.3.3, §2.5). | State whether they have units and which British and German command nodes they join. | | |
+| REV-032 | 🟢 Nit | Hostile Critic | **Hazard**: Only some of the five straits are proven passable by the authoring checks (§2.3.1, §2.5). | Check each strait through a short named set of sea hexes. | | |
+| REV-033 | 🟢 Nit | Hostile Critic | **Hazard**: Sea-hex straits also stop land movement and supply across them, and the design does not accept this (§2.3.1). | Add one sentence accepting the loss of land crossings. | | |
+| REV-034 | 🟢 Nit | Hostile Critic | **Hazard**: The pack is meant to prove real size, but no cost is measured (§1.2, §2.6). | Record load time, supply time and view size without pass or fail limits. | | |
+| REV-035 | 🟢 Nit | Boundary | **Hazard**: Prompt and label sentences are part of the bundle hash, so fixing a typo breaks parity with existing games (§2.2.3). | State this consequence. | | |
+| REV-036 | 🟢 Nit | Boundary | **Hazard**: Clients must show keys as text, but no consuming cut is named (§2.2.3). | Name `web_client` as the consumer of this convention. | | |
+| REV-037 | 🟢 Nit | Conciseness | **Hazard**: G-2 includes the calendar, but the Scope check covers only §2.3 and no check names the calendar (§1.3, §2.5). | Point G-2 and the Scope row at the calendar of §2.2.2. | | |
+| REV-038 | 🟢 Nit | Zoom-Out | **Hazard**: "No warning" in G-1 cannot fail for a pack with no asset manifest (G-1). | Keep it as a later guard if wanted, but do not count it as evidence. | | |
+
+#### REV-001: The map source cannot properly describe rail and road lines
+
+* **Scope**: §2.4 Map source, §2.5 "Rail" check, §2.6 supply, G-4, INV-4.
+* **What's Wrong**: §2.4 offers text layers only for terrain, owner, sea zone and weather zone. Rail and road appear only in the Sites table, which is keyed by place name. Named places are several hexes apart, and `data/map.json` may not be edited by hand. Forts away from a named place have the same problem. Rail strongly affects supply, so the start-position check of §2.6 depends on it. Severity differs between lenses: Comprehension rates this Blocker because the line hexes have nowhere to be written. Zoom-Out rates it Major because each line hex could be entered as a site under an invented place name. The higher rating applies.
+* **How to Fix**: Add rail and road to §2.4, either as two more 64 by 42 layers or as a table of named lines with waypoints and a deterministic path rule between them. Keep only point features in the Sites table, and say where forts outside named places are written.
+
+#### REV-002: The brief's multi-turn acceptance runs have no complete hand-off
+
+* **Scope**: §3.2 "Multi-turn campaigns", §4.3.3, brief Verification Invariant for this cut, RSK-026 (`ARCHITECTURAL_DIVERGENCE`).
+* **What's Wrong**: The brief requires headless `standard_ai` games and mocked `llm_orchestrator` staff-cycle campaigns in this harness, both ending in deterministic state hashes. §3.2 gives the headless game to Cut 13 and browser play to Cut 16. Nobody gets the staff-cycle run, and browser play does not replace it. The reason given (`turn_engine` and `standard_ai` do not exist) does not explain why the mocked run must wait. Nothing in this cut advances a turn on a real-size map, and `roles.toml` ships unproven.
+* **How to Fix**: Name the cut that adds the mocked staff-cycle run, its location and its expected final hash, and record both deferrals in the brief or its triage log. Trade-off between reviewers: Zoom-Out proposes running it now with `open-hex-cli run --scenario scenarios/europe_atlantic --mode mock --replay-verify` (land rules only, no new code, INV-6 holds; read but not run by the reviewer). Boundary notes that a run brought into this cut as a test would need a location outside `packages/` or a change to INV-6.
+
+#### REV-003: Victory conditions are not designed
+
+* **Scope**: §2.3.3, §2.3.4, §2.6, §3.2 "Balance".
+* **What's Wrong**: The design mentions only a "victory points" column. As reported from `campaign_and_events`, a side wins when all opposing major powers capitulate, otherwise on points at `max_rounds` with ties to the Allies. Points of non-belligerent majors count for their side, so Soviet and American cities score for the Allies from round 1. The build could ship a scenario the Axis cannot win while passing every goal.
+* **How to Fix**: Add a "Victory" item to §2.3 with intended Axis and Allied win conditions, the victory-point spread and any use of `TriggerVictory`. Add one §2.5 check, for example that a named set of Axis objectives gives the Axis more points than the Allies.
+
+#### REV-004: INV-6 fails on a correct build
+
+* **Scope**: §2.7 INV-6, §3.1, §4.1 membership row, §4.2 INV-6 row.
+* **What's Wrong**: Adding a workspace crate adds a package entry to the committed `Cargo.lock`. The cut's spec documents under `docs/` also lie outside its two new directories. A literal diff check fails, and leaving the lockfile stale breaks `--locked` builds.
+* **How to Fix**: Allow the harness's `Cargo.lock` entry (with no version changes to existing packages) and the cut's documents, and list the lockfile in §4.1. Reviewers differ on how wide the document exemption should be: all of `docs/` or only the cut's own spec directory.
+
+#### REV-005: Default workspace membership is not decided
+
+* **Scope**: §3.1, §4.1 membership row, §4.3.1.
+* **What's Wrong**: The root `Cargo.toml` has separate `members` and `default-members` lists, and the design says only "membership". The brief's pipeline tests through `default-members`. Outside that list a plain `cargo test` skips the pack checks. Inside it, default `wasm32` builds also compile the harness and its file-writing `regenerate-map`.
+* **How to Fix**: State which lists the harness joins. If it is a default member, say that `regenerate-map` and the directory-based tests are native-only.
+
+#### REV-006: "In supply" has no definition
+
+* **Scope**: §2.6 third bullet, G-6.
+* **What's Wrong**: Supply is a level from 0 to 100, not a yes or no state. Combat has no penalty at 50 or above, a graded penalty from 49 to 1 and the worst at 0, and refit also requires 50. "Above 0" and "at least 50" give very different results.
+* **How to Fix**: State that a hex is in supply when `supply_level >= 50` after supply is recomputed (matching `MIN_SUPPLY_LEVEL_FOR_REFIT`), or state another number on purpose.
+
+#### REV-007: Aligned-minor units may escape the supply check
+
+* **Scope**: §2.6 supply bullet, §2.3.3.
+* **What's Wrong**: The rule counts "each major power's ground units". Polish and Slovak units have minor-nation owners.
+* **How to Fix**: Say that aligned-minor units count toward their controller's 90% or are checked on their own, and list any permitted exceptions by unit.
+
+#### REV-008: Winter supply is not checked
+
+* **Scope**: §2.6 supply bullet.
+* **What's Wrong**: Only the opening weather is tested. Snow adds to every supply step, so sparse areas such as Murmansk can pass in September and fail in the first winter.
+* **How to Fix**: Add a read-only supply check under snow with a stated lower floor.
+
+#### REV-009: "Open sea" is undefined and the Caspian breaks the Coast check
+
+* **Scope**: §2.5 "Coast" row, §2.3.1 map window, Baku in §2.3.2.
+* **What's Wrong**: "Open sea" and "can reach" are not defined. The northern Caspian falls inside the window. If drawn as sea it needs a port for one half of the check, and that landlocked port then fails the other half. The likely workaround draws it as unowned land beside Baku.
+* **How to Fix**: Define open sea as the connected sea containing a named Atlantic zone. Either list inland seas that are exempt from the reach rule or state that the Caspian is left out and how its hexes are shown. Test a blocked strait and the inland case.
+
+#### REV-010: The Events check cannot tell which events are historical
+
+* **Scope**: §2.5 "Events" row.
+* **What's Wrong**: The event definition has no field that marks history.
+* **How to Fix**: Choose one of two options the reviewers offer: apply the date-condition rule to every event (simpler, but forbids undated events), or keep an explicit list or naming rule for historical event identifiers, at least those in §2.3.4. State that the required date is later than 1939-09-01.
+
+#### REV-011: History events can repeat every round
+
+* **Scope**: §2.5 "Events" row, G-5.
+* **What's Wrong**: `one_shot` is an authored flag that the schema does not check, and a date condition stays true once reached. Such an event repeats grants, spawns, morale changes and prompts for the rest of the game.
+* **How to Fix**: Require `one_shot = true` for every history event and for every event with a spawn, grant or decision unless it is on an explicit repeatable list.
+
+#### REV-012: A fallen power can strand dependent events
+
+* **Scope**: §2.5 "Events" row.
+* **What's Wrong**: If a prompt's target power has capitulated, the one-shot event is marked as fired but the decision is never registered, so its flags are never set.
+* **How to Fix**: Require a flag-dependent event to have a path that still works when the deciding power has capitulated.
+
+#### REV-013: Event effects are never exercised
+
+* **Scope**: §2.6 last bullet, G-5, G-6.
+* **What's Wrong**: The 12 events and 3 decisions ship without their effects ever running.
+* **How to Fix**: Using crates already on `goal-mode`, advance through `max_rounds` without orders, evaluate events and take default decisions. Assert no error, each history event fires at most once and in its expected round, and each is reached or listed as conditional.
+
+#### REV-014: G-3 has no independent reference
+
+* **Scope**: G-3, §2.3.1, §2.3.2, §2.4.
+* **What's Wrong**: The design gives no latitude and longitude for the named places, so a test could read the expected position from the map source it is meant to check.
+* **How to Fix**: Keep a harness table of real latitude and longitude per place, separate from the Sites table, and project from it.
+
+#### REV-015: The named-place count is wrong
+
+* **Scope**: §2.3.2, G-3.
+* **What's Wrong**: The table holds 50 places (7, 6, 8, 5, 8, 2 and 14), not 40. An implementer cannot tell whether any 40 will do.
+* **How to Fix**: Say that all listed places are required and remove the count, or mark the required 40.
+
+#### REV-016: Minor-nation places have no owner
+
+* **Scope**: §2.3.2, last table row.
+* **What's Wrong**: "Minor nations" is not an owner identifier.
+* **How to Fix**: State the owner beside each of the 14 places.
+
+#### REV-017: Capitals are never named
+
+* **Scope**: §2.3.2, §2.3.3, §2.5 "Rail", §2.6.
+* **What's Wrong**: The schema requires a capital hex, owned at the start, for every major power and minor nation, and two checks test major capitals. The USA lists no Washington, Turkey no Ankara, and Switzerland, Ireland, Bulgaria, Slovakia and the Baltic states list no capital at all.
+* **How to Fix**: Add a capital column for all 6 major powers and 19 minor nations, state the choice for the USA and the Baltic states, and add missing places to the anchor list.
+
+#### REV-018: Sea-zone names and adjacency have no source
+
+* **Scope**: §2.4, §2.5 "Sea zones" and "Convoys" rows.
+* **What's Wrong**: The schema needs a `name` and `adjacent_sea_zones` for each zone. §2.4 does not say where either is written, although adjacency can be computed from the grid.
+* **How to Fix**: State that the legend gives names and derivation computes adjacency. Then drop the adjacency half of the "Sea zones" check and the path-step part of "Convoys", which the schema already checks against declared adjacency.
+
+#### REV-019: Display-name statement and text rules are wrong or incomplete
+
+* **Scope**: §2.2.3, §2.5 "Text" row.
+* **What's Wrong**: The schema has `display_name`, `SeaZoneDef.name`, `WeatherZoneDef.name` and hex `city_name`. The two text rules cover only keys and identifiers, so nothing says how these names are written (for example "New York" or `new_york`).
+* **How to Fix**: Say which things lack display names (powers, nations, units, command nodes) and add a rule with an example for city, sea-zone and weather-zone names.
+
+#### REV-020: Player prompts have no content rule
+
+* **Scope**: §2.2.3 decision `prompt_key` and option `label_key`.
+* **What's Wrong**: The only rules are "short English sentence" and 120 bytes.
+* **How to Fix**: Require what is being decided, each option's effect and the default. For example "Offer Finland aid?" with "Send aid: Finland leans to the Allies" and "Stay out: no change (default)".
+
+#### REV-021: No human check of player-facing text
+
+* **Scope**: §2.2.3, §2.5 "Text", §4.3.3.
+* **What's Wrong**: A test can enforce length and lower case but not clarity. No live row reads the text or follows the README.
+* **How to Fix**: Add a §4.3.3 row in which a reader goes through every prompt, label and identifier as a client would show it and runs the README's validate and pack commands as written.
+
+#### REV-022: Live checks and test tiers do not line up
+
+* **Scope**: §4.1 Test Tier column, §4.2, §4.3.3.
+* **What's Wrong**: INV-5 is verified by `probe` over names, numbers and texts, but the rows for the hand-written modules carry no `probe`. "The map reads as Europe" and "The launcher accepts the pack" trace to no goal or invariant.
+* **How to Fix**: Add `probe` to every deliverable INV-5 covers and map the two outcomes to an ID in §4.2 (for example a live tier on G-1 and G-3, or a new map-legibility goal).
+
+#### REV-023: `goal-mode` is undefined
+
+* **Scope**: G-6, §2.1 diagram, §2.6, §3.2, INV-6.
+* **What's Wrong**: A reader cannot tell whether it is a branch, a feature or a build mode.
+* **How to Fix**: At first use, say what it is (for example the integration branch, if that is right).
+
+#### REV-024: Roster differs from the brief without saying so
+
+* **Scope**: §2.3.3, brief CINV-2, CINV-6, RSK-075 (`ARCHITECTURAL_DIVERGENCE`).
+* **What's Wrong**: The brief lists UK, US and USSR against "European Axis" and Japan. The design adds France as a major power and splits the European Axis into Germany and Italy. Nothing breaks, but later cuts reading the brief will expect a different roster.
+* **How to Fix**: Add one sentence in §2.3.3 recording the refinement and the reason.
+
+#### REV-025: Breakaway spawns are not exercised
+
+* **Scope**: §3.2 "Spawnable minor nations", brief Section 2 Goals, RSK-040 (`ARCHITECTURAL_DIVERGENCE`).
+* **What's Wrong**: The brief asks for a pack that exercises all v1 mechanics and names Vichy France and Allied Italy as breakaway spawns.
+* **How to Fix**: Record the departure in §3.2 and say that fixtures, not this pack, cover the mechanic.
+
+#### REV-026: No Field HQs are required
+
+* **Scope**: §2.3.4 "Command nodes".
+* **What's Wrong**: The minimums name only high commands and theatres.
+* **How to Fix**: Require some Field HQs, or record the omission as deliberate.
+
+#### REV-027: Consequences of France falling are unstated
+
+* **Scope**: §3.2 "Spawnable minor nations".
+* **What's Wrong**: As reported, capitulation transfers all owned land to one conquering major and removes all its units, ships and air wings, so Algiers, Tunis and the French fleet change or vanish at once.
+* **How to Fix**: State this as an accepted simplification, or add an event that uses `TransferHexes` for North Africa.
+
+#### REV-028: No convoy may work at the start
+
+* **Scope**: §2.3.4 "Convoy routes".
+* **What's Wrong**: A route runs only when sender and receiver are both belligerent, so `usa` to `uk` and `uk` to `ussr` stay idle.
+* **How to Fix**: Require at least one route between powers at war at the start, such as `uk` and `france`, and note that others wake on war entry.
+
+#### REV-029: The projection runs off the grid at two edges
+
+* **Scope**: §2.3.1 "Europe window", G-3.
+* **What's Wrong**: 51° E gives column 63.98, which rounds to 64 (last column is 63). 34° N gives row 41.6, which rounds to 42 in even columns (last row is 41). No named place is affected.
+* **How to Fix**: Narrow the limits (about 50° E and 34.5° N) or state an edge rule. Trade-off: several reviewers accept clamping, while Hostile Critic also asks the harness to reject an out-of-grid projection.
+
+#### REV-030: G-3 is looser than the map scope for American ports
+
+* **Scope**: §2.3.1, G-3.
+* **What's Wrong**: §2.3.1 puts the three ports in columns 0 to 1, but G-3 accepts any strip column.
+* **How to Fix**: Check columns 0 to 1 for those ports.
+
+#### REV-031: Aligned-minor forces are not described
+
+* **Scope**: §2.3.3, §2.5 "Command".
+* **What's Wrong**: The schema requires Poland and Slovakia to share their controller's war status and have a command node in its tree. The design says neither, nor whether they start with units.
+* **How to Fix**: State whether their units start on the map and which command nodes they attach to.
+
+#### REV-032: Straits are only partly tested
+
+* **Scope**: §2.3.1 "Straits", §2.5, §4.3.3.
+* **What's Wrong**: The Coast check can prove some straits through ports behind them, but Messina and the Channel have ways round and rest on visual review alone.
+* **How to Fix**: Add a check that each of the five straits is passable through a named short set of sea hexes.
+
+#### REV-033: Loss of land crossings is not accepted
+
+* **Scope**: §2.3.1 "Straits".
+* **What's Wrong**: Sea-hex straits break land movement and supply, for example to Sicily and Zealand.
+* **How to Fix**: Say that this is accepted.
+
+#### REV-034: Nothing is measured at real size
+
+* **Scope**: §1.2, §2.6, §3.3 "A larger map".
+* **What's Wrong**: The pack is presented as the first proof at real size, and a larger map is deferred for unproven performance, yet no baseline is recorded.
+* **How to Fix**: Record load time, supply computation time and serialized view size per side, and compare the view size with the existing 32 MiB stdio line cap.
+
+#### REV-035: Text edits change the bundle hash
+
+* **Scope**: §2.2.3.
+* **What's Wrong**: `prompt_key` and `label_key` are inside the canonical bundle hash, so a typo fix changes `scenario_bundle_hash` and breaks parity with saves and play-by-email games.
+* **How to Fix**: State this consequence so that wording changes are treated as pack version changes.
+
+#### REV-036: No consumer is named for keys shown as text
+
+* **Scope**: §2.2.3.
+* **What's Wrong**: Clients must know to show the keys as they stand, and no cut is told.
+* **How to Fix**: Name `web_client` as the consumer of this convention.
+
+#### REV-037: The calendar has no check
+
+* **Scope**: G-2, §2.2.2, §2.5 "Scope" row.
+* **What's Wrong**: G-2 lists the calendar as part of the §2.3 scope, but it is defined in §2.2.2, and the Scope check covers only §2.3.
+* **How to Fix**: Make G-2 read "the calendar of §2.2.2 and the content scope of §2.3" and include the calendar in the Scope row.
+
+#### REV-038: "No warning" is not evidence
+
+* **Scope**: G-1.
+* **What's Wrong**: As reported, the only schema warning is `UnknownSpriteKey`, which needs an asset manifest the pack does not have.
+* **How to Fix**: Keep the wording as a guard for later if wanted, but do not count it as evidence.
+
+### Table 2: Implementation Deferrals ([DEFERRED_TO_IMPLEMENTATION])
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-039 | 🟡 Major | Comprehension, Boundary, Implementation Readiness | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] `regenerate-map` has no stated invocation, path resolution or behaviour on read or write failure (§2.4). | Give the command line, resolve paths from the crate directory and make any failure exit `1` leaving the old file unchanged. | | |
+| REV-040 | 🟡 Major | Comprehension | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] Harness errors and check failures have no required content, so an author may not learn what failed or what to do (§2.4, §2.5, §2.6). | Require file and line where they exist, the check, the item by name and coordinate, and the next step. | | |
+| REV-041 | 🟡 Major | Comprehension, Implementation Readiness | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] The Materials check compares against "the declared few", which are declared nowhere (§2.3.4, §2.5). | Let the harness hold the authoritative list and say whether it includes `raw_materials`. | | |
+| REV-042 | 🟡 Major | Comprehension, Codebase Details | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] The initial-state hash has no fixed match seed or stated point of capture (G-7, §2.6). | Pin a named seed constant and hash the state before or after supply computation, as stated. | | |
+| REV-043 | 🟡 Major | Comprehension, Hostile Critic | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] Nothing says where the recorded hashes live or how they are updated, which invites pasting over real drift (G-7). | Name their location and require a stated reason and native and `wasm32` agreement for each update. | | |
+| REV-044 | 🟡 Major | Comprehension | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] The half-hex rounding rule of the projection is described but not given as a formula (§2.3.1, G-3). | Write the rounding formula. | | |
+| REV-045 | 🟡 Major | Comprehension | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] The Sites table's "place name" and "city name" are not told apart (§2.4). | Define both, including for sites with no city. | | |
+| REV-046 | 🟡 Major | Hostile Critic | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] A diff against the moving `goal-mode` branch is empty after merge and cannot guard INV-6 later (§4.2). | Describe it as a one-time gate before merge against a recorded base commit. | | |
+| REV-047 | 🟢 Nit | Codebase Details, Implementation Readiness | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] The INV-3 and INV-6 linter checks name no command (§4.2, §4.3.1). | Add the two commands to §4.3.1. | | |
+| REV-048 | 🟢 Nit | Implementation Readiness | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] It is unclear whether G-1 is enforced by harness tests or run by hand (§4.3.1). | Say where G-1 is enforced. | | |
+| REV-049 | 🟢 Nit | Codebase Details | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] "Entity conservation check" and "industrial capacity" do not match API names (§2.6). | Name `WorldState::verify_cinv6()` and the intended economy report field. | | |
+| REV-050 | 🟢 Nit | Boundary, Hostile Critic | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] Plain-text grids may be checked out with CRLF and break parsing (§2.4). | Accept LF and CRLF and reject wrong widths or unknown characters with the line number. | | |
+| REV-051 | 🟢 Nit | Boundary, Comprehension | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] The `wasm32` tests need archive bytes that no step produces (§4.3.1). | Say how the test archive is built and that it is never committed. | | |
+
+#### REV-039: `regenerate-map` needs a complete command contract
+
+* **Scope**: §2.4 `regenerate-map`.
+* **What's Wrong**: No command line is shown, the output path may depend on the current directory, and exit `1` is defined only for a malformed source, not for a failed read or write.
+* **How to Fix**: Show the `cargo run -p europe_atlantic_harness` form, resolve paths from the crate's manifest directory, validate the whole source before an atomic replace and exit `1` on any failure with the old file unchanged.
+
+#### REV-040: Failure messages need required content
+
+* **Scope**: §2.4, §2.5, §2.6, G-4.
+* **What's Wrong**: The `regenerate-map` error names only "the source line", not the file or the fault, and some faults have no single line. Check failures have no stated content, including that a G-4 mismatch is fixed by regenerating.
+* **How to Fix**: State what each message must tell its reader and show one example, such as "rail: (31,12) near Minsk has no rail neighbour; fix the map source and run regenerate-map".
+
+#### REV-041: The material list has no home
+
+* **Scope**: §2.3.4 "Materials", §2.5 "Materials".
+* **What's Wrong**: The schema has no material declaration, and the design names neither the materials nor where the list lives.
+* **How to Fix**: Make the harness hold the list and say whether the pack uses `DEFAULT_MATERIAL_ID` (`raw_materials`).
+
+#### REV-042: The initial-state hash inputs are not fixed
+
+* **Scope**: G-7, INV-2, §2.6.
+* **What's Wrong**: The state depends on `match_seed`, and computing supply changes hex supply levels.
+* **How to Fix**: Use a named seed constant and say whether `compute_hash()` runs straight after `from_scenario` or after supply is computed.
+
+#### REV-043: Recorded hashes need a home and an update rule
+
+* **Scope**: G-7, §2.6.
+* **What's Wrong**: Any content tuning changes both hashes, and later engine changes can alter the world hash.
+* **How to Fix**: Name the file or constants, say how a developer obtains new values and require a reason plus native and `wasm32` agreement before recording them.
+
+#### REV-044: The rounding rule needs a formula
+
+* **Scope**: §2.3.1, G-3.
+* **What's Wrong**: "Rounded to the nearest hex with the half-hex shift of odd columns" can be implemented more than one way.
+* **How to Fix**: Give the column and row formula.
+
+#### REV-045: "Place name" and "city name" are not distinguished
+
+* **Scope**: §2.4 Sites.
+* **What's Wrong**: The table is keyed by place name and also holds a city name.
+* **How to Fix**: Define each and say what a site with no city contains.
+
+#### REV-046: The INV-6 diff check needs a fixed base
+
+* **Scope**: §4.2 INV-6 row.
+* **What's Wrong**: Once the cut merges, a diff against `goal-mode` is empty.
+* **How to Fix**: Record the base commit and describe the check as a gate run once before merge.
+
+#### REV-047: Two linter checks have no command
+
+* **Scope**: §4.2 INV-3 and INV-6, §4.3.1.
+* **What's Wrong**: `cargo run -p xtask -- check` checks protocol drift only, not the dependency graph or the diff.
+* **How to Fix**: For example `cargo tree -i europe_atlantic_harness` for INV-3 and `git diff --name-only <base>` for INV-6.
+
+#### REV-048: The G-1 enforcement point is unstated
+
+* **Scope**: G-1, §4.3.1.
+* **What's Wrong**: The validate and pack commands may be harness tests or manual steps.
+* **How to Fix**: Say which.
+
+#### REV-049: Two start-position terms do not match the code
+
+* **Scope**: §2.6 first and fourth bullets.
+* **What's Wrong**: `sim_core` has no "entity conservation check". "Industrial capacity" could be `nominal_ic` or `produced_ic`, and the latter falls with raw-material shortage.
+* **How to Fix**: Write that `WorldState::verify_cinv6()` returns `Ok` and that `start_power_economy_turn` reports `produced_ic > 0`, if that is the intent.
+
+#### REV-050: Grid files must tolerate both line endings
+
+* **Scope**: §2.4 "Layers".
+* **What's Wrong**: `.gitattributes` forces LF only for JSON, TOML and generated files, Windows is a verified platform and INV-6 forbids editing `.gitattributes`.
+* **How to Fix**: State that derivation ignores line-ending style and rejects wrong widths or unknown characters with the line number.
+
+#### REV-051: The `wasm32` test archive has no source
+
+* **Scope**: §4.3.1.
+* **What's Wrong**: `load_from_zip_bytes` needs an archive, the pack contains none and `pack_dir_to_openhex` is native-only.
+* **How to Fix**: Reviewers offer two options: zip the embedded pack files in memory inside the test, or build the archive in a build script. Either way it is not committed.
+
+### Table 3: Relitigation Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+
+No relitigations. Findings that mention RSK-026, RSK-040 or RSK-075 report that the design does not meet them, so they are new findings in Table 1.
+
+### Table 4: Minor Formatting & Mechanical Quality
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-052 | 🟢 Nit | Comprehension | **Hazard**: Several terms and references are used without explanation (§2.3.4, §2.7, §3.2, §4.1). | Define them once and link the architecture brief. | | |
+| REV-053 | 🟢 Nit | Conciseness | **Hazard**: Several constraints are stated twice (§1.3, §2.1, §2.3, §2.5, §2.7). | Keep the IDs and only the content unique to each place. | | |
+| REV-054 | 🟢 Nit | Conciseness | **Hazard**: The two §4 tables repeat the same cell text (§4.1, §4.2). | State the default policy once and merge rows only if per-file tracking is not needed. | | |
+| REV-055 | 🟢 Nit | Conciseness | **Hazard**: §3.2 and §3.3 contain repeated rationale and filler. | Shorten the text-table cell and drop the last sentence of the multi-turn bullet. | | |
+
+#### REV-052: Unexplained terms
+
+* **Scope**: §2.3.4, §2.7, §3.2, §4.1.
+* **What's Wrong**: "One stage per phase", "four role archetypes", "surface types", `ship_class`, the "probe" test tier, `CINV-*` and `RSK-026` are undefined in the document.
+* **How to Fix**: Name the phases, the four archetypes and the five ship classes, define "probe" and link the brief.
+
+#### REV-053: Constraints stated twice
+
+* **Scope**: §1.3, §2.1, §2.3, §2.5, §2.7.
+* **What's Wrong**: INV-4 restates G-4, INV-2 partly restates G-7, the text under the diagram restates INV-3, and two phrases in §2.3 restate §2.5 checks.
+* **How to Fix**: Keep each rule in one place and cross-refer.
+
+#### REV-054: Repetitive table cells
+
+* **Scope**: §4.1, §4.2.
+* **What's Wrong**: "Deterministic Assertion" repeats in nearly every row and §4.1 repeats the paths of §2.2.1.
+* **How to Fix**: State the default policy once. Merging pack-file rows is optional and conflicts with REV-022 if per-file `probe` tiers are wanted, so keep separate rows in that case.
+
+#### REV-055: Filler in the scope section
+
+* **Scope**: §3.2, §3.3.
+* **What's Wrong**: The text-table row repeats the §2.2.3 reason, and "This cut does not claim them" is implied by the heading.
+* **How to Fix**: Remove both, keeping whatever hand-off wording REV-002 adds.
+
+## Clean Architectural Passes
+
+* **Operability**: 🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module).
+* **Structure** (Zoom-Out, Boundary): The split into a static pack and a separate leaf harness is sound and follows RSK-026. The pack depends only on `scenario_schema`, there is no dependency cycle, and the single map-derivation layer is justified.
+* **Trust and safety** (Boundary, Hostile Critic): The archetype is `module`. The pack is first-party static data with no secrets, agent tools or executable content, loaded only through the fail-closed `scenario_schema` loader. No runtime single point of failure, race or unbounded service was found.
+* **Grounding** (Codebase Details, Zoom-Out): The default scenario path, Node packer, `open-hex-scenario validate`, `load_from_zip_bytes` on `wasm32`, harness dependencies, "France moves first", the calendar ending in early June 1945 and the Cut 13 and Cut 16 numbering were confirmed by the reviewers. The `goal-mode` branch was not verified.
+* **Readiness** (Implementation Readiness): `sdd_impl_status: NOT_STARTED` is present, deliverable rows are unique and unchecked, every pack file has a row, `Eval Scope: None` is valid and no walking skeleton is required.
+* **Economy of text** (Conciseness): No Blocker or Major. No embedded implementation code and no sprawling defensive error matrix.
