@@ -2,12 +2,15 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde::Deserialize;
 
 use super::command::{build_error, prepare, run, run_successfully};
 use crate::error::GymError;
 
+/// Time limit of each call of `cargo`.
+const CARGO_TIME_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// Crate that holds the seat program.
 const GYM_CRATE: &str = "ai_gym";
 /// Crate that a seat is built for.
@@ -33,7 +36,7 @@ pub(super) fn compile_seat(source_dir: &Path, target_dir: &Path) -> Result<PathB
     let mut build = cargo("build", source_dir, target_dir);
     build.args(["--package", GYM_CRATE, "--bin", PROGRAM_NAME]);
     build.arg("--message-format=json-render-diagnostics");
-    let output = run(&mut build)?;
+    let output = run(&mut build, CARGO_TIME_LIMIT)?;
     if !output.status.success() {
         let diagnostics = String::from_utf8_lossy(&output.stderr);
         let first_error = first_error(&diagnostics);
@@ -55,7 +58,12 @@ pub(super) fn compile_seat(source_dir: &Path, target_dir: &Path) -> Result<PathB
 fn forget_compiled_ai(source_dir: &Path, target_dir: &Path) -> Result<(), GymError> {
     let mut clean = cargo("clean", source_dir, target_dir);
     clean.args(["--package", AI_CRATE, "--package", GYM_CRATE]);
-    run_successfully(&mut clean, "remove the compiled AI of an earlier build").map(drop)
+    run_successfully(
+        &mut clean,
+        CARGO_TIME_LIMIT,
+        "remove the compiled AI of an earlier build",
+    )
+    .map(drop)
 }
 
 /// Prepares a command of Cargo for the release build of the tree at `source_dir`.
@@ -64,6 +72,8 @@ fn cargo(command_name: &str, source_dir: &Path, target_dir: &Path) -> Command {
     command
         .current_dir(source_dir)
         .env("CARGO_TERM_COLOR", "never")
+        // Another directory for intermediate output would mix the crates of different baselines.
+        .env("CARGO_BUILD_BUILD_DIR", target_dir)
         // The seat has to run on this machine.
         .env_remove("CARGO_BUILD_TARGET")
         .args([command_name, "--release", "--locked", "--target-dir"])

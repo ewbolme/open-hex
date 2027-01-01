@@ -2,7 +2,9 @@
 //! shell.
 
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
+use crate::child_program::run_within;
 use crate::error::{GymError, GymErrorCode};
 
 /// Variables that tell git to use another repository than the one it is given. Git sets some of
@@ -36,26 +38,30 @@ pub(super) fn prepare(program: &str) -> Command {
     command
 }
 
-/// Runs `command` to its end, whether or not it succeeds.
+/// Runs `command` to its end, whether or not it succeeds, for `time_limit` at most.
 ///
 /// # Errors
 ///
-/// Returns `SeatBuild` when the program cannot be started.
-pub(super) fn run(command: &mut Command) -> Result<Output, GymError> {
-    command.output().map_err(|error| {
+/// Returns `SeatBuild`, naming the program, when it cannot be run or passed the limit.
+pub(super) fn run(command: &mut Command, time_limit: Duration) -> Result<Output, GymError> {
+    run_within(command, time_limit).map_err(|failure| {
         let program = command.get_program().to_string_lossy();
-        build_error(format!("the program {program} cannot be run: {error}"))
+        build_error(format!("the program {program} {failure}"))
     })
 }
 
-/// Runs `command`, which must succeed, and returns its standard output. `purpose` completes the
-/// sentence "cannot ..." of the error.
+/// Runs `command` for `time_limit` at most. It must succeed, and its standard output is returned.
+/// `purpose` completes the sentence "cannot ..." of the error.
 ///
 /// # Errors
 ///
-/// Returns `SeatBuild` with what the program wrote to standard error.
-pub(super) fn run_successfully(command: &mut Command, purpose: &str) -> Result<Vec<u8>, GymError> {
-    let output = run(command)?;
+/// Returns `SeatBuild` with what the program wrote to standard error, or the error of [`run`].
+pub(super) fn run_successfully(
+    command: &mut Command,
+    time_limit: Duration,
+    purpose: &str,
+) -> Result<Vec<u8>, GymError> {
+    let output = run(command, time_limit)?;
     if output.status.success() {
         return Ok(output.stdout);
     }

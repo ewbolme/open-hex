@@ -18,7 +18,7 @@ pub use self::table::{
     IncompleteGame, MilestoneTally, PairingResult, SeedMargin, SelfPlayResult, TournamentEntry,
     TournamentTable,
 };
-use crate::competence::{CompetenceResult, check_competence};
+use crate::competence::CompetenceResult;
 use crate::contestant::Contestant;
 use crate::entry::Entry;
 use crate::error::GymError;
@@ -83,7 +83,7 @@ pub(crate) fn run_on_scenario(
     let run = Run::prepare(plan, scenario)?;
     let schedule = Schedule::new(plan, run.contestants());
     let games = run.play(schedule.games(), worker_count, |game| {
-        FinishedGame::new(game, plan.expectations.as_ref())
+        FinishedGame::new(game)
     });
     Ok(TournamentTable {
         scenario_id: run.scenario().scenario_id.clone(),
@@ -124,23 +124,21 @@ struct FinishedGame {
 
 impl FinishedGame {
     /// Takes from `game` what the table needs.
-    fn new(game: PlayedGame, expectations: Option<&Expectations>) -> Self {
+    fn new(game: PlayedGame) -> Self {
         let PlayedGame {
             record,
             history,
+            checks,
             unwritten_record,
         } = game;
-        let thresholds = expectations.and_then(|expectations| expectations.competence.as_ref());
         let version = |seat: &Option<SeatDescription>| {
             seat.as_ref().map(|description| description.ai_version)
         };
         Self {
             line: GameLine::new(&record, history.as_ref()),
             ai_versions: [version(&record.allies), version(&record.axis)],
-            // The run played with the values of these thresholds, so the checks are never refused.
-            checks: thresholds
-                .map(|thresholds| check_competence(&record, thresholds).unwrap_or_default()),
             history,
+            checks,
             unwritten_record,
         }
     }
@@ -204,9 +202,4 @@ fn incomplete_games(games: &[&FinishedGame]) -> Vec<IncompleteGame> {
             outcome: line.outcome.clone(),
         })
         .collect()
-}
-
-/// Counts the items of an iterator as the table does.
-fn count(items: impl Iterator) -> u32 {
-    u32::try_from(items.count()).unwrap_or(u32::MAX)
 }

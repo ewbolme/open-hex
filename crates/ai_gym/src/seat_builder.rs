@@ -4,7 +4,7 @@ mod command;
 mod compile;
 mod repository;
 
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ use self::repository::{AI_SOURCES, Repository};
 use crate::error::GymError;
 use crate::identity::{SeatIdentity, identity_path};
 use crate::standard_error::report;
+use crate::whole_file::write_whole_file;
 
 /// File in the work directory that is locked while a seat is built.
 const LOCK_FILE: &str = "build.lock";
@@ -150,6 +151,21 @@ fn file_error(path: &Path) -> impl Fn(io::Error) -> GymError + '_ {
     move |error| build_error(format!("{}: {error}", path.display()))
 }
 
+/// Takes the `lock` of `work_dir`, and says so when it first has to wait for another build.
+fn take_turn(lock: &File, work_dir: &Path) -> io::Result<()> {
+    match lock.try_lock() {
+        Ok(()) => Ok(()),
+        Err(TryLockError::WouldBlock) => {
+            report(&format!(
+                "waiting for another build in {}",
+                work_dir.display()
+            ));
+            lock.lock()
+        }
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
 /// Makes `directory` anew, without anything in it.
 fn make_empty(directory: &Path) -> Result<(), GymError> {
     let removed = fs::remove_dir_all(directory);
@@ -170,7 +186,7 @@ impl Workshop {
         let work_dir = work_dir.canonicalize().map_err(file_error(work_dir))?;
         let lock_path = work_dir.join(LOCK_FILE);
         let lock = File::create(&lock_path).map_err(file_error(&lock_path))?;
-        lock.lock().map_err(file_error(&lock_path))?;
+        take_turn(&lock, &work_dir).map_err(file_error(&lock_path))?;
         let build_dir = work_dir.join("baselines").join(baseline_commit);
         let seat_dir = work_dir
             .join("seats")
@@ -216,11 +232,9 @@ impl Workshop {
         // here on leaves nothing that could be taken for a finished seat.
         make_empty(&self.seat_dir)?;
         fs::rename(compiled, &self.program).map_err(file_error(&self.program))?;
-        let unfinished = self.identity_file.with_extension("unfinished");
         let text = serde_json::to_string(identity)
             .map_err(|error| build_error(format!("the identity has no JSON form: {error}")))?;
-        fs::write(&unfinished, text).map_err(file_error(&unfinished))?;
-        fs::rename(&unfinished, &self.identity_file).map_err(file_error(&self.identity_file))
+        write_whole_file(&self.identity_file, &text).map_err(file_error(&self.identity_file))
     }
 
     /// Describes the finished seat.

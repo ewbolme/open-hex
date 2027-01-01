@@ -248,17 +248,17 @@ fn check_condition(
     }
 }
 
-/// Checks every entry of the list under `key`. An empty list would be met by any game, so it is
+/// Checks every item of the list under `key`. An empty list would be met by any game, so it is
 /// refused as the slip that it is.
-fn check_each<Entry>(
+fn check_each<Item>(
     key: &str,
-    entries: &[Entry],
-    check: impl FnMut(&Entry) -> Result<(), String>,
+    items: &[Item],
+    check: impl FnMut(&Item) -> Result<(), String>,
 ) -> Result<(), String> {
-    if entries.is_empty() {
+    if items.is_empty() {
         return Err(format!("{key} is empty"));
     }
-    entries.iter().try_for_each(check)
+    items.iter().try_for_each(check)
 }
 
 /// Checks that a window does not end before it starts.

@@ -49,41 +49,56 @@ pub(crate) const fn is_name_character(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
 }
 
-/// Checks that every entry has a usable name of its own.
+/// Checks that `name` fits the pattern of design §2.2.5.
+///
+/// # Errors
+///
+/// Returns `BadArguments` with the name.
+pub(crate) fn check_name(name: &str) -> Result<(), GymError> {
+    let fits_pattern = (1..=MAX_NAME_LENGTH).contains(&name.len())
+        && !name.starts_with('.')
+        && name.chars().all(is_name_character);
+    if fits_pattern {
+        return Ok(());
+    }
+    Err(refuse(format!(
+        "the entry name `{name}` is not accepted: use 1 to {MAX_NAME_LENGTH} letters, digits, \
+         dots, underscores and hyphens, and no dot at the start"
+    )))
+}
+
+/// Checks that every entry has a usable name of its own. Only a revision that does not resolve, as
+/// `resolves` tells, may be named as it is written: it then plays no game.
 ///
 /// # Errors
 ///
 /// Returns `BadArguments` with the first name at fault.
-pub(crate) fn check_names(entries: &[Entry]) -> Result<(), GymError> {
-    let refuse = |message: String| Err(GymError::new(GymErrorCode::BadArguments, message));
+pub(crate) fn check_names(
+    entries: &[Entry],
+    resolves: impl Fn(&str) -> bool,
+) -> Result<(), GymError> {
     let mut names = BTreeSet::new();
     for entry in entries {
-        let name = entry.name.as_str();
-        if !has_usable_name(entry) {
-            return refuse(format!(
-                "the entry name `{name}` is not accepted: use 1 to {MAX_NAME_LENGTH} letters, \
-                 digits, dots, underscores and hyphens, and no dot at the start"
-            ));
+        let is_exempt = match &entry.source {
+            EntrySource::Revision(revision) => {
+                entry.name == entry.source.to_string() && !resolves(revision)
+            }
+            EntrySource::InProcess | EntrySource::Program(_) => false,
+        };
+        if !is_exempt {
+            check_name(&entry.name)?;
         }
-        if !names.insert(name) {
-            return refuse(format!(
-                "the entry name `{name}` is given twice: write `another-name={}`",
-                entry.source
-            ));
+        if !names.insert(&entry.name) {
+            return Err(refuse(format!(
+                "the entry name `{}` is given twice: write `another-name={}`",
+                entry.name, entry.source
+            )));
         }
     }
     Ok(())
 }
 
-/// Tells whether the name of `entry` fits the pattern of design §2.2.5. A revision may also be
-/// named as it is written: that is what it is called when it does not resolve, and it then plays
-/// no game.
-fn has_usable_name(entry: &Entry) -> bool {
-    let name = &entry.name;
-    let fits_pattern = (1..=MAX_NAME_LENGTH).contains(&name.len())
-        && !name.starts_with('.')
-        && name.chars().all(is_name_character);
-    let is_written_revision =
-        matches!(entry.source, EntrySource::Revision(_)) && *name == entry.source.to_string();
-    fits_pattern || is_written_revision
+/// Builds the error of an entry name that is not accepted.
+fn refuse(message: String) -> GymError {
+    GymError::new(GymErrorCode::BadArguments, message)
 }

@@ -10,8 +10,6 @@ mod snapshot;
 mod turn_effects;
 mod victory_hexes;
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use fog_of_war::{SimulationEngine, TurnExecutionStage};
 use sim_core::{MajorPowerId, PlayableSide, TurnAction, WorldState};
 use turn_engine::{ReplayStep, TurnEngine};
@@ -21,6 +19,7 @@ pub(crate) use self::record_keeper::new_record;
 use self::seats::{ExpectedSeat, Seats};
 use self::turn_effects::TurnEffects;
 use crate::game::{GameJob, GameOptions, SeatSlot};
+use crate::panic_guard::guarded;
 use crate::record::{GameOutcome, GameRecord};
 use crate::seat::{SeatFault, SeatFaultKind, SeatTurn};
 use crate::sides::opposing_side;
@@ -72,16 +71,11 @@ pub(crate) fn play(
             options,
         )
     };
-    let engine = match TurnEngine::from_static_scenario(job.scenario.clone(), job.seed) {
+    let engine = match create_engine(job) {
         Ok(engine) => engine,
-        Err(error) => {
+        Err(outcome) => {
             seats.stop();
-            return GameRecord {
-                outcome: GameOutcome::EngineFailure {
-                    message: format!("the engine cannot be created: {error}"),
-                },
-                ..record
-            };
+            return GameRecord { outcome, ..record };
         }
     };
     let mut game = Game {
@@ -90,24 +84,20 @@ pub(crate) fn play(
         options,
         seats,
     };
-    // The seats are only stopped after a panic, and the record is closed with the last values that
-    // the engine still gives.
-    let end = catch_unwind(AssertUnwindSafe(|| game.play_to_end()));
-    let outcome = match end {
-        Ok(Ok(())) => GameOutcome::RoundLimitReached,
-        Ok(Err(outcome)) => outcome,
-        Err(_) => panicked_game(),
-    };
+    let end = guarded(|| game.play_to_end()).and_then(|end| end);
+    let outcome = end.err().unwrap_or(GameOutcome::RoundLimitReached);
     game.seats.stop();
-    game.keeper.finish(&game.engine, options, outcome)
+    let closed = guarded(|| game.keeper.read_end(&game.engine, options));
+    game.keeper.finish(closed.err().unwrap_or(outcome))
 }
 
-/// Returns the outcome of a game during which the gym panicked. The panic itself is told on
-/// standard error.
-pub(crate) fn panicked_game() -> GameOutcome {
-    GameOutcome::EngineFailure {
-        message: "the game stopped with a panic".to_owned(),
-    }
+/// Creates the authoritative engine of `job`.
+fn create_engine(job: &GameJob) -> Progress<TurnEngine> {
+    guarded(|| TurnEngine::from_static_scenario(job.scenario.clone(), job.seed))?.map_err(|error| {
+        GameOutcome::EngineFailure {
+            message: format!("the engine cannot be created: {error}"),
+        }
+    })
 }
 
 /// Returns the world of a sound engine; an unsound one ends the game.
@@ -272,13 +262,21 @@ impl Game<'_, '_> {
     }
 
     /// Holds the hash that the seat reported after its own turn against the referee's.
-    fn compare_hash(&self, turn: &PowerTurn, seat_hash: &str) -> Progress<()> {
+    fn compare_hash(&mut self, turn: &PowerTurn, seat_hash: &str) -> Progress<()> {
+        let referee_hash = self.read_state_hash();
         check_hash(
             turn.side,
             SeatFaultKind::HashMismatch,
             seat_hash,
-            &self.engine.state_hash().to_hex(),
+            &referee_hash,
         )
+    }
+
+    /// Reads the state hash of the referee's engine, which the record keeps as the last one.
+    fn read_state_hash(&mut self) -> String {
+        let state_hash = self.engine.state_hash().to_hex();
+        self.keeper.note_state_hash(state_hash.clone());
+        state_hash
     }
 
     /// Ends the turn on the referee's engine.
@@ -301,7 +299,7 @@ impl Game<'_, '_> {
     /// Tells the seat that played the end of the turn and the other one all of `steps`, which
     /// include it, and compares both hashes.
     fn tell_seats(&mut self, turn: &PowerTurn, steps: &[ReplayStep]) -> Progress<()> {
-        let referee_hash = self.engine.state_hash().to_hex();
+        let referee_hash = self.read_state_hash();
         let told = [
             (turn.side, [ReplayStep::EndTurn].as_slice()),
             (opposing_side(turn.side), steps),

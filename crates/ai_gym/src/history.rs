@@ -6,6 +6,7 @@ mod verdict;
 use serde::{Deserialize, Serialize};
 
 use self::verdict::{Verdict, judge};
+use crate::count::count;
 use crate::expectations::{Expectations, Milestone};
 use crate::record::GameRecord;
 
@@ -42,10 +43,9 @@ pub fn score_history(record: &GameRecord, expectations: &Expectations) -> Histor
         .iter()
         .map(|milestone| score_milestone(record, milestone))
         .collect();
-    let met = milestones.iter().filter(|result| result.met).count();
     HistoryScore {
-        met: u32::try_from(met).unwrap_or(u32::MAX),
-        total: u32::try_from(milestones.len()).unwrap_or(u32::MAX),
+        met: count(milestones.iter().filter(|result| result.met)),
+        total: count(milestones.iter()),
         milestones,
     }
 }

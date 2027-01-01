@@ -8,6 +8,7 @@ use sim_core::{
 };
 
 use super::allegiance::{Allegiances, owner_index, side_of_power};
+use crate::count::count;
 use crate::sides::opposing_side;
 
 /// Distance to an enemy ground unit from which a unit counts as away from the front.
@@ -35,11 +36,6 @@ pub(super) struct PowerPosition<'world> {
     power: &'world MajorPowerId,
     /// For each nation of the nation table, whether the power is at war with it.
     is_enemy_nation: Vec<bool>,
-}
-
-/// Counts an iterator in the width that the record uses.
-fn count(items: impl Iterator) -> u32 {
-    u32::try_from(items.count()).unwrap_or(u32::MAX)
 }
 
 /// Returns the hex that `unit` stands on, or `None` at sea.

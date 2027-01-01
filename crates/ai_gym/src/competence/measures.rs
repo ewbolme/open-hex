@@ -3,6 +3,7 @@
 use sim_core::MajorPowerId;
 
 use super::PowerCompetence;
+use crate::count::count;
 use crate::record::{GameRecord, PowerRound};
 
 /// Rounds in one window of the worst own-turn loss.
@@ -14,11 +15,6 @@ struct Turn<'record> {
     round: u32,
     /// The figures of the turn.
     figures: &'record PowerRound,
-}
-
-/// A count as a reader can use it.
-fn count(items: impl Iterator) -> u32 {
-    u32::try_from(items.count()).unwrap_or(u32::MAX)
 }
 
 /// Returns `part` in percent of `whole`, rounded down, or `None` without a whole.
@@ -117,9 +113,15 @@ fn unspent_capacity(turns: &[Turn<'_>]) -> Option<i64> {
                 .capacity_unspent
                 .zip(turn.figures.capacity_available)
         });
-    let (unspent, available) = capacities.fold((0, 0), |(unspent, available), turn| {
-        (unspent + i128::from(turn.0), available + i128::from(turn.1))
-    });
+    let (unspent, available) = capacities.fold(
+        (0, 0),
+        |(unspent, available), (turn_unspent, turn_available)| {
+            (
+                unspent + i128::from(turn_unspent),
+                available + i128::from(turn_available),
+            )
+        },
+    );
     percent(unspent, available)
 }
 

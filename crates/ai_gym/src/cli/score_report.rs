@@ -1,38 +1,11 @@
-//! The report of `ai-gym score`, and the words about competence checks that a tournament shares.
+//! The report of `ai-gym score`.
 
-use super::game_report::{add_forfeits, add_game_table};
-use super::report::Report;
+use super::report::{NO_VALUE, Report};
+use super::report_parts::{add_forfeits, add_game_table, checks_sentence, failed_check_words};
 use crate::competence::CompetenceResult;
 use crate::expectations::Expectations;
 use crate::results::ScoreResult;
 use crate::tournament::{CompetenceTally, GameLine, HistoryCount};
-
-/// Tells how the checks went; without thresholds there is no tally.
-pub(super) fn checks_sentence(tally: Option<CompetenceTally>) -> String {
-    match tally {
-        Some(tally) => format!(
-            "checks: {} applied, {} passed, {} did not apply",
-            tally.applied, tally.passed, tally.not_applicable
-        ),
-        None => "no thresholds given: checks not run".to_owned(),
-    }
-}
-
-/// Describes a failed check with its power, value and limit.
-pub(super) fn failed_check_words(
-    major_power_id: &str,
-    check: &str,
-    value: Option<i64>,
-    limit: Option<i64>,
-) -> String {
-    let number =
-        |number: Option<i64>| number.map_or_else(|| "none".to_owned(), |number| number.to_string());
-    format!(
-        "{major_power_id}, {check} {}, limit {}",
-        number(value),
-        number(limit)
-    )
-}
 
 /// Describes the scored records one after the other.
 pub(super) fn score_report(results: &[ScoreResult], expectations: &Expectations) -> Report {
@@ -80,7 +53,7 @@ fn add_milestones(report: &mut Report, result: &ScoreResult, expectations: &Expe
             };
             let round = milestone_result
                 .round
-                .map_or_else(|| "-".to_owned(), |round| round.to_string());
+                .map_or_else(|| NO_VALUE.to_owned(), |round| round.to_string());
             vec![
                 milestone_result.id.clone(),
                 milestone.text.clone(),

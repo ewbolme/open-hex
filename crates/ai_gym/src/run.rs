@@ -3,23 +3,25 @@
 
 use std::fs;
 use std::num::NonZeroUsize;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::competence::{CompetenceResult, check_competence};
 use crate::contestant::{BuildSite, Contestant};
 use crate::entry::check_names;
 use crate::error::{GymError, GymErrorCode};
 use crate::game::{GameJob, GameOptions, SeatSlot, play_game};
 use crate::history::{HistoryScore, score_history};
+use crate::panic_guard::guarded;
 use crate::playable_scenario::PlayableScenario;
 use crate::record::GameRecord;
-use crate::referee::{new_record, panicked_game};
+use crate::referee::new_record;
 use crate::seat::{Seat, SeatFault};
-use crate::seat_builder::{Baseline, resolve_baseline};
+use crate::seat_builder::{Baseline, resolve_baseline, resolve_revision};
 use crate::standard_error::report;
 use crate::tournament::{ExcludedEntry, GameLine, TournamentPlan};
+use crate::whole_file::write_whole_file;
 use crate::wording::game_sentence;
 use crate::worker_pool::work_on_all;
 
@@ -54,8 +56,19 @@ pub(crate) struct PlayedGame {
     pub(crate) record: GameRecord,
     /// Its history score, when the run has milestones.
     pub(crate) history: Option<HistoryScore>,
+    /// Its competence checks, when the run has thresholds.
+    pub(crate) checks: Option<Vec<CompetenceResult>>,
     /// Name of its record file with the reason why it could not be written.
     pub(crate) unwritten_record: Option<String>,
+}
+
+/// What the milestones and the thresholds of a run say about one game.
+#[derive(Default)]
+struct Scores {
+    /// The history score, when the run has milestones.
+    history: Option<HistoryScore>,
+    /// The competence checks, when the run has thresholds.
+    checks: Option<Vec<CompetenceResult>>,
 }
 
 impl<'plan> Run<'plan> {
@@ -70,11 +83,16 @@ impl<'plan> Run<'plan> {
         plan: &'plan TournamentPlan,
         scenario: PlayableScenario,
     ) -> Result<Self, GymError> {
-        check_names(&plan.entries)?;
+        check_names(&plan.entries, |revision| {
+            resolve_revision(&plan.repository, revision).is_ok()
+        })?;
         if let Some(record_dir) = &plan.record_dir {
             make_record_dir(record_dir)?;
         }
         let baseline = resolve_baseline(&plan.repository);
+        if let Err(error) = &baseline {
+            report(&format!("the baseline is unknown: {}", error.message));
+        }
         let site = BuildSite {
             repository: &plan.repository,
             work_dir: &plan.work_dir,
@@ -138,18 +156,18 @@ impl<'plan> Run<'plan> {
         })
     }
 
-    /// Plays one game, writes its record and tells its result on standard error.
+    /// Plays one game, tells its result on standard error and writes its record. A panic ends only
+    /// this game.
     fn play_and_report(&self, seating: &Seating<'_>) -> PlayedGame {
         let start = Instant::now();
         let record = self.play_guarded(seating);
-        let history = self
-            .plan
-            .expectations
-            .as_ref()
-            .map(|expectations| score_history(&record, expectations));
+        let (record, scores) = match guarded(|| self.score(&record)) {
+            Ok(scores) => (record, scores),
+            Err(outcome) => (GameRecord { outcome, ..record }, Scores::default()),
+        };
         report(&format!(
             "{}; {:.1} s",
-            game_sentence(&GameLine::new(&record, history.as_ref())),
+            game_sentence(&GameLine::new(&record, scores.history.as_ref())),
             start.elapsed().as_secs_f64()
         ));
         let unwritten_record = self
@@ -162,22 +180,44 @@ impl<'plan> Run<'plan> {
         }
         PlayedGame {
             record,
-            history,
+            history: scores.history,
+            checks: scores.checks,
             unwritten_record,
         }
     }
 
-    /// Plays one game. A panic ends only this game.
+    /// Judges the game of `record` by the milestones and the thresholds of the run.
+    fn score(&self, record: &GameRecord) -> Scores {
+        let Some(expectations) = &self.plan.expectations else {
+            return Scores::default();
+        };
+        let checks = expectations.competence.as_ref().and_then(|thresholds| {
+            check_competence(record, thresholds)
+                .inspect_err(|error| {
+                    report(&format!(
+                        "error: the competence checks of the seed {} were not run: {}",
+                        record.seed, error.message
+                    ));
+                })
+                .ok()
+        });
+        Scores {
+            history: Some(score_history(record, expectations)),
+            checks,
+        }
+    }
+
+    /// Plays one game. When it panics outside the referee, the record tells only that.
     fn play_guarded(&self, seating: &Seating<'_>) -> GameRecord {
         let job = GameJob {
             scenario_id: self.scenario.scenario_id.clone(),
             scenario: Arc::clone(&self.scenario.scenario),
             seed: seating.seed,
         };
-        catch_unwind(AssertUnwindSafe(|| self.play_game(&job, seating))).unwrap_or_else(|_| {
+        guarded(|| self.play_game(&job, seating)).unwrap_or_else(|outcome| {
             let (allies, axis) = (seating.allies.name(), seating.axis.name());
             GameRecord {
-                outcome: panicked_game(),
+                outcome,
                 ..new_record(&job, allies.to_owned(), axis.to_owned(), &self.options)
             }
         })
@@ -250,6 +290,11 @@ fn write_record(record_dir: &Path, record: &GameRecord) -> Result<(), String> {
         "{}+{}+{}.json",
         record.allies_entry, record.axis_entry, record.seed
     );
-    let text = serde_json::to_string(record).map_err(|error| format!("{file_name}: {error}"))?;
-    fs::write(record_dir.join(&file_name), text).map_err(|error| format!("{file_name}: {error}"))
+    let written = guarded(|| {
+        let text = serde_json::to_string(record).map_err(|error| error.to_string())?;
+        write_whole_file(&record_dir.join(&file_name), &text).map_err(|error| error.to_string())
+    });
+    written
+        .unwrap_or_else(|_| Err("its writing stopped with a panic".to_owned()))
+        .map_err(|problem| format!("{file_name}: {problem}"))
 }

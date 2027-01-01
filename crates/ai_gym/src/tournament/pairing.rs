@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use super::schedule::Schedule;
-use super::{FinishedGame, GameLine, PairingResult, SeedMargin, count, incomplete_games};
+use super::{FinishedGame, GameLine, PairingResult, SeedMargin, incomplete_games};
+use crate::count::count;
 use crate::record::GameOutcome;
 
 /// Works out every pairing of `schedule` from the `games` of the run.

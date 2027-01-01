@@ -5,7 +5,7 @@ use clap::Args;
 use super::entry_argument::parse_entry;
 use super::report::render;
 use super::tournament_report::tournament_report;
-use super::{DELIVERED, GameArguments, NOT_DELIVERED, print_result};
+use super::{DELIVERED, GameArguments, NOT_DELIVERED, print_report};
 use crate::error::GymError;
 use crate::tournament::{TournamentTable, run_on_scenario};
 
@@ -34,7 +34,7 @@ pub(super) fn run(arguments: &TournamentArguments) -> Result<u8, GymError> {
     let (mut plan, scenario) = arguments.games.plan(places, entries)?;
     plan.candidate.clone_from(&arguments.candidate);
     let table = run_on_scenario(&plan, scenario, arguments.games.worker_count())?;
-    let text = render(arguments.games.format, &table, || {
+    let rendered = render(arguments.games.format, &table, || {
         tournament_report(&table, arguments.games.record_dir.as_deref())
     });
     let exit_code = if is_delivered(&table) {
@@ -42,7 +42,7 @@ pub(super) fn run(arguments: &TournamentArguments) -> Result<u8, GymError> {
     } else {
         NOT_DELIVERED
     };
-    Ok(print_result(&text, exit_code))
+    Ok(print_report(rendered, exit_code))
 }
 
 /// Tells whether every entry played, every game was complete and every record was written.

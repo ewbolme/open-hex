@@ -21,9 +21,11 @@
 //!
 //! The crate is native only: on `wasm32` it is empty.
 
+mod child_program;
 pub mod cli;
 mod competence;
 mod contestant;
+mod count;
 mod entry;
 mod error;
 mod expectations;
@@ -31,6 +33,7 @@ mod game;
 mod history;
 mod identity;
 mod in_process_seat;
+mod panic_guard;
 mod playable_scenario;
 mod process_seat;
 mod protocol;
@@ -47,6 +50,7 @@ mod standard_ai_adapter;
 mod standard_error;
 mod step_form;
 mod tournament;
+mod whole_file;
 mod wording;
 mod worker_pool;
 

@@ -2,9 +2,10 @@
 
 mod arguments;
 mod entry_argument;
-mod game_report;
 mod play_command;
+mod play_report;
 mod report;
+mod report_parts;
 mod score_command;
 mod score_report;
 mod seat_command;
@@ -102,6 +103,18 @@ fn run_build(arguments: &BuildArguments) -> Result<u8, GymError> {
         &format!("{}\n", seat.program.display()),
         DELIVERED,
     ))
+}
+
+/// Prints a `rendered` report and returns `exit_code`, or the code of a failure when there is no
+/// report or it cannot be written.
+fn print_report(rendered: serde_json::Result<String>, exit_code: u8) -> u8 {
+    match rendered {
+        Ok(text) => print_result(&text, exit_code),
+        Err(error) => {
+            report(&format!("error: the result has no JSON form: {error}"));
+            NOT_DELIVERED
+        }
+    }
 }
 
 /// Writes the result of a command to standard output and returns `exit_code`, or the code of a

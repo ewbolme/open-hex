@@ -10,7 +10,8 @@ use turn_engine::ReplayStep;
 use crate::error::{GymError, GymErrorCode};
 use crate::seat::{SeatDescription, SeatDiagnostics, SeatFault};
 
-/// Everything the referee recorded about one game. An absent value is `null` in JSON.
+/// Everything the referee recorded about one game. An absent value is written as `null` in JSON, and
+/// a missing key of an optional value reads as absent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameRecord {
@@ -69,7 +70,7 @@ pub struct GameRecord {
     /// Every victory hex that a side lost while none of its ground units stood on it.
     pub lost_undefended: Vec<LostUndefended>,
     /// Every applied step, when they were kept.
-    #[serde(with = "crate::step_form::optional_steps")]
+    #[serde(default, with = "crate::step_form::optional_steps")]
     pub steps: Option<Vec<ReplayStep>>,
     /// Map snapshots, when they were asked for.
     pub snapshots: Option<Vec<MapSnapshot>>,
@@ -77,6 +78,7 @@ pub struct GameRecord {
 
 /// How a game ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum GameOutcome {
     /// A side won.
     Victory {

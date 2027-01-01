@@ -4,10 +4,13 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use super::command::{build_error, prepare, run_successfully};
 use crate::error::GymError;
 
+/// Time limit of each call of `git` and `tar`.
+const EXPORT_TIME_LIMIT: Duration = Duration::from_secs(2 * 60);
 /// Directory of the AI's crate in the repository.
 const AI_CRATE: &str = "crates/standard_ai";
 /// Directory of the AI's sources, the only part of a seat that comes from its entry's commit.
@@ -40,7 +43,7 @@ impl Repository {
         let mut command = git_in(directory);
         command.args(["rev-parse", "--show-toplevel"]);
         let purpose = format!("find the repository that holds {}", directory.display());
-        let output = run_successfully(&mut command, &purpose)?;
+        let output = run_successfully(&mut command, EXPORT_TIME_LIMIT, &purpose)?;
         Ok(Self {
             top: PathBuf::from(text_line(&output)),
         })
@@ -62,7 +65,7 @@ impl Repository {
             .args(["rev-parse", "--verify", "--end-of-options"])
             .arg(format!("{revision}^{{commit}}"));
         let purpose = format!("resolve the revision {revision} to a commit");
-        let output = run_successfully(&mut command, &purpose)?;
+        let output = run_successfully(&mut command, EXPORT_TIME_LIMIT, &purpose)?;
         Ok(text_line(&output))
     }
 
@@ -77,7 +80,11 @@ impl Repository {
             .args(["status", "--porcelain", "--untracked-files=all", "--"])
             .args(BASELINE_PATHS)
             .arg(format!(":(top,exclude){AI_SOURCES}"));
-        let output = run_successfully(&mut command, "look for uncommitted changes")?;
+        let output = run_successfully(
+            &mut command,
+            EXPORT_TIME_LIMIT,
+            "look for uncommitted changes",
+        )?;
         Ok(output.is_empty())
     }
 
@@ -105,12 +112,12 @@ impl Repository {
             .arg(output_argument)
             .arg(commit)
             .args(path);
-        run_successfully(&mut command, &purpose)?;
+        run_successfully(&mut command, EXPORT_TIME_LIMIT, &purpose)?;
         let mut unpack = prepare("tar");
         unpack
             .args([OsStr::new("-xf"), archive.as_os_str()])
             .args([OsStr::new("-C"), directory.as_os_str()]);
-        run_successfully(&mut unpack, &purpose)?;
+        run_successfully(&mut unpack, EXPORT_TIME_LIMIT, &purpose)?;
         fs::remove_file(&archive).map_err(|error| build_error(format!("cannot {purpose}: {error}")))
     }
 
@@ -129,7 +136,7 @@ impl Repository {
             .args(["diff-tree", "-r", "-z", "--no-renames", "--name-only"])
             .args([baseline_commit, entry_commit, "--", AI_CRATE])
             .arg(format!(":(exclude){AI_SOURCES}"));
-        let output = run_successfully(&mut command, "compare the two commits")?;
+        let output = run_successfully(&mut command, EXPORT_TIME_LIMIT, "compare the two commits")?;
         Ok(output
             .split(|byte| *byte == 0)
             .filter(|path| !path.is_empty())

@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::entry::{
-    Entry, EntrySource, IN_PROCESS_SOURCE, MAX_NAME_LENGTH, REVISION_PREFIX, is_name_character,
+    Entry, EntrySource, IN_PROCESS_SOURCE, MAX_NAME_LENGTH, REVISION_PREFIX, check_name,
+    is_name_character,
 };
 use crate::error::{GymError, GymErrorCode};
 use crate::seat_builder::resolve_revision;
@@ -12,16 +13,19 @@ use crate::seat_builder::resolve_revision;
 const COMMIT_CHARACTERS_IN_NAME: usize = 12;
 
 /// Reads `text`, which is `name=source` or just `source`. An entry without a name gets one; that of
-/// a revision comes from its commit in `repository`. A given name is not checked here.
+/// a revision comes from its commit in `repository`.
 ///
 /// # Errors
 ///
-/// Returns `BadArguments` for a missing source.
+/// Returns `BadArguments` for an unusable name or a missing source.
 pub(super) fn parse_entry(text: &str, repository: &Path) -> Result<Entry, GymError> {
     let (name, source) = match text.split_once('=') {
         Some((name, source)) => (Some(name.to_owned()), source),
         None => (None, text),
     };
+    if let Some(name) = &name {
+        check_name(name)?;
+    }
     let source = parse_source(source).ok_or_else(|| {
         let message = format!(
             "the entry `{text}` has no source: write `{IN_PROCESS_SOURCE}`, the path of a seat \

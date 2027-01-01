@@ -2,7 +2,7 @@
 
 use sim_core::{HexCoord, NationId, PlayableSide};
 
-use crate::record::{GameOutcome, GameRecord, HexSide};
+use crate::record::{GameRecord, HexSide};
 
 /// Who held one victory hex from some moment on.
 pub(super) struct Holding {
@@ -22,10 +22,7 @@ pub(super) struct Peak {
 
 /// Tells whether the game broke off, so that later rounds could still have changed a verdict.
 pub(super) fn is_broken_off(record: &GameRecord) -> bool {
-    match record.outcome {
-        GameOutcome::Victory { .. } | GameOutcome::RoundLimitReached => false,
-        GameOutcome::Forfeit { .. } | GameOutcome::EngineFailure { .. } => true,
-    }
+    !record.outcome.is_complete()
 }
 
 /// Returns the round in which `nation` fell.

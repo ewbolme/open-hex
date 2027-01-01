@@ -5,9 +5,10 @@ use sim_core::PlayableSide;
 use super::schedule::Schedule;
 use super::{
     CompetenceFailure, CompetenceTally, FinishedGame, MilestoneTally, SelfPlayResult, ai_version,
-    count, incomplete_games,
+    incomplete_games,
 };
 use crate::competence::CompetenceResult;
+use crate::count::count;
 use crate::expectations::Expectations;
 
 /// Works out the self-play of every entry of `schedule` that has any from the `games` of the run.

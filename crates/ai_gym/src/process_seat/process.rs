@@ -6,9 +6,9 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::child_program::{end_with_children, lead_own_group, start_thread};
 use crate::protocol::{Line, Request, read_line, write_message};
 use crate::standard_error::report;
 
@@ -99,15 +99,9 @@ impl SeatProcess {
     /// serve those end by themselves when the streams close.
     pub(super) fn end(&mut self) {
         self.close_input();
-        let Some(mut child) = self.child.take() else {
-            return;
-        };
-        // The group goes first: its number stays reserved only until its leader was waited for.
-        end_group(child.id());
-        let _ = child.kill();
-        let _ = start_thread(move || {
-            let _ = child.wait();
-        });
+        if let Some(child) = self.child.take() {
+            end_with_children(child);
+        }
     }
 }
 
@@ -115,16 +109,6 @@ impl Drop for SeatProcess {
     fn drop(&mut self) {
         self.end();
     }
-}
-
-/// Returns the time that is left until `deadline`.
-pub(super) fn time_left(deadline: Instant) -> Duration {
-    deadline.saturating_duration_since(Instant::now())
-}
-
-/// Starts a thread that nobody waits for.
-fn start_thread(work: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    thread::Builder::new().spawn(work).map(drop)
 }
 
 /// Writes every request until the seat stops reading or no more can come.
@@ -161,32 +145,15 @@ fn pass_diagnostics(diagnostics: ChildStderr, entry_name: &str) {
             return;
         }
         let text = String::from_utf8_lossy(&line);
-        report(&format!("{entry_name}: {}", text.trim_end()));
+        report(&format!("{entry_name}: {}", visible(text.trim_end())));
     }
 }
 
-/// Makes the process of `command` the leader of a process group of its own.
-#[cfg(unix)]
-fn lead_own_group(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
+/// Puts a space in place of every control character of `text` but the tab. They could overwrite the
+/// entry's name on a terminal or imitate lines of the gym.
+fn visible(text: &str) -> String {
+    text.replace(
+        |character: char| character.is_control() && character != '\t',
+        " ",
+    )
 }
-
-/// Leaves `command` as it is: process groups exist only on Unix (design §2.5).
-#[cfg(not(unix))]
-fn lead_own_group(_command: &mut Command) {}
-
-/// Ends every process of the group that the process `leader` leads, with the system's `kill`.
-#[cfg(unix)]
-fn end_group(leader: u32) {
-    let _ = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{leader}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-/// Does nothing: outside Unix only the seat's own process can be ended (design §3.1).
-#[cfg(not(unix))]
-fn end_group(_leader: u32) {}

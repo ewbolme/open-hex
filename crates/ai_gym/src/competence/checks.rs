@@ -108,7 +108,9 @@ fn check_land_contact(
         .filter(|_| is_long_enough_at_war);
     let rounds_to_contact = first_round
         .zip(measures.first_round_with_land_contact_after_that)
-        .map(|(without, with)| i64::from(with) - i64::from(without));
+        .map(|(first_round_without, first_round_with)| {
+            i64::from(first_round_with) - i64::from(first_round_without)
+        });
     let compared = compare(
         measures,
         "land_contact",
@@ -119,7 +121,9 @@ fn check_land_contact(
     let is_deadline_missed = rounds_to_contact.is_none()
         && first_round
             .zip(limit)
-            .is_some_and(|(without, limit)| final_round.saturating_sub(without) >= limit);
+            .is_some_and(|(first_round_without, limit)| {
+                final_round.saturating_sub(first_round_without) >= limit
+            });
     CompetenceResult {
         applies: compared.applies || is_deadline_missed,
         ..compared

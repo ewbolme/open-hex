@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use super::game_report::{
-    add_forfeits, add_game_table, add_record_files, add_run_header, short_hash,
-};
 use super::report::Report;
-use super::score_report::{checks_sentence, failed_check_words};
+use super::report_parts::{
+    add_forfeits, add_game_table, add_record_files, add_run_header, checks_sentence,
+    failed_check_words, short_hash,
+};
 use crate::tournament::{ForfeitCount, PairingResult, SelfPlayResult, TournamentTable};
 use crate::wording::{brief, incomplete_sentence};
 

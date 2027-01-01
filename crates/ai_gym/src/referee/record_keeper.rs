@@ -113,7 +113,14 @@ impl RecordKeeper {
         self.read_totals(engine);
         self.record.allies_starting_victory_points = self.record.allies_final_victory_points;
         self.record.axis_starting_victory_points = self.record.axis_final_victory_points;
+        self.note_state_hash(engine.state_hash().to_hex());
         self.read_capitulations(engine, 1)
+    }
+
+    /// Keeps the last state hash that the referee read, which an engine that fails later no longer
+    /// tells.
+    pub(super) fn note_state_hash(&mut self, state_hash: String) {
+        self.record.final_state_hash = Some(state_hash);
     }
 
     /// Reads what the figures of the coming turn are compared with.
@@ -206,19 +213,18 @@ impl RecordKeeper {
         });
     }
 
-    /// Completes the record of a game that ended with `outcome`.
-    pub(super) fn finish(
-        mut self,
-        engine: &TurnEngine,
-        options: &GameOptions,
-        outcome: GameOutcome,
-    ) -> GameRecord {
+    /// Reads the last values of a game that has ended, as far as the engine still gives them.
+    pub(super) fn read_end(&mut self, engine: &TurnEngine, options: &GameOptions) {
         self.read_totals(engine);
         if let Ok(world) = engine.world() {
-            self.record.final_state_hash = Some(engine.state_hash().to_hex());
+            self.note_state_hash(engine.state_hash().to_hex());
             // In the round in which the game ends, its end is the end of the round.
             self.add_snapshot(world, options);
         }
+    }
+
+    /// Completes the record of a game that ended with `outcome`.
+    pub(super) fn finish(mut self, outcome: GameOutcome) -> GameRecord {
         self.record.repeatable = match &outcome {
             GameOutcome::Forfeit { fault, .. } => fault.kind.is_repeatable(),
             _ => true,

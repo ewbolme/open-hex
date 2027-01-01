@@ -3,9 +3,9 @@
 use clap::Args;
 
 use super::entry_argument::parse_entry;
-use super::game_report::play_report;
+use super::play_report::play_report;
 use super::report::render;
-use super::{DELIVERED, GameArguments, NOT_DELIVERED, print_result};
+use super::{DELIVERED, GameArguments, NOT_DELIVERED, print_report};
 use crate::error::GymError;
 use crate::results::PlayResult;
 use crate::run::{PlayedGame, Run, Seating};
@@ -78,12 +78,12 @@ fn print_games(arguments: &PlayArguments, games: Vec<PlayedGame>) -> u8 {
     } else {
         NOT_DELIVERED
     };
-    let text = render(arguments.games.format, &results, || {
+    let rendered = render(arguments.games.format, &results, || {
         play_report(
             &results,
             arguments.games.record_dir.as_deref(),
             &unwritten_records,
         )
     });
-    print_result(&text, exit_code)
+    print_report(rendered, exit_code)
 }

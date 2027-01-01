@@ -1,5 +1,6 @@
 //! An entry that is ready to play: its seat program is built, and it can start a seat for a game.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -117,7 +118,7 @@ impl SeatProgram {
             let message = format!("seat program {}: {error}", path.display());
             GymError::new(GymErrorCode::SeatBuild, message)
         })?;
-        let identity_file = Some(identity_path(&path)).filter(|file| file.exists());
+        let identity_file = Some(identity_path(&path)).filter(|file| is_there(file));
         // An unusable identity file keeps each seat from starting, which then tells the reason.
         let identity = identity_file
             .as_deref()
@@ -128,4 +129,10 @@ impl SeatProgram {
             entry_commit: identity.map(|identity| identity.entry_commit),
         })
     }
+}
+
+/// Tells whether there is something at `path`, be it unreadable or a broken link.
+fn is_there(path: &Path) -> bool {
+    path.symlink_metadata()
+        .map_or_else(|error| error.kind() != io::ErrorKind::NotFound, |_| true)
 }

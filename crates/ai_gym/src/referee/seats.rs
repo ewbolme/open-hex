@@ -3,9 +3,13 @@
 use sim_core::PlayableSide;
 
 use crate::game::{GameOptions, SeatSlot};
+use crate::panic_guard::guarded;
 use crate::protocol::PROTOCOL_VERSION;
 use crate::record::GameOutcome;
 use crate::seat::{Seat, SeatDescription, SeatFault, SeatFaultKind};
+
+/// What a message says in place of a value that there is not.
+const UNKNOWN: &str = "unknown";
 
 /// The seat of one side with the description it gave before the game.
 enum SideSeat<'seat> {
@@ -13,8 +17,8 @@ enum SideSeat<'seat> {
     Started {
         /// The seat.
         seat: &'seat mut dyn Seat,
-        /// What it said about itself.
-        description: SeatDescription,
+        /// What it said about itself, or `None` when it panicked instead.
+        description: Option<SeatDescription>,
     },
     /// A seat that could not be started.
     NotStarted {
@@ -48,7 +52,7 @@ impl<'seat> SideSeat<'seat> {
     fn new<'slot: 'seat>(slot: SeatSlot<'slot>) -> Self {
         match slot {
             SeatSlot::Ready(seat) => {
-                let description = seat.describe();
+                let description = guarded(|| seat.describe()).ok();
                 Self::Started { seat, description }
             }
             SeatSlot::NotStarted { entry_name, fault } => Self::NotStarted { entry_name, fault },
@@ -58,7 +62,7 @@ impl<'seat> SideSeat<'seat> {
     /// Returns the description of a started seat.
     fn description(&self) -> Option<&SeatDescription> {
         match self {
-            Self::Started { description, .. } => Some(description),
+            Self::Started { description, .. } => description.as_ref(),
             Self::NotStarted { .. } => None,
         }
     }
@@ -66,7 +70,9 @@ impl<'seat> SideSeat<'seat> {
     /// Returns the name of the entry.
     fn entry_name(&self) -> &str {
         match self {
-            Self::Started { description, .. } => &description.entry_name,
+            Self::Started { description, .. } => description
+                .as_ref()
+                .map_or(UNKNOWN, |description| &description.entry_name),
             Self::NotStarted { entry_name, .. } => entry_name,
         }
     }
@@ -101,7 +107,17 @@ impl<'seat> Seats<'seat> {
         expected: &ExpectedSeat<'_>,
     ) -> Result<(), GameOutcome> {
         let checked = match self.of(side) {
-            SideSeat::Started { description, .. } => check_description(description, expected),
+            SideSeat::Started {
+                description: Some(description),
+                ..
+            } => check_description(description, expected),
+            SideSeat::Started {
+                description: None, ..
+            } => {
+                return Err(GameOutcome::EngineFailure {
+                    message: "a seat panicked while it described itself".to_owned(),
+                });
+            }
             SideSeat::NotStarted { fault, .. } => Err(fault.clone()),
         };
         checked.map_err(|fault| GameOutcome::Forfeit { side, fault })
@@ -124,11 +140,12 @@ impl<'seat> Seats<'seat> {
         answer.map_err(|fault| GameOutcome::Forfeit { side, fault })
     }
 
-    /// Tells every started seat that the game is over.
+    /// Tells every started seat that the game is over. A panic of one of them changes nothing any
+    /// more.
     pub(super) fn stop(self) {
         for side_seat in [self.allies, self.axis] {
             if let SideSeat::Started { seat, .. } = side_seat {
-                seat.stop();
+                let _ = guarded(|| seat.stop());
             }
         }
     }
@@ -164,14 +181,10 @@ fn check_description(
         expected.state_hash,
     )?;
     match &description.baseline_commit {
-        Some(seat_baseline) => {
-            let run_baseline = expected.options.baseline_commit.as_deref();
-            compare(
-                "baseline commit",
-                seat_baseline,
-                run_baseline.unwrap_or("unknown"),
-            )
-        }
+        Some(seat_baseline) => match expected.options.baseline_commit.as_deref() {
+            Some(run_baseline) => compare("baseline commit", seat_baseline, run_baseline),
+            None => Err(mismatch("baseline commit", seat_baseline, UNKNOWN)),
+        },
         None => Ok(()),
     }
 }
@@ -181,8 +194,13 @@ fn compare(check: &str, seat_value: &str, referee_value: &str) -> Result<(), Sea
     if seat_value == referee_value {
         return Ok(());
     }
-    Err(SeatFault::new(
+    Err(mismatch(check, seat_value, referee_value))
+}
+
+/// Builds the fault of a seat whose value differs from the referee's.
+fn mismatch(check: &str, seat_value: &str, referee_value: &str) -> SeatFault {
+    SeatFault::new(
         SeatFaultKind::Mismatch,
         format!("wrong {check}: the seat has {seat_value}, the referee has {referee_value}"),
-    ))
+    )
 }

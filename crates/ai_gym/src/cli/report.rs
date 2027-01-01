@@ -4,6 +4,9 @@ use serde::Serialize;
 
 use super::arguments::OutputFormat;
 
+/// What stands in a table for a value that there is not.
+pub(super) const NO_VALUE: &str = "-";
+
 /// A report for a reader, in parts that text and Markdown both can show.
 #[derive(Default)]
 pub(super) struct Report {
@@ -33,17 +36,20 @@ struct Table {
 
 /// Renders a result: `result` itself as JSON, and the report that `build_report` makes of it in the
 /// other forms.
+///
+/// # Errors
+///
+/// Returns the error of a result that has no JSON form.
 pub(super) fn render(
     format: OutputFormat,
     result: &impl Serialize,
     build_report: impl FnOnce() -> Report,
-) -> String {
-    match format {
-        // The results hold only strings, numbers and lists of them, which JSON can always express.
-        OutputFormat::Json => serde_json::to_string(result).unwrap_or_default() + "\n",
+) -> serde_json::Result<String> {
+    Ok(match format {
+        OutputFormat::Json => serde_json::to_string(result)? + "\n",
         OutputFormat::Text => build_report().to_text(),
         OutputFormat::Markdown => build_report().to_markdown(),
-    }
+    })
 }
 
 /// Keeps a part on one line, whatever a seat or a file put into it.
@@ -150,7 +156,8 @@ impl Table {
                     .chain(cells())
                     .map(|cell| cell.chars().count())
                     .max();
-                let is_numeric = cells().all(|cell| cell == "-" || cell.parse::<i64>().is_ok());
+                let is_numeric =
+                    cells().all(|cell| cell == NO_VALUE || cell.parse::<i64>().is_ok());
                 (width.unwrap_or_default(), is_numeric)
             })
             .collect();

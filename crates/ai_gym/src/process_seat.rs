@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use turn_engine::ReplayStep;
 
-use self::process::{NoLine, SeatProcess, time_left};
+use self::process::{NoLine, SeatProcess};
+use crate::child_program::time_left;
 use crate::error::{GymError, GymErrorCode};
 use crate::identity::SeatIdentity;
 use crate::protocol::{Answer, Line, PROTOCOL_VERSION, Request, parse_message};
@@ -124,10 +125,7 @@ impl Conversation {
     fn exchange(&mut self, request: Request) -> Result<Answer, SeatFault> {
         let start = Instant::now();
         self.process.send(request);
-        let time_left = match start.checked_add(self.turn_timeout) {
-            Some(deadline) => time_left(deadline),
-            None => self.turn_timeout,
-        };
+        let time_left = time_left(start, self.turn_timeout);
         let answer = match self.process.next_line(time_left) {
             Ok(Line::Complete(line)) => {
                 parse_message(&line).map_err(|problem| (SeatFaultKind::Protocol, problem))
