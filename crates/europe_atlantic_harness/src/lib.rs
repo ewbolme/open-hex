@@ -36,6 +36,8 @@ mod regenerate_map;
 mod release_lists;
 #[cfg(not(target_arch = "wasm32"))]
 mod start_position;
+#[cfg(not(target_arch = "wasm32"))]
+mod world_setup;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use self::{

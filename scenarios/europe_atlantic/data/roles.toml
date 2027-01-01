@@ -1,0 +1,240 @@
+# The staff cycle of every power and who fills each role.
+
+[[staff_cycle]]
+stage_id = "theatre_reports"
+phase = "report"
+roles = ["theater_branch_commander"]
+
+[[staff_cycle]]
+stage_id = "war_cabinet"
+phase = "strategic"
+roles = ["civilian_leadership", "intelligence_office", "high_command"]
+
+[[staff_cycle]]
+stage_id = "theatre_orders"
+phase = "operational"
+roles = ["theater_branch_commander"]
+
+[power_roles.france.civilian_leadership]
+archetype = "civilian_leadership"
+command_node_id = "french_high_command"
+
+[power_roles.france.intelligence_office]
+archetype = "intelligence_office"
+command_node_id = "french_high_command"
+
+[power_roles.france.high_command]
+archetype = "high_command"
+command_node_id = "french_high_command"
+
+[power_roles.france.french_north_eastern_front_commander]
+archetype = "theater_branch_commander"
+command_node_id = "french_north_eastern_front"
+
+[power_roles.france.french_alpine_front_commander]
+archetype = "theater_branch_commander"
+command_node_id = "french_alpine_front"
+
+[power_roles.france.french_interior_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "french_interior_command"
+
+[power_roles.france.french_north_africa_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "french_north_africa_command"
+
+[power_roles.france.french_levant_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "french_levant_command"
+
+[power_roles.france.french_naval_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "french_naval_command"
+
+[power_roles.france.french_air_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "french_air_command"
+
+[power_roles.germany.civilian_leadership]
+archetype = "civilian_leadership"
+command_node_id = "german_high_command"
+
+[power_roles.germany.intelligence_office]
+archetype = "intelligence_office"
+command_node_id = "german_high_command"
+
+[power_roles.germany.high_command]
+archetype = "high_command"
+command_node_id = "german_high_command"
+
+[power_roles.germany.german_army_group_north_commander]
+archetype = "theater_branch_commander"
+command_node_id = "german_army_group_north"
+
+[power_roles.germany.german_army_group_south_commander]
+archetype = "theater_branch_commander"
+command_node_id = "german_army_group_south"
+
+[power_roles.germany.german_army_group_west_commander]
+archetype = "theater_branch_commander"
+command_node_id = "german_army_group_west"
+
+[power_roles.germany.german_home_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "german_home_command"
+
+[power_roles.germany.german_naval_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "german_naval_command"
+
+[power_roles.germany.german_air_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "german_air_command"
+
+[power_roles.italy.civilian_leadership]
+archetype = "civilian_leadership"
+command_node_id = "italian_high_command"
+
+[power_roles.italy.intelligence_office]
+archetype = "intelligence_office"
+command_node_id = "italian_high_command"
+
+[power_roles.italy.high_command]
+archetype = "high_command"
+command_node_id = "italian_high_command"
+
+[power_roles.italy.italian_western_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "italian_western_command"
+
+[power_roles.italy.italian_eastern_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "italian_eastern_command"
+
+[power_roles.italy.italian_central_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "italian_central_command"
+
+[power_roles.italy.italian_albania_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "italian_albania_command"
+
+[power_roles.italy.italian_north_africa_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "italian_north_africa_command"
+
+[power_roles.italy.italian_naval_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "italian_naval_command"
+
+[power_roles.italy.italian_air_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "italian_air_command"
+
+[power_roles.uk.civilian_leadership]
+archetype = "civilian_leadership"
+command_node_id = "british_high_command"
+
+[power_roles.uk.intelligence_office]
+archetype = "intelligence_office"
+command_node_id = "british_high_command"
+
+[power_roles.uk.high_command]
+archetype = "high_command"
+command_node_id = "british_high_command"
+
+[power_roles.uk.british_home_forces_commander]
+archetype = "theater_branch_commander"
+command_node_id = "british_home_forces"
+
+[power_roles.uk.british_home_fleet_commander]
+archetype = "theater_branch_commander"
+command_node_id = "british_home_fleet"
+
+[power_roles.uk.british_air_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "british_air_command"
+
+[power_roles.uk.british_middle_east_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "british_middle_east_command"
+
+[power_roles.uk.british_mediterranean_fleet_commander]
+archetype = "theater_branch_commander"
+command_node_id = "british_mediterranean_fleet"
+
+[power_roles.uk.british_western_atlantic_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "british_western_atlantic_command"
+
+[power_roles.uk.polish_front_commander]
+archetype = "theater_branch_commander"
+command_node_id = "polish_front"
+
+[power_roles.usa.civilian_leadership]
+archetype = "civilian_leadership"
+command_node_id = "american_high_command"
+
+[power_roles.usa.intelligence_office]
+archetype = "intelligence_office"
+command_node_id = "american_high_command"
+
+[power_roles.usa.high_command]
+archetype = "high_command"
+command_node_id = "american_high_command"
+
+[power_roles.usa.american_eastern_defense_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "american_eastern_defense_command"
+
+[power_roles.usa.american_atlantic_fleet_commander]
+archetype = "theater_branch_commander"
+command_node_id = "american_atlantic_fleet"
+
+[power_roles.usa.american_army_air_corps_commander]
+archetype = "theater_branch_commander"
+command_node_id = "american_army_air_corps"
+
+[power_roles.ussr.civilian_leadership]
+archetype = "civilian_leadership"
+command_node_id = "soviet_high_command"
+
+[power_roles.ussr.intelligence_office]
+archetype = "intelligence_office"
+command_node_id = "soviet_high_command"
+
+[power_roles.ussr.high_command]
+archetype = "high_command"
+command_node_id = "soviet_high_command"
+
+[power_roles.ussr.soviet_leningrad_district_commander]
+archetype = "theater_branch_commander"
+command_node_id = "soviet_leningrad_district"
+
+[power_roles.ussr.soviet_belorussian_district_commander]
+archetype = "theater_branch_commander"
+command_node_id = "soviet_belorussian_district"
+
+[power_roles.ussr.soviet_kiev_district_commander]
+archetype = "theater_branch_commander"
+command_node_id = "soviet_kiev_district"
+
+[power_roles.ussr.soviet_odessa_district_commander]
+archetype = "theater_branch_commander"
+command_node_id = "soviet_odessa_district"
+
+[power_roles.ussr.soviet_caucasus_district_commander]
+archetype = "theater_branch_commander"
+command_node_id = "soviet_caucasus_district"
+
+[power_roles.ussr.soviet_interior_districts_commander]
+archetype = "theater_branch_commander"
+command_node_id = "soviet_interior_districts"
+
+[power_roles.ussr.soviet_naval_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "soviet_naval_command"
+
+[power_roles.ussr.soviet_air_command_commander]
+archetype = "theater_branch_commander"
+command_node_id = "soviet_air_command"

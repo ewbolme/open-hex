@@ -1,0 +1,321 @@
+# Events of "Europe and the Atlantic, 1939".
+#
+# History events fire in the first round that starts on or after their date; conditional events
+# fire when something else has happened. Every event fires once only. An event that follows from a
+# decision needs the flag that the decision sets, and lapses when the flag is never set.
+# No event decides the game.
+
+# ---------------------------------------------------------------------------------------------
+# History, in the order of its dates
+# ---------------------------------------------------------------------------------------------
+
+[events.british_national_service]
+one_shot = true
+condition = { kind = "date_at_least", year = 1939, month = 10, day = 1 }
+effects = [
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "uk" }, delta_bps = 1000 },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "france" }, delta_bps = 500 },
+]
+
+[events.winter_war_alarm]
+one_shot = true
+condition = { kind = "date_at_least", year = 1939, month = 11, day = 30 }
+effects = [
+    { kind = "adjust_mobilization", nation = { kind = "minor", id = "finland" }, delta_bps = 3000 },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "ussr" }, delta_bps = 500 },
+    { kind = "adjust_morale", nation = { kind = "major", id = "ussr" }, delta_bps = -300 },
+]
+
+[events.canadian_troops_reach_britain]
+one_shot = true
+condition = { kind = "date_at_least", year = 1939, month = 12, day = 17 }
+
+[[events.canadian_troops_reach_britain.effects]]
+kind = "spawn_unit"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+
+[events.canadian_troops_reach_britain.effects.unit]
+unit_type_id = "infantry_corps"
+hex = { x = 87, y = 44 } # Liverpool
+
+[events.german_landings_in_scandinavia]
+one_shot = true
+condition = { kind = "date_at_least", year = 1940, month = 4, day = 9 }
+effects = [
+    { kind = "align_minor", minor_nation = "denmark", controlling_major_power = "uk" },
+    { kind = "align_minor", minor_nation = "norway", controlling_major_power = "uk" },
+]
+
+[events.german_offensive_in_the_west]
+one_shot = true
+condition = { kind = "date_at_least", year = 1940, month = 5, day = 10 }
+effects = [
+    { kind = "align_minor", minor_nation = "belgium", controlling_major_power = "france" },
+    { kind = "align_minor", minor_nation = "netherlands", controlling_major_power = "france" },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "uk" }, delta_bps = 1000 },
+]
+
+[events.british_landing_in_iceland]
+one_shot = true
+condition = { kind = "date_at_least", year = 1940, month = 5, day = 10 }
+effects = [
+    { kind = "align_minor", minor_nation = "iceland", controlling_major_power = "uk" },
+]
+
+[events.italian_war_decision]
+one_shot = true
+condition = { kind = "date_at_least", year = 1940, month = 6, day = 10 }
+
+[events.italian_war_decision.decision_prompt]
+target_major_power = "italy"
+prompt_key = "Italy decides whether to enter the war against France and the United Kingdom."
+default_option_id = "enter_the_war"
+
+[events.italian_war_decision.decision_prompt.options.enter_the_war]
+label_key = "Italy declares war beside Germany. This happens if Italy does not answer."
+effects = [
+    { kind = "declare_war", aggressor = "italy", target = { kind = "major", id = "france" } },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "italy" }, delta_bps = 2000 },
+    { kind = "set_decision_flag", flag = "italy_entered_the_war", value = true },
+]
+
+[events.italian_war_decision.decision_prompt.options.stay_out_of_the_war]
+label_key = "Italy stays at peace, keeps its army at home and gains some morale."
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "italy" }, delta_bps = 500 },
+]
+
+[events.soviet_baltic_decision]
+one_shot = true
+condition = { kind = "date_at_least", year = 1940, month = 6, day = 15 }
+
+[events.soviet_baltic_decision.decision_prompt]
+target_major_power = "ussr"
+prompt_key = "The USSR decides whether to take control of the Baltic states."
+default_option_id = "take_control"
+
+[events.soviet_baltic_decision.decision_prompt.options.take_control]
+label_key = "The Baltic states come under Soviet control. This happens if the USSR does not answer."
+effects = [
+    { kind = "align_minor", minor_nation = "baltic_states", controlling_major_power = "ussr" },
+]
+
+[events.soviet_baltic_decision.decision_prompt.options.respect_their_neutrality]
+label_key = "The Baltic states stay neutral, and Soviet morale rises."
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "ussr" }, delta_bps = 300 },
+]
+
+[events.american_selective_service]
+one_shot = true
+condition = { kind = "date_at_least", year = 1940, month = 9, day = 16 }
+effects = [
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "usa" }, delta_bps = 1500 },
+]
+
+[events.hungary_joins_the_axis]
+one_shot = true
+condition = { kind = "date_at_least", year = 1940, month = 11, day = 20 }
+effects = [
+    { kind = "align_minor", minor_nation = "hungary", controlling_major_power = "germany" },
+]
+
+[events.romania_joins_the_axis]
+one_shot = true
+condition = { kind = "date_at_least", year = 1940, month = 11, day = 23 }
+effects = [
+    { kind = "align_minor", minor_nation = "romania", controlling_major_power = "germany" },
+]
+
+[events.bulgaria_joins_the_axis]
+one_shot = true
+condition = { kind = "date_at_least", year = 1941, month = 3, day = 1 }
+effects = [
+    { kind = "align_minor", minor_nation = "bulgaria", controlling_major_power = "germany" },
+]
+
+[events.american_lend_lease_decision]
+one_shot = true
+condition = { kind = "date_at_least", year = 1941, month = 3, day = 11 }
+
+[events.american_lend_lease_decision.decision_prompt]
+target_major_power = "usa"
+prompt_key = "The USA decides whether to supply the enemies of Germany without payment."
+default_option_id = "approve_lend_lease"
+
+[events.american_lend_lease_decision.decision_prompt.options.approve_lend_lease]
+label_key = "The UK gets ore, oil and fuel from the USA. This happens if the USA does not answer."
+effects = [
+    { kind = "grant_resources", major_power = "uk", materials = { iron_ore = 800, oil = 300 }, fuel = 8000, manpower = 0 },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "usa" }, delta_bps = 500 },
+    { kind = "set_decision_flag", flag = "lend_lease_approved", value = true },
+]
+
+[events.american_lend_lease_decision.decision_prompt.options.keep_supplies_at_home]
+label_key = "The USA keeps its supplies and adds them to its own stockpile."
+effects = [
+    { kind = "grant_resources", major_power = "usa", materials = { iron_ore = 800, oil = 300 }, fuel = 8000, manpower = 0 },
+]
+
+[events.german_offensive_in_the_balkans]
+one_shot = true
+condition = { kind = "date_at_least", year = 1941, month = 4, day = 6 }
+effects = [
+    { kind = "align_minor", minor_nation = "yugoslavia", controlling_major_power = "uk" },
+    { kind = "align_minor", minor_nation = "greece", controlling_major_power = "uk" },
+]
+
+[events.german_eastern_decision]
+one_shot = true
+condition = { kind = "date_at_least", year = 1941, month = 6, day = 22 }
+
+[events.german_eastern_decision.decision_prompt]
+target_major_power = "germany"
+prompt_key = "Germany decides whether to attack the USSR."
+default_option_id = "attack_the_ussr"
+
+[events.german_eastern_decision.decision_prompt.options.attack_the_ussr]
+label_key = "Germany and the USSR are at war. This happens if Germany does not answer."
+effects = [
+    { kind = "declare_war", aggressor = "germany", target = { kind = "major", id = "ussr" } },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "ussr" }, delta_bps = 3000 },
+    { kind = "set_decision_flag", flag = "germany_attacked_the_ussr", value = true },
+]
+
+[events.german_eastern_decision.decision_prompt.options.keep_the_pact]
+label_key = "Germany stays at peace with the USSR and receives oil and ore from it."
+effects = [
+    { kind = "grant_resources", major_power = "germany", materials = { iron_ore = 400, oil = 300 }, fuel = 5000, manpower = 0 },
+]
+
+[events.germany_declares_war_on_the_usa]
+one_shot = true
+condition = { kind = "date_at_least", year = 1941, month = 12, day = 11 }
+effects = [
+    { kind = "declare_war", aggressor = "germany", target = { kind = "major", id = "usa" } },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "usa" }, delta_bps = 3000 },
+    { kind = "adjust_morale", nation = { kind = "major", id = "uk" }, delta_bps = 500 },
+]
+
+[events.german_total_war_economy]
+one_shot = true
+condition = { kind = "date_at_least", year = 1943, month = 2, day = 18 }
+effects = [
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "germany" }, delta_bps = 2000 },
+]
+
+# ---------------------------------------------------------------------------------------------
+# Events that follow from a decision
+# ---------------------------------------------------------------------------------------------
+
+[events.italian_attack_on_greece]
+one_shot = true
+condition = { kind = "all", conditions = [
+    { kind = "decision_flag_set", flag = "italy_entered_the_war" },
+    { kind = "date_at_least", year = 1940, month = 10, day = 28 },
+] }
+effects = [
+    { kind = "align_minor", minor_nation = "greece", controlling_major_power = "uk" },
+]
+
+[events.finland_joins_the_axis]
+one_shot = true
+condition = { kind = "all", conditions = [
+    { kind = "decision_flag_set", flag = "germany_attacked_the_ussr" },
+    { kind = "date_at_least", year = 1941, month = 6, day = 26 },
+] }
+effects = [
+    { kind = "align_minor", minor_nation = "finland", controlling_major_power = "germany" },
+]
+
+[events.lend_lease_for_the_ussr]
+one_shot = true
+condition = { kind = "all", conditions = [
+    { kind = "decision_flag_set", flag = "lend_lease_approved" },
+    { kind = "decision_flag_set", flag = "germany_attacked_the_ussr" },
+    { kind = "date_at_least", year = 1941, month = 10, day = 1 },
+] }
+effects = [
+    { kind = "grant_resources", major_power = "ussr", materials = { iron_ore = 500, oil = 300 }, fuel = 6000, manpower = 0 },
+]
+
+[events.siberian_reserves_reach_moscow]
+one_shot = true
+condition = { kind = "all", conditions = [
+    { kind = "decision_flag_set", flag = "germany_attacked_the_ussr" },
+    { kind = "date_at_least", year = 1941, month = 12, day = 5 },
+] }
+
+[[events.siberian_reserves_reach_moscow.effects]]
+kind = "spawn_unit"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+
+[events.siberian_reserves_reach_moscow.effects.unit]
+unit_type_id = "infantry_corps"
+hex = { x = 152, y = 37 } # Moscow
+
+[[events.siberian_reserves_reach_moscow.effects]]
+kind = "spawn_unit"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+
+[events.siberian_reserves_reach_moscow.effects.unit]
+unit_type_id = "infantry_corps"
+hex = { x = 153, y = 31 } # Yaroslavl
+
+# ---------------------------------------------------------------------------------------------
+# Events that follow from the course of the war
+# ---------------------------------------------------------------------------------------------
+
+[events.fall_of_poland]
+one_shot = true
+condition = { kind = "nation_capitulated", nation = { kind = "minor", id = "poland" } }
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "germany" }, delta_bps = 300 },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "ussr" }, delta_bps = 500 },
+]
+
+[events.fall_of_france]
+one_shot = true
+condition = { kind = "nation_capitulated", nation = { kind = "major", id = "france" } }
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "germany" }, delta_bps = 500 },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "uk" }, delta_bps = 1500 },
+    { kind = "adjust_mobilization", nation = { kind = "major", id = "usa" }, delta_bps = 1500 },
+]
+
+[events.axis_takes_suez]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "uk" }, delta_bps = -700 },
+    { kind = "adjust_morale", nation = { kind = "major", id = "italy" }, delta_bps = 700 },
+]
+
+[events.axis_takes_suez.condition]
+kind = "hex_controlled_by"
+side = "axis"
+hex = { x = 161, y = 101 } # Suez
+
+[events.axis_takes_moscow]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "ussr" }, delta_bps = -1500 },
+]
+
+[events.axis_takes_moscow.condition]
+kind = "hex_controlled_by"
+side = "axis"
+hex = { x = 152, y = 37 } # Moscow
+
+[events.allies_take_naples]
+one_shot = true
+effects = [
+    { kind = "adjust_morale", nation = { kind = "major", id = "italy" }, delta_bps = -2000 },
+]
+
+[events.allies_take_naples.condition]
+kind = "hex_controlled_by"
+side = "allies"
+hex = { x = 115, y = 78 } # Naples

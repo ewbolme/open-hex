@@ -1,0 +1,216 @@
+# Technology tracks, national affinities (10000 is average) and starting tiers.
+
+[tracks.infantry_weapons]
+max_tier = 3
+tier_costs_ic = [300, 500, 800]
+
+[[tracks.infantry_weapons.tier_modifiers]]
+attack_bonus_bps = 400
+defense_bonus_bps = 400
+movement_bonus = 0
+range_bonus = 0
+sensor_bonus = 0
+ic_efficiency_bps = 0
+
+[[tracks.infantry_weapons.tier_modifiers]]
+attack_bonus_bps = 800
+defense_bonus_bps = 900
+movement_bonus = 0
+range_bonus = 0
+sensor_bonus = 0
+ic_efficiency_bps = 0
+
+[[tracks.infantry_weapons.tier_modifiers]]
+attack_bonus_bps = 1300
+defense_bonus_bps = 1400
+movement_bonus = 0
+range_bonus = 0
+sensor_bonus = 1
+ic_efficiency_bps = 0
+
+[tracks.armored_warfare]
+max_tier = 3
+tier_costs_ic = [350, 600, 950]
+
+[[tracks.armored_warfare.tier_modifiers]]
+attack_bonus_bps = 600
+defense_bonus_bps = 300
+movement_bonus = 0
+range_bonus = 0
+sensor_bonus = 0
+ic_efficiency_bps = 0
+
+[[tracks.armored_warfare.tier_modifiers]]
+attack_bonus_bps = 1200
+defense_bonus_bps = 700
+movement_bonus = 1
+range_bonus = 0
+sensor_bonus = 0
+ic_efficiency_bps = 0
+
+[[tracks.armored_warfare.tier_modifiers]]
+attack_bonus_bps = 1900
+defense_bonus_bps = 1200
+movement_bonus = 1
+range_bonus = 0
+sensor_bonus = 1
+ic_efficiency_bps = 0
+
+[tracks.aviation]
+max_tier = 3
+tier_costs_ic = [350, 600, 900]
+
+[[tracks.aviation.tier_modifiers]]
+attack_bonus_bps = 500
+defense_bonus_bps = 400
+movement_bonus = 0
+range_bonus = 1
+sensor_bonus = 0
+ic_efficiency_bps = 0
+
+[[tracks.aviation.tier_modifiers]]
+attack_bonus_bps = 1000
+defense_bonus_bps = 800
+movement_bonus = 0
+range_bonus = 2
+sensor_bonus = 1
+ic_efficiency_bps = 0
+
+[[tracks.aviation.tier_modifiers]]
+attack_bonus_bps = 1600
+defense_bonus_bps = 1300
+movement_bonus = 0
+range_bonus = 4
+sensor_bonus = 1
+ic_efficiency_bps = 0
+
+[tracks.naval_construction]
+max_tier = 3
+tier_costs_ic = [400, 650, 1000]
+
+[[tracks.naval_construction.tier_modifiers]]
+attack_bonus_bps = 400
+defense_bonus_bps = 500
+movement_bonus = 0
+range_bonus = 1
+sensor_bonus = 0
+ic_efficiency_bps = 0
+
+[[tracks.naval_construction.tier_modifiers]]
+attack_bonus_bps = 800
+defense_bonus_bps = 1000
+movement_bonus = 0
+range_bonus = 2
+sensor_bonus = 1
+ic_efficiency_bps = 0
+
+[[tracks.naval_construction.tier_modifiers]]
+attack_bonus_bps = 1300
+defense_bonus_bps = 1600
+movement_bonus = 0
+range_bonus = 3
+sensor_bonus = 2
+ic_efficiency_bps = 0
+
+[tracks.submarine_warfare]
+max_tier = 3
+tier_costs_ic = [300, 500, 800]
+
+[[tracks.submarine_warfare.tier_modifiers]]
+attack_bonus_bps = 600
+defense_bonus_bps = 300
+movement_bonus = 0
+range_bonus = 2
+sensor_bonus = 0
+ic_efficiency_bps = 0
+
+[[tracks.submarine_warfare.tier_modifiers]]
+attack_bonus_bps = 1200
+defense_bonus_bps = 600
+movement_bonus = 0
+range_bonus = 4
+sensor_bonus = 1
+ic_efficiency_bps = 0
+
+[[tracks.submarine_warfare.tier_modifiers]]
+attack_bonus_bps = 1800
+defense_bonus_bps = 1100
+movement_bonus = 0
+range_bonus = 6
+sensor_bonus = 1
+ic_efficiency_bps = 0
+
+[tracks.industry]
+max_tier = 3
+tier_costs_ic = [400, 700, 1100]
+
+[[tracks.industry.tier_modifiers]]
+attack_bonus_bps = 0
+defense_bonus_bps = 0
+movement_bonus = 0
+range_bonus = 0
+sensor_bonus = 0
+ic_efficiency_bps = 500
+
+[[tracks.industry.tier_modifiers]]
+attack_bonus_bps = 0
+defense_bonus_bps = 0
+movement_bonus = 0
+range_bonus = 0
+sensor_bonus = 0
+ic_efficiency_bps = 1000
+
+[[tracks.industry.tier_modifiers]]
+attack_bonus_bps = 0
+defense_bonus_bps = 0
+movement_bonus = 0
+range_bonus = 0
+sensor_bonus = 0
+ic_efficiency_bps = 1600
+
+[national_affinities.france]
+infantry_weapons = 11000
+armored_warfare = 10500
+
+[national_affinities.germany]
+armored_warfare = 12500
+submarine_warfare = 12500
+aviation = 11000
+
+[national_affinities.italy]
+naval_construction = 11000
+submarine_warfare = 10500
+
+[national_affinities.uk]
+naval_construction = 12000
+aviation = 12000
+
+[national_affinities.usa]
+industry = 13000
+aviation = 12000
+naval_construction = 12000
+
+[national_affinities.ussr]
+armored_warfare = 12000
+infantry_weapons = 11500
+industry = 11000
+
+[initial_tech_tiers.france]
+infantry_weapons = 1
+
+[initial_tech_tiers.germany]
+armored_warfare = 1
+aviation = 1
+submarine_warfare = 1
+
+[initial_tech_tiers.italy]
+naval_construction = 1
+
+[initial_tech_tiers.uk]
+naval_construction = 1
+
+[initial_tech_tiers.usa]
+industry = 1
+
+[initial_tech_tiers.ussr]
+armored_warfare = 1

@@ -1,0 +1,449 @@
+# Factory rules, stockpiles, convoy routes and deposits. Materials: iron_ore, coal, oil.
+# Stockpiles of the USA stand for the resources that lie west of the map.
+# 
+[factory_rules]
+ic_per_military_factory = 12
+input_recipe = { iron_ore = 1, coal = 1 }
+conversion_ic_cost = 120
+min_mobilization_bps_for_conversion = 4000
+new_military_factory_ic_cost = 250
+mine_build_ic_cost = 100
+infra_repair_ic_cost = 20
+
+[initial_stockpiles.france]
+materials = { iron_ore = 1500, coal = 1200, oil = 400 }
+fuel = 12000
+manpower = 300000
+
+[initial_stockpiles.germany]
+materials = { iron_ore = 2000, coal = 1500, oil = 500 }
+fuel = 16000
+manpower = 450000
+
+[initial_stockpiles.italy]
+materials = { iron_ore = 2200, coal = 3000, oil = 250 }
+fuel = 9000
+manpower = 250000
+
+[initial_stockpiles.uk]
+materials = { iron_ore = 1800, coal = 1500, oil = 600 }
+fuel = 20000
+manpower = 250000
+
+[initial_stockpiles.usa]
+materials = { iron_ore = 12000, coal = 12000, oil = 6000 }
+fuel = 80000
+manpower = 300000
+
+[initial_stockpiles.ussr]
+materials = { iron_ore = 2500, coal = 2500, oil = 1500 }
+fuel = 25000
+manpower = 700000
+
+[convoy_routes.american_supplies_to_britain]
+sender = "usa"
+receiver = "uk"
+origin_port = { x = 6, y = 70 } # New York
+dest_port = { x = 87, y = 44 } # Liverpool
+sea_zone_path = ["gulf_of_maine", "grand_banks", "mid_ocean_gap", "rockall", "irish_sea"]
+materials = { iron_ore = 10, oil = 6 }
+fuel = 300
+
+[convoy_routes.american_supplies_to_france]
+sender = "usa"
+receiver = "france"
+origin_port = { x = 3, y = 79 } # Norfolk
+dest_port = { x = 63, y = 89 } # Casablanca
+sea_zone_path = ["us_east_coast", "azores", "canaries_and_madeira", "gulf_of_cadiz"]
+materials = { oil = 4 }
+fuel = 120
+
+[convoy_routes.british_coal_to_france]
+sender = "uk"
+receiver = "france"
+origin_port = { x = 85, y = 49 } # Cardiff
+dest_port = { x = 80, y = 56 } # Brest
+sea_zone_path = ["celtic_sea"]
+materials = { coal = 15 }
+fuel = 0
+
+[convoy_routes.algerian_ore_to_britain]
+sender = "france"
+receiver = "uk"
+origin_port = { x = 89, y = 86 } # Algiers
+dest_port = { x = 87, y = 44 } # Liverpool
+sea_zone_path = ["algerian_coast", "alboran_sea", "gulf_of_cadiz", "portuguese_coast", "bay_of_biscay", "celtic_sea", "irish_sea"]
+materials = { iron_ore = 10 }
+fuel = 0
+
+[convoy_routes.british_arctic_convoy]
+sender = "uk"
+receiver = "ussr"
+origin_port = { x = 90, y = 31 } # Scapa Flow
+dest_port = { x = 136, y = 7 } # Murmansk
+sea_zone_path = ["hebridean_sea", "iceland_gap", "lofoten_coast", "north_cape", "barents_sea"]
+materials = { coal = 5 }
+fuel = 0
+
+[convoy_routes.channel_supply_run]
+sender = "uk"
+receiver = "france"
+origin_port = { x = 88, y = 51 } # Portsmouth
+dest_port = { x = 90, y = 55 } # Le Havre
+sea_zone_path = ["english_channel"]
+materials = { coal = 5 }
+fuel = 40
+
+[[deposits]]
+coord = { x = 138, y = 67 } # Ploesti oil
+yield_per_turn = { oil = 20 }
+fuel_yield = 300
+starts_developed = true
+
+[[deposits]]
+coord = { x = 189, y = 64 } # Baku oil
+yield_per_turn = { oil = 20 }
+fuel_yield = 300
+starts_developed = true
+
+[[deposits]]
+coord = { x = 178, y = 61 } # Grozny oil
+yield_per_turn = { oil = 16 }
+fuel_yield = 240
+starts_developed = true
+
+[[deposits]]
+coord = { x = 166, y = 62 } # Maykop oil
+yield_per_turn = { oil = 12 }
+fuel_yield = 180
+starts_developed = true
+
+[[deposits]]
+coord = { x = 171, y = 37 } # Syzran oil
+yield_per_turn = { oil = 4 }
+fuel_yield = 60
+starts_developed = false
+
+[[deposits]]
+coord = { x = 132, y = 57 } # Galician oil
+yield_per_turn = { oil = 8 }
+fuel_yield = 120
+starts_developed = true
+
+[[deposits]]
+coord = { x = 139, y = 63 } # Moinesti oil
+yield_per_turn = { oil = 4 }
+fuel_yield = 60
+starts_developed = true
+
+[[deposits]]
+coord = { x = 120, y = 59 } # Zistersdorf oil
+yield_per_turn = { oil = 4 }
+fuel_yield = 60
+starts_developed = true
+
+[[deposits]]
+coord = { x = 108, y = 49 } # Celle oil
+yield_per_turn = { oil = 4 }
+fuel_yield = 60
+starts_developed = true
+
+[[deposits]]
+coord = { x = 103, y = 58 } # Pechelbronn oil
+yield_per_turn = { oil = 4 }
+fuel_yield = 60
+starts_developed = true
+
+[[deposits]]
+coord = { x = 120, y = 64 } # Lispe oil
+yield_per_turn = { oil = 4 }
+fuel_yield = 60
+starts_developed = true
+
+[[deposits]]
+coord = { x = 127, y = 78 } # Devoll oil
+yield_per_turn = { oil = 4 }
+fuel_yield = 60
+starts_developed = true
+
+[[deposits]]
+coord = { x = 184, y = 80 } # Kirkuk oil
+yield_per_turn = { oil = 16 }
+fuel_yield = 240
+starts_developed = false
+
+[[deposits]]
+coord = { x = 134, y = 32 } # Estonian shale oil
+yield_per_turn = { oil = 4 }
+fuel_yield = 60
+starts_developed = true
+
+[[deposits]]
+coord = { x = 122, y = 12 } # Kiruna iron ore
+yield_per_turn = { iron_ore = 40 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 123, y = 13 } # Gallivare iron ore
+yield_per_turn = { iron_ore = 32 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 116, y = 31 } # Grangesberg iron ore
+yield_per_turn = { iron_ore = 24 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 100, y = 57 } # Lorraine iron ore
+yield_per_turn = { iron_ore = 40 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 88, y = 56 } # Normandy iron ore
+yield_per_turn = { iron_ore = 16 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 100, y = 90 } # Ouenza iron ore
+yield_per_turn = { iron_ore = 16 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 151, y = 57 } # Krivoy Rog iron ore
+yield_per_turn = { iron_ore = 40 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 158, y = 62 } # Kerch iron ore
+yield_per_turn = { iron_ore = 16 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 158, y = 44 } # Lipetsk iron ore
+yield_per_turn = { iron_ore = 16 }
+fuel_yield = 0
+starts_developed = false
+
+[[deposits]]
+coord = { x = 108, y = 51 } # Salzgitter iron ore
+yield_per_turn = { iron_ore = 16 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 104, y = 53 } # Siegerland iron ore
+yield_per_turn = { iron_ore = 8 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 116, y = 62 } # Erzberg iron ore
+yield_per_turn = { iron_ore = 24 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 80, y = 69 } # Bilbao iron ore
+yield_per_turn = { iron_ore = 24 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 74, y = 88 } # Rif iron ore
+yield_per_turn = { iron_ore = 16 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 90, y = 42 } # Cleveland iron ore
+yield_per_turn = { iron_ore = 16 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 90, y = 47 } # Northamptonshire iron ore
+yield_per_turn = { iron_ore = 24 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 108, y = 73 } # Elba iron ore
+yield_per_turn = { iron_ore = 8 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 120, y = 68 } # Ljubija iron ore
+yield_per_turn = { iron_ore = 8 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 132, y = 6 } # Sydvaranger iron ore
+yield_per_turn = { iron_ore = 16 }
+fuel_yield = 0
+starts_developed = false
+
+[[deposits]]
+coord = { x = 103, y = 51 } # Ruhr coal
+yield_per_turn = { coal = 30 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 102, y = 57 } # Saar coal
+yield_per_turn = { coal = 18 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 123, y = 54 } # Upper Silesian coal
+yield_per_turn = { coal = 24 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 119, y = 54 } # Lower Silesian coal
+yield_per_turn = { coal = 12 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 111, y = 52 } # Halle lignite
+yield_per_turn = { coal = 18 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 115, y = 52 } # Lusatian lignite
+yield_per_turn = { coal = 12 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 122, y = 56 } # Ostrava coal
+yield_per_turn = { coal = 18 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 124, y = 55 } # Dabrowa coal
+yield_per_turn = { coal = 24 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 159, y = 55 } # Donbas coal
+yield_per_turn = { coal = 30 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 161, y = 53 } # Eastern Donbas coal
+yield_per_turn = { coal = 24 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 154, y = 41 } # Moscow basin coal
+yield_per_turn = { coal = 12 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 171, y = 64 } # Tkvarcheli coal
+yield_per_turn = { coal = 6 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 85, y = 48 } # South Wales coal
+yield_per_turn = { coal = 24 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 89, y = 45 } # Nottingham coal
+yield_per_turn = { coal = 30 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 90, y = 41 } # Durham coal
+yield_per_turn = { coal = 24 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 87, y = 44 } # Lancashire coal
+yield_per_turn = { coal = 18 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 87, y = 38 } # Lanarkshire coal
+yield_per_turn = { coal = 18 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 95, y = 53 } # Artois coal
+yield_per_turn = { coal = 18 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 96, y = 66 } # Saint-Etienne coal
+yield_per_turn = { coal = 12 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 98, y = 54 } # Charleroi coal
+yield_per_turn = { coal = 18 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 100, y = 52 } # Limburg coal
+yield_per_turn = { coal = 12 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 74, y = 67 } # Asturian coal
+yield_per_turn = { coal = 12 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 152, y = 74 } # Zonguldak coal
+yield_per_turn = { coal = 12 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 133, y = 66 } # Petrosani coal
+yield_per_turn = { coal = 6 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 123, y = 65 } # Pecs coal
+yield_per_turn = { coal = 6 }
+fuel_yield = 0
+starts_developed = true
+
+[[deposits]]
+coord = { x = 133, y = 73 } # Pernik coal
+yield_per_turn = { coal = 6 }
+fuel_yield = 0
+starts_developed = true

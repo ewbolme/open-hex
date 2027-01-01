@@ -1,0 +1,27 @@
+# Manifest of "Europe and the Atlantic, 1939". A round is two weeks; round 150 ends the game in
+# early June 1945.
+scenario_id = "europe_atlantic"
+display_name = "Europe and the Atlantic, 1939"
+schema_version = "1.0"
+ruleset_version = "1.0"
+canonical_hash_version = "1.0"
+license = "CC0-1.0"
+attribution = "An original work made for Open-Hex from general geographic and historical knowledge."
+
+[calendar]
+start_year = 1939
+start_month = 9
+start_day = 1
+days_per_round = 14
+max_rounds = 150
+
+[files]
+map = "data/map.json"
+weather = "data/weather.toml"
+factions = "data/factions.toml"
+unit_types = "data/unit_types.toml"
+oob = "data/oob.toml"
+economy = "data/economy.toml"
+tech = "data/tech.toml"
+events = "data/events.toml"
+roles = "data/roles.toml"

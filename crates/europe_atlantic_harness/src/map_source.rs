@@ -1,9 +1,23 @@
 //! The readable map source: its text form, its parsed form, and the errors of a malformed source.
 
+mod grids;
+mod legend;
+mod lines;
+mod reference_places;
+mod rivers;
+mod sites;
+mod table_rows;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use scenario_schema::{NationId, SeaZoneId, WeatherZoneId};
+use scenario_schema::{HexCoord, NationId, SeaZoneId, WeatherZoneId};
+
+pub(crate) use self::grids::HexLayers;
+use self::legend::Legend;
+pub(crate) use self::lines::{LineDepots, LineKind, TransportLine};
+pub(crate) use self::rivers::RiverEdge;
+pub(crate) use self::sites::Site;
 
 /// One text of the map source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +101,17 @@ pub struct MapSourceText {
 impl MapSourceText {
     /// Returns the map source of the pack, which the crate embeds at compile time.
     pub fn embedded() -> Self {
-        Self::default()
+        Self {
+            legend: include_str!("../map_source/legend.txt").to_owned(),
+            terrain: include_str!("../map_source/terrain.txt").to_owned(),
+            owners: include_str!("../map_source/owners.txt").to_owned(),
+            sea_zones: include_str!("../map_source/sea_zones.txt").to_owned(),
+            weather_zones: include_str!("../map_source/weather_zones.txt").to_owned(),
+            sites: include_str!("../map_source/sites.txt").to_owned(),
+            lines: include_str!("../map_source/lines.txt").to_owned(),
+            rivers: include_str!("../map_source/rivers.txt").to_owned(),
+            reference_places: include_str!("../map_source/reference_places.txt").to_owned(),
+        }
     }
 }
 
@@ -131,6 +155,16 @@ pub struct MapSource {
     pub closed_waters: BTreeSet<SeaZoneId>,
     /// Rows of the reference table, in source order.
     pub reference_places: Vec<ReferencePlace>,
+    /// Name of each sea zone of the legend.
+    pub(crate) sea_zone_names: BTreeMap<SeaZoneId, String>,
+    /// Content of the four grids, one record per hex in row-major order.
+    pub(crate) hexes: Vec<HexLayers>,
+    /// Rows of the sites table, in source order.
+    pub(crate) sites: Vec<Site>,
+    /// Rows of the lines table, in source order.
+    pub(crate) lines: Vec<TransportLine>,
+    /// Rows of the river table, in source order.
+    pub(crate) river_edges: Vec<RiverEdge>,
 }
 
 impl MapSource {
@@ -142,11 +176,39 @@ impl MapSource {
     /// character or word, a missing or unreadable field, a coordinate off the map, an unnamed
     /// site with victory points, or a waypoint that names no site. A grid with too few rows is
     /// reported at the line of its first missing row, one with too many at its first extra row.
-    pub fn parse(_text: &MapSourceText) -> Result<Self, MalformedSource> {
-        Err(MalformedSource {
-            table: SourceTable::Legend,
-            line: 0,
-            reason: "the map source parser is not built yet".to_owned(),
+    /// Contradictions are faults too: a sea zone or owner that does not fit the terrain, a
+    /// character, zone, hex or site name that is defined twice, a line with a single waypoint, and
+    /// a reference place whose owner the legend does not list.
+    pub fn parse(text: &MapSourceText) -> Result<Self, MalformedSource> {
+        let legend = Legend::parse(&text.legend)?;
+        let hexes = grids::parse_hex_layers(text, &legend)?;
+        let sites = sites::parse_sites(&text.sites, legend.size)?;
+        let lines = lines::parse_lines(&text.lines, legend.size, &sites)?;
+        let river_edges = rivers::parse_rivers(&text.rivers, legend.size)?;
+        let reference_places =
+            reference_places::parse_reference_places(&text.reference_places, &legend)?;
+        Ok(Self {
+            width: legend.size.width,
+            height: legend.size.height,
+            weather_zone_names: legend.weather_zone_names,
+            closed_waters: legend.closed_waters,
+            reference_places,
+            sea_zone_names: legend.sea_zone_names,
+            hexes,
+            sites,
+            lines,
+            river_edges,
         })
+    }
+
+    /// Returns what the grids say about a hex, or `None` when it is off the map.
+    pub(crate) fn hex_at(&self, coord: HexCoord) -> Option<&HexLayers> {
+        let hex_id = coord.checked_to_hex_id(self.width, self.height)?;
+        self.hexes.get(usize::try_from(hex_id.0).ok()?)
+    }
+
+    /// Returns whether a hex is land of the map.
+    pub(crate) fn is_land(&self, coord: HexCoord) -> bool {
+        self.hex_at(coord).is_some_and(|hex| hex.terrain.is_land())
     }
 }

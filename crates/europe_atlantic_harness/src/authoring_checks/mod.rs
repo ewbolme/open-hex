@@ -1,4 +1,26 @@
 //! The checks for faults that `scenario_schema` accepts.
+//!
+//! Each check is a plain function over the pack in a file of its own and returns [`Fault`]s;
+//! [`run_authoring_check`] adds the name of the check to them.
+
+mod coast;
+mod command;
+mod convoys;
+mod embedded_source;
+mod event_conditions;
+mod event_effects;
+mod events;
+mod licence;
+mod map_grid;
+mod materials;
+mod nations;
+mod rail;
+mod scope;
+mod sea_zones;
+mod straits;
+mod text;
+mod text_identifiers;
+mod victory;
 
 use crate::loaded_pack::LoadedPack;
 use crate::release_lists::HarnessLists;
@@ -61,6 +83,24 @@ pub struct AuthoringFailure {
     pub reason: String,
 }
 
+/// A fault as one check reports it, before the name of the check is added.
+struct Fault {
+    /// The offending item, as [`AuthoringFailure::item`] names it.
+    item: String,
+    /// What is wrong with the item and what to do next.
+    reason: String,
+}
+
+impl Fault {
+    /// Records what is wrong with an item and what to do next.
+    fn new(item: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            item: item.into(),
+            reason: reason.into(),
+        }
+    }
+}
+
 /// Runs `check` on `pack` and returns every fault it finds; a sound pack gives none.
 ///
 /// Each check names its items as follows. No check panics on a pack that the schema would reject.
@@ -97,9 +137,29 @@ pub struct AuthoringFailure {
 ///   - the event of a faulty decision or of a victory effect;
 ///   - the hex of victory points away from every named place.
 pub fn run_authoring_check(
-    _check: AuthoringCheck,
-    _pack: &LoadedPack,
-    _lists: &HarnessLists,
+    check: AuthoringCheck,
+    pack: &LoadedPack,
+    lists: &HarnessLists,
 ) -> Vec<AuthoringFailure> {
-    Vec::new()
+    let faults = match check {
+        AuthoringCheck::SeaZones => sea_zones::find_faults(pack),
+        AuthoringCheck::Coast => coast::find_faults(pack),
+        AuthoringCheck::Convoys => convoys::find_faults(pack),
+        AuthoringCheck::Materials => materials::find_faults(pack, lists),
+        AuthoringCheck::Rail => rail::find_faults(pack),
+        AuthoringCheck::Command => command::find_faults(pack),
+        AuthoringCheck::Events => events::find_faults(pack, lists),
+        AuthoringCheck::Victory => victory::find_faults(pack, lists),
+        AuthoringCheck::Text => text::find_faults(pack),
+        AuthoringCheck::Licence => licence::find_faults(pack),
+        AuthoringCheck::Scope => scope::find_faults(pack),
+    };
+    faults
+        .into_iter()
+        .map(|fault| AuthoringFailure {
+            check,
+            item: fault.item,
+            reason: fault.reason,
+        })
+        .collect()
 }

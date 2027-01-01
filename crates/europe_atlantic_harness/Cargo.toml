@@ -4,11 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 autobins = false
+build = "build.rs"
 
 [[bin]]
 name = "regenerate-map"
 path = "src/bin/regenerate_map.rs"
 test = false
+
+# The build script packs the released pack into the archive that `recorded::PACK_ARCHIVE` embeds.
+[build-dependencies]
+scenario_schema = { path = "../scenario_schema" }
 
 # On `wasm32` the library holds only the recorded hashes, which need no dependency.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
