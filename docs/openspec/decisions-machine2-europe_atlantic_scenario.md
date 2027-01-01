@@ -95,3 +95,14 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Why not true scale for America:** the coast would need about 50 more columns; the user asked for "a bit". East–west compression in the block is about 1.7 to 1.
 - **Design edits:** §1.2, G-3, §2.3.1, §2.3.3 convoy row, §2.4, §2.5 Coast. No test was locked yet; the test author updates the tests before the audit.
 - **How to Revisit:** `design.md` §2.3.1.
+
+### DEC-M2-110 — Test audit triage and Confirmation 1
+- **Authority:** Elephant decision at the test audit gate and Confirmation 1, never human approval
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Medium
+- **Audit:** iteration 1 CHANGES_REQUESTED (5 blockers, 17 majors, 9 nits; `ReviewDispatch: batch; peak 4/4; eligible 4; no shortfall`); iteration 2 CHANGES_REQUESTED (1 blocker, 2 majors, 4 nits; same dispatch); iteration 3 APPROVED (0 blockers, 0 majors; `ReviewDispatch: batch; peak 3/4; eligible 3; workload`).
+- **Dispositions:** 34 of 38 findings accepted, several in a smaller form. Rejected: `TEST-008` (an exact 49/50 supply boundary needs an engineered map; the threshold is checked in code review and the practical log), `TEST-025` (the map has no sea route to Murmansk except round the North Cape), `TEST-036` (redundant Scope permutations), `TEST-038` (the word `iron` stays as a naming rule for the pack).
+- **Left open by the test author:** the equal-points boundary of the Victory check (more than one table row).
+- **Confirmation 1:** option 1, proceed to implementation and practical verification. The tests are locked at revision `911261d`.
+- **Build deviation, disclosed:** the map outlines, the network data and the pack content were drafted by Opus subagents in scratch, on the user's instruction that straightforward work goes to Opus; the Elephant reviews, integrates and verifies.
+- **How to Revisit:** `test_audit_report.md`; `design.md` §4.

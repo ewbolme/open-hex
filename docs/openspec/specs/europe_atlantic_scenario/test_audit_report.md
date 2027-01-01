@@ -1,14 +1,66 @@
 ---
 sdd_report_id: TAR-europe_atlantic_scenario
 sdd_subsystem_id: europe_atlantic_scenario
-review_dispatch: "batch; peak 4/4; eligible 4; no shortfall (grouped delivery)"
-test_audit_verdict: CHANGES_REQUESTED
+review_dispatch: "batch; peak 3/4; eligible 3; workload (grouped delivery)"
+test_audit_verdict: APPROVED
 compacted_agents: []
 unknown_compaction_agents: []
-clean_full_audited_files: [crates/europe_atlantic_harness/tests/calendar_sweep.rs, crates/europe_atlantic_harness/tests/common/mod.rs, crates/europe_atlantic_harness/tests/common/scratch_directory.rs, crates/europe_atlantic_harness/tests/map_checks.rs, crates/europe_atlantic_harness/tests/regenerate_map.rs, crates/europe_atlantic_harness/tests/released_map.rs, crates/europe_atlantic_harness/tests/scope_checks.rs, crates/europe_atlantic_harness/tests/start_position.rs, crates/europe_atlantic_harness/tests/text_and_licence_checks.rs]
+clean_full_audited_files: [crates/europe_atlantic_harness/tests/common/event_fixtures.rs]
 ---
 
-# Test Audit Report: europe_atlantic_scenario (iteration 2)
+# Test Audit Report: europe_atlantic_scenario (iteration 3)
+
+## Audit Summary (iteration 3)
+
+**Verdict: APPROVED.** 0 Blockers, 0 Majors, 1 Nit.
+
+* The one finding is in code that the iteration 2 repair changed. There are no `[EARLIER-ROUND MISS]` findings and no pre-existing observations.
+* Of the 7 iteration 2 findings, 4 are resolved, 1 is partly resolved (`TEST-037`) and 2 rejections are honored (`TEST-036`, `TEST-038`).
+* This is a Pre-Green audit. The production files are stubs (apart from `run_regenerate_map`) and the pack does not exist, so every test is expected to fail. The review was static.
+* Reviewers dispatched: `test-rigor`, `test-fidelity`, `test-maintainability`. All three completed and reported `compacted: false`.
+* `test-rigor` and `test-fidelity` were requested with model `opus`, effort `medium`. The host reported no substitution.
+* `eval-rigor`: `🟢 FAST_PASS: No eval files to audit`.
+* `practical-verification`: `🟢 FAST_PASS (Carryover): Unchanged verification strategy`. The build plan is unchanged, so the iteration 2 bookkeeping note about `TEST-008` still applies.
+* `🟢 FAST_PASS (Carryover)`: 14 unchanged files are carried forward from earlier passes: `command_checks.rs`, `common/named_places.rs`, `common/scratch_directory.rs`, `common/small_source.rs`, `economy_checks.rs`, `hash_parity.rs`, `map_derivation.rs`, `map_source_parsing.rs`, `pack_files.rs`, `projection.rs`, `released_content.rs`, `sound_pack_checks.rs`, `start_position.rs` and `victory_checks.rs`.
+
+## Summary Index (iteration 3)
+
+Paths in this table are relative to `crates/europe_atlantic_harness/tests/`.
+
+| ID | Severity | Auditor(s) | Location | One-Line Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| TEST-039 | 🟢 Nit | test-rigor | `released_map.rs:212-213` | Fuerteventura's hex can also satisfy the Lanzarote ownership row. |
+
+### Minor / Nit Findings (iteration 3)
+
+Paths are relative to `crates/europe_atlantic_harness/tests/`.
+
+| ID | Location | What's Wrong | How to Fix |
+| :--- | :--- | :--- | :--- |
+| TEST-039 | `released_map.rs:212-213` (`land_belongs_to_its_owner_of_september_1939`, helper `assert_land_owner` at 179-192) | By the reviewer's hand calculation Fuerteventura falls on hex (42, 97) and Lanzarote on its neighbour (43, 96). The helper accepts a matching land hex within one hex, so one Spanish hex at (42, 97) satisfies both rows. A map that omits Lanzarote, or gives its hex to `france`, still passes. | In a small separate test, collect the distinct Spanish land hexes within one hex of either island's position and assert that there are at least two. Leave the other table rows as they are. |
+
+`test-fidelity` independently put Lanzarote at about column 43, row 96, and read `TEST-037` as resolved. No reviewer ran the projection.
+
+### Prior-Finding Closure
+
+| Prior ID | Status | Evidence |
+| :--- | :--- | :--- |
+| TEST-032 | RESOLVED | The lake and every hex within two steps are land, and the fixture asserts that the port touches only `hidden_lake`. |
+| TEST-033 | RESOLVED | The fixture builds its own port on the bay's closed water, so counting closed-water ports now fails the test. |
+| TEST-034 | RESOLVED | The event and decision fixtures live in `common/event_fixtures.rs`. |
+| TEST-035 | RESOLVED | The module doc is wrapped onto two lines. |
+| TEST-036 | HONORED (REJECTED) | Not reopened. |
+| TEST-037 | PARTIAL | The Newfoundland row works. The Lanzarote row adds almost nothing (`TEST-039`). |
+| TEST-038 | HONORED (REJECTED) | Not reopened. |
+| TEST-004 | RESOLVED | Its two remaining parts, `TEST-032` and `TEST-033`, are resolved. |
+| TEST-016 | PARTIAL | Only the Lanzarote part remains (`TEST-039`). |
+| Other TEST-001 to TEST-031 | RESOLVED or HONORED (REJECTED) | As recorded in iteration 2. No reviewer reopened one. |
+
+---
+
+# Iteration 2 Record
+
+The findings below are kept as written in iteration 2. Their current status is in the iteration 3 Prior-Finding Closure table above, and they are not counted again.
 
 ## Audit Summary (iteration 2)
 
@@ -156,7 +208,7 @@ Paths are relative to `crates/europe_atlantic_harness/tests/`.
 
 # Iteration 1 Record
 
-The findings below are kept as written in iteration 1. Their current status is in the Prior-Finding Closure table above, and they are not counted again.
+The findings below are kept as written in iteration 1. Their status after iteration 2 is in the closure table of the iteration 2 record, updated by the iteration 3 table at the top. They are not counted again.
 
 ## Audit Summary
 
