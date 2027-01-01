@@ -1,7 +1,7 @@
 ---
 sdd_spec_id: SPEC-ai_gym
-sdd_review_verdict: BLOCKED
-sdd_iteration: 1
+sdd_review_verdict: PASSED
+sdd_iteration: 2
 review_dispatch: "batch (grouped results); peak 4/4; eligible 7; delivery"
 sdd_timestamp: '2027-01-01'
 responsive_agents:
@@ -420,3 +420,303 @@ Triage of iteration 1 is closed: all 59 findings have a disposition (49 accepted
 * Implementation Readiness: no walking skeleton is needed, deliverables are unchecked and not duplicated, every goal and invariant has a coverage row, `Eval Scope: None` is right and §4.3.3 has live checks of the output. A missing builder row in §4.1 is part of REV-021.
 * Conciseness: no code blocks beyond the diagram and no sprawling error matrix.
 * Hostile Critic: the referee and replica model is sound.
+
+## Iteration 2 Review Findings
+
+The verdict is **PASSED**: no blocker stands and no reviewer dropped out. The 17 majors and 25 nits below are open for triage.
+
+| Table | Blocker | Major | Nit |
+| :--- | :---: | :---: | :---: |
+| 1. Macro architecture | 0 | 17 | 14 |
+| 2. Implementation deferrals | 0 | 0 | 5 |
+| 3. Relitigation | 0 | 0 | 0 |
+| 4. Formatting and mechanical quality | 0 | 0 | 6 |
+
+* 🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module). The other seven lenses all replied, with no retries.
+* ReviewDispatch: `batch (grouped results); peak 4/4; eligible 7; delivery`. The four heavy reviewers were requested at `opus` with `medium` effort, and the host reported no rejection or substitution.
+* `architecture_triage_log.md` does not exist. The synthesizer read brief lines 1 to 90 and 565 to 643; Section 4 of the brief was not read.
+* Conciseness reports that one text search of its own returned file names, some of them other cuts' review files, and that it opened none.
+
+### Table 1: Macro Architecture Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-060 | 🟡 Major | Boundary, Comprehension, Hostile Critic | **Hazard**: One adapter from the baseline must compile against every version's report and error items, which nothing keeps stable, so a rename cuts older versions off from newer ones (§2.7, §2.6, G-1; follows REV-015). | Add those items to the stable entry point that §2.7 asks of the Standard AI's design, and drop the "one-line change" claim. | | |
+| REV-061 | 🟡 Major | Comprehension, Codebase Details | **Hazard**: The `Start` forfeit has no path into `play_game`, and the record cannot describe a seat that never started (§2.2.1, §2.2.2, §2.3.1). | Let `play_game` take a failed start per side, make the description and AI version optional and fix one JSON form for an absent commit. | | |
+| REV-062 | 🟡 Major | Comprehension, Codebase Details | **Hazard**: `build_seat` does not return the identity file that `ProcessSeat::spawn` needs, so a library caller can silently skip the baseline check (§2.2.1, §2.6). | Add `identity_file` to `BuiltSeat`, or let `spawn` take the built seat. | | |
+| REV-063 | 🟡 Major | Comprehension, Readiness, Codebase Details | **Hazard**: The record does not say what a `PowerRound` holds for a power that took no turn in a round, which changes several measures and checks (§2.3.1, §2.3.2). | Hold rows only for powers that played, or mark the row, and say that measures skip the others. | | |
+| REV-064 | 🟡 Major | Comprehension, Readiness | **Hazard**: "At war" is never defined although land contact and four measures depend on it, and the code offers two readings (§2.3.1, INV-3). | Define it once for the power and for its enemies. | | |
+| REV-065 | 🟡 Major | Comprehension | **Hazard**: Holding the capital, a side holding a hex, the side of a neutral hex and "capacity" are undefined (§2.3.1, §2.3.2, §2.4). | Define each with its engine source and give the side fields a neutral value. | | |
+| REV-066 | 🟡 Major | Codebase Details | **Hazard**: A neutral's victory hex that changes side in a strategic stage counts as `lost_undefended`, with no major power to name (§2.3.1, INV-8). | Count `lost_undefended` only for a change from one playable side to the other, and test the neutral case. | | |
+| REV-067 | 🟡 Major | Zoom-Out | **Hazard**: A rear unit whose only action is to entrench counts as employed, so the idle figures miss the idleness they should catch (§2.3.1, §2.3.2). | Do not count `EntrenchUnit` as naming a unit, and test it in the undefended-loss case. | | |
+| REV-068 | 🟡 Major | Comprehension | **Hazard**: The `score_peaks` condition has keys but no meaning, and two readings score one record differently (§2.4). | Define the rounds compared, ties and early endings, and how `side` values are spelled. | | |
+| REV-069 | 🟡 Major | Comprehension | **Hazard**: `never_capitulates`, `side_never_holds` and `victor` have no window, so their result in a forfeited or round-limited game is undefined (§2.4). | State each kind's result and note for every outcome. | | |
+| REV-070 | 🟡 Major | Hostile Critic | **Hazard**: A seat that fails the last `observe` after `end_turn` has produced a victor may turn a decided game into a forfeit (§2.2.2, G-2). | Make a victory final, send only `stop` after it, and say whether the exchange before a round-limit stop can forfeit. | | |
+| REV-071 | 🟡 Major | Hostile Critic | **Hazard**: `build_seat` reads the checked-out commit on every build, so a commit or edit during a run spoils or drops later seats (§2.2.1, §2.2.4, §2.6, INV-5). | Resolve and check the baseline once per run and pass that commit to every build. | | |
+| REV-072 | 🟡 Major | Hostile Critic | **Hazard**: Killing the seat process does not end an exchange when a child of it holds the pipes, so INV-9 and the invariant of REV-029 do not hold (§2.5). | Never wait on a killed seat's pipes or readers, by ending its process group or abandoning the readers, and test it. | | |
+| REV-073 | 🟡 Major | Zoom-Out | **Hazard**: Every tournament plays all pairs, so its cost grows with the square of the number of versions although only the new version's games are needed (§2.2.4, G-6, G-8). | Add an optional candidate entry that limits play to its pairings and self-play, and state the three-entry cost in G-8. | | |
+| REV-074 | 🟡 Major | Comprehension | **Hazard**: The text and Markdown output does not tell why a game broke: no fault message, no mismatched value and no mark that it may not recur (§2.2.5; follows REV-036). | Print the message with game and side, the failed check and both values for `Mismatch`, and a mark for `repeatable: false`. | | |
+| REV-075 | 🟡 Major | Comprehension | **Hazard**: Self-play lists only failed checks, so "none failed" looks the same as "nothing was checked" (§2.2.4, §2.2.5). | Report how many checks ran, passed and did not apply. | | |
+| REV-076 | 🟡 Major | Readiness | **Hazard**: The `json` form of `play` drops the history score, and that of `score` has no named type or record identity (§2.2.5, §2.2.3). | Name one result type per command that holds the scores and says which game they belong to. | | |
+| REV-077 | 🟢 Nit | Boundary, Comprehension, Codebase Details, Hostile Critic | **Hazard**: A version that ignores a refused query and returns a normal turn has no defined outcome (§2.2.1, §2.5). | Have the restricted engine remember the refusal so that the seat reports `ForbiddenQuery` whatever the AI returns. | | |
+| REV-078 | 🟢 Nit | Boundary, Hostile Critic | **Hazard**: The restricted engine forwards `end_turn`, after which the enemy's view passes as the active side's (§2.2.1, INV-4). | Fix the permitted side when the turn starts and refuse `end_turn`. | | |
+| REV-079 | 🟢 Nit | Boundary, Hostile Critic, Comprehension | **Hazard**: Names may contain `__`, so two games can write one record file and one is lost silently (§2.2.4, §2.2.5; left by REV-018). | Refuse `__` and edge underscores in names, or use a separator outside the name pattern. | | |
+| REV-080 | 🟢 Nit | Boundary | **Hazard**: A built seat entered by its printed path carries no identity, so the refusal INV-5 promises does not apply to it (§2.2.1). | Read an identity file lying beside a program entry, or limit INV-5 to `rev:` entries. | | |
+| REV-081 | 🟢 Nit | Codebase Details | **Hazard**: A wing grounded by storm or an inactive nation still counts as support, so weather does not lower the measure as §2.3.2 and REV-010 assume (§2.3.1). | Require no storm at target or airfield and an active nation in the definition of a supported attack. | | |
+| REV-082 | 🟢 Nit | Hostile Critic | **Hazard**: Forfeits and engine failures have no rule for final totals and a hash that cannot be read or never existed (§2.3.1, §2.2.4). | Apply the last-readable rule to every outcome and make the values optional. | | |
+| REV-083 | 🟢 Nit | Hostile Critic | **Hazard**: Capitulations or a victory that happen when the engine is created precede the first read, so INV-8 can miss them (§2.2.2). | Read once after creation, record what it finds and end a game already won. | | |
+| REV-084 | 🟢 Nit | Comprehension | **Hazard**: The `land_contact` value when contact never follows, and the verdict when the game ends before the deadline, are undefined (§2.3.2). | Give no value for no contact and say whether an unexpired deadline fails. | | |
+| REV-085 | 🟢 Nit | Comprehension | **Hazard**: `ten_round_loss` has no precondition while the Standard AI's C-1 opens with one, and §2.7 does not list C-1 (ARCHITECTURAL_DIVERGENCE). | Add C-1 to the amendments of §2.7, or give the check the same precondition. | | |
+| REV-086 | 🟢 Nit | Boundary | **Hazard**: The hand-off asks `turn_engine` to permit only `world()`, while the referee and seats are also unlisted match hosts (ARCHITECTURAL_DIVERGENCE; adds to REV-017). | Ask in §3.1 for both permissions. | | |
+| REV-087 | 🟢 Nit | Hostile Critic | **Hazard**: An interrupted tournament prints no table, and no command rebuilds one from saved records (INV-9, §2.2.5). | Print each game's line as it ends and say that INV-9 excludes interrupted runs. | | |
+| REV-088 | 🟢 Nit | Readiness | **Hazard**: The tournament table does not name the baseline, scenario or entry commits, which the versions log needs (§2.2.4, §2.2.5). | Give the table a header with the scenario, baseline commit and each entry's version and commit. | | |
+| REV-089 | 🟢 Nit | Readiness | **Hazard**: The live checks need a real-pack milestone file that only the later `standard_ai` cut delivers (§4.3.3). | Use a scratch file transcribed from the Standard AI's milestone table and say what becomes of it. | | |
+| REV-090 | 🟢 Nit | Readiness | **Hazard**: The Markdown form, `score` notes and the reports of broken runs get no live reading (§4.3.3, §4.1). | Add a live row where an agent reads these outputs, and the `probe` tier for `ai-gym score`. | | |
+
+#### REV-060: A rename in the AI's report cuts off older versions
+* **Scope**: §2.7 adapter and amendment list, §2.6 steps 2 to 4, G-1; follows REV-015.
+* **What's Wrong**: The adapter comes from the baseline and only `crates/standard_ai/src` comes from the entry, so one adapter source must compile against every version compared. After a rename of a diagnostic field, `steps` or an error item, no single baseline builds both old and new versions, and the Standard AI's G-11 cannot be measured. Its §2.2.9 promises stability only for `AI_VERSION`, `play_power_turn` and `TurnOptions`, and §2.7 asks for no more.
+* **How to Fix**: Add the report and error items the adapter reads to the §2.7 amendment list as part of the stable entry point, with new fields still free, and correct the "one-line change" sentence. Boundary offers a trade-off: depend only on `steps` and the error items and drop the diagnostics, which no check reads.
+
+#### REV-061: A seat that does not start cannot be recorded
+* **Scope**: §2.2.1 `ProcessSeat::spawn` and `SeatDescription`, §2.2.2 `play_game` and fault table, §2.2.4 `SelfPlayResult`, §2.3.1 Header.
+* **What's Wrong**: `spawn` returns `Err(GymError)` when a seat fails to start, while `play_game` takes two live seats and `describe` cannot fail, so nothing can yield `Start` and nothing is named to build the record. The header describes such a seat by its name alone, but `ai_version`, `scenario_bundle_hash`, `protocol` and `state_hash` are required, as is `SelfPlayResult.ai_version`. "An absent commit is written `unknown`" also conflicts with `Option<String>` under a strict `load_record`.
+* **How to Fix**: Take each side as a seat or a fault, or give a constructor for a start-forfeit record. Make the header's description and `SelfPlayResult.ai_version` optional, and state one JSON form for an absent commit.
+
+#### REV-062: The builder does not return the identity file
+* **Scope**: §2.2.1 `BuiltSeat` and `ProcessSeat::spawn`, §2.6 step 5.
+* **What's Wrong**: `spawn` takes the identity file beside a built seat, but `BuiltSeat` has no such path and the design never names the file. Passing `None` drops both commits, so a built seat looks like a hand-given program and the baseline check does not run.
+* **How to Fix**: Add `identity_file: PathBuf` to `BuiltSeat`, or let `spawn` take `&BuiltSeat`, and name the file in §2.6.
+
+#### REV-063: A power with no turn has no defined row
+* **Scope**: §2.3.1 Rounds, `PowerRound` and Counts, §2.3.2.
+* **What's Wrong**: There is one `PowerRound` per major power per round, read in the power's own turn, with only the two capacity fields optional. The engine skips capitulated powers, and in the last round the later powers never play. Zeros, carried values or no row give different `rounds_at_war`, rear-idle and land-contact results.
+* **How to Fix**: Keep rows only for powers that played, or add a "took a turn" flag, and say that measures skip the rest. Say where the start-of-round `ground_strength` of such a power is kept, since the ten-round loss window reads it.
+
+#### REV-064: "At war" is undefined
+* **Scope**: §2.3.1 `at_war` and Land contact, §2.3.2, INV-3.
+* **What's Wrong**: It selects the rounds for the unspent-capacity and rear-idle shares, `rounds_at_war` and `land_contact`. The `belligerent` flag stays true after every enemy has fallen, while the Standard AI's meaning does not, so the choice can change whether its G-10 and G-12 pass.
+* **How to Fix**: Define it in §2.3.1 for the power and for "a nation at war with the power". Readiness proposes that `sim_core::can_attack_or_raid` holds against at least one nation.
+
+#### REV-065: Other terms behind the referee's figures are undefined
+* **Scope**: §2.3.1, §2.3.2, §2.4.
+* **What's Wrong**: `holds_capital` names no capital hex or holding rule. "A side holds a hex" drives three milestone kinds and `lost_undefended`, while snapshots list both owners and controllers. The side of a neutral-owned victory hex is unstated for `start_side`, `from_side` and `to_side`. "Capacity" never names the engine figure.
+* **How to Fix**: Add each to §1.4 with its engine source, and give the three side fields a neutral value.
+
+#### REV-066: Diplomacy counts as an undefended loss
+* **Scope**: §2.3.1 Undefended losses and Events, §2.3.2, INV-8.
+* **What's Wrong**: A victory hex can change side with no fighting during a seat's own steps. The reviewer traces Riga: the Soviet strategic stage answers a Baltic event with its default, the Baltic states join the Allies, and they have no units yet. By the definition that is a `lost_undefended` event, but no major power controlled the owner and `major_power_id` is not optional.
+* **How to Fix**: Count `lost_undefended` only where `from_side` is one playable side and `to_side` the other; a change from a neutral stays a control change. Add the case to the §4.3.1 test.
+
+#### REV-067: Digging in hides idle units
+* **Scope**: §2.3.1 Rear-idle ground units, §2.3.2 `rear_idle_units` and `undefended_losses`.
+* **What's Wrong**: A unit is idle only when no applied action named it, but the executor's hold fallback entrenches every ready unit below full entrenchment. A forgotten unit therefore counts as employed for its first turns in a place, so a hex can fall while fresh units dig in far behind and the check passes. REV-002 and REV-006 settled who counts and when, not this.
+* **How to Fix**: Say that `EntrenchUnit` does not name a unit, and make the idle unit of the §4.3.1 test entrench. The pack's threshold then allows for deliberate garrisons.
+
+#### REV-068: `score_peaks` has no meaning
+* **Scope**: §2.4, and H-7 of the Standard AI's design.
+* **What's Wrong**: It could mean that the whole game's highest total falls in the window, or only that the percentage is reached somewhere in it.
+* **How to Fix**: Define the rounds compared, ties, and a game that ends before or inside the window. One short example milestone would also show how `side` is spelled.
+
+#### REV-069: Conditions with no window are undefined in cut-short games
+* **Scope**: §2.4 `never_capitulates`, `side_never_holds` and `victor`.
+* **What's Wrong**: The early-ending rule covers only "a condition's round or window". After a forfeit in round 1, "never capitulates" could count as met or not. At a round limit `victor` could use the side ahead, as §2.2.4 does, or be not met.
+* **How to Fix**: State each kind's result under `Victory`, `RoundLimitReached`, `Forfeit` and `EngineFailure`, with its note.
+
+#### REV-070: A fault after the victory has no order of precedence
+* **Scope**: §2.2.2 steps 7 and 8, the fault table, G-2.
+* **What's Wrong**: Only step 5 skips the last exchange. When `end_turn` produces the victor, step 8 still sends `observe` and compares hashes, so a seat that crashes there yields both a victory and a fault. If the forfeit wins, a losing version erases its loss and the pairing becomes invalid.
+* **How to Fix**: Once the referee has a victor, send only `stop` and keep the outcome. Say separately whether the exchange before a round-limit stop can forfeit, and add a test.
+
+#### REV-071: The baseline can move during a run
+* **Scope**: §2.2.1 `build_seat`, §2.2.4, §2.6 step 2, INV-5.
+* **What's Wrong**: The run resolves its baseline once, but `build_seat` takes no baseline and reads the checked-out commit for each serial, slow build. A commit made meanwhile turns every game of a correctly built entry into a `Mismatch` forfeit, and an edit drops only later entries.
+* **How to Fix**: Resolve the baseline and check for uncommitted changes once, pass the commit to `build_seat`, and test a commit moved between two builds.
+
+#### REV-072: A child process can outlive the deadline
+* **Scope**: §2.5 deadline, §2.2.1 dropping a seat, INV-9, the invariant of REV-029.
+* **What's Wrong**: An entry may be a wrapper script. Killing it leaves its child holding the pipes, so a referee that waits for end of file or joins its readers never returns, and the tournament prints no table.
+* **How to Fix**: After the deadline the referee never waits on the seat's pipes or readers: end the process group, or abandon the readers once the direct child is reaped. Test with a seat whose child holds the pipes open.
+
+#### REV-073: Tournaments replay games that answer nothing new
+* **Scope**: §2.2.4, §2.2.5, G-6, G-8, §3.3.
+* **What's Wrong**: The Standard AI needs the new version against each earlier one, but the tool always plays every pair. On eight seeds that is 72 games instead of 40 for three entries and 800 instead of 152 for ten. G-8 covers only two entries, and no command builds a candidate-only table.
+* **How to Fix**: Add `--candidate <name>` and `candidate: Option<String>` so that only that entry's pairings and self-play run, and state the cost of the three-entry case in G-8. Reusing saved records is the heavier alternative.
+
+#### REV-074: The output cannot explain a broken game
+* **Scope**: §2.2.5 Output; follows REV-036.
+* **What's Wrong**: A forfeit shows outcome, kind and code but not the fault message, which is lost without `--record-dir`. A `Mismatch` does not say which of four values differed. `repeatable: false` is not shown, so a timeout under load looks like a fault of the version.
+* **How to Fix**: Require the message with its game and side, the failed check and both values for `Mismatch`, and a "may not recur" mark. Add a forfeit line to the example.
+
+#### REV-075: No failures and no checks look alike
+* **Scope**: §2.2.4 `SelfPlayResult.competence_failures`, §2.2.5.
+* **What's Wrong**: With no milestone file, no `[competence]` table, or checks that do not apply, an empty failure list reads as a pass.
+* **How to Fix**: Report how many checks ran, passed and did not apply.
+
+#### REV-076: The JSON output drops results
+* **Scope**: §2.2.5 `--milestones` and `--format`, §2.2.3.
+* **What's Wrong**: `json` for `play` is "the records", and `GameRecord` holds no history score, so what `--milestones` adds is lost. For `score` no type is named and nothing ties a result to its record file. Agents read these to compare versions.
+* **How to Fix**: For `play`, give the record plus an optional `HistoryScore`. For `score`, give file, entry names, seed, outcome, history score and check results.
+
+#### REV-077: An ignored refusal has no outcome
+* **Scope**: §2.2.1 Restricted engine, §2.5 `ForbiddenQuery`.
+* **What's Wrong**: §2.2.1 says a refused query is a fault, but §2.5 reserves the code for a turn that "ended on" one. A version can discard the error and finish normally, so one implementation would forfeit the turn and another accept it.
+* **How to Fix**: Record any refusal in the restricted engine and answer `failed` with `ForbiddenQuery` however the AI's call ends.
+
+#### REV-078: `end_turn` passes through the restricted engine
+* **Scope**: §2.2.1, INV-4.
+* **What's Wrong**: After `end_turn` on its replica the active power may be the enemy's, whose view then passes the rule. The game still forfeits, but as `HashMismatch`, which hides the cause.
+* **How to Fix**: Fix the permitted side at the start of the turn and refuse `end_turn` in the wrapper.
+
+#### REV-079: Two games can share one record file
+* **Scope**: §2.2.4 `record_dir`, §2.2.5 name pattern; left by REV-018.
+* **What's Wrong**: `a` against `b__c` and `a__b` against `c` both write `a__b__c__1939.json`. The second replaces the first and `unwritten_records` stays empty.
+* **How to Fix**: Refuse `__` and a leading or trailing underscore, or separate with a character outside the pattern.
+
+#### REV-080: A path entry escapes the baseline check
+* **Scope**: INV-5, §2.2.1 `identity_file`, §2.2.5 `ai-gym build`.
+* **What's Wrong**: `ai-gym build` prints a path that is a valid entry, and a path entry has no identity file. INV-5 promises without exception that a seat the gym built on another baseline is refused. A real rule difference still ends the game at the first differing hash.
+* **How to Fix**: Use an identity file found beside a program entry, or limit INV-5 to `rev:` entries.
+
+#### REV-081: Grounded wings count as support
+* **Scope**: §2.3.1 Attacks and wings, §2.3.2; REV-010.
+* **What's Wrong**: The engine drops a supporting wing in a storm at the target or airfield, or when its nation is inactive, but the wing still holds its directive. The statement that weather lowers the measure is then false.
+* **How to Fix**: Add "no storm at the target or the wing's airfield, and the wing's nation active" to the definition. This keeps the decision of REV-010.
+
+#### REV-082: Final values may not be readable
+* **Scope**: §2.3.1 Result, §2.2.4 `GameLine`.
+* **What's Wrong**: Totals and `final_state_hash` are required, but `victory_points()` fails on a poisoned engine and with the strategic stage open, which is the `UnfinishedTurn` case. Only victories have a last-readable rule, and a game whose engine was never created has no values.
+* **How to Fix**: Apply the rule to every outcome and make the values optional.
+
+#### REV-083: Events at engine creation are missed
+* **Scope**: §2.2.2 reads, INV-8.
+* **What's Wrong**: `TurnEngine::new` runs round 1 events and capitulation checks before the first read, and only changes since that read are recorded. It is also unsaid whether starting holders and totals are read before or after, or what happens if creation yields a victor.
+* **How to Fix**: Add a read right after creation that credits these to round 1, fixes the starting figures and ends a game already won.
+
+#### REV-084: `land_contact` edge cases are undefined
+* **Scope**: §2.3.2 `land_contact`, `CompetenceResult.value`.
+* **What's Wrong**: A contact that never follows is a failure, but its `value` is not defined. Neither is the verdict when the game ends before `max_rounds_to_land_contact` has passed.
+* **How to Fix**: Give `value: None` for no contact and say whether an unexpired deadline fails.
+
+#### REV-085: C-1 differs and is not listed
+* **Scope**: §2.3.2, §2.7 (ARCHITECTURAL_DIVERGENCE).
+* **What's Wrong**: C-1 opens "For a power that makes 20 ground attacks or more", which reads as covering its ten-round clause too. The gym applies `ten_round_loss` always.
+* **How to Fix**: List C-1 among the amendments, or give the check the same precondition.
+
+#### REV-086: The request to `turn_engine` is incomplete
+* **Scope**: §3.1 hand-off notes, §2.1 (ARCHITECTURAL_DIVERGENCE); adds to REV-017.
+* **What's Wrong**: The `turn_engine` design §2.7 limits engine creation and `victory_points()` to named match hosts, and `ai_gym` is not one. Only the `world()` change is requested.
+* **How to Fix**: Ask for `ai_gym` as a match host (referee and seats) and for its referee as a native-only reader of `world()`.
+
+#### REV-087: Stopping a run loses its table
+* **Scope**: INV-9, §2.2.5 `score`.
+* **What's Wrong**: The table is printed only at the end, and the 300-second limit is per exchange, so a slow run can far exceed an hour. `score` reports single records only.
+* **How to Fix**: Print each game's line to standard error as it ends and say that INV-9 excludes interrupted runs. Rebuilding a table from records can be a deferred option.
+
+#### REV-088: The table does not say what was compared
+* **Scope**: §2.2.4 `TournamentTable`, §2.2.5.
+* **What's Wrong**: The Standard AI's §2.2.9 asks each versions-log entry to name its baseline, which the table does not hold. An entry given as `v2=rev:<branch>` also hides its commit.
+* **How to Fix**: Add a header with scenario identifier and hash, baseline commit and each entry's AI version and commit, printed in all three forms.
+
+#### REV-089: The live checks have no milestone file
+* **Scope**: §4.3.3, §3.1.
+* **What's Wrong**: `milestones.toml` is delivered by the later `standard_ai` cut, and this cut may not change the harness.
+* **How to Fix**: Use a scratch file transcribed from H-1 to H-12, which also proves that the format can express them, and say whether it is handed over or deleted.
+
+#### REV-090: Outputs that people read get no live check
+* **Scope**: §4.3.3, §4.1.
+* **What's Wrong**: Only a successful tournament table is read live.
+* **How to Fix**: Add a row where an agent reads the rendered Markdown, one `score` output, and a run with an unbuildable entry and a forfeit. Add `probe` to `ai-gym score`.
+
+### Table 2: Implementation Deferrals ([DEFERRED_TO_IMPLEMENTATION])
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-091 | 🟢 Nit | Boundary | **Hazard**: Free-text seat codes and compiler errors can split forfeit counts or break a table (§2.5, §2.2.5). | [DEFERRED_TO_IMPLEMENTATION] Shorten and escape seat and compiler text in tables and keep `code` a short identifier. | | |
+| REV-092 | 🟢 Nit | Codebase Details | **Hazard**: A binary compiled out entirely on `wasm32` has no `main` and fails the planned build (INV-7, §4.3.1). | [DEFERRED_TO_IMPLEMENTATION] Give the binary a stub `main` on `wasm32`, as `standard-ai-batch` does. | | |
+| REV-093 | 🟢 Nit | Comprehension | **Hazard**: The rounding of percentage measures is unstated and matters at a threshold (§2.3.2). | [DEFERRED_TO_IMPLEMENTATION] Pick one integer rounding and test it at a threshold. | | |
+| REV-094 | 🟢 Nit | Hostile Critic | **Hazard**: A build killed while holding the lock file may block every later build (§2.6). | [DEFERRED_TO_IMPLEMENTATION] Use a lock the operating system releases when its holder dies and say when a build is waiting. | | |
+| REV-095 | 🟢 Nit | Readiness | **Hazard**: The listed contents of the hand-off notes omit clearing the work directory, which REV-050 assigned to them (§3.1). | [DEFERRED_TO_IMPLEMENTATION] Write it into the notes as REV-050 already requires. | | |
+
+#### REV-091: Seat text reaches tables unshaped
+* **Scope**: §2.5 `failed`, §2.2.4 `forfeits`, §2.2.5.
+* **What's Wrong**: `code` has no limit below the 64 MiB line and is the key that groups forfeits. A changing detail splits the counts, and a line break or `|` breaks Markdown.
+* **How to Fix**: Shorten and escape in tables, keep the full text in JSON, and hold `code` to an identifier form.
+
+#### REV-092: The `wasm32` binary needs a stub
+* **Scope**: INV-7, §4.3.1.
+* **What's Wrong**: A binary whose whole content is removed fails with E0601.
+* **How to Fix**: Make the library empty and the binary `fn main() {}` on `wasm32`.
+
+#### REV-093: Rounding is unstated
+* **Scope**: §2.3.2.
+* **What's Wrong**: Truncating and rounding to nearest give different verdicts at a threshold.
+* **How to Fix**: Choose one and test the boundary.
+
+#### REV-094: The build lock may survive its holder
+* **Scope**: §2.6.
+* **What's Wrong**: If the file's existence is the lock, one interrupted build blocks all later ones with no explanation.
+* **How to Fix**: Use an operating-system lock and print a waiting message.
+
+#### REV-095: Cleanup is missing from the notes' contents
+* **Scope**: §3.1, REV-050.
+* **What's Wrong**: REV-050 puts clearing the work directory in the hand-off notes, and the per-baseline build directories of REV-031 make disk growth larger.
+* **How to Fix**: Include it when writing the notes.
+
+### Table 3: Relitigation Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+
+No iteration 2 finding re-argues a settled decision.
+
+### Table 4: Minor Formatting & Mechanical Quality
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-096 | 🟢 Nit | Conciseness, Comprehension | **Hazard**: The harness paragraph of §2.7 repeats §3.1 word for word, and §2.6 repeats the single-baseline rule. | Keep the paragraph in §3.1 with a pointer from §2.7 and delete the "So a seat is" sentence. | | |
+| REV-097 | 🟢 Nit | Conciseness | **Hazard**: Threshold keys, two defaults and the mismatch refusal are each stated more than once (§2.2, §2.3.2, §2.4). | State each once and point to it. | | |
+| REV-098 | 🟢 Nit | Conciseness | **Hazard**: The time each figure is read is given in both the referee loop and the record bullets (§2.2.2, §2.3.1). | Let the loop own the timing and delete the repeats. | | |
+| REV-099 | 🟢 Nit | Conciseness | **Hazard**: "Complete games only" and the seed margin are repeated in fields and prose (§2.2.4). | State each once under the type table. | | |
+| REV-100 | 🟢 Nit | Comprehension | **Hazard**: The example's first game row contradicts the stated `(allies, axis, seed)` order (§2.2.5). | Reorder or label the example rows. | | |
+| REV-101 | 🟢 Nit | Comprehension | **Hazard**: Step 5 of §2.6 is hard to parse. | Say "the files in `crates/standard_ai` outside `src` that differ from the baseline". | | |
+
+#### REV-096: Text repeated across sections
+* **Scope**: Last paragraphs of §2.7 and §3.1, INV-7, §2.6.
+* **What's Wrong**: Three sentences appear verbatim in §2.7 and §3.1, and "So a seat is ..." restates §1.4 and INV-5.
+* **How to Fix**: Keep §3.1, point to it from §2.7 and delete the sentence. REV-039 named both sections, and a pointer keeps its substance.
+
+#### REV-097: Keys, defaults and the refusal are repeated
+* **Scope**: §2.2.2, §2.2.3, §2.2.5, §2.3.2, §2.4.
+* **What's Wrong**: The `[competence]` row lists the keys that the check table lists, the defaults 6 and 1 appear three times, and the `score` row restates the refusal of `check_competence`.
+* **How to Fix**: Point from §2.4 to the check table, write "default: §2.4" elsewhere and shorten the `score` row.
+
+#### REV-098: Read timing is given twice
+* **Scope**: §2.2.2 steps 1, 5 and 7, §2.3.1 bullets.
+* **What's Wrong**: Strength, counts, rear-idle units and capacity each have their read time in both places.
+* **How to Fix**: Keep the timing in the loop. Apply REV-063 first, since it may add text where the "Counts" bullet now sits.
+
+#### REV-099: Tournament prose repeats the field notes
+* **Scope**: §2.2.4.
+* **What's Wrong**: "Complete games only" is noted on four fields and again in prose, and the seed margin is defined three times.
+* **How to Fix**: Say it once under the table and keep only what is new: a seed with no complete game has no entry, and how a seed is won.
+
+#### REV-100: The example is out of order
+* **Scope**: §2.2.5 example.
+* **What's Wrong**: Games sort by `(allies, axis, seed)`, so a `v1 v1` row comes before `v2 v1`.
+* **How to Fix**: Reorder or label the rows.
+
+#### REV-101: A sentence that is hard to parse
+* **Scope**: §2.6 step 5.
+* **What's Wrong**: The clause on differing paths nests "outside `src`" and "inside `crates/standard_ai`" around one verb.
+* **How to Fix**: "The files in `crates/standard_ai` outside `src` that differ from the baseline."
+
+### Clean Architectural Passes
+
+* 🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module).
+* Codebase Details: `AI_VERSION`, `play_power_turn`, `TurnOptions`, the report and error fields, `ReplayStep`, `world()`, `victory_points()` and the capacity read points match the code.
+* Boundary: no archetype downgrade and no dependency cycle; the brief's four key capabilities are covered; `Eval Scope: None` is right.
+* Zoom-Out: the milestone cities carry victory points, version 1 has every field §2.7 needs, the restricted engine fits the generic entry point and no platform feature supersedes the cut. It did not confirm Cargo's freshness rule against the pinned toolchain's release notes.
+* Implementation Readiness: no walking skeleton is needed, status and coverage rows are complete and the offline commands are concrete.
+* Hostile Critic: no new fail-open control; the hash comparisons and the fault table hold; `capacity_unspent` is not overwritten by the next power's income.
+* Conciseness: no sample code and no sprawling error matrix.

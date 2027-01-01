@@ -48,3 +48,9 @@ Decisions here are Elephant decisions under the owner's standing delegation, nev
 * Accepted from the closing audit: a `stop` operation on `Seat`; `--milestones` on `play` gives the history score per game, and the competence checks appear in `score` and in tournament self-play.
 * The design changed materially, so a second review round follows (the cap is three).
 * **Owner's instruction (2027-01-01):** "pause after the goldfish review and wait for the 5 hour tokens to refresh". After the second round comes back, no build step starts before the 5-hour limit resets at 12:00 UTC.
+
+## DEC-M2-129 — Second review round: passed; triage waits for the usage limit
+
+* Round 2 verdict `PASSED`: 0 blockers, 17 majors, 25 nits (REV-060 to REV-101), seven lenses, peak four reviewers, no relitigation.
+* By the owner's instruction the Elephant pauses here until the 5-hour usage limit resets at 12:00 UTC on 2027-01-01. Nothing of round 2 is triaged yet.
+* After the reset: triage REV-060 to REV-101 (Elephant decisions; the majors are mostly missing definitions in the record and the scoring rules, and are expected to be accepted), one remediation pass through the design remediator with `FINALIZE`, link and structure checks, commit; no third swarm unless the remediation changes a contract materially; then `/sdd-egm:build ai_gym`.
