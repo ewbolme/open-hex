@@ -148,3 +148,22 @@ fn unknown_field_in_the_outcome_is_refused() {
     let error = load_record(&path).expect_err("the outcome has no comment");
     assert_eq!(error.code, GymErrorCode::RecordLoad);
 }
+
+/// A record without the keys of optional values loads, and the values read as absent.
+#[test]
+fn missing_optional_keys_read_as_absent() {
+    let options = GameOptions {
+        keep_steps: true,
+        ..stop_after(1)
+    };
+    let mut record = record_json(&play_script(small_war(), Vec::new(), &options));
+    let keys = record.as_object_mut().expect("a record is an object");
+    for key in ["steps", "final_state_hash"] {
+        let removed = keys.remove(key);
+        assert!(removed.is_some_and(|value| !value.is_null()), "{key}");
+    }
+    let directory = ScratchDirectory::new();
+    let path = directory.write("record.json", &record.to_string());
+    let loaded = load_record(&path).expect("the keys are optional");
+    assert_eq!((loaded.steps, loaded.final_state_hash), (None, None));
+}

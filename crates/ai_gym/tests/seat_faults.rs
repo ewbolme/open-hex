@@ -388,3 +388,18 @@ fn only_process_and_time_faults_are_not_repeatable() {
         assert_eq!(record.repeatable, repeatable, "{kind:?}");
     }
 }
+
+/// A built seat is refused before the first turn in a run whose baseline commit is not known, and
+/// the message says so.
+#[test]
+fn built_seat_is_refused_in_a_run_without_a_baseline() {
+    let name_a_baseline: Sabotage = |seat| {
+        seat.description.baseline_commit = Some("2".repeat(40));
+        seat.description.entry_commit = Some("3".repeat(40));
+    };
+    let record = play_sabotaged(Axis, name_a_baseline, &plain_options());
+    assert_eq!(forfeit(&record), (Axis, SeatFaultKind::Mismatch));
+    let message = &forfeit_fault(&record).1.message;
+    assert!(message.contains("unknown"), "{message}");
+    assert_eq!(record.final_round, 0);
+}

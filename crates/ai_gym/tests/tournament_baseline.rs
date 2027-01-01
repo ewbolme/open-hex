@@ -151,3 +151,19 @@ fn program_with_the_identity_of_another_baseline_is_refused() {
     assert!(fault.message.contains(&new_commit), "{}", fault.message);
     assert_eq!(table.games[0].final_round, 0);
 }
+
+/// A program with a broken identity file beside it does not start; it is not taken for a program
+/// without one.
+#[test]
+fn program_with_a_broken_identity_file_does_not_start() {
+    let directory = ScratchDirectory::new();
+    let seat_program = write_forwarding_seat(&directory, "seat", "");
+    directory.write("seat.identity.json", "{ broken");
+    let mut plan = plan_with_records(&directory);
+    plan.entries = vec![program("seat", seat_program)];
+    let table = run(&plan, 1);
+    let GameOutcome::Forfeit { fault, .. } = &table.games[0].outcome else {
+        panic!("the seat does not start: {:?}", table.games[0]);
+    };
+    assert_eq!(fault.kind, SeatFaultKind::Start);
+}
