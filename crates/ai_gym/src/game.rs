@@ -1,11 +1,11 @@
-//! The referee: one authoritative engine per game, two seats and the record.
-#![expect(clippy::unimplemented, reason = "stub of the red phase")]
+//! What a game is played with, and the function that plays it.
 
 use std::sync::Arc;
 
 use sim_core::StaticScenario;
 
 use crate::record::GameRecord;
+use crate::referee;
 use crate::seat::{Seat, SeatFault};
 
 /// The game to play.
@@ -52,12 +52,13 @@ pub struct GameOptions {
 }
 
 /// Plays one game and returns its record. It never panics: every failure is an outcome.
+///
+/// Every started seat is stopped once, however the game ends.
 pub fn play_game(
     job: &GameJob,
     allies: SeatSlot<'_>,
     axis: SeatSlot<'_>,
     options: &GameOptions,
 ) -> GameRecord {
-    let _ = (job, allies, axis, options);
-    unimplemented!()
+    referee::play(job, allies, axis, options)
 }

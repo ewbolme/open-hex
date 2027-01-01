@@ -126,3 +126,23 @@ pub enum SeatFaultKind {
     /// The seat could not be started.
     Start,
 }
+
+impl SeatFaultKind {
+    /// Tells whether another run must show the same fault. Faults that a busy machine can cause
+    /// need not recur.
+    pub(crate) const fn is_repeatable(self) -> bool {
+        !matches!(self, Self::Timeout | Self::Exited | Self::Start)
+    }
+}
+
+impl SeatFault {
+    /// Builds a fault that carries neither code nor steps of a failed turn.
+    pub(crate) fn new(kind: SeatFaultKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            code: None,
+            steps: Vec::new(),
+        }
+    }
+}

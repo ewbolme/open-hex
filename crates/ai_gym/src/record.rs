@@ -1,13 +1,13 @@
 //! The record of one game (design §2.3.1) and its reading from a file.
-#![expect(clippy::unimplemented, reason = "stub of the red phase")]
 
+use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sim_core::{HexCoord, MajorPowerId, NationId, PlayableSide};
 use turn_engine::ReplayStep;
 
-use crate::error::GymError;
+use crate::error::{GymError, GymErrorCode};
 use crate::seat::{SeatDescription, SeatDiagnostics, SeatFault};
 
 /// Everything the referee recorded about one game. An absent value is `null` in JSON.
@@ -97,6 +97,13 @@ pub enum GameOutcome {
         /// What failed.
         message: String,
     },
+}
+
+impl GameOutcome {
+    /// Tells whether the game was played to an end that counts: a victory or the round limit.
+    pub(crate) const fn is_complete(&self) -> bool {
+        matches!(self, Self::Victory { .. } | Self::RoundLimitReached)
+    }
 }
 
 /// Who holds a hex.
@@ -259,6 +266,10 @@ pub struct SnapshotGroundUnit {
 ///
 /// Returns `RecordLoad` when the file cannot be read or parsed.
 pub fn load_record(path: &Path) -> Result<GameRecord, GymError> {
-    let _ = path;
-    unimplemented!()
+    let refuse = |problem: String| {
+        let message = format!("record {}: {problem}", path.display());
+        GymError::new(GymErrorCode::RecordLoad, message)
+    };
+    let text = fs::read_to_string(path).map_err(|error| refuse(error.to_string()))?;
+    serde_json::from_str(&text).map_err(|error| refuse(format!("is not a game record: {error}")))
 }

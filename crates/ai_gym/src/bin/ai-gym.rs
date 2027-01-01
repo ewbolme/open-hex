@@ -1,10 +1,10 @@
 //! Command-line tool `ai-gym`, which plays, compares and scores versions of the Standard AI.
 
-/// Reports that the tool is not built yet, with an exit code that no command uses.
+/// Runs the tool on the arguments of the process.
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
-    eprintln!("ai-gym is not implemented yet");
-    std::process::ExitCode::from(70)
+    let arguments = <ai_gym::cli::Arguments as clap::Parser>::parse();
+    std::process::ExitCode::from(ai_gym::cli::run(&arguments))
 }
 
 /// Does nothing: the tool is native only.

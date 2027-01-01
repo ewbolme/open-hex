@@ -1,10 +1,12 @@
 //! Competence measures of a record and the checks on them (design §2.3.2).
-#![expect(clippy::unimplemented, reason = "stub of the red phase")]
+
+mod checks;
+mod measures;
 
 use serde::{Deserialize, Serialize};
-use sim_core::MajorPowerId;
+use sim_core::{MajorPowerId, NationId};
 
-use crate::error::GymError;
+use crate::error::{GymError, GymErrorCode};
 use crate::expectations::CompetenceThresholds;
 use crate::record::GameRecord;
 
@@ -56,10 +58,25 @@ pub struct CompetenceResult {
     pub applies: bool,
 }
 
-/// Measures every major power of `record`.
+impl CompetenceResult {
+    /// Tells whether the check could be made and did not pass.
+    pub(crate) const fn is_failed(&self) -> bool {
+        self.applies && !self.passed
+    }
+}
+
+/// Measures every major power of `record`, in the order of its nations.
+///
+/// Every percentage is rounded down to a whole number, so that a third is 33.
 pub fn measure_competence(record: &GameRecord) -> Vec<PowerCompetence> {
-    let _ = record;
-    unimplemented!()
+    record
+        .nations
+        .iter()
+        .filter_map(|nation| match nation {
+            NationId::Major { id } => Some(measures::measure_power(record, id)),
+            NationId::Minor { .. } => None,
+        })
+        .collect()
 }
 
 /// Applies every check to every major power of `record`.
@@ -72,6 +89,29 @@ pub fn check_competence(
     record: &GameRecord,
     thresholds: &CompetenceThresholds,
 ) -> Result<Vec<CompetenceResult>, GymError> {
-    let _ = (record, thresholds);
-    unimplemented!()
+    let played_with = [
+        (
+            "land_contact_reach",
+            record.land_contact_reach,
+            thresholds.land_contact_reach,
+        ),
+        (
+            "support_wing_min_ground_attack",
+            record.support_wing_min_ground_attack,
+            thresholds.support_wing_min_ground_attack,
+        ),
+    ];
+    for (key, record_value, file_value) in played_with {
+        if record_value != file_value {
+            let message = format!(
+                "{key}: the record was played with {record_value}, the milestone file asks for \
+                 {file_value}"
+            );
+            return Err(GymError::new(GymErrorCode::BadArguments, message));
+        }
+    }
+    Ok(measure_competence(record)
+        .iter()
+        .flat_map(|measures| checks::check_power(measures, thresholds, record.final_round))
+        .collect())
 }

@@ -21,21 +21,34 @@
 //!
 //! The crate is native only: on `wasm32` it is empty.
 
+pub mod cli;
 mod competence;
+mod contestant;
 mod entry;
 mod error;
 mod expectations;
 mod game;
 mod history;
+mod identity;
 mod in_process_seat;
+mod playable_scenario;
 mod process_seat;
+mod protocol;
 mod record;
+mod referee;
 mod restricted_engine;
 mod results;
+mod run;
 mod seat;
 mod seat_builder;
+mod seat_server;
+mod sides;
+mod standard_ai_adapter;
+mod standard_error;
 mod step_form;
 mod tournament;
+mod wording;
+mod worker_pool;
 
 pub use competence::{CompetenceResult, PowerCompetence, check_competence, measure_competence};
 pub use entry::{Entry, EntrySource};

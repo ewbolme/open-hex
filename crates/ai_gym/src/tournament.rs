@@ -1,19 +1,34 @@
 //! Tournaments: many games between entries and the table that compares them (design §2.2.4).
-#![expect(clippy::unimplemented, reason = "stub of the red phase")]
 
+mod pairing;
+mod schedule;
+mod self_play;
+mod table;
+
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use sim_core::MajorPowerId;
-
+use self::pairing::pairing_results;
+use self::schedule::{Schedule, check_candidate};
+use self::self_play::self_play_results;
+pub use self::table::{
+    CompetenceFailure, CompetenceTally, ExcludedEntry, ForfeitCount, GameLine, HistoryCount,
+    IncompleteGame, MilestoneTally, PairingResult, SeedMargin, SelfPlayResult, TournamentEntry,
+    TournamentTable,
+};
+use crate::competence::{CompetenceResult, check_competence};
+use crate::contestant::Contestant;
 use crate::entry::Entry;
 use crate::error::GymError;
 use crate::expectations::Expectations;
 use crate::game::GameOptions;
+use crate::history::HistoryScore;
+use crate::playable_scenario::{PlayableScenario, load_scenario};
 use crate::record::GameOutcome;
-use crate::seat::SeatFaultKind;
+use crate::run::{PlayedGame, Run};
+use crate::seat::{SeatDescription, SeatFaultKind};
 
 /// What to play.
 #[derive(Debug, Clone)]
@@ -40,240 +55,158 @@ pub struct TournamentPlan {
     pub work_dir: PathBuf,
 }
 
-/// Result of a tournament. It is the same for every worker count.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TournamentTable {
-    /// Identifier of the scenario.
-    pub scenario_id: String,
-    /// Bundle hash of the scenario in lower-case hex.
-    pub scenario_bundle_hash: String,
-    /// Baseline commit of the run.
-    pub baseline_commit: Option<String>,
-    /// Whether that baseline was clean; absent without a baseline commit.
-    pub baseline_clean: Option<bool>,
-    /// The seeds.
-    pub seeds: Vec<u64>,
-    /// The contestants in the order of the plan.
-    pub entries: Vec<TournamentEntry>,
-    /// Every pairing, in the order of the entries.
-    pub pairings: Vec<PairingResult>,
-    /// Self-play of each entry that had any.
-    pub self_play: Vec<SelfPlayResult>,
-    /// Every game, by Allied entry, Axis entry and seed.
-    pub games: Vec<GameLine>,
-    /// Entries that could not be built.
-    pub excluded: Vec<ExcludedEntry>,
-    /// Forfeited games by entry, fault kind and code.
-    pub forfeits: Vec<ForfeitCount>,
-    /// Records that could not be written.
-    pub unwritten_records: Vec<String>,
-}
-
-/// A contestant in the table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TournamentEntry {
-    /// Its name.
-    pub name: String,
-    /// Its source as the command line writes it.
-    pub source: String,
-    /// Version of its AI, when a seat of it was started.
-    pub ai_version: Option<u32>,
-    /// Commit of an entry built from a revision.
-    pub entry_commit: Option<String>,
-}
-
-/// Games between two entries.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PairingResult {
-    /// The entry listed first.
-    pub first: String,
-    /// The entry listed second.
-    pub second: String,
-    /// Complete games.
-    pub games: u32,
-    /// Victory points of the first entry's sides minus those of the second's.
-    pub pairing_margin: i64,
-    /// Games the first entry won.
-    pub wins_first: u32,
-    /// Games the second entry won.
-    pub wins_second: u32,
-    /// Games the first entry forfeited.
-    pub forfeits_first: u32,
-    /// Games the second entry forfeited.
-    pub forfeits_second: u32,
-    /// The margin of each seed with a complete game.
-    pub seed_margins: Vec<SeedMargin>,
-    /// Seeds whose margin favours the first entry.
-    pub seeds_won_first: u32,
-    /// Seeds whose margin favours the second entry.
-    pub seeds_won_second: u32,
-    /// Lowest seed margin.
-    pub seed_margin_min: Option<i64>,
-    /// Highest seed margin.
-    pub seed_margin_max: Option<i64>,
-    /// Games that are not complete.
-    pub incomplete: Vec<IncompleteGame>,
-    /// Whether every game was complete; otherwise the margin proves nothing.
-    pub valid: bool,
-}
-
-/// The part of a pairing margin that comes from one seed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SeedMargin {
-    /// The seed.
-    pub seed: u64,
-    /// First entry minus second entry.
-    pub margin: i64,
-}
-
-/// Games of an entry against itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SelfPlayResult {
-    /// The entry.
-    pub entry: String,
-    /// Version of its AI, when a seat of it was started.
-    pub ai_version: Option<u32>,
-    /// Complete games.
-    pub games: u32,
-    /// Complete games the Allies won.
-    pub allied_wins: u32,
-    /// Complete games the Axis won.
-    pub axis_wins: u32,
-    /// In how many complete games each milestone was met.
-    pub milestones_met: Vec<MilestoneTally>,
-    /// How the competence checks went, when the run has thresholds.
-    pub competence_checks: Option<CompetenceTally>,
-    /// Checks that applied and did not pass.
-    pub competence_failures: Vec<CompetenceFailure>,
-    /// Games that are not complete.
-    pub incomplete: Vec<IncompleteGame>,
-}
-
-/// Counts of competence checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CompetenceTally {
-    /// Checks that applied.
-    pub applied: u32,
-    /// Checks that applied and passed.
-    pub passed: u32,
-    /// Checks that did not apply.
-    pub not_applicable: u32,
-}
-
-/// A game that is not complete.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IncompleteGame {
-    /// Match seed.
-    pub seed: u64,
-    /// Entry that played the Allies.
-    pub allies: String,
-    /// Entry that played the Axis.
-    pub axis: String,
-    /// How the game ended.
-    pub outcome: GameOutcome,
-}
-
-/// In how many games a milestone was met.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MilestoneTally {
-    /// Identifier of the milestone.
-    pub id: String,
-    /// Its text.
-    pub text: String,
-    /// Complete games that met it.
-    pub games_met: u32,
-}
-
-/// A competence check that applied and did not pass.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CompetenceFailure {
-    /// Match seed.
-    pub seed: u64,
-    /// The power.
-    pub major_power_id: MajorPowerId,
-    /// Name of the check.
-    pub check: String,
-    /// The measured value.
-    pub value: Option<i64>,
-    /// The threshold.
-    pub limit: Option<i64>,
-}
-
-/// One game in the table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GameLine {
-    /// Entry that played the Allies.
-    pub allies: String,
-    /// Entry that played the Axis.
-    pub axis: String,
-    /// Match seed.
-    pub seed: u64,
-    /// How the game ended.
-    pub outcome: GameOutcome,
-    /// Last round that was played.
-    pub final_round: u32,
-    /// Last Allied victory points.
-    pub allies_final_victory_points: Option<i64>,
-    /// Last Axis victory points.
-    pub axis_final_victory_points: Option<i64>,
-    /// Milestones met, with a milestone file.
-    pub history: Option<HistoryCount>,
-}
-
-/// Milestones met out of the total.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HistoryCount {
-    /// Milestones met.
-    pub met: u32,
-    /// Milestones in the file.
-    pub total: u32,
-}
-
-/// An entry that could not be built.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExcludedEntry {
-    /// The entry.
-    pub entry: String,
-    /// The compiler's first error, or the error that stopped the build before the compiler ran.
-    pub reason: String,
-}
-
-/// How often an entry forfeited in one way.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ForfeitCount {
-    /// The entry.
-    pub entry: String,
-    /// Kind of the fault.
-    pub kind: SeatFaultKind,
-    /// Code of the fault, when it has one.
-    pub code: Option<String>,
-    /// Games.
-    pub games: u32,
-}
-
 /// Plays the games of `plan` on `worker_count` threads and returns the table.
 ///
 /// # Errors
 ///
 /// Returns [`GymError`] only for a failure before the first game: `BadArguments` for a candidate
-/// that is no entry, `ScenarioLoad`, or `RecordWrite` for a record directory that cannot be made.
+/// that is no entry or an unusable or repeated entry name, `ScenarioLoad`, or `RecordWrite` for a record directory that cannot be made.
 pub fn run_tournament(
     plan: &TournamentPlan,
     worker_count: NonZeroUsize,
 ) -> Result<TournamentTable, GymError> {
-    let _ = (plan, worker_count);
-    unimplemented!()
+    check_candidate(plan)?;
+    run_on_scenario(plan, load_scenario(&plan.scenario_path)?, worker_count)
+}
+
+/// Plays the games of `plan` on `scenario`, which was loaded from its path.
+///
+/// # Errors
+///
+/// Returns the errors of [`run_tournament`] but for `ScenarioLoad`.
+pub(crate) fn run_on_scenario(
+    plan: &TournamentPlan,
+    scenario: PlayableScenario,
+    worker_count: NonZeroUsize,
+) -> Result<TournamentTable, GymError> {
+    check_candidate(plan)?;
+    let run = Run::prepare(plan, scenario)?;
+    let schedule = Schedule::new(plan, run.contestants());
+    let games = run.play(schedule.games(), worker_count, |game| {
+        FinishedGame::new(game, plan.expectations.as_ref())
+    });
+    Ok(TournamentTable {
+        scenario_id: run.scenario().scenario_id.clone(),
+        scenario_bundle_hash: run.scenario().scenario.bundle_hash().to_hex(),
+        baseline_commit: run.options().baseline_commit.clone(),
+        baseline_clean: run.options().baseline_clean,
+        seeds: schedule.seeds().to_vec(),
+        entries: run
+            .contestants()
+            .iter()
+            .map(|contestant| table_entry(contestant, &games))
+            .collect(),
+        pairings: pairing_results(&schedule, &games),
+        self_play: self_play_results(&schedule, &games, plan.expectations.as_ref()),
+        forfeits: count_forfeits(&games),
+        unwritten_records: games
+            .iter()
+            .filter_map(|game| game.unwritten_record.clone())
+            .collect(),
+        excluded: run.into_excluded(),
+        games: games.into_iter().map(|game| game.line).collect(),
+    })
+}
+
+/// What the table needs of a game; the record itself is not kept, since it can be large.
+struct FinishedGame {
+    /// Its line in the table.
+    line: GameLine,
+    /// AI versions of the Allied and the Axis seat, where they started.
+    ai_versions: [Option<u32>; 2],
+    /// Its milestones, when the run has some.
+    history: Option<HistoryScore>,
+    /// Its competence checks, when the run has thresholds.
+    checks: Option<Vec<CompetenceResult>>,
+    /// Name of its record file with the reason why it could not be written.
+    unwritten_record: Option<String>,
+}
+
+impl FinishedGame {
+    /// Takes from `game` what the table needs.
+    fn new(game: PlayedGame, expectations: Option<&Expectations>) -> Self {
+        let PlayedGame {
+            record,
+            history,
+            unwritten_record,
+        } = game;
+        let thresholds = expectations.and_then(|expectations| expectations.competence.as_ref());
+        let version = |seat: &Option<SeatDescription>| {
+            seat.as_ref().map(|description| description.ai_version)
+        };
+        Self {
+            line: GameLine::new(&record, history.as_ref()),
+            ai_versions: [version(&record.allies), version(&record.axis)],
+            // The run played with the values of these thresholds, so the checks are never refused.
+            checks: thresholds
+                .map(|thresholds| check_competence(&record, thresholds).unwrap_or_default()),
+            history,
+            unwritten_record,
+        }
+    }
+
+    /// Returns the AI version that a seat of `entry` reported in this game.
+    fn ai_version_of(&self, entry: &str) -> Option<u32> {
+        [&self.line.allies, &self.line.axis]
+            .into_iter()
+            .zip(self.ai_versions)
+            .find_map(|(name, version)| version.filter(|_| name == entry))
+    }
+}
+
+/// Returns the AI version of `entry`, when a seat of it was started in any of `games`.
+fn ai_version(entry: &str, games: &[FinishedGame]) -> Option<u32> {
+    games.iter().find_map(|game| game.ai_version_of(entry))
+}
+
+/// Describes a contestant in the table.
+fn table_entry(contestant: &Contestant, games: &[FinishedGame]) -> TournamentEntry {
+    TournamentEntry {
+        name: contestant.name().to_owned(),
+        source: contestant.source().to_string(),
+        ai_version: ai_version(contestant.name(), games),
+        entry_commit: contestant.entry_commit().map(str::to_owned),
+    }
+}
+
+/// Counts the forfeited games by entry, fault kind and code.
+fn count_forfeits(games: &[FinishedGame]) -> Vec<ForfeitCount> {
+    let mut counts = BTreeMap::<(String, SeatFaultKind, Option<String>), u32>::new();
+    for game in games {
+        if let GameOutcome::Forfeit { side, fault } = &game.line.outcome {
+            let entry = game.line.entry_of(*side).to_owned();
+            *counts
+                .entry((entry, fault.kind, fault.code.clone()))
+                .or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .map(|((entry, kind, code), games)| ForfeitCount {
+            entry,
+            kind,
+            code,
+            games,
+        })
+        .collect()
+}
+
+/// Lists those of `games` that are not complete.
+fn incomplete_games(games: &[&FinishedGame]) -> Vec<IncompleteGame> {
+    games
+        .iter()
+        .map(|game| &game.line)
+        .filter(|line| !line.outcome.is_complete())
+        .map(|line| IncompleteGame {
+            seed: line.seed,
+            allies: line.allies.clone(),
+            axis: line.axis.clone(),
+            outcome: line.outcome.clone(),
+        })
+        .collect()
+}
+
+/// Counts the items of an iterator as the table does.
+fn count(items: impl Iterator) -> u32 {
+    u32::try_from(items.count()).unwrap_or(u32::MAX)
 }

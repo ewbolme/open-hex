@@ -30,3 +30,13 @@ pub struct GymError {
     /// What is wrong and, for an argument or a file, what to correct.
     pub message: String,
 }
+
+impl GymError {
+    /// Builds an error from its code and message.
+    pub(crate) fn new(code: GymErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
