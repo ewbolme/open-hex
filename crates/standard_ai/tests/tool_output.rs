@@ -93,19 +93,16 @@ fn assert_shows_numbers(line: &str, numbers: &[String]) {
 }
 
 /// Checks that the figures directly behind the name of each side in `line` are those of the side, in
-/// any order. The name of the winner has no figure behind it and does not count.
+/// the same order. The name of the winner has no figure behind it and does not count.
 fn assert_labels_figures(line: &str, allied_figures: &[String], axis_figures: &[String]) {
     for (side, figures) in [("allies ", allied_figures), ("axis ", axis_figures)] {
-        let mut labelled: Vec<String> = line
+        let labelled: Vec<String> = line
             .split(side)
             .skip(1)
             .map(|rest| rest.chars().take_while(char::is_ascii_digit).collect())
             .filter(|figure: &String| !figure.is_empty())
             .collect();
-        let mut expected = figures.to_vec();
-        labelled.sort();
-        expected.sort();
-        assert_eq!(labelled, expected, "figures labelled `{side}` in: {line}");
+        assert_eq!(labelled, figures, "figures labelled `{side}` in: {line}");
     }
 }
 
@@ -114,6 +111,18 @@ fn assert_closing_counts(closing_line: &str, counts: &[usize]) {
     let counts: Vec<String> = counts.iter().map(usize::to_string).collect();
     let others = numbers_besides(closing_line, &counts);
     assert!(others.iter().all(|number| *number == "0"), "{closing_line}");
+}
+
+/// Checks that the part of `closing_line` between commas that holds `side_name` shows `victories`; a
+/// side without a victory may be left out.
+fn assert_victories_of_side(closing_line: &str, side_name: &str, victories: usize) {
+    let mut parts = closing_line.split(',');
+    let is_shown = parts
+        .find(|part| part.contains(side_name))
+        .map_or(victories == 0, |part| {
+            numbers_in(part).contains(&victories.to_string().as_str())
+        });
+    assert!(is_shown, "{victories} for `{side_name}` in: {closing_line}");
 }
 
 /// Converts the final scores of `record` to text.
@@ -164,7 +173,8 @@ fn closing_line_of_five_games(pack: &Path, options: &[&str]) -> String {
     closing_line.to_owned()
 }
 
-/// The closing line counts the games and the victories of each side.
+/// The closing line counts the games and the victories of each side. Five games cannot be won evenly,
+/// so exchanged counts show. `allie` is in both "allies" and "allied".
 #[test]
 fn the_closing_line_counts_the_victories() {
     let pack = write_pack("closing_line", &small_war());
@@ -180,6 +190,8 @@ fn the_closing_line_counts_the_victories() {
     let closing_line = closing_line_of_five_games(&pack, &[]);
 
     assert_closing_counts(&closing_line, &counts);
+    assert_victories_of_side(&closing_line, "allie", allied_victories);
+    assert_victories_of_side(&closing_line, "axis", 5 - allied_victories);
 }
 
 /// Games stopped at the limit and failed games are counted apart: five of each give two different
