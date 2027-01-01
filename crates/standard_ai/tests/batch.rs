@@ -12,6 +12,7 @@ mod common;
 
 use std::num::NonZeroUsize;
 
+use common::match_summaries::assert_no_final_values;
 use common::scenario::{match_job, small_war, unplayable_scenario};
 use standard_ai::{
     MatchJob, MatchOptions, MatchOutcome, MatchSummary, StandardAiErrorCode, run_batch,
@@ -112,10 +113,7 @@ fn a_failed_start_does_not_stop_the_batch() {
         panic!("no game can start: {:?}", failed.outcome);
     };
     assert_eq!(code, StandardAiErrorCode::EngineFault);
-    assert_eq!(failed.final_turn, None);
-    assert_eq!(failed.final_state_hash, None);
-    assert_eq!(failed.allied_victory_points, None);
-    assert_eq!(failed.axis_victory_points, None);
+    assert_no_final_values(failed);
     assert_eq!(failed.power_turns, 0);
     assert_eq!(played.outcome, MatchOutcome::RoundLimitReached);
 }

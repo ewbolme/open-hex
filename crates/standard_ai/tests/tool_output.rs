@@ -8,7 +8,9 @@ mod common;
 
 use std::path::Path;
 
-use common::scenario::{SCENARIO_ID, match_job, short_war, small_war, unplayable_scenario};
+use common::scenario::{
+    SCENARIO_ID, match_job, overflowing_economy, short_war, small_war, unplayable_scenario,
+};
 use common::tool::{parse_arguments, run_tool, write_pack};
 use sim_core::{NationId, PlayableSide};
 use standard_ai::cli::run;
@@ -321,6 +323,34 @@ fn a_failed_game_is_printed_with_code_and_message() {
     }
     let letters = game_lines[0].replace(['_', ' '], "").to_lowercase();
     assert!(letters.contains("enginefault"), "{}", run.output);
+}
+
+/// The text line of a game that breaks in the middle names the round and the power of the failure
+/// outside the message, which may name them as well.
+#[test]
+fn a_game_that_fails_in_the_middle_is_printed_with_round_and_power() {
+    let pack = write_pack("failed_in_the_middle", &overflowing_economy("germany"));
+    let record = run_match(
+        &match_job(overflowing_economy("germany"), 4_100_417),
+        &MatchOptions::default(),
+    );
+    let MatchOutcome::Failed { message, .. } = record.outcome else {
+        panic!("the game breaks: {:?}", record.outcome);
+    };
+
+    let run = run_tool(&pack, &["--seeds", "4100417"]);
+
+    assert_eq!(run.exit_code, 1);
+    let (game_lines, _) = game_lines_and_closing_line(&run.output);
+    let (before, after) = game_lines[0]
+        .split_once(&message)
+        .expect("the line holds the message");
+    let line_without_message = [before, after].concat();
+    assert!(line_without_message.contains("uk"), "{}", run.output);
+    assert_shows_numbers(
+        &line_without_message,
+        &["4100417".to_owned(), "1".to_owned()],
+    );
 }
 
 /// An output without room for the results gives exit code 1 and a message, although the game is played.

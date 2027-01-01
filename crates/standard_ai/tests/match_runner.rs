@@ -6,6 +6,7 @@
 
 mod common;
 
+use common::match_summaries::assert_no_final_values;
 use common::scenario::{MATCH_SEED, match_job, overflowing_economy, short_war, slug, small_war};
 use sim_core::PlayableSide;
 use standard_ai::{MatchOptions, MatchOutcome, MatchSummary, StandardAiErrorCode, run_match};
@@ -127,13 +128,19 @@ fn the_same_seed_gives_the_same_game() {
 }
 
 /// The engine breaks when the first British turn ends, because the German economy that it starts then
-/// overflows. The record names that turn, counts it, and has no final values.
+/// overflows. The record names that turn, counts it, and has neither final values nor the result of a
+/// replay.
 #[test]
 fn a_failure_in_the_middle_of_a_game_keeps_what_was_counted() {
     let job = match_job(overflowing_economy("germany"), MATCH_SEED);
+    let options = MatchOptions {
+        verify_replay: true,
+        ..MatchOptions::default()
+    };
 
-    let summary = run_match(&job, &MatchOptions::default());
+    let summary = run_match(&job, &options);
 
+    assert_no_final_values(&summary);
     let MatchOutcome::Failed {
         code,
         turn,
@@ -148,8 +155,5 @@ fn a_failure_in_the_middle_of_a_game_keeps_what_was_counted() {
     assert_eq!(major_power_id, Some(slug("uk")));
     assert_eq!(summary.power_turns, 1);
     assert!(summary.applied_actions > 0, "Britain spends its economy");
-    assert_eq!(summary.final_turn, None);
-    assert_eq!(summary.final_state_hash, None);
-    assert_eq!(summary.allied_victory_points, None);
-    assert_eq!(summary.axis_victory_points, None);
+    assert_eq!(summary.replay_verified, None);
 }

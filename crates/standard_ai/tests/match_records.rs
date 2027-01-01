@@ -302,8 +302,8 @@ fn the_last_digest_shows_the_final_scores() {
     );
 }
 
-/// The record of a game that could not be started holds the given reason, counts nothing and has no
-/// final state.
+/// The record of a game that could not be started holds the given names and reason; every counter is
+/// zero and every optional value is absent.
 #[test]
 fn a_game_that_never_started_is_recorded_as_failed() {
     let (code, message) = (StandardAiErrorCode::ScenarioLoad, "no such pack");
@@ -311,15 +311,29 @@ fn a_game_that_never_started_is_recorded_as_failed() {
     let summary =
         MatchSummary::failed_before_start(SCENARIO_ID.to_owned(), MATCH_SEED, code, message.into());
 
-    assert_eq!(
-        summary.outcome,
-        MatchOutcome::Failed {
+    let expected = MatchSummary {
+        scenario_id: SCENARIO_ID.to_owned(),
+        seed: MATCH_SEED,
+        outcome: MatchOutcome::Failed {
             code,
             message: message.to_owned(),
             turn: None,
             major_power_id: None,
-        }
-    );
-    assert_eq!(summary.power_turns, 0);
-    assert_eq!(summary.final_state_hash, None);
+        },
+        final_turn: None,
+        final_state_hash: None,
+        allied_victory_points: None,
+        axis_victory_points: None,
+        power_turns: 0,
+        applied_actions: 0,
+        ground_attacks: 0,
+        dropped_candidates: 0,
+        degraded_objectives: 0,
+        capitulations: Vec::new(),
+        power_activity: Vec::new(),
+        replay_verified: None,
+        rounds: None,
+        steps: None,
+    };
+    assert_eq!(summary, expected);
 }

@@ -269,7 +269,7 @@ pub fn unplayable_scenario() -> ScenarioBundle {
 
 /// Builds a valid scenario in which the industrial capacity of `power` leaves the range of the
 /// engine's numbers as soon as its first turn begins. `power` holds every hex between the two
-/// columns of the capitals.
+/// columns of the capitals. The other power has the highest capacity that the engine allows.
 pub fn overflowing_economy(power: &str) -> ScenarioBundle {
     let mut bundle = front_bundle(12, 4);
     add_tech_track(&mut bundle, "boom", 1);
