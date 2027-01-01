@@ -75,3 +75,13 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **`REV-059` (attacked neutrals join France and fall with it):** rejected and removed from the design on the user's instruction of 2026-12-31 ("remove it from design - machine 1 will fix"). The user raised the engine rule with Machine 1.
 - **No third review:** none of these changes is material; the iteration cap is not reached.
 - **Next:** `/sdd-egm:build europe_atlantic_scenario`.
+
+### DEC-M2-108 — Mid-build design amendment: the map is `160 × 108`
+- **Authority:** Elephant decision at the amendment gate, never human approval
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Medium
+- **Discovery:** On the first full map, the `160 × 104` frame cut Libya in two: its bottom edge lies near 31° N at Libya's longitude, and the Gulf of Sirte reaches 30.3° N, so Tripoli had no land route to Benghazi.
+- **Options:** (1) four more rows at the south; (2) a schematic coastal strip along the bottom row; (3) accept the split.
+- **Decision:** Option 1. The map is `160 × 108` hexes (17,280), rows `0..=107`; projection, Europe window and strip are unchanged. Option 2 would be false geography, and option 3 breaks the North African campaign that Italy's presence as a major power calls for.
+- **Design edits:** §1.2, §2.3.1 (size and the window's south), §2.4 (layer rows), §3.2 (lower edge about 29° N). The test author was told while still writing; no test was locked yet.
+- **How to Revisit:** `design.md` §2.3.1.
