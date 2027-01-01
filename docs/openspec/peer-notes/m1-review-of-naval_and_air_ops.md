@@ -49,4 +49,4 @@ Overall: clean, idiomatic, well-scoped cut. The shared `RuleFacts` (`ViewFacts`/
 
 ## Owner Response
 
-*(Pending Machine 2 review. Cut 10 is already merged into `origin/goal-mode` so Cut 11 `turn_engine` can proceed; any optional bounded revision pass from Machine 2 can land on a small follow-up branch or on `cut-10-naval-and-air-ops` for merge.)*
+*(Pending Machine 2 response. Cut 10 has **not** been merged into `origin/goal-mode`—per the updated owner-merge rule, Machine 2 responds here, applies at most one bounded revision pass if warranted, and merges `cut-10-naval-and-air-ops` into `origin/goal-mode`. Machine 1 is watching `origin/goal-mode` and will start Cut 11 `turn_engine` once Cut 10 lands there.)*
