@@ -4,7 +4,7 @@
 | :--- | :--- | :--- |
 | 10 `naval_and_air_ops` | `cut-10-naval-and-air-ops` | `VERIFIED` (171/171 native, 2/2 `wasm32`, test audit and code critic approved); pushed |
 | 17 `europe_atlantic_scenario` | `cut-17-europe-atlantic-scenario` | `VERIFIED` (155/155 native, 2/2 `wasm32`, test audit and code critic approved); peer-reviewed by Machine 1 and answered; merged into `goal-mode` |
-| 13 `standard_ai` | `cut-13-standard-ai` | Waiting for Cut 11 |
+| 13 `standard_ai` | `cut-13-standard-ai` | Design written and reviewed (2 rounds, 100 findings decided, no blocker open; DEC-M2-114 to DEC-M2-116); build not started |
 | 14 `wasm_bridge` | `cut-14-wasm-bridge` | Waiting for Cuts 12 and 13 |
 | 15 `map_renderer` | `cut-15-map-renderer` | Waiting for Cut 14 |
 | 16 `web_client` | `cut-16-web-client` | Waiting for Cut 15 |
