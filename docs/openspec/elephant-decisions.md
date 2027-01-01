@@ -1406,6 +1406,23 @@
 - **Affected Contracts / Cuts:** `turn_engine` (Cut 11 complete; pushed for Machine 2 review), `match_protocol` (Cut 12 next after Cut 11 owner-merge), `standard_ai` (Cut 13), `wasm_bridge` (Cut 14).
 - **How to Revisit:** Address any feedback from Machine 2's `m2-review-of-turn_engine.md` in at most one bounded revision pass before owner-merging `cut-11-turn-engine` (incorporating `origin/goal-mode` @ `67a5bc4`) into `origin/goal-mode`.
 
+### DEC-098 — Cut 11 (`turn_engine`) Owner Response to Machine 2 Peer Review & Owner-Merge
+- **Authority:** Elephant decision (delegated upfront by user — symmetric peer-review / owner-merge gate)
+- **Cut:** `turn_engine` (`crates/turn_engine/src/{lib,engine,lifecycle,reconciliation}.rs`, `crates/turn_engine/src/unit_tests/attack_and_reconciliation.rs`, `docs/openspec/specs/turn_engine/design.md`, `docs/openspec/peer-notes/m2-review-of-turn_engine.md`)
+- **Impact:** Medium (closes all 5 accepted findings from Machine 2's Linux & real-pack review [`origin/peer-notes-m2` @ `bdb0a66`, `0` Blockers, `0` Majors, `2` Medium, `4` Low], locks the `TurnStart`-only checkpoint boundary rule for Cut 12 `match_protocol`, and owner-merges Cut 11 into `origin/goal-mode` alongside Cut 17 @ `67a5bc4`)
+- **Related Findings:** `docs/openspec/peer-notes/m2-review-of-turn_engine.md` Findings 1–6 (`ACCEPTED` 1–5; `DEFERRED` 6)
+- **Decision:**
+  1. **Finding 1 (Medium — `ACCEPTED`):** Documented in both `design.md` §2.2.1 and `TurnEngine::from_world_unmodified` that resuming resets `TurnExecutionStage` to `TurnStart`, and locked the host checkpoint rule: take checkpoints/keyframes strictly at power-turn boundaries (`TurnStart`), never mid-turn.
+  2. **Finding 2 (Medium — `ACCEPTED`):** Resolve the single expected root `Cargo.toml` conflict by keeping both `crates/turn_engine` and `crates/europe_atlantic_harness` in `members` and `default-members`, then re-run combined verification.
+  3. **Finding 3 (Low — `ACCEPTED`):** Keep the strict `DEC-093` Option 1 fail-closed write-fence for v1 and clarify recovery in `TurnEngine` `# Poisoned Sessions` (replay from last clean checkpoint without the failing action).
+  4. **Finding 4 (Low — `ACCEPTED`):** Add one row in `design.md` §3.3 noting that `turn_engine` does not link `CampaignAction::DeclareWar` to scenario decision flags.
+  5. **Finding 5 (Low — `ACCEPTED`):** Deduplicate Turn-1 and Phase B capitulated-power skip loops into `skip_capitulated_powers` calling `advance_to_turn_cursor`, and move test-only `execute_attack_hex_step` into `unit_tests/attack_and_reconciliation.rs`.
+  6. **Finding 6 (Low — `DEFERRED`):** Defer splitting `tests/common/mod.rs` and `unit_tests/fixtures.rs` to keep audited test files untouched ahead of Cut 12 / Cut 13.
+- **Rationale:** Every accepted fix is tiny, clear, and removes real ambiguity for Cut 12 (`match_protocol` checkpoint boundary) and Cut 13 (`standard_ai`).
+- **Main Alternative & Trade-off:** Also split `tests/common/mod.rs` (Finding 6) or relax write-fence poisoning on domain `PreconditionFailed` errors (Finding 3 alt). Declined both to preserve our verified `DEC-093` fail-closed contract and avoid churning 16 already-audited test files.
+- **Affected Contracts / Cuts:** `turn_engine` (Cut 11 owner-merged into `origin/goal-mode`), `match_protocol` (Cut 12), `standard_ai` (Cut 13).
+- **How to Revisit:** Revisit `tests/common/mod.rs` layout if future cuts extend `turn_engine`'s test suite; revisit Finding 3/4 in `campaign_and_events` or `match_protocol` if playtesting warrants.
+
 
 
 

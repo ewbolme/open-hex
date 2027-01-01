@@ -134,6 +134,39 @@ fn run_round_start_campaign_events(
     Ok(events)
 }
 
+/// Advances past any capitulated active major powers (bounded by `major_powers.len()`) using
+/// [`advance_to_turn_cursor`], returning `true` iff at least one power was skipped.
+fn skip_capitulated_powers(
+    world: &mut WorldState,
+    cursor_turn: &mut u32,
+    cursor_side: &mut PlayableSide,
+    overflow_message: &'static str,
+) -> Result<bool, FowError> {
+    let mut skipped_any_power = false;
+    let max_skip_iterations = world.diplomacy_weather().major_powers.len();
+    for _ in 0..=max_skip_iterations {
+        if world.turn_meta().victor.is_some() {
+            break;
+        }
+        let current_power = world.turn_meta().active_power.clone();
+        if !is_power_capitulated(world, &current_power) {
+            break;
+        }
+        let next_cursor = compute_next_turn_cursor(world).map_err(FowError::from)?;
+        advance_to_turn_cursor(world, *cursor_turn, *cursor_side, &next_cursor)?;
+        *cursor_turn = next_cursor.turn;
+        *cursor_side = next_cursor.active_side;
+        skipped_any_power = true;
+    }
+
+    let entering_power = world.turn_meta().active_power.clone();
+    if world.turn_meta().victor.is_none() && is_power_capitulated(world, &entering_power) {
+        return Err(sim_fow_error(overflow_message));
+    }
+
+    Ok(skipped_any_power)
+}
+
 /// Executes Turn-1 initialization Steps 1–4 inside `FowSession::mutate_world` (`design.md` §2.3.1).
 pub(crate) fn run_turn_one_init(
     world: &mut WorldState,
@@ -142,25 +175,15 @@ pub(crate) fn run_turn_one_init(
     let mut events = run_round_start_campaign_events(world)?;
 
     if world.turn_meta().victor.is_none() {
-        let max_skip_iterations = world.diplomacy_weather().major_powers.len();
-        for _ in 0..=max_skip_iterations {
-            if world.turn_meta().victor.is_some() {
-                break;
-            }
-            let current_power = world.turn_meta().active_power.clone();
-            if !is_power_capitulated(world, &current_power) {
-                break;
-            }
-            let next_cursor = compute_next_turn_cursor(world).map_err(FowError::from)?;
-            run_land_turn_transition(world, &next_cursor).map_err(FowError::from)?;
-            expire_power_missions(world, &next_cursor.active_power).map_err(FowError::from)?;
-        }
+        let mut cursor_turn = world.turn_meta().turn;
+        let mut cursor_side = world.turn_meta().active_side;
+        let _ = skip_capitulated_powers(
+            world,
+            &mut cursor_turn,
+            &mut cursor_side,
+            "capitulated-power skip exceeded major power count on turn one",
+        )?;
         let opening_power = world.turn_meta().active_power.clone();
-        if world.turn_meta().victor.is_none() && is_power_capitulated(world, &opening_power) {
-            return Err(sim_fow_error(
-                "capitulated-power skip exceeded major power count on turn one",
-            ));
-        }
         let _ = start_power_economy_turn(world, &opening_power).map_err(FowError::from)?;
     }
 
@@ -289,29 +312,13 @@ pub(crate) fn run_end_turn_phase_b(
         return Ok(((), events, Vec::new()));
     }
 
-    let mut step_9_ran_for_active = false;
-    let max_skip_iterations = world.diplomacy_weather().major_powers.len();
-    for _ in 0..=max_skip_iterations {
-        if world.turn_meta().victor.is_some() {
-            break;
-        }
-        let current_power = world.turn_meta().active_power.clone();
-        if !is_power_capitulated(world, &current_power) {
-            break;
-        }
-        let next_cursor = compute_next_turn_cursor(world).map_err(FowError::from)?;
-        advance_to_turn_cursor(world, cursor_turn, cursor_side, &next_cursor)?;
-        cursor_turn = next_cursor.turn;
-        cursor_side = next_cursor.active_side;
-        step_9_ran_for_active = true;
-    }
-
+    let step_9_ran_for_active = skip_capitulated_powers(
+        world,
+        &mut cursor_turn,
+        &mut cursor_side,
+        "capitulated-power skip exceeded major power count during round rollover",
+    )?;
     let entering_power = world.turn_meta().active_power.clone();
-    if world.turn_meta().victor.is_none() && is_power_capitulated(world, &entering_power) {
-        return Err(sim_fow_error(
-            "capitulated-power skip exceeded major power count during round rollover",
-        ));
-    }
     let received_transferred_minor = events.iter().any(|annotated| {
         matches!(
             &annotated.event,

@@ -3,14 +3,23 @@
 //! `reconcile_captured_facilities` (`owner.is_none()` skip and deduplicated ascending `HexId`
 //! order) (`G-3`, `G-7`, `INV-4`, `INV-6`).
 
-use fog_of_war::FowErrorCode;
-use sim_core::{DomainEvent, HexCoord, NationId};
+use fog_of_war::{AnnotatedDomainEvent, FowError, FowErrorCode, RawCombatReport};
+use sim_core::{DomainEvent, HexCoord, NationId, UnitId, WorldState};
 
 use super::fixtures::{
     build_spent_supported_attack_world, compact_unit_test_world, slug,
     support_air_combat_mutated_wings,
 };
-use crate::{execute_attack_hex_step, precheck_attack_hex_inputs, reconcile_captured_facilities};
+use crate::{execute_attack_hex_fenced, precheck_attack_hex_inputs, reconcile_captured_facilities};
+
+/// Local test helper delegating to `execute_attack_hex_fenced` and discarding its poison flag.
+fn execute_attack_hex_step(
+    world: &mut WorldState,
+    attacker_id: &UnitId,
+    target_hex: HexCoord,
+) -> Result<(Vec<AnnotatedDomainEvent>, Vec<RawCombatReport>), FowError> {
+    execute_attack_hex_fenced(world, attacker_id, target_hex).map_err(|(error, _)| error)
+}
 
 /// Verifies `precheck_attack_hex_inputs` accepts valid combatants and rejects out-of-bounds
 /// targets, missing attackers, and unoccupied target hexes with `FowErrorCode::SimCoreError`

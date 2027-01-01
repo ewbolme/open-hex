@@ -239,14 +239,3 @@ pub(crate) fn execute_attack_hex_fenced(
     combat_reports.extend(ground_outcome.combat_reports);
     Ok((events, combat_reports))
 }
-
-/// Executes deliberate `AttackHex` combat-support setup, ground combat, and unconditional
-/// `clear_ground_attack_support` teardown (`design.md` §2.3.2).
-#[cfg(test)]
-pub(crate) fn execute_attack_hex_step(
-    world: &mut WorldState,
-    attacker_id: &UnitId,
-    target_hex: HexCoord,
-) -> Result<(Vec<AnnotatedDomainEvent>, Vec<RawCombatReport>), FowError> {
-    execute_attack_hex_fenced(world, attacker_id, target_hex).map_err(|(error, _)| error)
-}

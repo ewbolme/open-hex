@@ -46,7 +46,9 @@ use crate::reconciliation::{
 ///    `validate_action` as a liveness check.
 /// 3. Poisoning is terminal: callers must not rely on the infallible metadata/hash getters, take
 ///    checkpoints, or invoke `replay_steps(engine, &[])` on a poisoned [`TurnEngine`]. Recover
-///    solely from a clean checkpoint or action-only replay.
+///    solely from a clean checkpoint or by replaying the action log from the last clean checkpoint
+///    without the failing action (note: under the strict v1 write-fence, even domain errors whose
+///    individual contracts promise zero mutation latch poison when returned from an executor).
 #[derive(Debug)]
 pub struct TurnEngine {
     /// Authoritative `fog_of_war` session wrapping the owned `WorldState`.
@@ -223,8 +225,17 @@ impl TurnEngine {
         })
     }
 
-    /// Wraps an existing or checkpoint-restored `world` with zero mutation and empty per-side turn
-    /// log buffers.
+    /// Wraps an existing or checkpoint-restored `world` with zero mutation, empty per-side turn
+    /// log buffers, and `TurnExecutionStage::TurnStart`.
+    ///
+    /// # Checkpoint Boundary Rule
+    ///
+    /// Because [`TurnExecutionStage`] is not persisted inside [`WorldState`] or
+    /// [`sim_core::WorldStateHash`], resuming a mid-turn world resets the stage to `TurnStart`.
+    /// Hosts (such as `match_protocol`) must take checkpoints/keyframes strictly at power-turn
+    /// boundaries (`TurnStart`, immediately after [`TurnEngine::new`] or `end_turn`) — never
+    /// mid-turn — so replayed `BeginStage2`/`FinishStage2` steps never collide with
+    /// `StageViolation`.
     ///
     /// # Security (`CINV-2`, `RSK-134`)
     ///
