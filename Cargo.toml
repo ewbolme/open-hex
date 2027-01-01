@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/scenario_schema", "crates/sim_core", "crates/fog_of_war", "crates/ground_and_supply", "crates/tactical_executor", "crates/economy_and_production", "crates/campaign_and_events", "crates/xtask"]
-default-members = ["crates/scenario_schema", "crates/sim_core", "crates/fog_of_war", "crates/ground_and_supply", "crates/tactical_executor", "crates/economy_and_production", "crates/campaign_and_events"]
+members = ["crates/scenario_schema", "crates/sim_core", "crates/fog_of_war", "crates/ground_and_supply", "crates/tactical_executor", "crates/economy_and_production", "crates/campaign_and_events", "crates/europe_atlantic_harness", "crates/xtask"]
+default-members = ["crates/scenario_schema", "crates/sim_core", "crates/fog_of_war", "crates/ground_and_supply", "crates/tactical_executor", "crates/economy_and_production", "crates/campaign_and_events", "crates/europe_atlantic_harness"]
 
 [workspace.package]
 version = "0.1.0"
