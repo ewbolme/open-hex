@@ -1,27 +1,27 @@
 # Open-Hex Goal Progress
 
-- **Status:** **12 / 17 CUTS COMPLETE ON `origin/goal-mode` (`dd4e150`).** Cut 12 (`match_protocol`) design drafted & promoted on `cut-12-match-protocol` (`DEC-099`). Ready for `/sdd-egm-review match_protocol` (8-Goldfish Design Review Swarm).
-- **Timestamp:** 2026-12-31T22:25:00-06:00 (`2027-01-01T04:25:00Z`)
+- **Status:** **12 / 17 CUTS COMPLETE ON `origin/goal-mode` (`dd4e150`).** Cut 12 (`match_protocol`) Goldfish Design Review Iteration 1 remediated (`DEC-100`, 37/37 findings triaged). Ready for Iteration 2 Goldfish re-review.
+- **Timestamp:** 2026-12-31T22:45:00-06:00 (`2027-01-01T04:45:00Z`)
 - **Branch:** `cut-12-match-protocol` (branched from `goal-mode` @ `dd4e150`)
 - **Goal Starting Revision:** `34e307ae8fa875fc06806dafe28199ff6e4997ca`
 - **Cut 12 Starting Revision:** `dd4e150361b85ff949e22d3de4d1b9f217411709`
 - **Last Completed Cut:** **Cut 11 `turn_engine`** (peer-reviewed by Machine 2 @ `bdb0a66`, revised @ `b620675`, owner-merged `dd4e150`; `986/986` combined tests across `125` binaries + `3/3` NTFS junctions + `27/27` `xtask`!)
 - **Current Cut:** **Cut 12 `match_protocol`** (depends on `turn_engine`)
-- **Current Phase:** `/sdd-egm-design match_protocol` complete (`DEC-099`) — ready for `/sdd-egm-review match_protocol`
+- **Current Phase:** `/sdd-egm-review match_protocol` Iteration 1 remediated (`DEC-100`) — ready for Iteration 2 Goldfish re-review
 - **Active Workers:** None (zero running subagents)
 - **Test Lock State:** UNLOCKED (no `.test_lock.json`)
 - **Generated ABI Version:** `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` (151 files across 21 root DTOs in `packages/protocol-types/generated/` + `crates/tactical_executor/src/protocol_abi.rs`)
-- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-099`; next ID **`DEC-100`**)
+- **Decision Ledger:** `docs/openspec/elephant-decisions.md` (`DEC-001`–`DEC-100`; next ID **`DEC-101`**)
 
 ---
 
 ## Latest Quota Reading (`C:\Users\ericw\.gemini\bin\agy usage --json`)
 
-- **Checked At:** `2026-12-31T22:24:00-06:00` (`2027-01-01T04:24:00Z`) — **STRICT 10% QUOTA GUARD ACTIVE ACROSS ALL POOLS**
-  - `gemini-weekly`: **`76.72%` remaining**, resets `2027-01-07T22:00:39Z`
-  - `gemini-5h`: **`30.78%` remaining**, resets `2027-01-01T05:45:28Z`
+- **Checked At:** `2026-12-31T22:37:48-06:00` (`2027-01-01T04:37:48Z`) — **STRICT 10% QUOTA GUARD ACTIVE ACROSS ALL POOLS**
+  - `gemini-weekly`: **`74.62%` remaining**, resets `2027-01-07T22:00:39Z`
+  - `gemini-5h`: **`23.89%` remaining**, resets `2027-01-01T05:45:28Z`
   - `3p-weekly`: `60.53%` remaining, resets `2027-01-06T00:21:23Z`
-  - `3p-5h`: `100.00%` remaining, resets `2027-01-01T09:24:44Z`
+  - `3p-5h`: `100.00%` remaining, resets `2027-01-01T09:37:48Z`
 
 ---
 
@@ -40,7 +40,7 @@
 | 9 | `campaign_and_events` | `sim_core`, `fog_of_war` | **Completed & Verified (`VERIFIED`)** | `crates/campaign_and_events` (`1010cbf` -> `c506cfa`; `100/100` native + `2/2` `wasm32`, Machine 2 peer review addressed `DEC-087`) |
 | 10 | `naval_and_air_ops` | `sim_core`, `fog_of_war`, `ground_and_supply` | **Completed & Verified (`VERIFIED`)** *(Machine 2 owner-merged @ `9992cb9`)* | `crates/naval_and_air_ops` (`8f62e6e` -> peer note `15de632`/`f96c72f` -> Machine 2 revision `2f4869b`/`28e2aef` -> merged `9992cb9`; `173/173` native + `2/2` `wasm32`) |
 | 11 | `turn_engine` | `sim_core`, `fog_of_war`, `ground_and_supply`, `economy_and_production`, `campaign_and_events`, `naval_and_air_ops` | **Completed & Owner-Merged (`VERIFIED` on `origin/goal-mode`)** | `crates/turn_engine` (`b620675` after M2 review `bdb0a66`, `DEC-098`; `75/75` native + `2/2` `wasm32`) |
-| 12 | `match_protocol` | `turn_engine` | **In Progress (Design Promoted, Machine 1 on `cut-12-match-protocol`)** | `docs/openspec/specs/match_protocol/design.md` (`DEC-099`; entering `/sdd-egm-review`) |
+| 12 | `match_protocol` | `turn_engine` | **In Progress (`/sdd-egm-review` Iter 1 remediated, Machine 1 on `cut-12-match-protocol`)** | `docs/openspec/specs/match_protocol/design.md` (`DEC-099`, `DEC-100`; ready for Iter 2 re-review) |
 | 13 | `standard_ai` | `turn_engine`, `tactical_executor` | **Assigned to Machine 2** (`origin/cut-13-standard-ai`) | Review & push `m1-review-of-standard_ai.md` to branch; Machine 2 merges |
 | 14 | `wasm_bridge` | `scenario_schema`, `turn_engine`, `match_protocol`, `tactical_executor`, `standard_ai` | **Assigned to Machine 2** (`origin/cut-14-wasm-bridge`) | Review & push `m1-review-of-wasm_bridge.md` to branch; Machine 2 merges |
 | 15 | `map_renderer` | `wasm_bridge` | **Assigned to Machine 2** (`origin/cut-15-map-renderer`) | Review & push `m1-review-of-map_renderer.md` to branch; Machine 2 merges |
@@ -64,5 +64,5 @@
 
 ## Exact Next Action
 
-1. Execute `/sdd-egm-review match_protocol` (8-Goldfish Design Review Swarm) on `cut-12-match-protocol`, then `/sdd-egm-build match_protocol`.
+1. Check Quota Guard, then run `/sdd-egm-review match_protocol` Iteration 2 (`InitialFindingIdSeed: 38`, `ContextDocuments: ["docs/openspec/architecture_brief.md", "docs/openspec/specs/match_protocol/review_triage_log.md"]`) on `cut-12-match-protocol`.
 2. Watch `origin` for Machine 2's `cut-13-standard-ai` and subsequent UI branches (`cut-14-wasm-bridge`, `cut-15-map-renderer`, `cut-16-web-client`), reviewing each on its own branch without merging it.
