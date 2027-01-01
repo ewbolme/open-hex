@@ -1497,6 +1497,24 @@
 - **Affected Contracts / Cuts:** `match_protocol` tests only (`crates/match_protocol/tests/`).
 - **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 2 (`RepairBase = ad5bf4a`).
 
+### DEC-104 — Cut 12 (`match_protocol`) Cut-Local Design Amendments (`TEST-001`–`TEST-002`) & Test Audit Iter 2 Triage (`TEST-001`–`TEST-015`)
+- **Authority:** Elephant decision (delegated upfront by user — Mid-Build Cut-Local Design Amendment gate + Test Review Policy triage)
+- **Cut:** `match_protocol` (`docs/openspec/specs/match_protocol/design.md` `§2.2.5` & `§2.4`, plus strictly 7 test files under `crates/match_protocol/tests/`)
+- **Impact:** Low (pins two exact cut-local error-code mappings resolving `ESCALATE_SPEC_CONFLICT` with zero cross-cut or `architecture_brief.md` changes; resolves all 11 Iteration 2 Majors across strictly 7 files while leaving 12 clean files untouched)
+- **Related Findings:** `match_protocol` `test_audit_report.md` Iteration 2 (`ESCALATE_SPEC_CONFLICT`: `2` Blockers `TEST-001`–`TEST-002`, `11` Majors `TEST-003`–`TEST-013`, `1` active Nit `TEST-014`, `1` carryover Nit `TEST-015`; `0` compactions, `15/16` active files cleanly full-audited)
+- **Decision:**
+  1. **Cut-Local Amendments (`TEST-001` -> `G-5`, `INV-4`; `TEST-002` -> `G-2`, `INV-4`):**
+     - `§2.2.5` `MatchSession::end_turn`: Added `stage() != Stage2Strategic` (`InvalidBoundary`, matching `victory_points()`'s `Fow(StageViolation) -> InvalidBoundary` mapping) to `end_turn`'s pre-mutation barrier.
+     - `§2.4` `SaveContainer` Step 11: Explicitly pinned `contiguous 1-based 1..=header.turn_seq` to `InvalidFormat` (matching Step 9's structural sequence-order checks on `checkpoints`).
+     - Preserved `sdd_impl_status: NOT_STARTED` and all unchecked `[ ]` §4.1 deliverable rows.
+  2. **`ACCEPTED` (`TEST-003`–`TEST-013`):** Reused `red_worker_id` (`5dc185b7-c25c-4a09-ba9a-a7fb2117cc46`) across strictly 7 files (`replay_session.rs`, `wasm_parity.rs`, `save_container_validation.rs`, `cinv3_scanner.rs`, `save_container_framing_and_header.rs`, `pbem_bundles_and_hash_chain.rs`, `staff_dispatches.rs`) to close the unmasked `0 > lower_interior` & `higher_interior > lower_interior` recency probes + 1-entry `0`-before-`latest` admission (`TEST-003`), unmasked Step 9 endpoint checks (`TEST-004`), Step 11 `turn_records[0]` genesis anchor links (`TEST-005`), Step 3 omitted-key `memory_schema_version` (`TEST-006`), `match_id`/`idempotency_key` separator & empty-key checks (`TEST-007`), `Applied` import local sealed dispatch preservation (`TEST-008`), intermediate `post_state_hash`/pre-turn `campaign_turn`/failed-jump recency atomicity (`TEST-009`), open-turn `campaign_turn` mismatch (`TEST-010`), `oracle_engine`/`|bundle|` renames (`TEST-011`), and splitting the two multi-behavior LRU tests (`TEST-012`, `TEST-013`).
+  3. **`DEFERRED` (`TEST-014`, `TEST-015`):** Deferred both Nits on otherwise clean files (`session_lifecycle_and_privacy.rs` and `src/unit_tests/fixtures.rs`) per `procedural.md` Step 3.2 no-Nit-churn rule.
+- **Rationale:** Explicit error-code pins eliminate ambiguity without weakening existing tests, and scoping Round 2 strictly to 7 files maximizes delta-audit convergence to `APPROVED`.
+- **Main Alternative & Trade-off:** Relax `TEST-001`/`TEST-002` assertions to accept two error codes each. Declined because deterministic single error codes provide a cleaner public contract across `wasm_bridge`.
+- **Affected Contracts / Cuts:** Cut 12 `match_protocol` only (`G-2`, `G-5`, `INV-4`); zero cross-cut or `architecture_brief.md` changes.
+- **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 3 (`DesignAmended: true`, `AmendedRequirements: ["G-2", "G-5", "INV-4"]`).
+
+
 
 
 
