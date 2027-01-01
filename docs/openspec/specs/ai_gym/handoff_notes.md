@@ -1,0 +1,134 @@
+# Hand-off notes: `ai_gym`
+
+These notes are for the people and machines that use the gym after this cut: how to propose a
+candidate AI, what the gym measured on the real pack, what was unclear in its output, and what
+other cuts are asked to change.
+
+## How to propose a candidate AI from another machine
+
+A candidate is a commit that changes only `crates/standard_ai/src`. The gym builds a seat program
+from it and plays it against the other entries. Nothing of the candidate is merged.
+
+1. Fetch the branch that holds the gym (`cut-18-ai-gym`, later `goal-mode`) and start a branch of
+   your own from it, for example `ai-candidate-m1-<topic>`.
+2. Change files under `crates/standard_ai/src` only, and raise `AI_VERSION` in
+   `crates/standard_ai/src/lib.rs` so the tables tell the versions apart. Commit. A change to any
+   other path is not applied to the seat; the gym lists such files of `crates/standard_ai` as
+   `paths_not_applied`.
+3. Push the branch. That is the whole submission. Do not open a merge request for it.
+4. Whoever judges it fetches the branch and runs, from the repository root with `cargo` on the path:
+
+   ```bash
+   cargo build --release -p ai_gym
+   ```
+
+   ```bash
+   ./target/release/ai-gym tournament --entry v1=rev:974c1b5 --entry current=rev:<accepted commit> --entry candidate=rev:<your branch> --candidate candidate --scenario scenarios/europe_atlantic --seeds 1939..1946 --milestones docs/openspec/specs/ai_gym/milestones_draft.toml --format markdown --record-dir <scratch directory>
+   ```
+
+   `--candidate` plays only the candidate's games: both seatings against every other entry, and the
+   candidate against itself.
+5. You can run the same command yourself before pushing. The working tree must have no uncommitted
+   change under `crates/` (outside `crates/standard_ai/src`) or in the root manifests, because a
+   seat is built from commits.
+
+The gym writes only under `target/ai-gym` (built seats, one directory per pair of baseline commit
+and entry commit) and into the record directory you name. It never writes to the repository, and
+it never fetches. To clear the work directory, delete `target/ai-gym`; every seat is rebuilt when
+it is next needed. A build that was interrupted leaves a partial directory there, which the next
+build of the same seat replaces.
+
+## Reading a tournament table
+
+* **Pairing margin** is the comparison that counts. For each seed, the two entries play both
+  seatings; the seed margin is the first entry's victory points minus the second entry's, summed
+  over those two games, so a side's advantage in the pack cancels. The pairing margin is the sum
+  over the seeds. "seeds won a–b" counts seeds by the sign of that margin.
+* **"complete games n: X won a, Y won b"** counts games by the winning side's entry. While the
+  Allies win every game, this line reads 8 to 8 and says nothing; look at the margin.
+* **Milestones** are counted over an entry's self-play games only. A game between two different
+  entries shows its own "m of 12" in the games table.
+* **"no thresholds given: checks not run"** means the milestone file has no `[competence]` table.
+  The draft file has none on purpose; the Standard AI's cut sets the thresholds.
+* An entry that could not be built is listed under the excluded entries with the compiler's
+  message, and the tool still plays the others. A pairing with a forfeit carries the words
+  `proves nothing`.
+
+## What the build measured (2027-01-01, Linux, Ryzen 5 3600X, 12 threads, release build)
+
+| What | Result | Limit (G-8) |
+| :--- | :--- | :--- |
+| One real-pack game, 150 rounds, in process (`self` against `self`, seed 1939, snapshots every 10 rounds) | 266 s | the 60-minute limit assumes at most 240 s |
+| The same game through two process seats | 234 s, same final state hash and the same round figures | at most three times the in-process time |
+| Building a seat from a revision | 46 s for the first seat of a baseline, 13 s for the next | not counted |
+| Tournament of two entries, eight seeds, 32 games, 12 workers | 18 min 12 s, no forfeit | 60 min |
+| Candidate tournament, three entries, eight seeds, 40 games, 12 workers | 28 min 58 s, no forfeit | 75 min |
+| A run with an entry that does not build and a seat that never answers (round limit 6, time limit 2 s) | 14 s; exit code 1; no process left behind | |
+
+A single game alone takes 4 to 5 minutes. With 12 games at once on 6 cores each game takes 7 to
+10 minutes, so more workers than cores still pays, but less than twice. The candidate with more
+units on the map played the slowest games. For a first look at a candidate, four seeds are enough
+to see the direction; use the eight recorded seeds for a version that is to be committed.
+
+A candidate made in a separate clone and fetched as a branch was built and played with `git status`
+of the main working tree unchanged before and after. Pictures drawn from one record's snapshots
+agreed with that record's list of control changes and with its milestone report.
+
+## What was unclear in the output
+
+* "complete games 16: v1 won 8, ground won 8" stands beside "seeds won 0–8" and looks like a
+  contradiction. It counts games by the winner's entry, and the Allies won every game. Read the
+  margin and the seeds.
+* "may not recur" at the end of a forfeit line means that the fault is not repeatable: a second
+  run of the same game may end differently (a time limit, a seat that did not start).
+* A self-play block of an entry without one complete game still prints its whole milestone table,
+  all zeros.
+* With a round limit the milestones of later rounds read "not met" although the game never got
+  there. The note of each milestone in `ai-gym score` says so ("up to round 6, the last one
+  played"); the tournament table does not.
+* The compiler message of an entry that does not build is cut to one line of 500 characters. The
+  full text is in the JSON form.
+* In the hex snapshots a hex of a minor nation shows the major power it sides with as controller,
+  and a neutral country's hexes have no controller, like the sea. That is the engine's model, not a
+  fault of the record.
+
+## Limits to know
+
+* On targets other than Unix a child process of a killed seat may outlive it. On Unix the gym ends
+  the seat's whole process group.
+* A seat that no longer reads its input can outlive a run that was interrupted from the keyboard.
+  Check for `ai-gym seat` processes after an interrupted run.
+* `rev:` entries need `git`, `cargo` and `tar` on the path. Without `cargo` every `rev:` entry is
+  left out with the message "the program cargo cannot be run".
+* Use a release build of the tool for real-pack games. A debug build is about ten times slower.
+* A seat program is compiled with the baseline's copy of the gym, so a candidate must keep the
+  stable entry of the Standard AI (design §2.7): `play_power_turn`, the report's steps and four
+  diagnostics, and the error's code, message and steps.
+
+## Requests to other cuts
+
+* **`turn_engine` (Machine 1):** its design should name `ai_gym` as a match host (the referee and
+  the seats create engines), and the gym's referee as a native-only reader of `TurnEngine::world()`.
+  The gym uses both today.
+* **`scenario_schema`:** a public function that loads a playable scenario from a directory or an
+  archive path would remove the loader that the gym and the Standard AI's tool each carry. The gym
+  cannot take it from `standard_ai`, because it is compiled against older revisions of that crate.
+* **`standard_ai` (this machine):** move `milestones_draft.toml` into the harness as
+  `crates/europe_atlantic_harness/history/milestones.toml`, add the `[competence]` thresholds, and
+  reword its stable-entry items and goals to the gym's figures (gym design §2.7).
+
+## What the first tournaments showed about the game
+
+These are results of the first runs, recorded here because they decide what comes next. The
+entries were AI version 1 (`974c1b5`) and two candidates built from the once-over patches: the
+ground-war patch, and the ground-war and economy patches together.
+
+* The Allies won all 72 tournament games. No entry met more than 4 of the 12 milestones; in
+  self-play every entry met only H-4, H-6 and H-12 in all eight games.
+* The ground-war candidate beat version 1 on all eight seeds (pairing margin 2,470). The candidate
+  with the economy patch beat version 1 (5,400) and the ground-war candidate (5,030), again on all
+  eight seeds.
+* The records show a fault of the scenario pack, not of the AI: Warsaw falls between rounds 8 and
+  18 and Paris between rounds 33 and 46, yet Poland and France never capitulate, and Berlin changes
+  hands without Germany capitulating. The capitulation thresholds and events of the pack are the
+  first thing to correct.
