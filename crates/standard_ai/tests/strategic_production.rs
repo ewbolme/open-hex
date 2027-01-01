@@ -7,7 +7,7 @@
 mod common;
 
 use common::catalog::{ARMOR, BATTLESHIP, DESTROYER, FIGHTER, INFANTRY};
-use common::planning::{proposed_items, strategic_candidates};
+use common::planning::{planner_input, proposed_items, strategic_candidates};
 use common::scenario::{
     UK_MAIN, add_air_wing, add_ground_unit, add_port_ship, add_theater, at, front_bundle,
     give_hexes, hex_mut, major_nation, make_sea, set_british_factories, set_peace, slug, start,
@@ -114,6 +114,27 @@ fn an_empty_queue_is_filled_to_one_turn_of_work_plus_one() {
     let engine = start(producing_britain());
 
     assert_eq!(proposed_types(&engine).len(), FULL_QUEUE);
+}
+
+/// Capacity that would pay for only a part of one more item does not lengthen the queue.
+#[test]
+fn capacity_for_a_part_of_an_item_adds_no_item() {
+    let mut bundle = producing_britain();
+    set_british_factories(&mut bundle, 13);
+    let engine = start(bundle);
+    let stockpiles = &planner_input(&engine).view.economy.stockpiles;
+    let capacity = stockpiles["uk"].available_ic.get();
+    assert_ne!(
+        capacity % MAX_PRODUCTION_IC_PER_ITEM_PER_TURN,
+        0,
+        "fixture: {capacity} leaves a part of an item"
+    );
+
+    let full_items = usize::try_from(capacity / MAX_PRODUCTION_IC_PER_ITEM_PER_TURN);
+    assert_eq!(
+        proposed_types(&engine).len(),
+        full_items.expect("fixture: an item count") + 1
+    );
 }
 
 /// Items already queued count toward the length, so only the missing item is proposed.

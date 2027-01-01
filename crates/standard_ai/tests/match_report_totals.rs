@@ -8,16 +8,17 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use common::planning::{is_ground_attack, is_production_order, is_research, turn_options};
+use common::planning::{
+    count_actions, is_ground_attack, is_production_order, is_research, turn_options,
+};
 use common::scenario::{
     MATCH_SEED, add_decision, add_tech_track, at, major_nation, match_job, set_british_factories,
     set_ground_strength, short_war, small_war, start,
 };
 use fog_of_war::SimulationEngine;
 use scenario_schema::EventEffect;
-use sim_core::{BPS_SCALE, ScenarioBundle, TurnAction};
-use standard_ai::{MatchOptions, MatchSummary, PowerTurnReport, play_power_turn, run_match};
-use turn_engine::ReplayStep;
+use sim_core::{BPS_SCALE, ScenarioBundle};
+use standard_ai::{MatchOptions, MatchSummary, play_power_turn, run_match};
 
 /// Rounds of every game in this file, unless a side wins earlier.
 const ROUNDS: u32 = 2;
@@ -38,14 +39,6 @@ struct GameTotals {
     actions_by_power: BTreeMap<String, ActionCounts>,
 }
 
-/// Counts the actions in the steps of `report` for which `is_counted` holds.
-fn count_steps(report: &PowerTurnReport, is_counted: fn(&TurnAction) -> bool) -> u64 {
-    let steps = report.steps.iter();
-    steps
-        .filter(|step| matches!(step, ReplayStep::Action(action) if is_counted(action)))
-        .count() as u64
-}
-
 /// Plays the game on `bundle` turn by turn and adds up the reports.
 fn totals_by_hand(bundle: ScenarioBundle) -> GameTotals {
     let mut engine = start(bundle);
@@ -59,9 +52,9 @@ fn totals_by_hand(bundle: ScenarioBundle) -> GameTotals {
         totals.degraded_objectives += u64::from(report.degraded_objectives);
         let power = report.major_power_id.as_str().to_owned();
         let actions = totals.actions_by_power.entry(power).or_default();
-        actions.production_orders += count_steps(&report, is_production_order);
-        actions.research_investments += count_steps(&report, is_research);
-        actions.ground_attacks += count_steps(&report, is_ground_attack);
+        actions.production_orders += count_actions(&report.steps, is_production_order);
+        actions.research_investments += count_actions(&report.steps, is_research);
+        actions.ground_attacks += count_actions(&report.steps, is_ground_attack);
     }
     totals
 }

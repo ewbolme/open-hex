@@ -10,7 +10,7 @@ use standard_ai::{
     plan_strategic_turn, plan_theater, plan_theater_directives,
 };
 use tactical_executor::{GroundObjective, OperationalPosture};
-use turn_engine::TurnEngine;
+use turn_engine::{ReplayStep, TurnEngine};
 
 use super::scenario::{MATCH_SEED, UK_MAIN, commander_role, slug};
 
@@ -128,6 +128,15 @@ pub fn is_research(action: &TurnAction) -> bool {
             action: EconomyAction::InvestResearch { .. }
         }
     )
+}
+
+/// Counts the actions among `steps` for which `is_counted` holds; stage changes and ended turns are
+/// no actions.
+pub fn count_actions(steps: &[ReplayStep], is_counted: fn(&TurnAction) -> bool) -> u64 {
+    steps
+        .iter()
+        .filter(|step| matches!(step, ReplayStep::Action(action) if is_counted(action)))
+        .count() as u64
 }
 
 /// Returns the nation that holds `coord` as `view` shows it.

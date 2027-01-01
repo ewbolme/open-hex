@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::planning::{is_ground_attack, is_production_order, is_research};
+use common::planning::{count_actions, is_ground_attack, is_production_order, is_research};
 use common::scenario::{
     MATCH_SEED, add_decision, add_event, add_power, add_theater, at, attacking_britain_bundle,
     major_nation, make_sea, match_job, rectangle, set_peace, short_war, small_war, start,
@@ -14,7 +14,7 @@ use common::scenario::{
 };
 use fog_of_war::SimulationEngine;
 use scenario_schema::EventEffect;
-use sim_core::{NationId, PlayableSide, ScenarioBundle, TurnAction};
+use sim_core::{NationId, PlayableSide, ScenarioBundle};
 use standard_ai::{
     CapitulationRecord, MatchOptions, MatchOutcome, MatchSummary, PowerActivity, run_match,
 };
@@ -36,22 +36,9 @@ fn play_recorded(bundle: ScenarioBundle) -> MatchSummary {
     summary
 }
 
-/// Lists the actions of the kept step log.
-fn kept_actions(summary: &MatchSummary) -> Vec<&TurnAction> {
-    let steps = summary.steps.as_ref().expect("the step log is kept");
-    steps
-        .iter()
-        .filter_map(|step| match step {
-            ReplayStep::Action(action) => Some(action),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Counts the kept actions for which `is_counted` holds.
-fn count_actions(summary: &MatchSummary, is_counted: fn(&TurnAction) -> bool) -> u64 {
-    let actions = kept_actions(summary).into_iter();
-    actions.filter(|action| is_counted(action)).count() as u64
+/// Returns the kept step log.
+fn kept_steps(summary: &MatchSummary) -> &[ReplayStep] {
+    summary.steps.as_ref().expect("the step log is kept")
 }
 
 /// The record repeats the identifier and the seed of its job.
@@ -69,17 +56,20 @@ fn a_record_names_its_game() {
 fn totals_agree_with_the_step_log() {
     let summary = play_recorded(short_war());
 
-    let steps = summary.steps.as_ref().expect("the step log is kept");
+    let steps = kept_steps(&summary);
     let ended_turns = steps.iter().filter(|step| **step == ReplayStep::EndTurn);
     let won_in_mid_turn = steps.last() != Some(&ReplayStep::EndTurn);
     assert_eq!(
         summary.power_turns as usize,
         ended_turns.count() + usize::from(won_in_mid_turn)
     );
-    assert_eq!(summary.applied_actions, count_actions(&summary, |_| true));
+    assert_eq!(
+        summary.applied_actions,
+        count_actions(kept_steps(&summary), |_| true)
+    );
     assert_eq!(
         summary.ground_attacks,
-        count_actions(&summary, is_ground_attack)
+        count_actions(kept_steps(&summary), is_ground_attack)
     );
     assert!(summary.ground_attacks > 0, "Berlin is taken by force");
 }
@@ -124,11 +114,11 @@ fn activity_of_the_powers_adds_up_to_the_game() {
     );
     assert_eq!(
         total(|activity| activity.production_orders),
-        count_actions(&summary, is_production_order)
+        count_actions(kept_steps(&summary), is_production_order)
     );
     assert_eq!(
         total(|activity| activity.research_investments),
-        count_actions(&summary, is_research)
+        count_actions(kept_steps(&summary), is_research)
     );
 }
 
@@ -278,7 +268,7 @@ fn step_log_and_digests_are_kept_only_on_request() {
 fn the_kept_step_log_reproduces_the_final_values() {
     let summary = play_recorded(small_war());
 
-    let steps = summary.steps.as_ref().expect("the step log is kept");
+    let steps = kept_steps(&summary);
     let (engine, outcome) =
         replay_from_static_scenario(static_scenario(small_war()), MATCH_SEED, steps)
             .expect("the log can be replayed");
