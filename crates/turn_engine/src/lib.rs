@@ -33,5 +33,6 @@ pub use replay::{ReplayOutcome, ReplayStep, replay_from_static_scenario, replay_
 pub(crate) use lifecycle::has_epoch_headroom;
 #[cfg(test)]
 pub(crate) use reconciliation::{
-    execute_attack_hex_step, precheck_attack_hex_inputs, reconcile_captured_facilities,
+    execute_attack_hex_fenced, execute_attack_hex_step, precheck_attack_hex_inputs,
+    reconcile_captured_facilities,
 };
