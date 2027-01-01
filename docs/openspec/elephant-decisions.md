@@ -1541,6 +1541,23 @@
 - **Affected Contracts / Cuts:** `match_protocol` (Step 4 Green starting now).
 - **How to Revisit:** Any real regression or coverage gap surfaced by Step 5 Code Critic will be covered via additive Step 5.3 Red regression tests.
 
+### DEC-107 — Cut 12 (`match_protocol`) Step 4c Practical Verification & Confirmation 2 Approval
+- **Authority:** Elephant decision (delegated upfront by user — `/sdd-egm-build` Step 4 Confirmation 2 gate)
+- **Cut:** `match_protocol` (`crates/match_protocol/src/{lib,error,wire,scanner,hash_chain,codec,session,replay}.rs`)
+- **Impact:** Medium (commits verified first-pass Green implementation passing 100% of native, `wasm32`, clippy, fmt, doc, workspace, NTFS junction, `xtask check`, and real `scenarios/europe_atlantic` Step 4c practical verification checks, advancing Cut 12 to Step 5 7-lens Code Critic swarm)
+- **Related Findings:** `TEST_LOCK_VERIFIED` (`19` files intact, `LOCK_DIGEST = 74648a029f92b768959bde589808eac8730a25032aa64984e9659bad08f33a11`); native `93/93` PASS; `wasm32-unknown-unknown` `4/4` PASS; `fmt`, native & `wasm32` `clippy -D warnings`, `rustdoc -D warnings` PASS; full workspace `default-members` tests PASS; `scenario_schema` `3/3` + `xtask` `5/5` Windows NTFS junctions PASS; `xtask check` PASS (`151` files, `PROTOCOL_ABI_VERSION` unchanged)
+- **Decision:**
+  1. Recorded real `scenarios/europe_atlantic` (`192×108`, 20,736 hexes) Step 4c practical probe results (disposable `examples/practical_probe.rs`, deleted after run):
+     - Played 5 real power turns (`france`, `uk`, `usa`, `ussr`, `germany`) with real dispatches and memory envelopes.
+     - `OHSV` save across 6 checkpoints + 5 dispatches + 5 memories compressed to **270,309 bytes (~264 KiB)** (~75× compression vs. ~20.3 MiB uncompressed canonical JSON) and reloaded with bit-identical `WorldStateHash` (`7ecb54574575141630568814d97c4ea7ba7bc92ed597ac43587b8523b43bbd1f`) and `latest_chain_hash`.
+     - Two-peer `PbemTurnBundle` JSON exchange (`718–722` bytes per turn) produced `Applied` + idempotent `AlreadyApplied` and bit-identical final hashes.
+     - `ReplaySession` measured **~3.39 MiB** per canonical JSON `WorldDynamicState` keyframe (`3,386,580`–`3,386,840` bytes); `DEFAULT_REPLAY_CACHE_BYTES` (`16 MiB`) held `4` keyframes (`13.55 MiB`, `3` hits / `0` misses), and a constrained `5,080,464` B budget held `1` keyframe (`3,386,840` B, `1` miss after eviction), confirming bounded Wasm RAM behavior.
+  2. Approved Confirmation 2 (`1. Proceed to Code Critic Swarm (Recommended)`), committed the verified production implementation, and advanced to Step 5 `sdd_egm_synthesizer_code_critic`.
+- **Rationale:** Every automated native, `wasm32`, workspace, lint, doc, ABI, and real-scenario practical verification check passed with zero warnings and zero edits to locked tests or upstream crates.
+- **Main Alternative & Trade-off:** Increase `DEFAULT_REPLAY_CACHE_BYTES` above `16 MiB` for large `europe_atlantic` replays. Declined for v1 because holding 4 full keyframes in `16 MiB` already achieved 100% hit rate during adjacent scrubbing while keeping Wasm RAM modest; revisit in Cut 14/16 only if profiling shows thrashing.
+- **Affected Contracts / Cuts:** `match_protocol` (Step 5 Code Critic starting now); informational sizing note for `wasm_bridge` (Cut 14) / `web_client` (Cut 16).
+- **How to Revisit:** Step 5 Code Critic will independently audit all 8 production files; `DEFAULT_REPLAY_CACHE_BYTES` remains caller-configurable on `ReplaySession` constructors.
+
 
 
 
