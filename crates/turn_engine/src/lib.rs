@@ -10,13 +10,13 @@ mod unit_tests;
 use std::sync::Arc;
 
 use fog_of_war::{
-    ApplyActionError, ApplyActionResult, CombatReportLog, EndTurnResult, FowError, FowErrorCode,
-    FowView, ObserverView, RenderSlice, SimulationEngine, Stage2ValidationView, TheaterFowSlice,
-    TurnEventLog, TurnExecutionStage, ValidationError,
+    AnnotatedDomainEvent, ApplyActionError, ApplyActionResult, CombatReportLog, EndTurnResult,
+    FowError, FowErrorCode, FowView, ObserverView, RawCombatReport, RenderSlice, SimulationEngine,
+    Stage2ValidationView, TheaterFowSlice, TurnEventLog, TurnExecutionStage, ValidationError,
 };
 use sim_core::{
-    CommandNodeId, HexRect, MajorPowerId, PlayableSide, RoleTopology, ScenarioBundle, SideId,
-    StaticScenario, TurnAction, WorldState, WorldStateHash,
+    CommandNodeId, DomainEvent, HexCoord, HexId, HexRect, MajorPowerId, PlayableSide, RoleTopology,
+    ScenarioBundle, SideId, StaticScenario, TurnAction, UnitId, WorldState, WorldStateHash,
 };
 
 /// Closed, strictly non-reflecting failure classification returned by [`TurnEngine`] constructors
@@ -202,6 +202,17 @@ impl TurnEngine {
     pub fn victory_points(&self) -> Result<(i64, i64), TurnEngineError> {
         unimplemented!("turn_engine not yet implemented")
     }
+
+    /// Passes a post-write closure `outcome` through `TurnEngine`'s fail-closed write-fence,
+    /// latching `poisoned = true` on any returned [`FowError`].
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn run_write_fenced<T>(
+        &mut self,
+        outcome: Result<T, FowError>,
+    ) -> Result<T, FowError> {
+        let _ = outcome;
+        unimplemented!("turn_engine not yet implemented")
+    }
 }
 
 impl SimulationEngine for TurnEngine {
@@ -352,5 +363,42 @@ pub fn replay_from_static_scenario(
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn has_epoch_headroom(world_epoch: u64) -> bool {
     let _ = world_epoch;
+    unimplemented!("turn_engine not yet implemented")
+}
+
+/// Runs the four read-only deliberate `AttackHex` pre-checks (`hex_id`, live attacker/defender
+/// `strength_bps > 0`, `effective_ground_stats`, and target `weather_zones`) prior to invoking
+/// combat support (`design.md` §2.3.2).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn precheck_attack_hex_inputs(
+    world: &WorldState,
+    attacker_id: &UnitId,
+    target_hex: HexCoord,
+) -> Result<HexId, FowError> {
+    let _ = (world, attacker_id, target_hex);
+    unimplemented!("turn_engine not yet implemented")
+}
+
+/// Executes deliberate `AttackHex` combat-support setup, ground combat, and unconditional
+/// `clear_ground_attack_support` teardown (`design.md` §2.3.2).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn execute_attack_hex_step(
+    world: &mut WorldState,
+    attacker_id: &UnitId,
+    target_hex: HexCoord,
+) -> Result<(Vec<AnnotatedDomainEvent>, Vec<RawCombatReport>), FowError> {
+    let _ = (world, attacker_id, target_hex);
+    unimplemented!("turn_engine not yet implemented")
+}
+
+/// Reconciles distinct captured port/airfield `HexId`s from `events` in ascending `HexId` order
+/// against live post-step ownership, skipping hexes whose live owner is `None` (`design.md`
+/// §2.3.4 Item 1).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn reconcile_captured_facilities(
+    world: &mut WorldState,
+    events: &[DomainEvent],
+) -> Result<Vec<AnnotatedDomainEvent>, FowError> {
+    let _ = (world, events);
     unimplemented!("turn_engine not yet implemented")
 }
