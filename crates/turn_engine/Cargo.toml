@@ -1,0 +1,23 @@
+[package]
+name = "turn_engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sim_core = { path = "../sim_core" }
+fog_of_war = { path = "../fog_of_war" }
+ground_and_supply = { path = "../ground_and_supply" }
+economy_and_production = { path = "../economy_and_production" }
+campaign_and_events = { path = "../campaign_and_events" }
+naval_and_air_ops = { path = "../naval_and_air_ops" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+scenario_schema = { path = "../scenario_schema" }
+fog_of_war = { path = "../fog_of_war", features = ["testkit"] }
+tactical_executor = { path = "../tactical_executor" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-test = { workspace = true }

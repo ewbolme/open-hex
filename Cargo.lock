@@ -854,6 +854,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "turn_engine"
+version = "0.1.0"
+dependencies = [
+ "campaign_and_events",
+ "economy_and_production",
+ "fog_of_war",
+ "ground_and_supply",
+ "naval_and_air_ops",
+ "scenario_schema",
+ "sim_core",
+ "tactical_executor",
+ "thiserror",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
