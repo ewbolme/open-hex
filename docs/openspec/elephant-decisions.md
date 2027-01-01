@@ -1371,6 +1371,17 @@
 - **Affected Contracts / Cuts:** `turn_engine` (Step 4 Elephant implementation starting now).
 - **How to Revisit:** Any real test or design mismatch discovered during Step 4/4c goes through Step 4.5 or Mid-Build Design Amendment; production code will be independently audited by Step 5 7-lens Code Critic Swarm.
 
+### DEC-095 — Cut 11 (`turn_engine`) Confirmation 2 Approval & Step 5 Code Critic Swarm Handoff
+- **Authority:** Elephant decision (delegated upfront by user — `/sdd-egm-build` Step 4 Confirmation 2 gate)
+- **Cut:** `turn_engine` (`crates/turn_engine/src/{lib,error,reconciliation,lifecycle,engine,replay}.rs`, committed at `608d7df`)
+- **Impact:** Medium (closes Step 4 Green implementation cleanly on the very first compile with `0` locked-test edits, `0` upstream crate edits, and `0` `packages/**` edits, and advances Cut 11 to Step 5 7-lens Code Critic Swarm Iteration 1)
+- **Related Findings:** `TEST_LOCK_VERIFIED` (`16` files intact, `LOCK_DIGEST = 068aea34238116c653cf42102d52215f688c8458c7dafc24d1f0febee0053a57`); `cargo test -j 8 -p turn_engine` **`72/72` PASS** (11 binaries); `cargo test -j 8 --target wasm32-unknown-unknown -p turn_engine --test wasm_parity` **`2/2` PASS** (`0.27s`, bit-identical pinned SHA-256 digests); `cargo test -j 8 -- --skip windows_` **`827/827` PASS** across `104` binaries; `scenario_schema` `windows_` NTFS junction tests **`2/2` PASS**; `cargo fmt --all -- --check` PASS; native & `wasm32` `clippy -D warnings` PASS (`0` warnings); `RUSTDOCFLAGS=-D warnings cargo doc` PASS; `xtask check` PASS (`151` files, `PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a` unchanged)
+- **Decision:** Approved Confirmation 2 (`1. Proceed to Code Critic Swarm (Recommended)`), kept `cut-11-turn-engine` cleanly scoped (deferring merge of `origin/goal-mode` @ `67a5bc4` containing Machine 2's owner-merged Cut 17 until Cut 11's own owner-merge after Step 6 + Machine 2 peer review), and dispatched fresh `sdd_egm_synthesizer_code_critic` Iteration 1 over all 7 Cut 11 production/manifest files with strict anti-contamination hygiene.
+- **Rationale:** Every native, `wasm32`, contract, doc, lint, and test-lock check passed 100% on the first run; independent 7-lens Code Critic audit is the mandatory next gate.
+- **Main Alternative & Trade-off:** Merge `origin/goal-mode` @ `67a5bc4` mid-Cut-11 to soak `scenarios/europe_atlantic`. Declined to keep Cut 11's diff, `.test_lock.json`, and Code Critic audit cleanly scoped to `turn_engine`; `scenarios/europe_atlantic` end-to-end soak will run in cross-cut verification after Cut 11 lands on `origin/goal-mode`.
+- **Affected Contracts / Cuts:** `turn_engine` (Step 5 Code Critic starting now).
+- **How to Revisit:** Any finding surfaced by Code Critic Iteration 1 will be triaged under Code Review Policy before Confirmation 3.
+
 
 
 
