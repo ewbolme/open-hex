@@ -1,4 +1,5 @@
-//! The library side of `regenerate-map`, with its exit status and message, run on a scratch directory (design §2.4).
+//! The library side of `regenerate-map`, with its exit status and message, run on a
+//! scratch directory (design §2.4).
 
 #![cfg(not(target_arch = "wasm32"))]
 

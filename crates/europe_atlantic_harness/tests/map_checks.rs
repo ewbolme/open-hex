@@ -27,17 +27,24 @@ fn add_sea_zone(pack: &mut LoadedPack, zone: &str) -> SeaZoneId {
     zone_id
 }
 
+/// Tells whether a hex and all of its neighbours are land and satisfy a condition.
+fn is_inland(
+    pack: &LoadedPack,
+    (coord, hex): &(HexCoord, HexDef),
+    condition: fn(&HexDef) -> bool,
+) -> bool {
+    let is_suitable = |candidate: &HexDef| candidate.terrain.is_land() && condition(candidate);
+    is_suitable(hex)
+        && neighbours(pack, *coord)
+            .iter()
+            .all(|(_, neighbour)| is_suitable(neighbour))
+}
+
 /// Finds a land hex that satisfies a condition together with all of its neighbours.
 fn inland_hex(pack: &LoadedPack, condition: fn(&HexDef) -> bool) -> HexCoord {
     hexes(pack)
         .into_iter()
-        .find(|(coord, hex)| {
-            hex.terrain.is_land()
-                && condition(hex)
-                && neighbours(pack, *coord)
-                    .iter()
-                    .all(|(_, neighbour)| neighbour.terrain.is_land() && condition(neighbour))
-        })
+        .find(|place| is_inland(pack, place, condition))
         .expect("the map has such an inland hex")
         .0
 }
@@ -181,29 +188,57 @@ fn dig_lake_without_port(pack: &mut LoadedPack) -> String {
     flood(pack, lake, "hidden_lake")
 }
 
-/// Floods one inland hex and builds a port beside it, which has water but no way out to sea.
+/// Returns the sea zone beside a hex, or nothing when it touches no sea or several zones.
+fn only_sea_zone_beside(pack: &LoadedPack, coord: HexCoord) -> Option<SeaZoneId> {
+    let beside = neighbours(pack, coord).into_iter();
+    let mut zones = beside.filter_map(|(_, hex)| hex.sea_zone_id);
+    let zone = zones.next()?;
+    zones.all(|other| other == zone).then_some(zone)
+}
+
+/// Floods a hex two steps or more from every sea and builds a port beside it, which has water but
+/// no way out to sea.
 fn dig_lake_with_port(pack: &mut LoadedPack) -> String {
-    let lake = inland_hex(pack, |hex| hex.port_level == 0);
-    flood(pack, lake, "hidden_lake");
+    let (lake, _) = hexes(pack)
+        .into_iter()
+        .find(|place| {
+            is_inland(pack, place, |_| true)
+                && neighbours(pack, place.0)
+                    .iter()
+                    .all(|shore| is_inland(pack, shore, |_| true))
+        })
+        .expect("the map has land two steps from every sea");
+    let zone = flood(pack, lake, "hidden_lake");
     let (shore, _) = neighbours(pack, lake)[0];
+    assert_eq!(only_sea_zone_beside(pack, shore), Some(slug(&zone)));
     edit_hex(pack, shore, |hex| hex.port_level = 1);
     hex_label(shore)
 }
 
-/// Floods a hex of a closed water's shore. The new bay is not a closed water itself, and only the
-/// ports of the closed water reach it, which do not count as open-sea ports.
+/// Builds a port on a closed water and floods another hex of its shore, away from every other
+/// port. The new bay is not a closed water itself, and the built port reaches it but does not
+/// count as an open-sea port.
 fn dig_bay_of_a_closed_water(pack: &mut LoadedPack) -> String {
     let closed_waters = released_source().closed_waters;
-    let (shore, _) = hexes(pack)
+    let shores: Vec<(HexCoord, SeaZoneId)> = hexes(pack)
         .into_iter()
         .filter(|(_, hex)| hex.terrain.is_land() && hex.port_level == 0)
-        .find(|(coord, _)| {
-            let beside = neighbours(pack, *coord).into_iter();
-            let mut seas = beside.filter_map(|(_, hex)| hex.sea_zone_id).peekable();
-            seas.peek().is_some() && seas.all(|zone| closed_waters.contains(&zone))
+        .filter(|(coord, _)| {
+            let beside = neighbours(pack, *coord);
+            beside.iter().all(|(_, hex)| hex.port_level == 0)
         })
-        .expect("a closed water has a shore away from the open sea");
-    flood(pack, shore, "hidden_bay")
+        .filter_map(|(coord, _)| Some((coord, only_sea_zone_beside(pack, coord)?)))
+        .filter(|(_, zone)| closed_waters.contains(zone))
+        .collect();
+    let [(bay, water), other_shores @ ..] = shores.as_slice() else {
+        panic!("a closed water has a shore away from the open sea");
+    };
+    let (port, _) = other_shores
+        .iter()
+        .find(|(_, zone)| zone == water)
+        .expect("the closed water has a second shore hex");
+    edit_hex(pack, *port, |hex| hex.port_level = 1);
+    flood(pack, *bay, "hidden_bay")
 }
 
 /// Checks ports without a way to the open sea and waters that no open-sea port reaches.

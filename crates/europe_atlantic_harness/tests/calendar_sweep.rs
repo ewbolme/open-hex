@@ -7,15 +7,13 @@ mod common;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
+use common::event_fixtures::{accept_or_decline, plain_event};
 use common::{released_pack, slug, try_released_pack};
 use europe_atlantic_harness::{
     CalendarSweepReport, HarnessLists, HistoryEvent, LoadedPack, run_calendar_sweep,
 };
 use ground_and_supply::calendar_date_for_turn;
-use scenario_schema::{
-    CalendarSpec, ConditionExpr, DecisionOptionDef, DecisionSpec, DeclarativeEventDef, EventEffect,
-    EventId,
-};
+use scenario_schema::{CalendarSpec, ConditionExpr, DeclarativeEventDef, EventEffect, EventId};
 
 /// Sweep of the released pack, run once for all tests of this file.
 static RELEASED_SWEEP: LazyLock<Result<CalendarSweepReport, String>> =
@@ -99,16 +97,6 @@ fn each_conditional_event_fires_or_is_reported_as_not_reached() {
     }
 }
 
-/// Builds an event without effects.
-fn plain_event(condition: ConditionExpr) -> DeclarativeEventDef {
-    DeclarativeEventDef {
-        one_shot: true,
-        condition,
-        decision_prompt: None,
-        effects: Vec::new(),
-    }
-}
-
 /// Sweeps the pack, shortened to 12 rounds, with more events, all listed as conditional.
 fn sweep_with_events(events: Vec<(&str, DeclarativeEventDef)>) -> CalendarSweepReport {
     let mut pack = released_pack();
@@ -151,24 +139,17 @@ fn sweep_reports_a_conditional_event_that_is_never_reached() {
 /// flag that a follow-up event waits for, and returns the rounds in which the follow-up fired.
 fn follow_up_rounds(default_option: &str) -> Vec<u32> {
     let flag = "offer_accepted".to_owned();
-    let option = |label: &str, effects| DecisionOptionDef {
-        label_key: label.to_owned(),
-        effects,
-    };
     let accept_effect = EventEffect::SetDecisionFlag {
         flag: flag.clone(),
         value: true,
     };
-    let decision = DecisionSpec {
-        target_major_power: slug("uk"),
-        prompt_key: "The United Kingdom decides whether to accept the offer.".to_owned(),
-        default_option_id: slug(default_option),
-        options: [
-            (slug("accept"), option("Accept.", vec![accept_effect])),
-            (slug("decline"), option("Decline.", Vec::new())),
-        ]
-        .into(),
-    };
+    let decision = accept_or_decline(
+        "uk",
+        "The United Kingdom decides whether to accept the offer.",
+        default_option,
+        vec![accept_effect],
+        "Decline the offer.",
+    );
     let offer = DeclarativeEventDef {
         decision_prompt: Some(decision),
         ..plain_event(ConditionExpr::TurnAtLeast { turn: 2 })

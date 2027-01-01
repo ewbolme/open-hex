@@ -6,12 +6,13 @@ mod common;
 
 use std::collections::BTreeMap;
 
+use common::event_fixtures::{accept_or_decline, first_decision};
 use common::{
     PackFault, assert_faults_are_found, city, edit_hex, first_sea_zone, released_pack,
     run_release_check, slug,
 };
 use europe_atlantic_harness::{AuthoringCheck, LoadedPack};
-use scenario_schema::{DecisionOptionDef, DecisionSpec, ScenarioError, WeatherZoneDef};
+use scenario_schema::{ScenarioError, WeatherZoneDef};
 
 /// A prompt of 120 bytes that names the deciding power and the option taken on expiry.
 const LONGEST_PROMPT: &str = "The USSR decides whether to accept the offer; if it gives no answer by the end of this round, it will decline the offer.";
@@ -37,27 +38,8 @@ fn first_weather_zone(pack: &mut LoadedPack) -> (String, &mut WeatherZoneDef) {
 /// Replaces the first decision of the pack by a sound one with the given prompt and the given
 /// label of its default option, and returns the identifier of its event.
 fn set_decision_text(pack: &mut LoadedPack, prompt: &str, default_label: &str) -> String {
-    let (event, decision) = pack
-        .bundle
-        .events
-        .events
-        .iter_mut()
-        .find_map(|(event, definition)| Some((event, definition.decision_prompt.as_mut()?)))
-        .expect("the pack has a decision");
-    let option = |label: &str| DecisionOptionDef {
-        label_key: label.to_owned(),
-        effects: Vec::new(),
-    };
-    *decision = DecisionSpec {
-        target_major_power: slug("ussr"),
-        prompt_key: prompt.to_owned(),
-        default_option_id: slug("decline"),
-        options: [
-            (slug("accept"), option("Accept the offer.")),
-            (slug("decline"), option(default_label)),
-        ]
-        .into(),
-    };
+    let (event, decision) = first_decision(pack);
+    *decision = accept_or_decline("ussr", prompt, "decline", Vec::new(), default_label);
     event.to_string()
 }
 

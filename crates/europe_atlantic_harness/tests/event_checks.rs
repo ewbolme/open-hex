@@ -5,14 +5,13 @@
 
 mod common;
 
+use common::event_fixtures::{accept_or_decline, plain_event};
 use common::{assert_names_item, major, released_pack, slug};
 use europe_atlantic_harness::{
     AuthoringCheck, AuthoringFailure, HarnessLists, HistoryEvent, LoadedPack, run_authoring_check,
 };
 use ground_and_supply::CalendarDate;
-use scenario_schema::{
-    ConditionExpr, DecisionOptionDef, DecisionSpec, DeclarativeEventDef, EventEffect,
-};
+use scenario_schema::{ConditionExpr, EventEffect};
 
 /// Flag that only an option of the added decision sets.
 const DECISION_FLAG: &str = "offer_accepted";
@@ -74,38 +73,22 @@ fn set_flag(flag: &str, value: bool) -> EventEffect {
 
 /// Adds a one-time event without effects.
 fn add_event(pack: &mut LoadedPack, event: &str, condition: ConditionExpr) {
-    let definition = DeclarativeEventDef {
-        one_shot: true,
-        condition,
-        decision_prompt: None,
-        effects: Vec::new(),
-    };
-    pack.bundle.events.events.insert(slug(event), definition);
+    let events = &mut pack.bundle.events.events;
+    events.insert(slug(event), plain_event(condition));
 }
 
 /// Adds a listed decision of the USSR whose option to accept sets [`DECISION_FLAG`].
 fn add_decision(pack: &mut LoadedPack, lists: &mut HarnessLists) {
     add_event(pack, "added_offer", has_fallen("france"));
     lists.conditional_events.insert(slug("added_offer"));
-    let option = |label: &str, effects| DecisionOptionDef {
-        label_key: label.to_owned(),
-        effects,
-    };
     let added_offer = pack.bundle.events.events.get_mut("added_offer");
-    added_offer.expect("the offer was added").decision_prompt = Some(DecisionSpec {
-        target_major_power: slug("ussr"),
-        prompt_key: "The USSR decides whether to accept the offer, which it declines by default."
-            .to_owned(),
-        default_option_id: slug("decline"),
-        options: [
-            (
-                slug("accept"),
-                option("Accept the offer.", vec![set_flag(DECISION_FLAG, true)]),
-            ),
-            (slug("decline"), option("Decline the offer.", Vec::new())),
-        ]
-        .into(),
-    });
+    added_offer.expect("the offer was added").decision_prompt = Some(accept_or_decline(
+        "ussr",
+        "The USSR decides whether to accept the offer, which it declines by default.",
+        "decline",
+        vec![set_flag(DECISION_FLAG, true)],
+        "Decline the offer.",
+    ));
 }
 
 /// Runs the Events check on the released pack and lists after an edit of both.

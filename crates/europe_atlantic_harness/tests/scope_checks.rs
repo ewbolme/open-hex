@@ -8,6 +8,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
+use common::event_fixtures::first_decision;
 use common::{
     PackFault, city, edit_hex, hex_label, hexes, minor, released_pack, run_release_check, slug,
 };
@@ -305,13 +306,7 @@ fn scope_check_finds_an_incomplete_economy_technology_or_event_list() {
 
 /// Leaves the first decision of the pack with one option.
 fn take_choice_away(pack: &mut LoadedPack) -> String {
-    let (event, decision) = pack
-        .bundle
-        .events
-        .events
-        .iter_mut()
-        .find_map(|(event, definition)| Some((event, definition.decision_prompt.as_mut()?)))
-        .expect("the pack has a decision");
+    let (event, decision) = first_decision(pack);
     keep(&mut decision.options, 1);
     event.to_string()
 }

@@ -210,6 +210,7 @@ fn land_belongs_to_its_owner_of_september_1939() {
         ("Cape Juby", 27.95, -12.92, Some(minor("spain"))),
         ("the Spanish Sahara", 26.74, -11.67, Some(minor("spain"))),
         ("Fuerteventura", 28.40, -14.00, Some(minor("spain"))),
+        ("Lanzarote", 29.00, -13.60, Some(minor("spain"))),
         ("Madeira", 32.75, -17.00, Some(minor("portugal"))),
         ("Palestine", 31.77, 35.21, Some(major("uk"))),
         ("Transjordan", 31.95, 35.93, Some(major("uk"))),
@@ -234,6 +235,7 @@ fn land_belongs_to_its_owner_of_september_1939() {
 fn land_in_the_american_coast_block_belongs_to_the_uk_or_the_usa() {
     let pack = released_pack();
     let expected_owners = [
+        ("Newfoundland", 48.50, -56.00, Some(major("uk"))),
         ("New Brunswick", 46.50, -66.30, Some(major("uk"))),
         ("New England", 43.50, -71.80, Some(major("usa"))),
     ];

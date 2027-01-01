@@ -1,9 +1,11 @@
 //! Helpers shared by the native tests: the loaded pack, hex lookups and edits on a copy of it,
-//! the assertion for a rejected pack, the named places, and a small map source.
+//! the assertion for a rejected pack, events and decisions, the named places, and a small map
+//! source.
 
 // Each test binary uses a different subset of these helpers.
 #![allow(dead_code)]
 
+pub mod event_fixtures;
 pub mod named_places;
 pub mod scratch_directory;
 pub mod small_source;
