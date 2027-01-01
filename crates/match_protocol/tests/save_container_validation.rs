@@ -13,8 +13,8 @@ use common::{
     alternate_sandbox_bundle, build_synthetic_multi_turn_save, build_synthetic_turn_zero_save,
     compress_raw_deflate_level_6, compute_expected_genesis_chain_hash,
     make_raw_memory_envelope_json, mid_turn_victory_action, mid_turn_victory_bundle,
-    pack_raw_save_frame, recompute_save_chain_hashes, repack_save_container, sandbox_bundle,
-    sha256_digest_hex, slug,
+    pack_raw_save_frame, recompute_save_chain_hashes, recompute_save_chain_hashes_from,
+    repack_save_container, retain_checkpoints, sandbox_bundle, sha256_digest_hex, slug,
 };
 use match_protocol::{
     MatchProtocolErrorCode, MatchSession, ProtocolReplayStep, SAVE_CONTAINER_MAGIC,
@@ -809,13 +809,10 @@ fn save_container_step_11_rejects_structural_metadata_idempotency_and_chain_erro
     // Step 11's checkpoint-aligned pre-turn metadata check.
     let mut stripped_header = full_header.clone();
     let mut stripped_body = full_body.clone();
-    let checkpoint_0 = stripped_body["checkpoints"][0].clone();
-    let checkpoint_3 = stripped_body["checkpoints"][3].clone();
-    stripped_body["checkpoints"] = json!([checkpoint_0, checkpoint_3]);
-    stripped_header["retained_checkpoint_count"] = json!(2);
+    retain_checkpoints(&mut stripped_header, &mut stripped_body, &[0, 3]);
 
     type SavePairMutation = fn(&mut Value, &mut Value);
-    let stripped_cases: [(&str, SavePairMutation, bool, MatchProtocolErrorCode); 15] = [
+    let stripped_cases: [(&str, SavePairMutation, bool, MatchProtocolErrorCode); 16] = [
         (
             "empty_steps",
             |_, body| body["turn_records"][1]["steps"] = json!([]),
@@ -901,8 +898,21 @@ fn save_container_step_11_rejects_structural_metadata_idempotency_and_chain_erro
             MatchProtocolErrorCode::StateHashMismatch,
         ),
         (
-            "broken_chain_hash_without_recompute",
-            |_, body| body["turn_records"][0]["chain_hash"] = json!("3".repeat(64)),
+            "unmasked_forged_final_chain_hash_digest",
+            |header, body| {
+                let forged_digest = "3".repeat(64);
+                body["turn_records"][2]["chain_hash"] = json!(forged_digest);
+                header["latest_chain_hash"] = json!(forged_digest);
+            },
+            false,
+            MatchProtocolErrorCode::HashChainCorrupted,
+        ),
+        (
+            "unmasked_broken_inter_turn_prev_chain_hash_link",
+            |header, body| {
+                body["turn_records"][1]["prev_chain_hash"] = json!("cc".repeat(32));
+                recompute_save_chain_hashes_from(header, body, 1);
+            },
             false,
             MatchProtocolErrorCode::HashChainCorrupted,
         ),

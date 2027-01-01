@@ -14,8 +14,8 @@ use common::{
     allies_side, alternate_sandbox_bundle, axis_side, build_genuinely_poisoned_session,
     build_synthetic_multi_turn_save, build_synthetic_turn_zero_save, major_nation, make_dispatch,
     make_memory_envelope, measure_dynamic_state_json_bytes, mid_turn_victory_action,
-    mid_turn_victory_bundle, recompute_save_chain_hashes, repack_save_container, sandbox_bundle,
-    sandbox_viewport, slug,
+    mid_turn_victory_bundle, recompute_save_chain_hashes, repack_save_container,
+    repack_sparse_checkpoints_save, retain_checkpoints, sandbox_bundle, sandbox_viewport, slug,
 };
 use match_protocol::{
     DEFAULT_REPLAY_CACHE_BYTES, MatchProtocolErrorCode, MatchSession, ProtocolReplayStep,
@@ -52,23 +52,6 @@ fn build_empty_turn_save_fixture(
         })
         .collect();
     (scenario, header_json, body_json, full_save, snapshot_bytes)
-}
-
-/// Repacks `base_header` and `base_body` retaining only the checkpoint indexes in `kept_turns`.
-fn repack_sparse_checkpoints_save(
-    base_header: &Value,
-    base_body: &Value,
-    kept_turns: &[usize],
-) -> Vec<u8> {
-    let mut header_json = base_header.clone();
-    let mut body_json = base_body.clone();
-    let kept_checkpoints: Vec<Value> = kept_turns
-        .iter()
-        .map(|&turn_index| body_json["checkpoints"][turn_index].clone())
-        .collect();
-    body_json["checkpoints"] = Value::Array(kept_checkpoints);
-    header_json["retained_checkpoint_count"] = json!(kept_turns.len());
-    repack_save_container(&mut header_json, &body_json, true)
 }
 
 /// Verifies `ReplaySession::from_completed_session` rejects poisoned sessions with
@@ -443,7 +426,8 @@ fn replay_session_seeding_admits_turn_zero_before_latest_at_single_snapshot_budg
 }
 
 /// Verifies reverse-priority initial recency (`latest > 0 > higher_interior > lower_interior`)
-/// across unmasked sparse-checkpoint eviction probes without base-key masking (`G-6`, `§2.2.6`).
+/// and no-op `jump_to_turn(0)` non-promotion across unmasked sparse-checkpoint eviction probes
+/// (`G-6`, `§2.2.6`).
 #[test]
 fn replay_session_seeding_enforces_reverse_priority_initial_recency() {
     let (scenario, header_json, body_json, _, snapshot_bytes) =
@@ -497,6 +481,12 @@ fn replay_session_seeding_enforces_reverse_priority_initial_recency() {
         let sparse_save = repack_sparse_checkpoints_save(&header_json, &body_json, kept_turns);
         let mut replay = ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, budget)
             .expect("open reverse-recency probe");
+        let seeded_stats = replay.cache_stats();
+        replay
+            .jump_to_turn(0)
+            .expect("no-op jump to 0 must not promote Turn 0");
+        assert_eq!(replay.cache_stats(), seeded_stats, "{case_label}");
+
         replay
             .jump_to_turn(trigger_target)
             .expect("trigger eviction");
@@ -524,6 +514,56 @@ fn replay_session_seeding_enforces_reverse_priority_initial_recency() {
         );
         assert_eq!(replay.cache_stats().misses, 2, "{case_label}");
     }
+}
+
+/// Verifies an exact cache hit promotes the touched entry's LRU recency above entries seeded with
+/// higher initial recency so the untouched lower-recency peer is evicted instead (`G-6`, `§2.2.6`).
+#[test]
+fn replay_session_exact_hit_promotes_entry_recency_above_untouched_peers() {
+    let (scenario, header_json, body_json, _, snapshot_bytes) =
+        build_empty_turn_save_fixture("replay-hit-promote", 790, 5);
+    let sparse_save = repack_sparse_checkpoints_save(&header_json, &body_json, &[0, 1, 2, 3, 5]);
+    let budget_five = (snapshot_bytes[0]
+        + snapshot_bytes[1]
+        + snapshot_bytes[2]
+        + snapshot_bytes[3]
+        + snapshot_bytes[5])
+        .max(
+            snapshot_bytes[0]
+                + snapshot_bytes[1]
+                + snapshot_bytes[3]
+                + snapshot_bytes[4]
+                + snapshot_bytes[5],
+        );
+    assert!(budget_five < snapshot_bytes.iter().sum::<u64>());
+
+    // Initial recency is 5 > 0 > 3 > 2 > 1; exact hit on 1 promotes 1 above 2.
+    let mut replay = ReplaySession::from_save_bytes(scenario, &sparse_save, budget_five)
+        .expect("open exact-hit promotion replay");
+    replay
+        .jump_to_turn(1)
+        .expect("exact hit on Turn 1 promotes its recency");
+    assert_eq!(replay.cache_stats().hits, 1);
+    assert_eq!(replay.cache_stats().misses, 0);
+
+    // Jumping to 4 uses base 3 and inserts 4, evicting now-oldest Turn 2 instead of promoted 1.
+    replay
+        .jump_to_turn(4)
+        .expect("miss on Turn 4 from base 3 evicts Turn 2");
+    assert_eq!(replay.cache_stats().hits, 1);
+    assert_eq!(replay.cache_stats().misses, 1);
+
+    replay
+        .jump_to_turn(1)
+        .expect("promoted Turn 1 must survive and hit");
+    assert_eq!(replay.cache_stats().hits, 2);
+    assert_eq!(replay.cache_stats().misses, 1);
+
+    replay
+        .jump_to_turn(2)
+        .expect("untouched Turn 2 must have been evicted and miss");
+    assert_eq!(replay.cache_stats().hits, 2);
+    assert_eq!(replay.cache_stats().misses, 2);
 }
 
 /// Verifies constrained baseline seeding skips a descending interior checkpoint that exceeds
@@ -600,14 +640,9 @@ fn replay_session_caches_target_only_and_regenerates_turn_zero_at_zero_budget() 
         ("t3", vec![ProtocolReplayStep::EndTurn {}]),
         ("t4", vec![ProtocolReplayStep::EndTurn {}]),
     ];
-    let (mut header_json, mut body_json, full_save) =
+    let (header_json, body_json, full_save) =
         build_synthetic_multi_turn_save(&scenario, "replay-target-only", 788, &turns);
-
-    let only_checkpoint_0 = body_json["checkpoints"][0].clone();
-    let only_checkpoint_4 = body_json["checkpoints"][4].clone();
-    body_json["checkpoints"] = json!([only_checkpoint_0, only_checkpoint_4]);
-    header_json["retained_checkpoint_count"] = json!(2);
-    let endpoints_only_save = repack_save_container(&mut header_json, &body_json, true);
+    let endpoints_only_save = repack_sparse_checkpoints_save(&header_json, &body_json, &[0, 4]);
 
     let mut target_only = ReplaySession::from_save_bytes(
         scenario.clone(),
@@ -752,10 +787,7 @@ fn replay_session_failing_replay_jump_preserves_cursor_stats_and_observer_atomic
     let make_corrupt_save = |mutate_records: fn(&mut Value)| -> Vec<u8> {
         let mut header = base_header.clone();
         let mut body = base_body.clone();
-        let checkpoint_0 = body["checkpoints"][0].clone();
-        let checkpoint_3 = body["checkpoints"][3].clone();
-        body["checkpoints"] = json!([checkpoint_0, checkpoint_3]);
-        header["retained_checkpoint_count"] = json!(2);
+        retain_checkpoints(&mut header, &mut body, &[0, 3]);
         mutate_records(&mut body);
         recompute_save_chain_hashes(&mut header, &mut body);
         repack_save_container(&mut header, &body, true)
@@ -860,12 +892,7 @@ fn replay_session_failing_replay_jump_preserves_cursor_stats_and_observer_atomic
 fn replay_session_failing_jump_does_not_touch_base_key_recency() {
     let (scenario, mut header_json, mut body_json, _, snapshot_bytes) =
         build_empty_turn_save_fixture("replay-fail-recency", 789, 5);
-    let kept_checkpoints = [0_usize, 1, 3, 5]
-        .into_iter()
-        .map(|turn_index| body_json["checkpoints"][turn_index].clone())
-        .collect();
-    body_json["checkpoints"] = Value::Array(kept_checkpoints);
-    header_json["retained_checkpoint_count"] = json!(4);
+    retain_checkpoints(&mut header_json, &mut body_json, &[0, 1, 3, 5]);
 
     let forged_turn2_hash = "de".repeat(32);
     body_json["turn_records"][1]["post_state_hash"] = json!(forged_turn2_hash);

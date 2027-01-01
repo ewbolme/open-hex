@@ -279,7 +279,7 @@ fn save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_boun
         &[("turn-1-key", vec![ProtocolReplayStep::EndTurn {}])],
     );
 
-    let cases: [(&str, Value); 7] = [
+    let cases: [(&str, Value); 8] = [
         (
             "turn_seq_zero_on_load",
             json!([make_dispatch(
@@ -330,6 +330,19 @@ fn save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_boun
                 "germany_high_command",
                 "stage_strategic",
                 "WrongOwner"
+            )]),
+        ),
+        (
+            "same_side_cross_power_owner_mismatch_on_load",
+            json!([make_dispatch(
+                1,
+                1,
+                1,
+                "allies",
+                "usa",
+                "usa_high_command",
+                "stage_strategic",
+                "SameSideWrongPower"
             )]),
         ),
         (

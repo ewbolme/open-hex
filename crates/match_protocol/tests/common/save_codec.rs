@@ -174,24 +174,51 @@ pub fn repack_save_container(
     )
 }
 
-/// Recomputes every `turn_records[i].{prev_chain_hash,chain_hash}` and `header.latest_chain_hash`
-/// in place so tampered JSON fixtures remain cryptographically linked across turns.
-pub fn recompute_save_chain_hashes(header_json: &mut Value, body_json: &mut Value) {
+/// Filters `body_json["checkpoints"]` in place to the checkpoint indexes in `kept_turns` and
+/// updates `header_json["retained_checkpoint_count"]`.
+pub fn retain_checkpoints(header_json: &mut Value, body_json: &mut Value, kept_turns: &[usize]) {
+    let kept_checkpoints: Vec<Value> = kept_turns
+        .iter()
+        .map(|&turn_index| body_json["checkpoints"][turn_index].clone())
+        .collect();
+    body_json["checkpoints"] = Value::Array(kept_checkpoints);
+    header_json["retained_checkpoint_count"] = json!(kept_turns.len());
+}
+
+/// Repacks `base_header` and `base_body` retaining only the checkpoint indexes in `kept_turns`.
+pub fn repack_sparse_checkpoints_save(
+    base_header: &Value,
+    base_body: &Value,
+    kept_turns: &[usize],
+) -> Vec<u8> {
+    let mut header_json = base_header.clone();
+    let mut body_json = base_body.clone();
+    retain_checkpoints(&mut header_json, &mut body_json, kept_turns);
+    repack_save_container(&mut header_json, &body_json, true)
+}
+
+/// Recomputes `turn_records[start_index..].{prev_chain_hash,chain_hash}` and
+/// `header.latest_chain_hash` in place starting from `turn_records[start_index].prev_chain_hash`.
+pub fn recompute_save_chain_hashes_from(
+    header_json: &mut Value,
+    body_json: &mut Value,
+    start_index: usize,
+) {
     let turn_records = body_json["turn_records"]
         .as_array_mut()
         .expect("turn_records array");
-    if turn_records.is_empty() {
+    if start_index >= turn_records.len() {
         return;
     }
 
     let mut previous_chain_hash = DigestHex::from_hex(
-        turn_records[0]["prev_chain_hash"]
+        turn_records[start_index]["prev_chain_hash"]
             .as_str()
-            .expect("genesis prev_chain_hash"),
+            .expect("starting prev_chain_hash"),
     )
-    .expect("valid genesis chain hash hex");
+    .expect("valid starting chain hash hex");
 
-    for record in turn_records.iter_mut() {
+    for record in turn_records[start_index..].iter_mut() {
         record["prev_chain_hash"] = json!(previous_chain_hash);
         let turn_seq = record["turn_seq"].as_u64().expect("turn_seq") as u32;
         let campaign_turn = record["campaign_turn"].as_u64().expect("campaign_turn") as u32;
@@ -227,4 +254,10 @@ pub fn recompute_save_chain_hashes(header_json: &mut Value, body_json: &mut Valu
     }
 
     header_json["latest_chain_hash"] = json!(previous_chain_hash);
+}
+
+/// Recomputes every `turn_records[i].{prev_chain_hash,chain_hash}` and `header.latest_chain_hash`
+/// in place so tampered JSON fixtures remain cryptographically linked across turns.
+pub fn recompute_save_chain_hashes(header_json: &mut Value, body_json: &mut Value) {
+    recompute_save_chain_hashes_from(header_json, body_json, 0);
 }

@@ -14,7 +14,8 @@ pub use records::{
 pub use save_codec::{
     UnpackedSaveContainer, compress_raw_deflate_level_6, compute_expected_genesis_chain_hash,
     compute_expected_turn_chain_hash, measure_dynamic_state_json_bytes, pack_raw_save_frame,
-    recompute_save_chain_hashes, repack_save_container, sha256_digest_hex, unpack_save_container,
+    recompute_save_chain_hashes, recompute_save_chain_hashes_from, repack_save_container,
+    repack_sparse_checkpoints_save, retain_checkpoints, sha256_digest_hex, unpack_save_container,
 };
 pub use scenario::{
     allies_side, alternate_sandbox_bundle, axis_side, major_nation, mid_turn_victory_action,

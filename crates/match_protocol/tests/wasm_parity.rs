@@ -12,14 +12,14 @@ use common::{
     apply_protocol_steps_on_session, build_synthetic_multi_turn_save, compress_raw_deflate_level_6,
     compute_expected_genesis_chain_hash, compute_expected_turn_chain_hash,
     measure_dynamic_state_json_bytes, multi_domain_bundle, multi_domain_three_turns,
-    repack_save_container, sandbox_bundle, sha256_digest_hex,
+    repack_sparse_checkpoints_save, sandbox_bundle, sha256_digest_hex,
 };
 use match_protocol::{
     CommittedTurnRecord, DEFAULT_REPLAY_CACHE_BYTES, ImportBundleOutcome, MatchSession,
     ProtocolReplayStep, ReplaySession, StaffDispatchRecord,
 };
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sim_core::{MemoryEnvelope, StaticScenario, WorldDynamicState, WorldStateHash};
 
 /// Declaration-order mirror of crate-internal `RetainedCheckpoint` for canonical body digest check.
@@ -109,23 +109,6 @@ fn build_lru_parity_fixture() -> (Arc<StaticScenario>, Value, Value, Vec<u8>) {
     assert_eq!(actual_sizes, EXPECTED_LRU_SNAPSHOT_BYTES);
     assert_eq!(actual_hashes.as_slice(), &EXPECTED_LRU_STATE_HASHES);
     (scenario, header_json, body_json, full_save)
-}
-
-/// Repacks the parity fixture retaining only the checkpoint indexes in `kept_turns`.
-fn repack_sparse_parity_save(
-    base_header: &Value,
-    base_body: &Value,
-    kept_turns: &[usize],
-) -> Vec<u8> {
-    let mut header_json = base_header.clone();
-    let mut body_json = base_body.clone();
-    let kept_checkpoints: Vec<Value> = kept_turns
-        .iter()
-        .map(|&turn_index| body_json["checkpoints"][turn_index].clone())
-        .collect();
-    body_json["checkpoints"] = Value::Array(kept_checkpoints);
-    header_json["retained_checkpoint_count"] = json!(kept_turns.len());
-    repack_save_container(&mut header_json, &body_json, true)
 }
 
 /// Verifies bit-identical `SaveContainer` round-trip, `PbemTurnBundle` export/import,
@@ -381,7 +364,7 @@ fn wasm_replay_session_reverse_priority_recency_matches_native_parity() {
         evicted_turn,
     ) in probes
     {
-        let sparse_save = repack_sparse_parity_save(&header_json, &body_json, kept_turns);
+        let sparse_save = repack_sparse_checkpoints_save(&header_json, &body_json, kept_turns);
         let mut replay = ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, budget)
             .expect("open reverse-recency parity probe");
         replay
@@ -429,7 +412,7 @@ fn wasm_replay_session_reverse_priority_recency_matches_native_parity() {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn wasm_replay_session_target_only_admission_matches_native_parity() {
     let (scenario, header_json, body_json, _) = build_lru_parity_fixture();
-    let endpoints_only_save = repack_sparse_parity_save(&header_json, &body_json, &[0, 5]);
+    let endpoints_only_save = repack_sparse_checkpoints_save(&header_json, &body_json, &[0, 5]);
     let mut target_only =
         ReplaySession::from_save_bytes(scenario, &endpoints_only_save, DEFAULT_REPLAY_CACHE_BYTES)
             .expect("open target-only parity replay");

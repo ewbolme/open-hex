@@ -280,6 +280,12 @@ fn match_id_and_idempotency_key_enforce_byte_caps_and_cinv3() {
             "{case_label}"
         );
     }
+    assert_eq!(
+        MatchSession::new(scenario, "sk-matchsecret1", 753)
+            .expect_err("secret prefix in match_id must fail CINV-3")
+            .code,
+        MatchProtocolErrorCode::CredentialRejected
+    );
 
     assert_eq!(
         session
