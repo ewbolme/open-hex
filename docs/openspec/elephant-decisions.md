@@ -1527,6 +1527,20 @@
 - **Affected Contracts / Cuts:** `match_protocol` tests only.
 - **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 4 (`RepairBase = 5199b5e`).
 
+### DEC-106 — Cut 12 (`match_protocol`) Confirmation 1 Approval, `TEST-001` Fix & `.test_lock.json` Snapshot
+- **Authority:** Elephant decision (delegated upfront by user — `/sdd-egm-build` Step 3 Confirmation 1 gate)
+- **Cut:** `match_protocol` (`crates/match_protocol/tests/*`, `crates/match_protocol/src/unit_tests/*` — 19 test/helper files, `93` tests)
+- **Impact:** Medium (freezes all 19 Cut 12 test/helper files under `.test_lock.json` and transitions Cut 12 to Step 4 Elephant Green production implementation)
+- **Related Findings:** `match_protocol` `test_audit_report.md` Iteration 4 (`APPROVED`: `0` 🔴 Blockers, `1` tiny `[EARLIER-ROUND MISS]` 🟡 Major `TEST-001`, `0` active Nits, `2` deferred carryover Nits `TEST-002`/`TEST-003`; `0` compactions; `test_maintainability: PASS`, `test_fidelity: PASS`; all 19/19 files cleanly full-audited across Iterations 1–4)
+- **Decision:**
+  1. Applied the 1-row `TEST-001` Major fix (`decreasing_sequence_on_load` `[sequence: 2, sequence: 1]` in `crates/match_protocol/tests/staff_dispatches.rs`) via `red_worker_id` (`5dc185b7-c25c-4a09-ba9a-a7fb2117cc46`), double-checked the diff directly as the Elephant (per `procedural.md` Step 3.2 Major-only approval, zero swarm re-run needed), verified True Red across all 12 test targets (`0 passed, 93 failed`), and committed separately.
+  2. Kept carryover Nits `TEST-002` and `TEST-003` deferred to preserve untouched sibling files cleanly.
+  3. Approved Confirmation 1 (`1. Proceed to Implementation & Practical Verification (Recommended)`) and snapshotted `.test_lock.json` across all 19 test files (`tests/*.rs`, `tests/common/*.rs`, `src/unit_tests/*.rs`).
+- **Rationale:** All 19 test files are cleanly full-audited with `0` Blockers, `test_fidelity: PASS`, and `test_maintainability: PASS`, making Step 4 Elephant Green implementation the highest-signal next step.
+- **Main Alternative & Trade-off:** Run a 5th Test Audit swarm after adding the 1-row `TEST-001` table case. Declined per `procedural.md` Step 3.2 Major-only approval rule to conserve quota.
+- **Affected Contracts / Cuts:** `match_protocol` (Step 4 Green starting now).
+- **How to Revisit:** Any real regression or coverage gap surfaced by Step 5 Code Critic will be covered via additive Step 5.3 Red regression tests.
+
 
 
 
