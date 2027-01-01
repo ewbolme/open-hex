@@ -85,8 +85,10 @@ impl MatchSession {
     /// Validates and atomically imports a deserialized [`PbemTurnBundle`] per `design.md` §2.4
     /// steps 1 and 3–8.
     ///
-    /// On [`ImportBundleOutcome::Applied`], rebuilding `TurnEngine` from the replayed snapshot
-    /// resets `FowTracker`'s per-side `state_revision` counters back to `1`.
+    /// On [`ImportBundleOutcome::Applied`], verified steps are applied directly onto the live
+    /// `TurnEngine` after scratch-engine validation succeeds, preserving `FowTracker`'s
+    /// `TurnEventLog` and `CombatReportLog` across consecutive co-allied imports and advancing
+    /// `state_revision` monotonically (no reset to `1`).
     ///
     /// # Errors
     ///
@@ -115,8 +117,9 @@ impl MatchSession {
     /// Decodes and atomically imports a UTF-8 JSON [`PbemTurnBundle`] per `design.md` §2.4 steps
     /// 1–8.
     ///
-    /// On [`ImportBundleOutcome::Applied`], `FowTracker`'s per-side `state_revision` counters
-    /// reset back to `1`.
+    /// On [`ImportBundleOutcome::Applied`], verified steps are applied onto the live `TurnEngine`,
+    /// preserving `TurnEventLog` and `CombatReportLog` and advancing `state_revision`
+    /// monotonically.
     ///
     /// # Errors
     ///
@@ -268,6 +271,16 @@ impl MatchSession {
                 "PBEM bundle prev_state_hash does not match current session state hash",
             ));
         }
+        if self
+            .turn_records
+            .iter()
+            .any(|record| record.idempotency_key == header.idempotency_key)
+        {
+            return Err(MatchProtocolError::new(
+                MatchProtocolErrorCode::IdempotencyConflict,
+                "PBEM bundle idempotency_key is already used by an earlier committed turn",
+            ));
+        }
         Ok(())
     }
 
@@ -355,7 +368,15 @@ impl MatchSession {
             chain_hash: header.chain_hash,
             steps: bundle.steps.clone(),
         };
-        self.engine = replay_engine;
+        // Apply verified steps to live self.engine so TurnEventLog and CombatReportLog persist
+        // across consecutive co-allied imports and state_revision advances monotonically.
+        let live_outcome = replay_steps(&mut self.engine, &converted_steps);
+        if !matches!(
+            live_outcome,
+            Ok(ref result) if result.final_state_hash == header.post_state_hash
+        ) {
+            self.engine = replay_engine;
+        }
         self.current_turn_seq = header.turn_seq;
         self.latest_chain_hash = header.chain_hash;
         self.turn_records.push(new_record);

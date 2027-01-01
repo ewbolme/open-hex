@@ -158,7 +158,8 @@ impl MatchSession {
     /// Decodes, verifies, and restores a [`MatchSession`] from framed `OHSV` `save_bytes`.
     ///
     /// Rebuilding `TurnEngine` from the latest verified checkpoint resets `FowTracker`'s per-side
-    /// `state_revision` counters back to `1`.
+    /// `state_revision` counters back to `1` and clears transient in-session `TurnEventLog` and
+    /// `CombatReportLog` buffers (which live outside `WorldState`).
     ///
     /// # Errors
     ///
@@ -197,7 +198,9 @@ impl MatchSession {
     /// Serializes the current session into a framed raw-DEFLATE `OHSV` save container.
     ///
     /// Requires an unpoisoned session at a clean `TurnStart` or sealed-terminal boundary with zero
-    /// pending steps, zero unsealed dispatches, and no transient `combat_support`.
+    /// pending steps, zero unsealed dispatches, and no transient `combat_support`. Saves contain
+    /// both sides' private records and full world state, so they must remain private to the host
+    /// until match completion.
     ///
     /// # Errors
     ///
@@ -270,6 +273,12 @@ impl MatchSession {
     /// Returns the canonical Turn-0 post-init [`WorldStateHash`].
     pub const fn initial_state_hash(&self) -> WorldStateHash {
         self.initial_state_hash
+    }
+
+    /// Returns the open current turn's recorded [`ProtocolReplayStep`] slice so hosts can persist
+    /// draft orders alongside the last clean save and replay them after a reload or crash.
+    pub fn pending_steps(&self) -> &[ProtocolReplayStep] {
+        &self.pending_steps
     }
 
     /// Returns the latest domain-tagged SHA-256 hash-chain link.
@@ -496,6 +505,7 @@ impl MatchSession {
     /// [`MatchProtocolErrorCode::InvalidBoundary`],
     /// [`MatchProtocolErrorCode::InvalidFormat`],
     /// [`MatchProtocolErrorCode::CredentialRejected`],
+    /// [`MatchProtocolErrorCode::IdempotencyConflict`],
     /// [`MatchProtocolErrorCode::IntegerOverflow`], or
     /// [`MatchProtocolErrorCode::EngineError`].
     pub fn end_turn(
@@ -549,7 +559,8 @@ impl MatchSession {
     /// Returns [`MatchProtocolErrorCode::SessionPoisoned`],
     /// [`MatchProtocolErrorCode::InvalidBoundary`] (non-terminal, empty `pending_steps`, or any
     /// `EndTurn` in `pending_steps`), [`MatchProtocolErrorCode::InvalidFormat`],
-    /// [`MatchProtocolErrorCode::CredentialRejected`], or
+    /// [`MatchProtocolErrorCode::CredentialRejected`],
+    /// [`MatchProtocolErrorCode::IdempotencyConflict`], or
     /// [`MatchProtocolErrorCode::IntegerOverflow`].
     pub fn seal_terminal_turn(
         &mut self,
@@ -580,8 +591,8 @@ impl MatchSession {
     }
 
     /// Recovers a poisoned session back to the latest verified checkpoint, clearing pending steps,
-    /// discarding unsealed dispatches, and resetting `FowTracker`'s `state_revision` counters to
-    /// `1`.
+    /// discarding unsealed dispatches, resetting `FowTracker`'s `state_revision` counters to `1`,
+    /// and clearing transient in-session `TurnEventLog` and `CombatReportLog` buffers.
     ///
     /// # Errors
     ///
@@ -696,6 +707,16 @@ impl MatchSession {
     ) -> Result<TurnSealContext, MatchProtocolError> {
         let idempotency_key = idempotency_key.into();
         validate_idempotency_key(&idempotency_key)?;
+        if self
+            .turn_records
+            .iter()
+            .any(|record| record.idempotency_key == idempotency_key)
+        {
+            return Err(MatchProtocolError::new(
+                MatchProtocolErrorCode::IdempotencyConflict,
+                "idempotency_key is already used by an earlier committed turn",
+            ));
+        }
         let next_turn_seq = self.current_turn_seq.checked_add(1).ok_or_else(|| {
             MatchProtocolError::new(
                 MatchProtocolErrorCode::IntegerOverflow,

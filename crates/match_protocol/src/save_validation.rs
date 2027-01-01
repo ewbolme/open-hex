@@ -1,7 +1,7 @@
 //! Ordered `design.md` §2.4 `SaveContainer` decode and validation pipeline (Steps 5–13)
 //! (`G-2`, `G-4`, `INV-1`, `INV-3`..`INV-5`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use fog_of_war::SimulationEngine;
@@ -361,6 +361,7 @@ fn validate_turn_records_step11(
     let mut expected_previous_state = header.initial_state_hash;
     let mut expected_previous_chain = genesis_chain_hash;
     let mut previous_campaign_turn = 0u32;
+    let mut seen_idempotency_keys: BTreeSet<&str> = BTreeSet::new();
 
     for (index, record) in turn_records.iter().enumerate() {
         validate_single_turn_record(
@@ -371,6 +372,12 @@ fn validate_turn_records_step11(
             expected_previous_state,
             expected_previous_chain,
         )?;
+        if !seen_idempotency_keys.insert(record.idempotency_key.as_str()) {
+            return Err(MatchProtocolError::new(
+                MatchProtocolErrorCode::IdempotencyConflict,
+                "save turn_records contains duplicate idempotency_key across turns",
+            ));
+        }
         previous_campaign_turn = record.campaign_turn;
         expected_previous_state = record.post_state_hash;
         expected_previous_chain = record.chain_hash;

@@ -1593,6 +1593,24 @@
 - **Affected Contracts / Cuts:** Completes Cut 12 `match_protocol` (Machine 1's final owned cut); unblocks Machine 2 Cut 14 `wasm_bridge` once Machine 2 peer-reviews and Machine 1 owner-merges into `origin/goal-mode`.
 - **How to Revisit:** Address any Machine 2 peer-review notes under `## Owner Response` before owner-merging `cut-12-match-protocol` into `origin/goal-mode`.
 
+### DEC-110 — Cut 12 (`match_protocol`) Machine 2 Peer-Review Revision (`origin/peer-notes-m2` @ `393091d`)
+- **Authority:** Elephant decision (delegated upfront by user — symmetric peer-review response pass prior to owner-merge)
+- **Cut:** `match_protocol` (`crates/match_protocol`, `docs/openspec/specs/match_protocol/design.md`, `docs/openspec/peer-notes/m2-review-of-match_protocol.md`)
+- **Impact:** Medium (closes 6 of 7 Machine 2 peer-review findings including both Majors — live PBEM import preserving `fog_of_war` logs & advancing `state_revision` monotonically, 64 KiB `BufWriter` wrapping `DeflateEncoder`, cross-turn `idempotency_key` uniqueness, `pending_steps()` accessor, hardened `CINV-3` scanner, and host-private save / catch-up bundle docs — while deferring Finding 3 LRU sizing to Cut 14/16 configuration)
+- **Related Findings:** Machine 2 peer review `docs/openspec/peer-notes/m2-review-of-match_protocol.md` (`393091d`: `0` Blockers, `2` Majors, `3` Medium, `2` Low)
+- **Decision:**
+  1. **Finding 1 (`ACCEPTED`):** Validate PBEM bundles atomically on a scratch `replay_engine`, then apply verified steps directly onto live `self.engine` (with defensive fallback to `replay_engine` on unreachable divergence) so `TurnEventLog` and `CombatReportLog` survive consecutive co-allied imports and `state_revision` advances monotonically without editing frozen `fog_of_war`. Updated `design.md` §2.2.5 and rustdoc for `from_save_bytes`/`recover_last_clean_turn` to explicitly note that rebuilding `TurnEngine::from_world_unmodified` clears transient in-session log buffers and resets `state_revision` to `1`.
+  2. **Finding 2 (`ACCEPTED`):** Wrap `DeflateEncoder` in `std::io::BufWriter::with_capacity(65_536, encoder)` inside `BoundedWriter` in `save_codec.rs` (`into_inner()` before `encoder.finish()`), keeping DEFLATE output bit-identical while eliminating tiny-write compressor thrashing. Added `europe_atlantic_pack_save_and_reload_round_trip`.
+  3. **Finding 3 (`DEFERRED`):** Retain unified `max_cache_bytes` LRU cache and target-only admission per `design.md` §2.2.6 and existing locked replay tests; record Cut 14/16 hand-off sizing note (~3.4 MiB/keyframe on `europe_atlantic`, configure larger `max_cache_bytes` such as 64 MiB and/or show scrubbing progress).
+  4. **Finding 4 (`ACCEPTED`):** Reject reused `idempotency_key` across distinct turns with `IdempotencyConflict` in `prepare_turn_seal` (`end_turn`, `seal_terminal_turn`), `verify_next_turn_preconditions` (`import_turn_bundle` Step 7), and `validate_turn_records_step11` (`from_save_bytes` Step 11).
+  5. **Finding 5 (`ACCEPTED`):** Expose `pub fn pending_steps(&self) -> &[ProtocolReplayStep]` on `MatchSession` so Cut 14/16 hosts can persist open-turn drafts beside the last clean save without modifying the save format.
+  6. **Finding 6 (`ACCEPTED`):** Reject normalized JSON keys containing `"apikey"` and add `"gsk_"`, `"xai-"`, `"github_pat_"` to `FORBIDDEN_KEY_PREFIXES` in `scanner.rs`, clarifying defense-in-depth wording in `design.md` §2.4.
+  7. **Finding 7 (`ACCEPTED`):** Clarify in `design.md` §2.7 and `to_save_bytes` rustdoc that saves contain both sides' private state and stay host-private until match completion, while `export_turn_bundle` may export sealed delta bundles for peer catch-up.
+- **Rationale:** Both Major findings affect real `scenarios/europe_atlantic` usability (multi-power PBEM event/combat logs and 25× faster saves), and the remaining accepted fixes harden idempotency, crash recovery, credential scanning, and privacy docs with zero save-format breakage and zero edits to frozen upstream crates.
+- **Main Alternative & Trade-off:** Persist `fog_of_war` logs inside `SaveBody` (would require modifying frozen `fog_of_war` and changing the save format) or split checkpoints outside the unified LRU cache (would break `design.md` §2.2.6 and locked replay tests). Deferred both cleanly.
+- **Affected Contracts / Cuts:** `match_protocol` (revises `state_revision` import contract & adds cross-turn `idempotency_key` uniqueness + `pending_steps()`); hand-off notes for `wasm_bridge` (Cut 14) and `web_client` (Cut 16).
+- **How to Revisit:** Revisit Finding 3 LRU sizing or in-save log persistence only if Cut 14/16 browser playtesting shows a concrete gap.
+
 
 
 

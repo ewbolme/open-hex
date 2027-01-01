@@ -482,3 +482,44 @@ fn save_container_step_6_rejects_deflate_stream_exceeding_256_mib_ceiling() {
         .expect_err("DEFLATE payload exceeding 256 MiB must fail");
     assert_eq!(error.code, MatchProtocolErrorCode::CompressionError);
 }
+
+/// Verifies saving and reloading the released `scenarios/europe_atlantic` pack round-trips
+/// bit-equally across `to_save_bytes`, `inspect_save_header`, `from_save_bytes`, and
+/// `ReplaySession` with buffered raw DEFLATE compression (`G-2`, `INV-1`, `DEC-110`).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn europe_atlantic_pack_save_and_reload_round_trip() {
+    use match_protocol::{DEFAULT_REPLAY_CACHE_BYTES, ReplaySession};
+    use std::path::Path;
+
+    let pack_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/europe_atlantic");
+    let loaded = scenario_schema::load_from_dir(&pack_path).expect("load europe_atlantic pack");
+    let scenario =
+        StaticScenario::from_bundle(loaded.bundle).expect("construct europe_atlantic scenario");
+    let mut session =
+        MatchSession::new(scenario.clone(), "ea-roundtrip-01", 7).expect("new ea session");
+
+    for turn_seq in 1..=3_u32 {
+        let _ = session
+            .end_turn(format!("ea-turn-{turn_seq}"))
+            .expect("seal ea turn");
+    }
+
+    let save_bytes = session.to_save_bytes().expect("save ea session");
+    let header = MatchSession::inspect_save_header(&save_bytes).expect("inspect ea header");
+    assert_eq!(header.turn_seq, 3);
+    assert_eq!(header.match_id, "ea-roundtrip-01");
+
+    let reloaded = MatchSession::from_save_bytes(scenario.clone(), &save_bytes).expect("reload ea");
+    assert_eq!(reloaded.current_turn_seq(), 3);
+    assert_eq!(reloaded.state_hash(), session.state_hash());
+    assert_eq!(reloaded.latest_chain_hash(), session.latest_chain_hash());
+
+    let mut replay =
+        ReplaySession::from_save_bytes(scenario, &save_bytes, DEFAULT_REPLAY_CACHE_BYTES)
+            .expect("open ea replay");
+    replay.jump_to_turn(1).expect("jump to turn 1");
+    assert_eq!(replay.current_turn_seq(), 1);
+    replay.jump_to_turn(3).expect("jump back to turn 3");
+    assert_eq!(replay.state_hash(), session.state_hash());
+}

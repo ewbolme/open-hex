@@ -2,7 +2,7 @@
 //! checkpoint retention (`§2.3`), and shared step/dispatch/scenario helpers (`G-2`, `INV-4`).
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{BufWriter, Read, Write};
 
 use flate2::Compression;
 use flate2::bufread::DeflateDecoder;
@@ -34,6 +34,8 @@ use crate::{
 const SAVE_FRAME_PREFIX_BYTES: usize = 9;
 /// Fixed chunk size used during bounded DEFLATE decompression to avoid doubling allocations.
 const DECOMPRESS_CHUNK_BYTES: usize = 65_536;
+/// Fixed buffer size wrapping `DeflateEncoder` so tiny `serde_json` writes do not thrash deflate.
+const COMPRESS_BUFFER_BYTES: usize = 65_536;
 
 /// Policy controlling whether a turn's final replay step must be `ProtocolReplayStep::EndTurn`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -429,9 +431,11 @@ fn compress_save_body(input: &SaveEncodeInput<'_>) -> Result<(usize, Vec<u8>), M
             .collect(),
     };
     let encoder = DeflateEncoder::new(Vec::new(), Compression::new(6));
-    let mut bounded_encoder = BoundedWriter::new(encoder, MAX_SAVE_BODY_UNCOMPRESSED_BYTES);
+    let buffered_encoder = BufWriter::with_capacity(COMPRESS_BUFFER_BYTES, encoder);
+    let mut bounded_encoder =
+        BoundedWriter::new(buffered_encoder, MAX_SAVE_BODY_UNCOMPRESSED_BYTES);
     let serialize_result = serde_json::to_writer(&mut bounded_encoder, &body);
-    let (encoder, plain_length, exceeded_limit) = bounded_encoder.into_parts();
+    let (buffered_encoder, plain_length, exceeded_limit) = bounded_encoder.into_parts();
     if exceeded_limit {
         return Err(MatchProtocolError::new(
             MatchProtocolErrorCode::InvalidFormat,
@@ -444,6 +448,12 @@ fn compress_save_body(input: &SaveEncodeInput<'_>) -> Result<(usize, Vec<u8>), M
             "failed to serialize SaveBody to canonical JSON",
         ));
     }
+    let encoder = buffered_encoder.into_inner().map_err(|_| {
+        MatchProtocolError::new(
+            MatchProtocolErrorCode::CompressionError,
+            "failed to flush buffered raw DEFLATE SaveBody stream",
+        )
+    })?;
     let compressed_body = encoder.finish().map_err(|_| {
         MatchProtocolError::new(
             MatchProtocolErrorCode::CompressionError,

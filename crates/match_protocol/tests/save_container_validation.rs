@@ -1101,3 +1101,27 @@ fn save_container_step_10_and_contiguous_turn_seq_precede_step_11_checkpoint_ali
         assert_eq!(error.code, expected_code, "{case_label}");
     }
 }
+
+/// Verifies `from_save_bytes` rejects a save whose `turn_records` reuse an `idempotency_key`
+/// across distinct turns with `IdempotencyConflict` (`G-2`, `INV-4`, `DEC-110`).
+#[test]
+fn save_container_step_11_rejects_duplicate_idempotency_key_across_turns() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (mut header_json, mut body_json, _) = build_synthetic_multi_turn_save(
+        &scenario,
+        "save-dup-key",
+        716,
+        &[
+            ("turn-1-key", vec![ProtocolReplayStep::EndTurn {}]),
+            ("turn-2-key", vec![ProtocolReplayStep::EndTurn {}]),
+        ],
+    );
+    body_json["turn_records"][1]["idempotency_key"] = json!("turn-1-key");
+    header_json["idempotency_key"] = json!("turn-1-key");
+    recompute_save_chain_hashes(&mut header_json, &mut body_json);
+
+    let framed = repack_save_container(&mut header_json, &body_json, true);
+    let error = MatchSession::from_save_bytes(scenario, &framed)
+        .expect_err("duplicate idempotency_key across save turns must fail");
+    assert_eq!(error.code, MatchProtocolErrorCode::IdempotencyConflict);
+}

@@ -52,6 +52,8 @@ fn streaming_raw_json_key_scanner_rejects_all_forbidden_keys_and_duplicate_shado
         ("proxy_url", r#"{"proxy-url":"local"}"#),
         ("extra_headers", r#"{"extraHeaders":{}}"#),
         ("unicode_escaped_key", r#"{"api\u005fkey":"v"}"#),
+        ("openai_api_key", r#"{"openai_api_key":"v"}"#),
+        ("api_keys_plural", r#"{"api_keys":["v"]}"#),
         (
             "duplicate_key_shadowed_nested_forbidden_key",
             r#"{"section":{"apiKey":"v"},"section":{"safe":"ok"}}"#,
@@ -114,6 +116,9 @@ fn string_value_scanner_rejects_secrets_and_urls_while_accepting_benign_prose() 
         ("prefix_sk_punct", "key=(SK-live12345)"),
         ("prefix_aiza_space", "use AIzaSyDummyKey"),
         ("prefix_ghp_punct", "[ghp_dummyToken]"),
+        ("prefix_gsk_start", "gsk_abcdef0123456789"),
+        ("prefix_xai_space", "key xai-abcdef0123456789"),
+        ("prefix_github_pat_punct", "(github_pat_abcdef0123456789)"),
         ("userinfo_scheme", "relay://operator:pass@host/path"),
         ("userinfo_schemeless", "//operator@relay.local/path"),
     ];

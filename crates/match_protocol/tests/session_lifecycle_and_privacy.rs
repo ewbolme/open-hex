@@ -790,10 +790,11 @@ fn poisoned_session_guards_live_mutators_recording_adapter_observer_and_victory_
 }
 
 /// Verifies rebuilding `TurnEngine` resets `FowTracker` `state_revision` to `1` on
-/// `from_save_bytes` and `import_turn_bundle` (`Applied`), while `AlreadyApplied` leaves
-/// `state_revision` unchanged (`G-5`, `§2.2.5`).
+/// `from_save_bytes`, while `import_turn_bundle` (`Applied`) applies verified steps to the live
+/// engine so `state_revision` advances monotonically, and `AlreadyApplied` leaves `state_revision`
+/// unchanged (`G-5`, `§2.2.5`).
 #[test]
-fn fow_state_revision_resets_to_1_on_load_and_applied_import_but_not_on_duplicate() {
+fn fow_state_revision_resets_to_1_on_load_and_advances_on_applied_import_but_not_on_duplicate() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
     let mut sender = MatchSession::new(scenario.clone(), "rev-reset", 763).expect("sender");
     let mut receiver = MatchSession::new(scenario.clone(), "rev-reset", 763).expect("receiver");
@@ -846,7 +847,7 @@ fn fow_state_revision_resets_to_1_on_load_and_applied_import_but_not_on_duplicat
             .fow_view(&allies_side())
             .expect("post-import revision")
             .state_revision,
-        1
+        bumped_revision
     );
 
     let _ = receiver
@@ -1015,5 +1016,218 @@ fn poisoned_session_validate_action_returns_rule_violation_on_session_and_record
             .recording_engine_mut()
             .validate_action(&valid_uk_entrench)
             .is_ok()
+    );
+}
+
+/// Verifies `end_turn` rejects reusing a committed `idempotency_key` across turns with
+/// `IdempotencyConflict` and leaves session state unchanged (`G-5`, `INV-4`, `§2.2.5`).
+#[test]
+fn end_turn_rejects_duplicate_idempotency_key_across_turns() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session = MatchSession::new(scenario, "dup-key-local", 770).expect("session");
+
+    let _ = session.end_turn("shared-turn-key").expect("first turn");
+    let hash_after_turn_one = session.state_hash();
+    let power_after_turn_one = session.active_power().clone();
+
+    let error = session
+        .end_turn("shared-turn-key")
+        .expect_err("reusing idempotency_key on second turn must fail");
+    assert_eq!(error.code, MatchProtocolErrorCode::IdempotencyConflict);
+    assert_eq!(session.current_turn_seq(), 1);
+    assert_eq!(session.state_hash(), hash_after_turn_one);
+    assert_eq!(session.active_power(), &power_after_turn_one);
+}
+
+/// Verifies `pending_steps()` exposes the open turn's recorded steps in order so hosts can persist
+/// and replay draft orders onto a reloaded session, and clears on `end_turn` and
+/// `recover_last_clean_turn` (`G-5`, `§2.2.5`).
+#[test]
+fn pending_steps_accessor_tracks_open_turn_and_replays_cleanly_after_reload() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session = MatchSession::new(scenario.clone(), "pending-steps-test", 771).expect("new");
+    let baseline_save = session.to_save_bytes().expect("clean turn-0 save");
+    assert!(session.pending_steps().is_empty());
+
+    let move_action = TurnAction::Ground {
+        action: GroundAction::MoveUnit {
+            unit_id: slug("uk_infantry_1"),
+            path: vec![HexCoord::new(3, 1)],
+        },
+    };
+    let _ = session.apply_action(&move_action).expect("move uk unit");
+    let entrench_action = TurnAction::Ground {
+        action: GroundAction::EntrenchUnit {
+            unit_id: slug("uk_infantry_1"),
+        },
+    };
+    let _ = session
+        .apply_action(&entrench_action)
+        .expect("entrench uk unit");
+
+    let recorded = session.pending_steps().to_vec();
+    assert_eq!(
+        recorded,
+        vec![
+            ProtocolReplayStep::ApplyAction {
+                action: move_action,
+            },
+            ProtocolReplayStep::ApplyAction {
+                action: entrench_action,
+            },
+        ]
+    );
+
+    let mut reloaded = MatchSession::from_save_bytes(scenario, &baseline_save).expect("reload");
+    for step in &recorded {
+        if let ProtocolReplayStep::ApplyAction { action } = step {
+            let _ = reloaded.apply_action(action).expect("replay draft action");
+        }
+    }
+    assert_eq!(reloaded.state_hash(), session.state_hash());
+
+    let _ = session.end_turn("pending-end-1").expect("end turn");
+    assert!(session.pending_steps().is_empty());
+
+    let (_, mut poisoned, _) =
+        build_genuinely_poisoned_session("pending-clear-poison", 772, false, false);
+    poisoned
+        .recover_last_clean_turn()
+        .expect("recover poisoned session");
+    assert!(poisoned.pending_steps().is_empty());
+}
+
+/// Verifies importing consecutive co-allied `PBEM` turn bundles preserves `fog_of_war`
+/// `TurnEventLog` and `CombatReportLog` entries matching the live sender (`G-3`, `G-5`,
+/// `DEC-110`).
+#[test]
+fn pbem_co_allied_imports_preserve_turn_event_log_and_combat_reports() {
+    let mut bundle = sandbox_bundle();
+    if let Some(german_unit) = bundle.oob.ground_units.get_mut("germany_infantry_1") {
+        german_unit.hex = HexCoord::new(3, 1);
+    }
+    if let Some(hex_override) = bundle.map.hex_overrides.get_mut(&sim_core::HexId(12 + 3)) {
+        hex_override.initial_owner = Some(common::major_nation("germany"));
+    }
+    let scenario = StaticScenario::from_bundle(bundle).expect("adjacent combat scenario");
+    let mut sender = MatchSession::new(scenario.clone(), "co-allied-logs", 773).expect("sender");
+    let mut receiver = MatchSession::new(scenario, "co-allied-logs", 773).expect("receiver");
+
+    // Turn 1 (UK): attack adjacent German unit so real combat reports and turn events are emitted.
+    let _ = sender
+        .apply_action(&TurnAction::Ground {
+            action: GroundAction::AttackHex {
+                attacker_id: slug("uk_infantry_1"),
+                target_hex: HexCoord::new(3, 1),
+            },
+        })
+        .expect("uk attacks adjacent germany_infantry_1");
+    let (_, uk_bundle) = sender.end_turn("co-allied-uk-1").expect("seal uk turn");
+    let sender_after_uk_allies_events = sender
+        .turn_event_log(&allies_side())
+        .expect("sender after uk allies events");
+    let sender_after_uk_allies_reports = sender
+        .combat_reports(&allies_side())
+        .expect("sender after uk allies combat reports");
+    let sender_after_uk_axis_events = sender
+        .turn_event_log(&axis_side())
+        .expect("sender after uk axis events");
+    let sender_after_uk_axis_reports = sender
+        .combat_reports(&axis_side())
+        .expect("sender after uk axis combat reports");
+    assert!(
+        !sender_after_uk_allies_reports.reports.is_empty()
+            && !sender_after_uk_axis_reports.reports.is_empty(),
+        "uk attack must emit combat reports for both sides before preservation check"
+    );
+
+    // Turn 2 (USA): co-allied turn immediately following UK, ending the Allies half.
+    let _ = sender
+        .apply_action(&TurnAction::Ground {
+            action: GroundAction::EntrenchUnit {
+                unit_id: slug("usa_infantry_1"),
+            },
+        })
+        .expect("usa entrenches");
+    let (_, usa_bundle) = sender.end_turn("co-allied-usa-2").expect("seal usa turn");
+
+    assert_eq!(
+        receiver
+            .import_turn_bundle(&uk_bundle)
+            .expect("import uk turn"),
+        ImportBundleOutcome::Applied
+    );
+    assert_eq!(
+        receiver
+            .turn_event_log(&allies_side())
+            .expect("receiver after uk allies events"),
+        sender_after_uk_allies_events
+    );
+    assert_eq!(
+        receiver
+            .combat_reports(&allies_side())
+            .expect("receiver after uk allies combat reports"),
+        sender_after_uk_allies_reports
+    );
+    assert_eq!(
+        receiver
+            .turn_event_log(&axis_side())
+            .expect("receiver after uk axis events"),
+        sender_after_uk_axis_events
+    );
+    assert_eq!(
+        receiver
+            .combat_reports(&axis_side())
+            .expect("receiver after uk axis combat reports"),
+        sender_after_uk_axis_reports
+    );
+
+    assert_eq!(
+        receiver
+            .import_turn_bundle(&usa_bundle)
+            .expect("import usa turn"),
+        ImportBundleOutcome::Applied
+    );
+
+    let sender_allies_events = sender
+        .turn_event_log(&allies_side())
+        .expect("sender allies events");
+    let sender_allies_reports = sender
+        .combat_reports(&allies_side())
+        .expect("sender allies combat reports");
+    let sender_axis_events = sender
+        .turn_event_log(&axis_side())
+        .expect("sender axis events");
+    let sender_axis_reports = sender
+        .combat_reports(&axis_side())
+        .expect("sender axis combat reports");
+
+    assert!(
+        !sender_axis_reports.reports.is_empty(),
+        "axis must still hold uk combat report after usa finishes the allies half"
+    );
+    assert_eq!(
+        receiver
+            .turn_event_log(&allies_side())
+            .expect("receiver allies events"),
+        sender_allies_events
+    );
+    assert_eq!(
+        receiver
+            .combat_reports(&allies_side())
+            .expect("receiver allies combat reports"),
+        sender_allies_reports
+    );
+    assert_eq!(
+        receiver
+            .turn_event_log(&axis_side())
+            .expect("receiver axis events"),
+        sender_axis_events
+    );
+    assert_eq!(
+        receiver
+            .combat_reports(&axis_side())
+            .expect("receiver axis combat reports"),
+        sender_axis_reports
     );
 }

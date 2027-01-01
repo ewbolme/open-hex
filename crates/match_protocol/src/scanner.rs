@@ -60,7 +60,7 @@ const FORBIDDEN_SUBSTRINGS: &[&str] = &[
 ];
 
 /// Case-insensitive boundary-anchored API-key prefixes rejected in strings.
-const FORBIDDEN_KEY_PREFIXES: &[&str] = &["sk-", "aiza", "ghp_"];
+const FORBIDDEN_KEY_PREFIXES: &[&str] = &["sk-", "aiza", "ghp_", "gsk_", "xai-", "github_pat_"];
 
 /// Validates `match_id` against `^[A-Za-z0-9._-]{1,128}$` and `CINV-3` string scanning.
 pub(crate) fn validate_match_id(match_id: &str) -> Result<(), MatchProtocolError> {
@@ -167,8 +167,8 @@ pub(crate) fn validate_dispatch_caps_and_scan(
     Ok(())
 }
 
-/// Returns `true` iff `key` matches the canonical forbidden key set after ASCII-lowercasing and
-/// stripping `_` and `-`.
+/// Returns `true` iff `key` contains `"apikey"` or matches the canonical forbidden key set after
+/// ASCII-lowercasing and stripping `_` and `-`.
 pub(crate) fn is_forbidden_key(key: &str) -> bool {
     let mut normalized = String::with_capacity(key.len());
     for byte in key.bytes() {
@@ -177,7 +177,7 @@ pub(crate) fn is_forbidden_key(key: &str) -> bool {
         }
         normalized.push(byte.to_ascii_lowercase() as char);
     }
-    FORBIDDEN_KEYS.contains(&normalized.as_str())
+    normalized.contains("apikey") || FORBIDDEN_KEYS.contains(&normalized.as_str())
 }
 
 /// Returns `true` if `text` contains a URL-authority `userinfo@` pattern after any run of two or
@@ -211,7 +211,8 @@ fn contains_url_userinfo(text: &str) -> bool {
 }
 
 /// Returns `true` if `lowered` contains any boundary-anchored API-key prefix (`sk-`, `aiza`,
-/// `ghp_`) preceded by start-of-string or a non-ASCII-alphanumeric character.
+/// `ghp_`, `gsk_`, `xai-`, `github_pat_`) preceded by start-of-string or a non-ASCII-alphanumeric
+/// character.
 fn contains_boundary_key_prefix(lowered: &str) -> bool {
     for prefix in FORBIDDEN_KEY_PREFIXES {
         let mut search_offset = 0usize;

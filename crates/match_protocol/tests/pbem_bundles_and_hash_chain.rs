@@ -952,3 +952,56 @@ fn decode_turn_bundle_json_malformed_or_trailing_tokens_return_serialization_err
         MatchProtocolErrorCode::IncompatibleVersion
     );
 }
+
+/// Verifies `import_turn_bundle` rejects a next-turn bundle reusing an earlier committed turn's
+/// `idempotency_key` with `IdempotencyConflict` and leaves session state unchanged (`G-3`,
+/// `INV-4`, `DEC-110`).
+#[test]
+fn import_turn_bundle_rejects_reused_idempotency_key_across_turns() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut sender = MatchSession::new(scenario.clone(), "pbem-dup-key", 778).expect("sender");
+    let mut receiver = MatchSession::new(scenario.clone(), "pbem-dup-key", 778).expect("receiver");
+
+    let (_, turn_one_bundle) = sender.end_turn("reused-key").expect("sender turn 1");
+    assert_eq!(
+        receiver
+            .import_turn_bundle(&turn_one_bundle)
+            .expect("apply turn 1"),
+        ImportBundleOutcome::Applied
+    );
+
+    let prev_state_hash = receiver.state_hash();
+    let prev_chain_hash = receiver.latest_chain_hash();
+    let mut oracle = TurnEngine::from_static_scenario(scenario.clone(), 778).expect("oracle");
+    let _ = oracle.end_turn().expect("oracle turn 1");
+    let _ = oracle.end_turn().expect("oracle turn 2");
+    let mut duplicate_key_turn_two = PbemTurnBundle {
+        header: PbemTurnBundleHeader {
+            schema_version: SCHEMA_VERSION.to_owned(),
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            ruleset_version: RULESET_VERSION.to_owned(),
+            canonical_hash_version: CANONICAL_HASH_VERSION.to_owned(),
+            scenario_bundle_hash: scenario.bundle_hash(),
+            match_id: "pbem-dup-key".to_owned(),
+            turn_seq: 2,
+            campaign_turn: 1,
+            active_side: PlayableSide::Allies,
+            active_power: slug("usa"),
+            idempotency_key: "reused-key".to_owned(),
+            prev_state_hash,
+            post_state_hash: oracle.state_hash(),
+            prev_chain_hash,
+            chain_hash: DigestHex([0; 32]),
+        },
+        steps: vec![ProtocolReplayStep::EndTurn {}],
+    };
+    refresh_bundle_chain_hash(&mut duplicate_key_turn_two);
+
+    let error = receiver
+        .import_turn_bundle(&duplicate_key_turn_two)
+        .expect_err("reused idempotency_key on turn 2 must fail");
+    assert_eq!(error.code, MatchProtocolErrorCode::IdempotencyConflict);
+    assert_eq!(receiver.current_turn_seq(), 1);
+    assert_eq!(receiver.state_hash(), prev_state_hash);
+    assert_eq!(receiver.latest_chain_hash(), prev_chain_hash);
+}
