@@ -1,0 +1,331 @@
+//! Sea orders of `plan_theater`: escort and raid duties, who gets them, the way to a distant route
+//! and the assembly of a task force (design §2.3.2, One owner per duty and Sea; goal G-4). The
+//! names of the ship types do not tell the class.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+mod common;
+
+use common::planning::{orders_for, planner_input};
+use common::scenario::{
+    DESTROYER, SUBMARINE, TRANSPORT, UK_MAIN, add_city, add_port_ship, add_power, add_task_force,
+    add_theater, at, front_bundle, give_hexes, hex_mut, link_sea_zones, make_sea, materials,
+    rectangle, set_peace, slug, start,
+};
+use sim_core::{ConvoyMissionKind, ConvoyRouteDef, HexCoord, ScenarioBundle, hex_distance};
+use standard_ai::tuning::CONVOY_RAID_REACH_DISTANCE;
+use tactical_executor::{NavalObjective, OperationalPosture};
+
+/// British port on the western sea.
+const PLYMOUTH: HexCoord = at(2, 3);
+/// Convoy route from the United States to Britain; it lies in the western sea only.
+const ALLIED_ROUTE: &str = "allied_route";
+/// Convoy route from Germany to Italy; it lies in the eastern sea only.
+const AXIS_ROUTE: &str = "axis_route";
+
+/// Builds a map of `width` by 8 hexes whose lower half is sea. The western and the eastern sea are
+/// 8 columns wide each and do not touch: the middle sea lies between them. The United States and
+/// Britain have a route in the western sea, Italy and Germany one in the eastern. No ship exists.
+fn two_seas(width: u16) -> ScenarioBundle {
+    let mut bundle = front_bundle(width, 8);
+    let east = width - 8;
+    make_sea(&mut bundle, "west_sea", rectangle(at(0, 4), at(7, 7)));
+    make_sea(
+        &mut bundle,
+        "middle_sea",
+        rectangle(at(8, 4), at(east - 1, 7)),
+    );
+    make_sea(
+        &mut bundle,
+        "east_sea",
+        rectangle(at(east, 4), at(width - 1, 7)),
+    );
+    link_sea_zones(&mut bundle, "west_sea", "middle_sea");
+    link_sea_zones(&mut bundle, "middle_sea", "east_sea");
+    add_power(&mut bundle, "usa", "allies", at(6, 1), "Washington");
+    add_theater(&mut bundle, "usa", "usa_main");
+    add_power(&mut bundle, "italy", "axis", at(east + 2, 1), "Rome");
+    add_theater(&mut bundle, "italy", "italy_main");
+    add_port(&mut bundle, "uk", PLYMOUTH);
+    add_port(&mut bundle, "usa", at(6, 3));
+    add_port(&mut bundle, "italy", at(east + 2, 3));
+    add_port(&mut bundle, "germany", at(width - 2, 3));
+    add_route(
+        &mut bundle,
+        ALLIED_ROUTE,
+        ["usa", "uk"],
+        [at(6, 3), PLYMOUTH],
+        "west_sea",
+    );
+    let axis_ports = [at(width - 2, 3), at(east + 2, 3)];
+    add_route(
+        &mut bundle,
+        AXIS_ROUTE,
+        ["germany", "italy"],
+        axis_ports,
+        "east_sea",
+    );
+    bundle
+}
+
+/// Builds the two seas with the own route only, so that no raid competes with the escort duty.
+fn two_seas_without_hostile_route() -> ScenarioBundle {
+    let mut bundle = two_seas(24);
+    bundle.economy.convoy_routes.remove(AXIS_ROUTE);
+    bundle
+}
+
+/// Gives `owner` a supplied port at `hex`.
+fn add_port(bundle: &mut ScenarioBundle, owner: &str, hex: HexCoord) {
+    give_hexes(bundle, owner, vec![hex]);
+    add_city(bundle, hex, &format!("Port {}", hex.x), 0);
+    hex_mut(bundle, hex).port_level = 2;
+}
+
+/// Adds a convoy route from the first to the second power and port through one sea zone.
+fn add_route(
+    bundle: &mut ScenarioBundle,
+    route: &str,
+    [sender, receiver]: [&str; 2],
+    [origin_port, dest_port]: [HexCoord; 2],
+    sea_zone: &str,
+) {
+    let definition = ConvoyRouteDef {
+        sender: slug(sender),
+        receiver: slug(receiver),
+        origin_port,
+        dest_port,
+        sea_zone_path: vec![slug(sea_zone)],
+        materials: materials(&[("coal", 1)]),
+        fuel: 0,
+    };
+    bundle.economy.convoy_routes.insert(slug(route), definition);
+}
+
+/// Plans the sea orders of every given theatre of Britain at war, in the order of the theatres.
+fn sea_orders(bundle: ScenarioBundle, theaters: &[&str]) -> Vec<Vec<NavalObjective>> {
+    let engine = start(bundle);
+    let input = planner_input(&engine);
+    theaters
+        .iter()
+        .map(|theater| {
+            orders_for(&input, theater, OperationalPosture::Balanced, None)
+                .plan
+                .and_then(|plan| plan.naval)
+                .map(|plan| plan.missions)
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Plans the sea orders of `uk_main`.
+fn orders_of_uk_main(bundle: ScenarioBundle) -> Vec<NavalObjective> {
+    sea_orders(bundle, &[UK_MAIN]).remove(0)
+}
+
+/// Builds the expected convoy mission of a task force.
+fn convoy_mission(task_force: &str, route: &str, mission: ConvoyMissionKind) -> NavalObjective {
+    NavalObjective::ConvoyMission {
+        task_force_id: slug(task_force),
+        route_id: slug(route),
+        mission,
+    }
+}
+
+/// An escort in the sea of the own route escorts it; a submarine in the sea of the hostile route
+/// raids it.
+#[test]
+fn task_forces_on_station_get_the_duty_of_their_class() {
+    let cases = [
+        (
+            "escort",
+            DESTROYER,
+            at(4, 5),
+            ALLIED_ROUTE,
+            ConvoyMissionKind::Escort,
+        ),
+        (
+            "raider",
+            SUBMARINE,
+            at(19, 5),
+            AXIS_ROUTE,
+            ConvoyMissionKind::Raid,
+        ),
+    ];
+    for (case, ship_type, sea_hex, route, mission) in cases {
+        let mut bundle = two_seas(24);
+        add_task_force(&mut bundle, "fleet", ship_type, UK_MAIN, sea_hex);
+
+        assert_eq!(
+            orders_of_uk_main(bundle),
+            [convoy_mission("fleet", route, mission)],
+            "{case}"
+        );
+    }
+}
+
+/// Of two escorts in different theatres only the one on the route gets the duty, although its
+/// theatre and name come last.
+#[test]
+fn each_duty_has_one_owner_and_goes_to_the_nearest_task_force() {
+    let mut bundle = two_seas_without_hostile_route();
+    add_theater(&mut bundle, "uk", "uk_navy");
+    add_task_force(&mut bundle, "a_far_fleet", DESTROYER, UK_MAIN, at(14, 7));
+    add_task_force(&mut bundle, "b_near_fleet", DESTROYER, "uk_navy", at(4, 5));
+
+    let orders = sea_orders(bundle, &[UK_MAIN, "uk_navy"]);
+
+    let escort = convoy_mission("b_near_fleet", ALLIED_ROUTE, ConvoyMissionKind::Escort);
+    assert_eq!(orders, [vec![], vec![escort]]);
+}
+
+/// The only task force at sea is two seas away from the route and suitable ships lie in port: the
+/// task force sets out along the sea and nothing is assembled.
+#[test]
+fn a_distant_task_force_sails_to_its_route_before_any_is_assembled() {
+    let start_hex = at(20, 6);
+    let mut bundle = two_seas_without_hostile_route();
+    add_task_force(&mut bundle, "fleet", DESTROYER, UK_MAIN, start_hex);
+    add_port_ship(&mut bundle, "reserve", DESTROYER, UK_MAIN, PLYMOUTH);
+
+    let orders = orders_of_uk_main(bundle);
+
+    let [
+        NavalObjective::PatrolOrMove {
+            task_force_id,
+            target_hex,
+        },
+    ] = orders.as_slice()
+    else {
+        panic!("one order to sail: {orders:?}");
+    };
+    assert_eq!(*task_force_id, slug("fleet"));
+    assert!(target_hex.y >= 4, "{target_hex:?} is a sea hex");
+    assert!(
+        target_hex.x < start_hex.x,
+        "{target_hex:?} is nearer to the route"
+    );
+}
+
+/// Without a task force at sea the suitable ships in port, and only these, form one.
+#[test]
+fn suitable_port_ships_are_assembled_when_no_task_force_is_at_sea() {
+    let cases = [
+        ("escort", vec![DESTROYER, TRANSPORT], "ship_0"),
+        ("raider", vec![TRANSPORT, SUBMARINE], "ship_1"),
+    ];
+    for (case, ship_types, expected_ship) in cases {
+        let mut bundle = two_seas(24);
+        for (number, ship_type) in ship_types.into_iter().enumerate() {
+            add_port_ship(
+                &mut bundle,
+                &format!("ship_{number}"),
+                ship_type,
+                UK_MAIN,
+                PLYMOUTH,
+            );
+        }
+
+        let orders = orders_of_uk_main(bundle);
+
+        let [
+            NavalObjective::AssembleFleet {
+                port_hex,
+                ship_ids,
+                sea_hex,
+                ..
+            },
+        ] = orders.as_slice()
+        else {
+            panic!("{case}: one order to assemble: {orders:?}");
+        };
+        assert_eq!(*port_hex, PLYMOUTH, "{case}");
+        assert_eq!(*ship_ids, [slug(expected_ship)], "{case}");
+        assert_eq!(hex_distance(*sea_hex, PLYMOUTH), 1, "{case}");
+    }
+}
+
+/// With escorts in two ports the one nearest to the route assembles the task force, although the
+/// ship in the other port has the lower identifier.
+#[test]
+fn the_port_nearest_to_the_route_assembles_the_task_force() {
+    let mut bundle = two_seas_without_hostile_route();
+    let far_port = at(14, 3);
+    add_port(&mut bundle, "uk", far_port);
+    add_port_ship(&mut bundle, "a_far_ship", DESTROYER, UK_MAIN, far_port);
+    add_port_ship(&mut bundle, "b_near_ship", DESTROYER, UK_MAIN, PLYMOUTH);
+
+    let orders = orders_of_uk_main(bundle);
+
+    let [NavalObjective::AssembleFleet { ship_ids, .. }] = orders.as_slice() else {
+        panic!("one order to assemble: {orders:?}");
+    };
+    assert_eq!(*ship_ids, [slug("b_near_ship")]);
+}
+
+/// Port ships of two theatres: one theatre assembles the escort and the other stays idle.
+#[test]
+fn one_theatre_assembles_the_task_force_of_a_duty() {
+    let mut bundle = two_seas_without_hostile_route();
+    add_theater(&mut bundle, "uk", "uk_navy");
+    add_port_ship(&mut bundle, "main_ship", DESTROYER, UK_MAIN, PLYMOUTH);
+    add_port_ship(&mut bundle, "navy_ship", DESTROYER, "uk_navy", PLYMOUTH);
+
+    let orders = sea_orders(bundle, &[UK_MAIN, "uk_navy"]).concat();
+
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    assert!(matches!(orders[0], NavalObjective::AssembleFleet { .. }));
+}
+
+/// A task force on a lake cannot reach the route, so it gets no duty and does not keep the ships
+/// in port from forming one.
+#[test]
+fn a_task_force_without_a_sea_route_gets_no_duty() {
+    let mut bundle = two_seas_without_hostile_route();
+    make_sea(&mut bundle, "lake", vec![at(10, 1)]);
+    add_task_force(&mut bundle, "lake_fleet", DESTROYER, UK_MAIN, at(10, 1));
+    add_port_ship(&mut bundle, "reserve", DESTROYER, UK_MAIN, PLYMOUTH);
+
+    let orders = orders_of_uk_main(bundle);
+
+    let [NavalObjective::AssembleFleet { ship_ids, .. }] = orders.as_slice() else {
+        panic!("one order to assemble: {orders:?}");
+    };
+    assert_eq!(*ship_ids, [slug("reserve")]);
+}
+
+/// On a wide map the same submarine raids the hostile route only from within the raid reach.
+#[test]
+fn a_hostile_route_beyond_the_raid_reach_is_left_alone() {
+    let nearest_route_hex = at(40, 5);
+    let (within, beyond) = (at(28, 5), at(4, 5));
+    assert!(hex_distance(within, nearest_route_hex) < CONVOY_RAID_REACH_DISTANCE);
+    assert!(hex_distance(beyond, nearest_route_hex) > CONVOY_RAID_REACH_DISTANCE);
+
+    for (case, sea_hex, raids) in [("within", within, true), ("beyond", beyond, false)] {
+        let mut bundle = two_seas(48);
+        add_task_force(&mut bundle, "raider", SUBMARINE, UK_MAIN, sea_hex);
+        let orders = orders_of_uk_main(bundle);
+        assert_eq!(!orders.is_empty(), raids, "{case}: {orders:?}");
+    }
+}
+
+/// A transport is neither an escort nor a raider, at sea or in port.
+#[test]
+fn an_unsuitable_ship_gets_no_duty() {
+    let mut bundle = two_seas(24);
+    add_port_ship(&mut bundle, "transport", TRANSPORT, UK_MAIN, PLYMOUTH);
+
+    assert_eq!(orders_of_uk_main(bundle), []);
+}
+
+/// At peace task forces stay where they are and ships stay in port.
+#[test]
+fn a_power_at_peace_gives_no_sea_orders() {
+    let mut bundle = two_seas(24);
+    add_task_force(&mut bundle, "fleet", DESTROYER, UK_MAIN, at(4, 5));
+    add_port_ship(&mut bundle, "reserve", SUBMARINE, UK_MAIN, PLYMOUTH);
+    set_peace(&mut bundle);
+
+    assert_eq!(orders_of_uk_main(bundle), []);
+}

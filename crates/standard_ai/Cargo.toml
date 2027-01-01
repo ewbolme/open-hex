@@ -24,3 +24,12 @@ thiserror = { workspace = true }
 clap = { workspace = true, optional = true }
 scenario_schema = { path = "../scenario_schema", optional = true }
 serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
+economy_and_production = { path = "../economy_and_production" }
+scenario_schema = { path = "../scenario_schema" }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-test = { workspace = true }
