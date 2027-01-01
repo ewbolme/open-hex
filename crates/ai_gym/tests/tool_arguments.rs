@@ -146,3 +146,11 @@ fn missing_scenario_is_refused() {
     let missing = path_text(&bench.scenario);
     assert_refused_with(&run, "missing scenario", &["--scenario", missing]);
 }
+
+/// A range of more games than a run can have is refused before it is expanded, by the range.
+#[test]
+fn endless_seed_range_is_refused() {
+    let every_seed = "0..18446744073709551615";
+    let run = ToolBench::new().tournament(&["--entry", "self", "--seeds", every_seed]);
+    assert_refused_with(&run, "too many games", &[every_seed]);
+}

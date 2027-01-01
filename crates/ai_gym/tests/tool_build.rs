@@ -99,3 +99,20 @@ fn files_that_are_not_applied_are_told() {
     assert_built_below(&run, work_dir.path());
     assert_tells(&run.diagnostics, &["Cargo.toml"]);
 }
+
+/// A directory for intermediate output that the environment names is not used: there the builds of
+/// different baselines would share compiled crates.
+#[test]
+fn build_directory_of_the_environment_is_not_used() {
+    let (repository, work_dir) = (ScratchRepository::new(), ScratchDirectory::new());
+    let other_build_dir = repository.path().join("target/other");
+    let run = run_command(
+        Command::new(PROGRAM)
+            .env("CARGO_BUILD_BUILD_DIR", &other_build_dir)
+            .args(["build", "--rev", "main"])
+            .args(["--repository", path_text(repository.path())])
+            .args(["--work-dir", path_text(work_dir.path())]),
+    );
+    assert_built_below(&run, work_dir.path());
+    assert!(!other_build_dir.exists());
+}

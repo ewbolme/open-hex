@@ -6,14 +6,22 @@
 mod common;
 
 use ai_gym::GameOptions;
+use common::catalog::INFANTRY;
 use common::games::{play_british_turn, play_script, power_round, stop_after};
-use common::orders::{embark, entrench, march, order_infantry, reinforce};
+use common::orders::{
+    disembark, embark, entrench, land_by_force, march, order_infantry, reassign, refit, reinforce,
+    research,
+};
 use common::scenario::{
     BERLIN, GERMANY, LONDON, MATCH_SEED, OSTEND, UK, add_belgium, add_convoy, add_event,
     add_ground_unit, add_third_power, at, border_bundle, flood_columns, hex_mut, major, power_mut,
+    slug, theater,
 };
 use fog_of_war::SimulationEngine;
-use sim_core::{EventEffect, HexCoord, ScenarioBundle};
+use scenario_schema::CommandNodeDef;
+use sim_core::{
+    CommandNodeKind, EventEffect, HexCoord, ScenarioBundle, TechTierModifiers, TechTrackDef,
+};
 use turn_engine::TurnEngine;
 
 /// A power is at war only when there is a nation it may attack, whatever its own flag says.
@@ -225,4 +233,79 @@ fn queued_production_is_not_unspent_capacity() {
     let turn = power_round(&record, 1, UK);
     assert_eq!(turn.capacity_available, Some(capacity));
     assert_eq!(turn.capacity_unspent, Some(0));
+}
+
+/// Builds [`lone_british_unit`] far from the front with a field headquarters, `uk_field_hq`.
+fn beside_a_field_headquarters() -> ScenarioBundle {
+    let mut bundle = lone_british_unit(at(2, 1));
+    let headquarters = CommandNodeDef {
+        major_power_id: slug(UK),
+        parent: Some(slug(&theater(UK))),
+        kind: CommandNodeKind::FieldHq { hex: at(1, 1) },
+    };
+    let command_nodes = &mut bundle.oob.command_nodes;
+    command_nodes.insert(slug("uk_field_hq"), headquarters);
+    bundle
+}
+
+/// Builds [`lone_british_unit`] far from the front with the technology `weapons` for its type.
+fn with_a_weapon_to_research() -> ScenarioBundle {
+    let mut bundle = lone_british_unit(at(2, 1));
+    let weapons = TechTrackDef {
+        max_tier: 1,
+        tier_costs_ic: vec![1],
+        tier_modifiers: vec![TechTierModifiers {
+            attack_bonus_bps: 0,
+            defense_bonus_bps: 0,
+            movement_bonus: 0,
+            range_bonus: 0,
+            sensor_bonus: 0,
+            ic_efficiency_bps: 0,
+        }],
+    };
+    bundle.tech.tracks.insert(slug("weapons"), weapons);
+    let infantry = bundle.unit_types.ground.get_mut(INFANTRY);
+    infantry.expect("fixture: the unit type exists").tech_track = Some(slug("weapons"));
+    bundle
+}
+
+/// A unit that an order put to use in the second round is not idle there, although it ends the turn
+/// on land and far from the enemy. Without an order it would be.
+#[test]
+fn unit_used_by_any_order_is_not_idle() {
+    let mut beside_a_hostile_coast = beside_a_convoy();
+    hex_mut(&mut beside_a_hostile_coast, at(4, 1)).initial_owner = Some(major(GERMANY));
+    let embarked_first = vec![embark("uk_unit")];
+    let cases = [
+        (
+            "reassigned",
+            beside_a_field_headquarters(),
+            vec![],
+            reassign("uk_unit", "uk_field_hq"),
+        ),
+        (
+            "refitted",
+            with_a_weapon_to_research(),
+            vec![research("weapons", 1)],
+            refit("uk_unit"),
+        ),
+        (
+            "disembarked",
+            beside_a_convoy(),
+            embarked_first.clone(),
+            disembark("uk_unit", at(2, 1)),
+        ),
+        (
+            "landed by force",
+            beside_a_hostile_coast,
+            embarked_first,
+            land_by_force("uk_unit", at(4, 1)),
+        ),
+    ];
+    for (case, bundle, first_steps, order) in cases {
+        let turns = vec![(1, UK, first_steps), (2, UK, vec![order])];
+        let record = play_script(bundle, turns, &stop_after(3));
+        let idle_units = |round| power_round(&record, round, UK).rear_idle_ground_units;
+        assert_eq!((idle_units(2), idle_units(3)), (0, 1), "{case}");
+    }
 }

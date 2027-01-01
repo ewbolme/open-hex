@@ -5,6 +5,8 @@
 mod common;
 
 use ai_gym::PlayResult;
+use common::scratch::path_text;
+use common::scratch_repository::ScratchRepository;
 use common::tool::{PROGRAM, ToolBench, assert_refused, assert_tells, parse_output};
 
 /// A name outside the pattern, a name given twice and an unknown candidate are refused, and the
@@ -82,4 +84,20 @@ fn names_are_taken_as_given_and_self_is_the_default() {
 fn one_entry_may_play_both_sides() {
     let names = recorded_names(&ToolBench::new(), "a=self", "a=self");
     assert_eq!(names, ("a".to_owned(), "a".to_owned()));
+}
+
+/// A revision that resolves may not be named as it is written, since that is no usable name.
+#[test]
+fn resolved_revision_may_not_be_named_as_written() {
+    let repository = ScratchRepository::new();
+    let run = ToolBench::new().tournament(&[
+        "--seeds",
+        "1",
+        "--repository",
+        path_text(repository.path()),
+        "--entry",
+        "rev:main=rev:main",
+    ]);
+    assert_refused(&run, "a revision as the name");
+    assert_tells(&run.diagnostics, &["rev:main"]);
 }

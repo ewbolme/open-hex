@@ -148,3 +148,12 @@ fn seat_describes_its_ai_scenario_and_state() {
     assert_eq!(description.baseline_commit, None);
     assert_eq!(description.entry_commit, None);
 }
+
+/// An AI that panics forfeits with an error of its own and the code `PANIC`.
+#[test]
+fn panicking_ai_forfeits_with_the_code_panic() {
+    let record = play_with(|_| panic!("made by the test"));
+    let (side, fault) = forfeit_fault(&record);
+    assert_eq!((side, fault.kind), (Allies, SeatFaultKind::AiError));
+    assert_eq!(fault.code.as_deref(), Some("PANIC"));
+}

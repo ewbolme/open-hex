@@ -137,3 +137,14 @@ fn kept_steps_have_the_form_of_the_protocol() {
         ])
     );
 }
+
+/// A field inside the outcome that a record does not have is refused like any other.
+#[test]
+fn unknown_field_in_the_outcome_is_refused() {
+    let mut record = record_json(&quiet_record(1));
+    record["outcome"]["Victory"]["comment"] = json!("hello");
+    let directory = ScratchDirectory::new();
+    let path = directory.write("record.json", &record.to_string());
+    let error = load_record(&path).expect_err("the outcome has no comment");
+    assert_eq!(error.code, GymErrorCode::RecordLoad);
+}

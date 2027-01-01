@@ -344,3 +344,23 @@ fn unnamed_program_is_called_after_its_file() {
         }
     }
 }
+
+/// A scenario that is packed as an archive gives the same games as its directory.
+#[test]
+fn archive_is_played_like_its_directory() {
+    let mut bench = ToolBench::new();
+    let arguments = ["--seeds", "1938", "--format", "json"];
+    let directory_run = play_two_seats(&bench, &arguments);
+    let archive = bench.directory.path().join("border_war.openhex");
+    scenario_schema::pack_dir_to_openhex(&bench.scenario, &archive)
+        .expect("fixture: the pack is packed");
+    bench.scenario = archive;
+    let archive_run = play_two_seats(&bench, &arguments);
+    assert_eq!(
+        archive_run.exit_code,
+        Some(0),
+        "{}",
+        archive_run.diagnostics
+    );
+    assert_eq!(archive_run.output, directory_run.output);
+}

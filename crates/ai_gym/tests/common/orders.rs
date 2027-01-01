@@ -1,8 +1,8 @@
 //! Steps of a scripted power turn.
 
 use sim_core::{
-    AirDirectiveKind, CampaignAction, EconomyAction, GroundAction, HexCoord, NavalAirAction,
-    TurnAction,
+    AirDirectiveKind, CampaignAction, CommandableEntityRef, EconomyAction, GroundAction, HexCoord,
+    NavalAirAction, RefitEntityRef, SafeI64, TurnAction,
 };
 use turn_engine::ReplayStep;
 
@@ -103,5 +103,50 @@ pub fn embark(unit: &str) -> ReplayStep {
             unit_id: slug(unit),
             task_force_id: slug("convoy"),
         },
+    })
+}
+
+/// Unloads a ground unit from the task force `convoy`.
+pub fn disembark(unit: &str, target_hex: HexCoord) -> ReplayStep {
+    ReplayStep::Action(TurnAction::NavalAir {
+        action: NavalAirAction::DisembarkGroundUnit {
+            unit_id: slug(unit),
+            task_force_id: slug("convoy"),
+            target_hex,
+        },
+    })
+}
+
+/// Lands a ground unit from the task force `convoy` on a hostile coast.
+pub fn land_by_force(unit: &str, target_hex: HexCoord) -> ReplayStep {
+    ReplayStep::Action(TurnAction::NavalAir {
+        action: NavalAirAction::AmphibiousAssault {
+            unit_id: slug(unit),
+            task_force_id: slug("convoy"),
+            target_hex,
+        },
+    })
+}
+
+/// Puts a ground unit under the command node `node`.
+pub fn reassign(unit: &str, node: &str) -> ReplayStep {
+    ground(GroundAction::ReassignCommand {
+        target: CommandableEntityRef::GroundUnit { id: slug(unit) },
+        new_command_node_id: slug(node),
+    })
+}
+
+/// Brings a ground unit to the latest technology.
+pub fn refit(unit: &str) -> ReplayStep {
+    economy(EconomyAction::RefitEntity {
+        target: RefitEntityRef::GroundUnit { id: slug(unit) },
+    })
+}
+
+/// Spends industrial capacity on a technology.
+pub fn research(track: &str, capacity: i64) -> ReplayStep {
+    economy(EconomyAction::InvestResearch {
+        tech_track_id: slug(track),
+        ic_spend: SafeI64::new(capacity).expect("fixture: a small amount"),
     })
 }

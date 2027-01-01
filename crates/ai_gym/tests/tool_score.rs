@@ -13,8 +13,8 @@ use common::records::{quiet_record, save_record};
 use common::scenario::{MATCH_SEED, small_war, static_scenario};
 use common::scratch::path_text;
 use common::tool::{
-    ToolBench, ToolRun, assert_line_of_game, assert_refused, assert_tells,
-    assert_tells_idle_powers, parse_output, words_about_game,
+    ToolBench, ToolRun, assert_line_of_game, assert_line_with_words, assert_refused, assert_tells,
+    assert_tells_idle_powers, lines_with_words, parse_output, words_about_game,
 };
 
 /// The milestones of [`BORDER_MILESTONES`] without its thresholds.
@@ -187,4 +187,30 @@ fn file_that_is_no_record_is_refused() {
     let record = bench.directory.write("empty.json", "{}");
     let run = score(&bench, BORDER_MILESTONES, &record, "text");
     assert_refused(&run, "no record");
+}
+
+/// Land contact that never came fails its check in plain words: the value `none` would read as if
+/// nothing had been measured.
+#[test]
+fn land_contact_that_never_came_is_told_in_plain_words() {
+    let bench = ToolBench::new();
+    let mut record = quiet_record(4);
+    record.scenario_bundle_hash = static_scenario(small_war()).bundle_hash().to_hex();
+    for turn in record.rounds.iter_mut().flat_map(|row| &mut row.powers) {
+        turn.land_contact = false;
+    }
+    let record = save_record(&bench.directory, "apart.json", &record);
+    let milestones = format!(
+        "{}[competence]\nmax_rounds_to_land_contact = 2\nmin_rounds_at_war_for_land_contact = 1\n",
+        milestones_only()
+    );
+    let failed_check = ["uk", "land", "contact", "2"].map(str::to_owned);
+    for format in ["text", "markdown"] {
+        let run = score(&bench, &milestones, &record, format);
+        let lines: Vec<_> = run.output.lines().collect();
+        assert_line_with_words(&lines, &failed_check);
+        for line in lines_with_words(&lines, &failed_check) {
+            assert!(!line.contains("none"), "{format}: {line}");
+        }
+    }
 }
