@@ -1558,6 +1558,23 @@
 - **Affected Contracts / Cuts:** `match_protocol` (Step 5 Code Critic starting now); informational sizing note for `wasm_bridge` (Cut 14) / `web_client` (Cut 16).
 - **How to Revisit:** Step 5 Code Critic will independently audit all 8 production files; `DEFAULT_REPLAY_CACHE_BYTES` remains caller-configurable on `ReplaySession` constructors.
 
+### DEC-108 — Cut 12 (`match_protocol`) Code Critic Iteration 1 Triage (`CODE-001`–`CODE-022`)
+- **Authority:** Elephant decision (delegated upfront by user — Step 5 Executive Triage under Code Review Policy #4)
+- **Cut:** `match_protocol` (`crates/match_protocol/src/**`, strictly additive regression tests in `crates/match_protocol/tests/*.rs`)
+- **Impact:** High (accepts all 22 Code Critic Iteration 1 findings — `2` 🔴 Blockers, `13` 🟡 Majors, `7` 🟢 Nits — closing end-of-turn victory sealing/fail-open gate [`CODE-001`], `payload_utf8` JSON-object-key `CINV-3` bypass [`CODE-002`], premature `pending_steps` drain [`CODE-003`], version-precheck malformed-JSON precedence [`CODE-004`], Step 10/11 precedence inversion [`CODE-005`], odd-slash `userinfo@` bypass [`CODE-006`], `role_id`/`stage_id` `CINV-3` gap [`CODE-007`], missing `set_memory_envelope_json` pre-parse byte cap [`CODE-008`], and all `AGENTS.md` modularization/naming/doc/Nit findings [`CODE-009`–`CODE-022`])
+- **Related Findings:** `match_protocol` `code_critic_report.md` Iteration 1 (`CHANGES_REQUESTED`, `f0f6c60`, `RepairBase = f0f6c60`; `2` Blockers, `13` Majors, `7` Nits, `0` compactions, `8/8` production files cleanly full-audited)
+- **Decision:**
+  1. **Accept All 22 Findings (`CODE-001`–`CODE-022`):**
+     - `CODE-020` (`ACCEPTED (MODIFIED)`): Move `encode_checked_u32_length` into `hash_chain.rs` and `validate_save_frame_sizes` into `save_codec.rs` while keeping `pub(crate) use` re-exports in `error.rs` so locked `src/unit_tests/internal_contracts.rs` remains byte-identical.
+     - `CODE-001`: Replace boolean `require_trailing_end_turn` with `TrailingEndTurnPolicy { Required, Optional }` so terminal final turns may either include trailing `EndTurn {}` (end-of-turn victory) or omit it (mid-turn victory via `seal_terminal_turn`); explicitly forbid `EndTurn {}` inside `seal_terminal_turn`'s `pending_steps`; harden `is_sealed_victory()` to check the latest checkpoint matches `current_turn_seq`, `state_hash`, and `victor`.
+     - `CODE-002`–`CODE-008`: Scan JSON object keys via `scan_string_value` when `scan_values == true`; move `pending_steps` clear into final infallible commit; require complete `deserialize_map` + `end()` before version precheck rejections; defer Step 11 checkpoint-aligned comparison out of Step 10; scan overlapping `//` windows in `contains_url_userinfo`; scan `role_id`/`stage_id` in `validate_dispatch_caps_and_scan`; cap `set_memory_envelope_json` pre-parse at `MAX_PBEM_BUNDLE_BYTES`.
+     - `CODE-009`–`CODE-022`: Split `codec.rs`, `scanner.rs`, and `session.rs` into single-job modules (`version_precheck.rs`, `save_codec.rs`, `save_validation.rs`, `pbem_codec.rs`, `session/{mod,pbem,records,recording}.rs`), split oversized functions, deduplicate shared validation/clock helpers, eliminate abbreviations, pre-check LRU clock/stat overflow before `load_replay_snapshot`, read DEFLATE body in bounded 64 KiB chunks, delegate `validate_action`, replace Rust constant names in error strings with plain-language limits, remove restating comments, and add concise `# Errors` + side-effect docs on all public fallible `MatchSession` and `ReplaySession` methods.
+  2. **Strictly Additive Step 5.3 Red Regression Tests:** Unlock `.test_lock.json`, spawn a fresh `sdd_egm_red_implementer` (`Model: "Gemini Neon (XHigh)"`) to append focused regression tests covering `CODE-001`, `CODE-002`, `CODE-004`–`CODE-008`, and `CODE-018` without editing any existing 93 tests or `src/unit_tests/*.rs`, verify True Red, commit, and re-snapshot `.test_lock.json`.
+- **Rationale:** Every finding closes a genuine bug, security bypass, precedence flaw, DoS vector, or `AGENTS.md` readability/modularity issue without weakening any existing test or altering upstream crates.
+- **Main Alternative & Trade-off:** Defer `AGENTS.md` module splits (`CODE-010`–`CODE-012`) until post-MVP. Declined under Code Review Policy #4 and `AGENTS.md` compliance.
+- **Affected Contracts / Cuts:** `match_protocol` (Step 5 Repair Round 1 -> delta Code Critic Iteration 2).
+- **How to Revisit:** Re-verified by fresh delta-scoped `sdd_egm_synthesizer_code_critic` Iteration 2 (`RepairBase = f0f6c60`).
+
 
 
 
