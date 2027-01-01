@@ -1,7 +1,7 @@
 ---
 sdd_spec_id: SPEC-standard_ai
 sdd_review_verdict: PASSED
-sdd_iteration: 2
+sdd_iteration: 3
 review_dispatch: "batch; peak 4/4; eligible 7; delivery"
 sdd_timestamp: '2027-01-01'
 responsive_agents:
@@ -816,3 +816,358 @@ No relitigation findings in this iteration.
 * **Readiness (Implementation Readiness):** no walking skeleton is required for a module, an eval scope of `None` is justified, and every goal and invariant has one tier and one policy.
 * **Operator surface (Comprehension):** the three exit codes are clear.
 * **Text economy (Conciseness):** no Blocker or Major bloat, no sample code.
+
+## Iteration 3 Review Findings
+
+**Verdict: PASSED.** 43 new findings: 0 Blockers, 13 Majors, 30 Nits. PASSED means only that no Blocker was raised. The Majors are not resolved, and every new row awaits a disposition.
+
+The Majors fall into four groups:
+
+1. **Left over from the split with `ai_play_quality`:** REV-101, REV-103, REV-104, REV-105.
+2. **Checks that cannot pass, lack their data or lost their limit:** REV-102, REV-106, REV-107.
+3. **Rules for callers of the crate:** REV-108, REV-109, REV-110, REV-111, REV-112.
+4. **Text:** REV-134.
+
+**Look at REV-101 and REV-102 first.** Each may make a required verification command of this cut fail. Neither command was run, and for REV-101 a later capitulation correction may have changed the result.
+
+Choices for the author, where there is more than one reasonable fix: REV-101, REV-102, REV-103, REV-104, REV-106, REV-107 and REV-115.
+
+No finding asks to reverse a logged decision, so Table 3 is empty. These rows touch logged decisions: REV-101 (REV-002), REV-102 (REV-089), REV-106 (REV-031, REV-085), REV-107 (REV-060), REV-109 (REV-047), REV-111 (REV-049), REV-112 (REV-019, REV-084) and REV-113 (REV-067). The triage log is rebuilt from this report, so a decision that replaces an earlier one must be recorded in these rows.
+
+* `🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module)`
+* **ReviewDispatch:** `batch; peak 4/4; eligible 7; delivery`. The four heavy reviewers were requested on `opus` at `medium` effort; no substitution was reported.
+* **Context read by the synthesizer:** the design, `review_triage_log.md`, this report, and lines 1-110 and 560-662 of `architecture_brief.md`. `architecture_triage_log.md` does not exist.
+* **Evidence limits:** claims about source code, other designs and `ai_play_quality/scope_from_standard_ai.md` are as the reviewers reported them; the synthesizer did not re-check them. Nothing was built or run. Several reviewers read only parts of the brief.
+* **Disclosure:** the Codebase Details reviewer reports that one repository-wide search returned one line from `docs/openspec/decisions-machine2-standard_ai.md`, a file it was told not to open. It did not open the file and says no finding relies on that line.
+
+### Table 1: Macro Architecture Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-101 | 🟡 Major | Zoom-Out, Comprehension, Codebase Details, Hostile Critic, Implementation Readiness, Conciseness | **Dropped goal still tested (REV-002)**: G-4 no longer says that Poland capitulates by round 26, the design does not record the move, and the required full-game test is reported to still assert it. | Record that the Poland condition moved to `ai_play_quality` and have the build remove the test, or restore the clause in G-4. | | |
+| REV-102 | 🟡 Major | Codebase Details, Implementation Readiness | **Lint gate cannot pass (REV-089)**: §4.3.1 requires a workspace lint with `--all-features` that the brief records as failing in a crate this cut may not change. | Lint the workspace without `--all-features` and lint `standard_ai` with its features, or name the `scenario_schema` fix as an exception to INV-10. | | |
+| REV-103 | 🟡 Major | Zoom-Out, Comprehension, Boundary, Codebase Details, Hostile Critic, Implementation Readiness, Conciseness | **ARCHITECTURAL_DIVERGENCE**: The brief's §6 notes still give this cut the believable-play goals, milestones, sea movement and pack changes that the design hands to `ai_play_quality`. | Keep the design's scope, correct the brief's notes to match its own §5 and say who makes that edit. | | |
+| REV-104 | 🟡 Major | Comprehension, Boundary | **Version 1 has no fixed identity**: Every change of a decision must raise `AI_VERSION`, yet this cut may still tune the rules it calls version 1. | State which commit is version 1 and that the raise rule starts after it. | | |
+| REV-105 | 🟡 Major | Zoom-Out, Implementation Readiness | **Scope check fails on correct work**: The INV-10 path check allows neither the hand-over file in `ai_play_quality` nor the brief change that registers that cut. | Add both paths to §3.1 or to the named exclusions. | | |
+| REV-106 | 🟡 Major | Zoom-Out, Comprehension, Codebase Details, Hostile Critic, Implementation Readiness, Conciseness | **Test budget gone (REV-031, REV-085)**: The required full-game release test no longer has the settled 30-minute limit. | Restore the sentence, or record that the budget is withdrawn and why. | | |
+| REV-107 | 🟡 Major | Implementation Readiness, Codebase Details, Comprehension, Conciseness | **Game account lacks its data (REV-060)**: §4.3.3 asks who held what and when from round digests, which hold no control of places, and no longer names the `json` output. | Narrow the account to what the `json` digests hold, or name a source that records ownership. | | |
+| REV-108 | 🟡 Major | Boundary | **Opponent's plans unprotected (CINV-2)**: Nothing says that a computer side's reports, plans and errors must not be shown to the player on the other side. | Mark those types private to the acting side in §2.8 and record the rule for `wasm_bridge`. | | |
+| REV-109 | 🟡 Major | Boundary | **Stale view behind the seam (REV-047)**: The seam's strategic view is frozen at turn start, so a fallback after committed actions can break the spending and research limits. | Record this as a third seam limit, which the bridge avoids by passing the current Stage 2 validation view. | | |
+| REV-110 | 🟡 Major | Hostile Critic | **No last resort in the seam**: A planner error behind the fallback seam fails the policy call, which is reported to poison the match's transport. | Say in §2.2.8 that the bridge never passes a planner error on, and falls back to no extra actions, trivial orders or a theatre hold. | | |
+| REV-111 | 🟡 Major | Hostile Critic | **No recovery step (REV-049)**: After most `play_power_turn` errors the caller is told the session may be unusable, even when `end_turn` would work. | Add a caller rule that logs the applied steps, tries `end_turn` once and recovers from a checkpoint only if that is refused. | | |
+| REV-112 | 🟡 Major | Hostile Critic | **Browser turn time unbounded**: G-7 sets only a `wasm32` median, measured on the first rounds, while one turn is a single blocking call. | Add a `wasm32` worst-turn limit measured on a late-war position and record that the call belongs in a worker. | | |
+| REV-113 | 🟢 Nit | Comprehension, Hostile Critic, Implementation Readiness, Conciseness | **G-4 purpose sentence (REV-067)**: §1.3 no longer says that G-4 checks that the posture thresholds and reach let a power with land contact attack. | Restore the sentence, or record that it is replaced. | | |
+| REV-114 | 🟢 Nit | Zoom-Out, Boundary | **Version is not self-contained**: `tactical_executor` makes unit-level choices outside the versioned directory, so its changes alter play without a new version. | Name `tactical_executor` as part of the simulation baseline and narrow "everything that decides" to the planning rules. | | |
+| REV-115 | 🟢 Nit | Zoom-Out, Hostile Critic | **What identifies a candidate**: A version is tied to one commit, which does not suit folder candidates and lets two parallel candidates claim one number. | Choose whether the source content or the git revision identifies a candidate, with the number unique only once accepted. | | |
+| REV-116 | 🟢 Nit | Hostile Critic | **Forgotten version raise**: No check detects a change of behaviour that leaves `AI_VERSION` as it was. | Record the AI version beside the 3-round hash and assert that it equals `AI_VERSION`. | | |
+| REV-117 | 🟢 Nit | Boundary, Implementation Readiness | **Version checked downstream only**: The only named check of `AI_VERSION` runs in `ai_gym`, which is not part of this cut. | Add a `standard_ai` test of the version value and the promised items, and keep the gym test as the consumer check. | | |
+| REV-118 | 🟢 Nit | Boundary | **New report fields**: §2.2.9 makes any change to a serialized type an amendment, while the gym design is reported to say that new fields stay free. | Say whether adding a field to `PowerTurnReport` needs an amendment. | | |
+| REV-119 | 🟢 Nit | Boundary | **ARCHITECTURAL_DIVERGENCE**: The `turn_engine` design names only the native batch runner as a Tier 2 caller, while `run_match` also runs on `wasm32`. | Record the needed correction in this cut's hand-off notes. | | |
+| REV-120 | 🟢 Nit | Boundary | **Bad caller inputs**: `plan_theater` does not say what it does with a wrong `role_id`, an out-of-range priority or an off-map focus. | State the result for each and list the caller-supplied directive and focus in §2.8. | | |
+| REV-121 | 🟢 Nit | Comprehension | **Unlabelled scores**: A result line does not say which victory-point total or attack count belongs to which side. | Label each total and count with its side. | | |
+| REV-122 | 🟢 Nit | Comprehension | **Order within the 40% share**: It is unstated whether upkeep can crowd out research, which G-4 requires. | State the order in which the four rules draw on the share and what happens to one that does not fit. | | |
+| REV-123 | 🟢 Nit | Codebase Details | **Unlisted public constructor**: `MatchSummary::failed_before_start` is public and returns no `Result`, which §2.2 allows only for `run_match`. | Add it to §2.2. | | |
+| REV-124 | 🟢 Nit | Codebase Details | **Unstated spellings**: The serialized forms of `StandardAiErrorCode` and `MatchOutcome` are not stated, although consumers depend on them. | State them in §2.2. | | |
+| REV-125 | 🟢 Nit | Codebase Details | **Failed-game replay field**: `replay_verified` is empty for a failed game even when verification was asked for, which §2.2.5 does not say. | Add that sentence to §2.2.5. | | |
+| REV-126 | 🟢 Nit | Codebase Details | **Unlisted error cause**: Planners also raise `EngineFault` for a unit type the scenario cannot resolve. | Add the cause to §2.5. | | |
+| REV-127 | 🟢 Nit | Codebase Details | **Unlisted exit case**: The tool also exits 1 when results cannot be written. | Add the case to the exit-code table of §2.2.6. | | |
+| REV-128 | 🟢 Nit | Codebase Details | **Unused theatre draws**: INV-3 describes theatre-level random draws, but no version 1 rule makes one. | Say that the key range is reserved and unused in version 1. | | |
+
+#### REV-101: The Poland goal left the design but not the test
+
+* **Scope**: §1.3 G-4, §4.3.1 full-game command, `crates/europe_atlantic_harness/tests/ai_full_game.rs`; REV-002.
+* **What's Wrong**: REV-002 put "Poland capitulates by round 26" in G-4, and the design no longer has it. Reviewers report that the clause moved to `ai_play_quality` as milestone H-1 because version 1 does not meet it, and that the test `poland_capitulates_early` is still in the harness. If so, the full-game command that §4.3.1 puts in every verification run fails on a goal the cut no longer has. No reviewer ran the test, and a later capitulation correction may have changed the result.
+* **How to Fix**: Say in §1.3 or §3.2 that the condition moved to `ai_play_quality`, have the build remove the test, and record in this row that it replaces that part of REV-002. Otherwise restore the clause in G-4.
+
+#### REV-102: A required lint command is recorded as failing
+
+* **Scope**: §4.3.1, INV-10; brief §6; REV-089.
+* **What's Wrong**: §4.3.1 requires `cargo clippy --workspace --all-targets --all-features -- -D warnings`. The brief records that this command fails on `clippy::needless_bool` in `crates/scenario_schema/src/bin/open_hex_scenario.rs` and that the workspace lint runs without `--all-features` for now. Reviewers report that the pattern is still there. INV-10 forbids changing that crate. REV-089 kept the workspace commands as the repository's existing practice, which the brief says has changed.
+* **How to Fix**: Three options. Run the workspace lint without `--all-features` and add a lint of `standard_ai` with its `cli` feature. Name the one-line `scenario_schema` fix as an exception in §3.1 and INV-10. Or, if the command passes now, keep it and correct the brief's note.
+
+#### REV-103: The brief and the design give this cut different scopes
+
+* **Scope**: §1.1, §3.1, §3.2; `architecture_brief.md` §6, notes on `europe_atlantic_scenario`, `standard_ai` and `ai_gym`.
+* **What's Wrong**: The brief's notes say believable play is "now the first goal of the cut", with twelve milestones, sea movement and pack changes in scope, that this cut's history test uses the gym, and that the pack amendment belongs to this cut. The design and the brief's own §5 entry give all of this to `ai_play_quality`. The `ai_gym` note also sends candidate authors to §2.2.9 for rules that section now leaves to `ai_play_quality`. A reader cannot tell which cut must build sea movement.
+* **How to Fix**: The design needs no change of scope. The lenses differ on who edits the brief: Boundary and Implementation Readiness would add the brief to §3.1 as work of this cut (with a §4.1 row of tier `linter`), and the others only ask for the brief to be corrected. Implementation Readiness rated this Major; the other six rated it Nit.
+
+#### REV-104: Version 1 can mean several different rule sets
+
+* **Scope**: §1.1, §1.4 "AI version", §2.2.9, §2.3, §1.3 (G-7 amendment).
+* **What's Wrong**: §2.2.9 raises `AI_VERSION` on every commit that changes a decision and says version 1 is the first implementation. §2.3 lets the build change tuning values, and §1.3 allows a cap on actions. A tuned second commit is then either version 2, so this cut does not deliver version 1, or it is still version 1, so several rule sets share that number. The gym keeps version 1 as its permanent weakest reference. The front matter also says `NOT_STARTED` while §1.2 reports a game by a first implementation.
+* **How to Fix**: Either say that every commit of this cut is version 1 and that version 1 is the code at the commit that finalizes the cut, with the raise rule starting after it; or, if version 1 is already frozen, name that commit and remove the build's permission to tune. Say how the gym names the revision, and that the first implementation's code already exists.
+
+#### REV-105: The scope check does not allow the split's own documents
+
+* **Scope**: INV-10, §3.1, §4.3.1 `git diff` check.
+* **What's Wrong**: The split created `docs/openspec/specs/ai_play_quality/scope_from_standard_ai.md` and registered `ai_play_quality` in the brief. Neither path is in §3.1 or in the two exclusions. The check is a deterministic assertion in §4.2, so it fails or is waived by judgement. No reviewer computed the diff.
+* **How to Fix**: List both paths in §3.1 or among the exclusions. A link from §2.2.9 to the scope file would also tell a reader where the moved goals went.
+
+#### REV-106: The full-game test has no time budget
+
+* **Scope**: §4.3.1 `ai_full_game`; REV-031, REV-085.
+* **What's Wrong**: REV-031 set a budget of 30 minutes on the build machine, with an overrun handled like a G-7 miss, and REV-085 relies on it. The design keeps the worker count and drops the budget. Conciseness rated this Major; the other five lenses rated it Nit.
+* **How to Fix**: Restore the sentence, or record in this row that the budget is withdrawn.
+
+#### REV-107: The game account asks for facts its source does not hold
+
+* **Scope**: §4.3.3 "One game is read", §2.2.5 `RoundDigest`; REV-060.
+* **What's Wrong**: A digest holds the round, both scores, applied actions, attack counts per side and fallen nations. It names no hex, city, owner or attacking power, so "who held what and when" cannot be read from it. This is the only check in which a game is read, and its account is the starting point of `ai_play_quality`. The row also no longer says that the account is written from the `json` output.
+* **How to Fix**: Either narrow the row to scores over time, attacks per side and which nations fell and when, from the `json` output with round digests; or name a source that records ownership, such as the `ai_gym` game record. Neither needs a new `RoundDigest` field.
+
+#### REV-108: A computer opponent's report is not marked private
+
+* **Scope**: §2.2.4 `PowerTurnReport`, §2.5 `StandardAiError`, INV-4, §2.8; CINV-2.
+* **What's Wrong**: INV-4 limits what the AI reads, but nothing limits who sees what it returns. A report for a computer side holds its standing orders, main effort, target hexes and applied steps. §2.2.9 says `wasm_bridge` wraps these types, and nothing warns its author against showing them to the human on the other side.
+* **How to Fix**: State in §2.8 that `PowerTurnReport`, `StrategicTurnPlan`, `TheaterDirectivePlan`, `TheaterOrders`, `StandingOrderSummary` and `StandardAiError` are private to the acting side in a live match, and that `MatchSummary` covers both sides and is for AI-versus-AI games only. Add the rule to the `wasm_bridge` hand-off notes.
+
+#### REV-109: The fallback seam plans the economy from a frozen view
+
+* **Scope**: §2.2.1, §2.2.8, §2.3.1; REV-047.
+* **What's Wrong**: Reviewers report that the seam passes the turn-start view and that Stage 2 actions committed before a failure are kept. `plan_strategic_turn` then cannot see capacity already spent, items already queued or research already bought. Validation keeps the turn legal but does not enforce the 40% share, the single research investment or the force-class balance. REV-047 settled which functions serve the seam and did not consider this.
+* **How to Fix**: Keep REV-047 and add a third limit to §2.2.8 and the hand-off notes: after a partly committed Stage 2, the budget rules of §2.3.1 hold only if the bridge passes the current Stage 2 validation view. Change "two limits" in §3.1 to three.
+
+#### REV-110: A planner error in the seam ends the match
+
+* **Scope**: §2.2.8, §2.5; CINV-4, RSK-007.
+* **What's Wrong**: The planners are the recovery path when the language model fails, and §2.2.8 does not say what happens when they fail. The reviewer reports that the orchestrator passes a failed policy result upward and poisons the transport once Stage 2 has begun. The planners are pure, so a retry fails the same way.
+* **How to Fix**: Add to §2.2.8 that a planner error never leaves the seam as a policy error. If `plan_strategic_turn` fails, the bridge adds no actions; if `plan_theater_directives` fails, it uses the trivial policy's standing orders; for a theatre error or an empty plan, it returns the executor's hold for that theatre only. Record this with the other seam limits. Nothing under `packages/` changes.
+
+#### REV-111: The caller has no next step after an error
+
+* **Scope**: §2.2.4 error rules, §2.5, INV-5; REV-013, REV-049.
+* **What's Wrong**: `stage_on_return` is empty both when `finish_stage2` failed and when it was not needed. An error after the strategic stage has closed therefore says the session may be unusable, although INV-5 says `end_turn` is usually accepted. The browser caller that plays computer turns could abandon a match it can continue.
+* **How to Fix**: Keep the meaning settled by REV-049 and add a caller rule: after any error except `MatchEnded`, log `steps_applied` and call `end_turn` once; if it is refused, recover from the last checkpoint or step log; do not call `play_power_turn` again in that turn. Say that the match runner reports `Failed` instead.
+
+#### REV-112: The browser cost goal has no worst case
+
+* **Scope**: §1.1, G-7, §4.3.3 Cost row; REV-019, REV-084.
+* **What's Wrong**: For `wasm32`, G-7 sets only a 2-second median, and §4.3.3 measures it on the first rounds, when turns are cheapest. `play_power_turn` is one synchronous call with no cut-off, so a slow turn freezes its thread. REV-084 rejected a late-game measurement because the native `--timings` cover complete games; that reason does not cover the `wasm32` figure.
+* **How to Fix**: Add a `wasm32` worst-turn limit to G-7, measure it on a late-war position (for example by replaying a native step log to a heavy round under Node), record for `wasm_bridge` that the call belongs in a worker, and handle a miss by the amendment path of §1.3.
+
+#### REV-113: The G-4 purpose sentence
+
+* **Scope**: §1.3; REV-067.
+* **What's Wrong**: The design calls G-4 only a floor that checks that every power acts.
+* **How to Fix**: Write that G-4 checks that the posture thresholds and reach of §2.3.2 let a power with land contact attack, or record the replacement.
+
+#### REV-114: Part of the AI's behaviour lives in the simulation baseline
+
+* **Scope**: §1.4 "Simulation baseline", §2.2.9.
+* **What's Wrong**: §2.2.9 says everything that decides is under `crates/standard_ai/src`, but `tactical_executor` chooses unit moves and attacks and comes from the baseline. Neither design says whether a change there raises `AI_VERSION`.
+* **How to Fix**: Say that every planning rule is under `crates/standard_ai/src`, that `tactical_executor` is part of the baseline, that its changes do not raise the version, and that earlier comparisons must be replayed on a new baseline.
+
+#### REV-115: The identity of a candidate version
+
+* **Scope**: §1.4 "AI version", §2.2.9.
+* **What's Wrong**: A version is defined as the rules at one commit. Zoom-Out reports that the scope file records the owner's wish for a proposed version to be a folder of source, not a branch. Hostile Critic notes that two parallel candidates can both claim the next number.
+* **How to Fix**: The proposals differ. Zoom-Out defines a version as the content of `crates/standard_ai/src` with a given `AI_VERSION` and keeps the commit title only for accepted versions. Hostile Critic lets the git revision identify a candidate and makes the number unique on acceptance. The brief's `ai_gym` note currently says a candidate is a branch.
+
+#### REV-116: A stale version number passes every check
+
+* **Scope**: §2.2.9, §4.3.1.
+* **What's Wrong**: The only check is that a seat reports the constant.
+* **How to Fix**: Record the AI version next to the 3-round hash and assert equality, so whoever records a new hash must say whether the AI, the pack or a rule crate changed.
+
+#### REV-117: The version is tested only by a consumer
+
+* **Scope**: §4.1 `AI_VERSION`, §4.2, §4.3.1.
+* **What's Wrong**: `cargo test -p ai_gym` compares a seat's report with the constant itself, so it does not show that this cut delivers version 1. The stable entry point of §2.2.9 has no check of its own.
+* **How to Fix**: Add a small `standard_ai` test that reads `AI_VERSION` and uses every item §2.2.9 promises by name and type.
+
+#### REV-118: Adding a field to a report
+
+* **Scope**: §2.2.9 "Other consumers"; `ai_gym` design §2.7.
+* **What's Wrong**: Boundary reports that the two designs differ on new fields. Implementation Readiness reports that §2.2.9 matches the gym design.
+* **How to Fix**: State the rule for an added field.
+
+#### REV-119: The upstream caller tier is out of date
+
+* **Scope**: §2.8, INV-9; `turn_engine` design §2.7.
+* **What's Wrong**: Since REV-007, `run_match` runs on `wasm32` too, and the upstream text names only the native batch runner.
+* **How to Fix**: Record the correction in the hand-off notes; INV-10 keeps the edit out of this cut.
+
+#### REV-120: Directive and focus from an outside caller
+
+* **Scope**: §2.2.3, §2.5, §2.8.
+* **What's Wrong**: Only an unknown theatre has a stated result. The reviewer reports that the code copies `directive.role_id` into the plan.
+* **How to Fix**: For example, take the role from the topology or refuse a mismatch, treat an off-map focus as none, and say what an out-of-range priority does.
+
+#### REV-121: Which score is whose
+
+* **Scope**: §2.2.6 `text` lines and digest lines.
+* **What's Wrong**: `VP 640 to 410` does not say whether the order is Allies then Axis or winner then loser.
+* **How to Fix**: For example, `VP allies 640, axis 410`.
+
+#### REV-122: Who gets the 40% first
+
+* **Scope**: §2.3.1 capacity rule and rules 2 to 6.
+* **What's Wrong**: Only conversion and mines are told to fit in what is left.
+* **How to Fix**: State the order and what happens to a rule that does not fit.
+
+#### REV-123: `failed_before_start`
+
+* **Scope**: §2.2, §2.2.5.
+* **What's Wrong**: The reviewer reports that the function is public and that the harness uses it with `ScenarioLoad`.
+* **How to Fix**: List it with its signature as a second exception to the `Result` rule.
+
+#### REV-124: Serialized spellings
+
+* **Scope**: §2.2 serialization paragraph.
+* **What's Wrong**: The reviewer reports that error codes serialize in `SCREAMING_SNAKE_CASE`, which the gym records, and that `MatchOutcome` is tagged by `kind`.
+* **How to Fix**: State both.
+
+#### REV-125: `replay_verified` for a failed game
+
+* **Scope**: §2.2.5; REV-079.
+* **What's Wrong**: REV-079 covered a replay that errors, not a game that fails before replay.
+* **How to Fix**: Say that the field is empty for a failed game.
+
+#### REV-126: `EngineFault` from a planner
+
+* **Scope**: §2.5 table.
+* **What's Wrong**: The listed causes are an engine error and a poisoned session.
+* **How to Fix**: Add the unresolved unit type.
+
+#### REV-127: Exit code when output fails
+
+* **Scope**: §2.2.6 exit-code table.
+* **What's Wrong**: The reviewer reports that the tool exits 1 when it cannot write its results, which an operator would not expect from the table.
+* **How to Fix**: Add the case.
+
+#### REV-128: Theatre random draws
+
+* **Scope**: INV-3, §2.3.2.
+* **What's Wrong**: The reviewer reports that no theatre rule names a draw and the code makes none.
+* **How to Fix**: Say that the range from 2^32 is reserved. The random stream itself stays.
+
+### Table 2: Implementation Deferrals ([DEFERRED_TO_IMPLEMENTATION])
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-129 | 🟢 Nit | Implementation Readiness | **[DEFERRED_TO_IMPLEMENTATION] Diff base**: The INV-10 check does not name the commit it compares against. | The build names the base, for example the merge base with the integration branch. | | |
+| REV-130 | 🟢 Nit | Codebase Details | **[DEFERRED_TO_IMPLEMENTATION] Real-pack tests**: §4.3.1 says the `standard_ai` tests cover the real pack, but none is reported to load it. | The build decides which crate's tests load the pack and words §4.3.1 to match. | | |
+| REV-131 | 🟢 Nit | Codebase Details | **[DEFERRED_TO_IMPLEMENTATION] Entrench actions**: §2.2.3 says one action per garrison, while the code is reported to emit one only for a garrison that can still entrench. | Keep the code's behaviour and word the contract to match. | | |
+| REV-132 | 🟢 Nit | Comprehension | **[DEFERRED_TO_IMPLEMENTATION] Queue length**: The queue-length sentence of production rule 3 is hard to turn into a formula. | Give a short formula, or leave it to the build's documentation. | | |
+| REV-133 | 🟢 Nit | Comprehension | **[DEFERRED_TO_IMPLEMENTATION] Scratch check input**: The tool prints no standing-order summary, so §4.3.3 does not say how to get one. | A scratch program serializes a summary returned by `plan_theater_directives`. | | |
+
+#### REV-129: Base of the path check
+
+* **Scope**: §4.3.1.
+* **What's Wrong**: "The cut's base" is not a branch or commit.
+* **How to Fix**: Name it when the check is run.
+
+#### REV-130: Where the real-pack tests live
+
+* **Scope**: §4.3.1 first command.
+* **What's Wrong**: The reviewer reports that nothing under `crates/standard_ai` loads `europe_atlantic`; the harness command already covers its first rounds.
+* **How to Fix**: Delete the clause or add the test.
+
+#### REV-131: Garrisons that cannot entrench further
+
+* **Scope**: §2.2.3 `garrison_actions`.
+* **What's Wrong**: The reported code skips a garrison that can no longer entrench.
+* **How to Fix**: Say "for each garrison that can still entrench".
+
+#### REV-132: Queue length
+
+* **Scope**: §2.3.1 rule 3.
+* **What's Wrong**: "Items that can get the engine's full per-item spending, plus one" leaves the formula to the reader.
+* **How to Fix**: The reviewer suggests `min(queue cap, floor(capacity / per-item maximum) + 1)`, if that is the intended meaning.
+
+#### REV-133: Input of the consumer check
+
+* **Scope**: §4.3.3 "The standing orders fit their consumer"; REV-074.
+* **What's Wrong**: The row says "emitted by the tool's library".
+* **How to Fix**: Name the function that produces the summary.
+
+### Table 3: Relitigation Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+
+No relitigation findings in this iteration.
+
+### Table 4: Minor Formatting & Mechanical Quality
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-134 | 🟡 Major | Conciseness | **Repeated disclaimer and build history**: The "works but plays badly" argument recurs in eight places, and §1.2 item 5 reports a game that items 1 and 4 say has not been played. | State the limit once in §1.1 and the non-goal once in §3.2, and mark items 1 and 4 as the state before this cut. | | |
+| REV-135 | 🟢 Nit | Zoom-Out, Comprehension, Boundary, Conciseness | **Missing blank line**: "Other consumers" renders as part of the third gym promise. | Add a blank line before it. | | |
+| REV-136 | 🟢 Nit | Conciseness | **Change rule twice**: §2.2.9 states the change-control rule in two places. | State it once for the promised fields and the §2.2 signatures and types. | | |
+| REV-137 | 🟢 Nit | Conciseness | **Version rule repeated**: §1.4, §2.2.9 and §2.3 repeat what a version is. | Keep a short definition in §1.4 that points to §2.2.9. | | |
+| REV-138 | 🟢 Nit | Conciseness | **Game-loop sentence**: §2.2.5 repeats INV-9. | Replace the sentence with a reference to INV-9. | | |
+| REV-139 | 🟢 Nit | Conciseness | **Timing fields twice**: The `--timings` row repeats the `MatchTimings` fields of §2.2.5. | Refer to §2.2.5. | | |
+| REV-140 | 🟢 Nit | Comprehension | **`turn` means round**: Fields named `turn` hold a round number, which is never said. | Add "Round" to §1.4. | | |
+| REV-141 | 🟢 Nit | Comprehension | **Dense sea rule**: Duties, assignment order, assembly and approach sit in one paragraph. | Split it into a short list. | | |
+| REV-142 | 🟢 Nit | Comprehension | **Unclear wording**: "This takes a ground plan" means that it requires one. | Change "takes" to "requires". | | |
+| REV-143 | 🟢 Nit | Boundary | **ARCHITECTURAL_DIVERGENCE**: The brief's §5 entry for this cut is reported to still name `spec.md` as its target. | Correct the path when the brief is next edited. | | |
+
+#### REV-134: One argument, eight places
+
+* **Scope**: §1.1, §1.2 item 5, §1.3, §2.2.7, §2.2.9, §2.3, §3.2, §4.3.1.
+* **What's Wrong**: The repeats bury the contract, and the build narrative contradicts the problem statement beside it.
+* **How to Fix**: Keep the duty to report that the opponent is not worth playing against, say it once, and leave the game account to the hand-off notes.
+
+#### REV-135: Paragraph break in §2.2.9
+
+* **Scope**: §2.2.9.
+* **What's Wrong**: The paragraph follows the last bullet directly.
+* **How to Fix**: Insert a blank line.
+
+#### REV-136: Change control in §2.2.9
+
+* **Scope**: "Stable entry point" and "Other consumers".
+* **What's Wrong**: Two statements of one rule can drift.
+* **How to Fix**: Merge them after REV-118 is decided.
+
+#### REV-137: Definition of a version
+
+* **Scope**: §1.4, §2.2.9, §2.3.
+* **What's Wrong**: "One commit holds one version" and "§2.3 is version 1" are each written twice.
+* **How to Fix**: Keep each once, after REV-104 and REV-115 are decided.
+
+#### REV-138: Game loop
+
+* **Scope**: §2.2.5.
+* **What's Wrong**: The sentence and INV-9 say the same.
+* **How to Fix**: Refer to INV-9.
+
+#### REV-139: `--timings` row
+
+* **Scope**: §2.2.6.
+* **What's Wrong**: The fields are listed twice.
+* **How to Fix**: Keep that each line names the scenario and seed, and refer to the type.
+
+#### REV-140: Turn and round
+
+* **Scope**: §1.4 and the `turn` fields of §2.2 and §2.4.
+* **What's Wrong**: "Power turn" and `turn` mean different things.
+* **How to Fix**: Define a round and say that `turn` holds its number, as in `turn_engine`.
+
+#### REV-141: Sea rule layout
+
+* **Scope**: §2.3.2 **Sea**.
+* **What's Wrong**: The paragraph is hard to follow.
+* **How to Fix**: Use a list.
+
+#### REV-142: "Takes"
+
+* **Scope**: §2.3.2 "Units without orders".
+* **What's Wrong**: The sentence can be misread.
+* **How to Fix**: Change the word.
+
+#### REV-143: Target path in the brief
+
+* **Scope**: `architecture_brief.md` §5, cut `standard_ai`.
+* **What's Wrong**: The design is `design.md`.
+* **How to Fix**: Correct the path with the REV-103 edit.
+
+### Clean Architectural Passes
+
+* **Operability:** `🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module)`.
+* **Shape (Zoom-Out, Boundary):** the architecture is feasible and fits its narrowed purpose, with no superfluous layer outside settled decisions, no production dependency cycle and no silent change of archetype.
+* **Failure and limits (Hostile Critic):** no single point of failure, deadlock, fail-open control or unbounded growth that justifies a Blocker. The theatre cap cannot overflow, a hostile prior `turn` value cannot cause an error, the random streams stay apart and the seed limit is counted before ranges expand.
+* **Grounding (Codebase Details):** the checked paths, signatures and types match the repository apart from the findings above.
+* **Readiness (Implementation Readiness):** no walking skeleton is required, the deliverable table is sound, every goal and invariant has one tier, the eval scope of `None` is right and operator checks exist.
+* **Operator surface (Comprehension):** the three exit codes have distinct meanings, and no unattended job is defined.
