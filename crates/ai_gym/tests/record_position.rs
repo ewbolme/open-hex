@@ -1,0 +1,193 @@
+//! Figures of a power turn that depend on where forces stand (design §1.4, §2.3.1): war, capital,
+//! land contact, idle units in the rear and industrial capacity.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+mod common;
+
+use ai_gym::{GameOptions, GameRecord};
+use common::games::{play_script, power_round, stop_after};
+use common::orders::{embark, entrench, march, order_infantry};
+use common::scenario::{
+    GERMANY, LONDON, MATCH_SEED, OSTEND, UK, add_belgium, add_convoy, add_ground_unit, at,
+    border_bundle, flood_columns, hex_mut, major, power_mut,
+};
+use fog_of_war::SimulationEngine;
+use sim_core::{HexCoord, ScenarioBundle};
+use turn_engine::{ReplayStep, TurnEngine};
+
+/// Plays one round on `bundle` in which Britain takes `steps`.
+fn play_british_turn(bundle: ScenarioBundle, steps: Vec<ReplayStep>) -> GameRecord {
+    play_script(bundle, vec![(1, UK, steps)], &stop_after(1))
+}
+
+/// A power is at war only when there is a nation it may attack, whatever its own flag says.
+#[test]
+fn power_is_at_war_only_with_a_nation_it_may_attack() {
+    for germany_at_war in [true, false] {
+        let mut bundle = border_bundle();
+        power_mut(&mut bundle, GERMANY).initial_belligerent = germany_at_war;
+        let record = play_british_turn(bundle, Vec::new());
+        for power in [UK, GERMANY] {
+            assert_eq!(power_round(&record, 1, power).at_war, germany_at_war);
+        }
+    }
+}
+
+/// A power loses `holds_capital` while the other side controls its capital, and regains it.
+#[test]
+fn capital_counts_as_lost_while_the_enemy_controls_it() {
+    let mut bundle = border_bundle();
+    hex_mut(&mut bundle, at(1, 0)).initial_owner = Some(major(GERMANY));
+    add_ground_unit(&mut bundle, "german", GERMANY, at(1, 0), 10_000);
+    add_ground_unit(&mut bundle, "uk_guard", UK, at(4, 3), 10_000);
+    let turns = vec![
+        (1, GERMANY, vec![march("german", &[LONDON])]),
+        (2, GERMANY, vec![march("german", &[at(0, 1)])]),
+        (3, UK, vec![march("uk_guard", &[at(3, 2), at(2, 2)])]),
+    ];
+    let record = play_script(bundle, turns, &stop_after(3));
+    let held: Vec<_> = (1..=3)
+        .map(|round| power_round(&record, round, UK).holds_capital)
+        .collect();
+    assert_eq!(held, [true, false, false]);
+    assert!(power_round(&record, 2, GERMANY).holds_capital);
+}
+
+/// Builds the border war with one British unit at `unit_hex`.
+fn lone_british_unit(unit_hex: HexCoord) -> ScenarioBundle {
+    let mut bundle = border_bundle();
+    add_ground_unit(&mut bundle, "uk_unit", UK, unit_hex, 10_000);
+    bundle
+}
+
+/// Builds [`lone_british_unit`] at a sea that separates all British hexes from the German ones.
+fn separated_by_sea() -> ScenarioBundle {
+    let mut bundle = lone_british_unit(at(8, 1));
+    flood_columns(&mut bundle, &[9]);
+    bundle
+}
+
+/// Land contact needs a war, a hostile hex within reach and land all the way to it.
+#[test]
+fn land_contact_needs_war_reach_and_a_way_over_land() {
+    let mut at_peace = lone_british_unit(OSTEND);
+    power_mut(&mut at_peace, GERMANY).initial_belligerent = false;
+    let mut beside_a_neutral = lone_british_unit(at(5, 2));
+    add_belgium(&mut beside_a_neutral);
+    let cases = [
+        ("a neighbouring hex", lone_british_unit(OSTEND), 1, true),
+        (
+            "two steps with reach 2",
+            lone_british_unit(at(8, 1)),
+            2,
+            true,
+        ),
+        (
+            "two steps with reach 1",
+            lone_british_unit(at(8, 1)),
+            1,
+            false,
+        ),
+        ("peace", at_peace, 6, false),
+        ("a neutral neighbour", beside_a_neutral, 1, false),
+        ("a sea between", separated_by_sea(), 15, false),
+        ("no ground unit", border_bundle(), 15, false),
+    ];
+    for (case, bundle, land_contact_reach, expected) in cases {
+        let options = GameOptions {
+            land_contact_reach,
+            ..stop_after(1)
+        };
+        let record = play_script(bundle, Vec::new(), &options);
+        let turn = power_round(&record, 1, UK);
+        assert_eq!(turn.land_contact, expected, "{case}");
+    }
+}
+
+/// A ground unit is idle in the rear only without an order, off every victory hex and more than
+/// eight hexes from the enemy; digging in is no order.
+#[test]
+fn rear_idle_units_are_those_left_without_a_use() {
+    let with_german_at = |unit_hex: HexCoord, german_hex: HexCoord| {
+        let mut bundle = lone_british_unit(unit_hex);
+        add_ground_unit(&mut bundle, "german", GERMANY, german_hex, 10_000);
+        bundle
+    };
+    let step_aside = march("uk_unit", &[at(2, 2)]);
+    let cases = [
+        ("left alone", lone_british_unit(at(2, 1)), vec![], 1),
+        (
+            "dug in",
+            lone_british_unit(at(2, 1)),
+            vec![entrench("uk_unit")],
+            1,
+        ),
+        ("marched", lone_british_unit(at(2, 1)), vec![step_aside], 0),
+        ("on a victory hex", lone_british_unit(LONDON), vec![], 0),
+        (
+            "an enemy eight hexes away",
+            with_german_at(at(2, 1), at(10, 1)),
+            vec![],
+            0,
+        ),
+        (
+            "an enemy nine hexes away",
+            with_german_at(at(2, 1), at(11, 1)),
+            vec![],
+            1,
+        ),
+    ];
+    for (case, bundle, steps, expected) in cases {
+        let record = play_british_turn(bundle, steps);
+        let turn = power_round(&record, 1, UK);
+        assert_eq!(turn.rear_idle_ground_units, expected, "{case}");
+    }
+}
+
+/// A unit that is carried at sea is never idle, but it still counts among the ground units.
+#[test]
+fn unit_at_sea_is_counted_but_never_idle() {
+    let mut bundle = lone_british_unit(at(2, 1));
+    flood_columns(&mut bundle, &[3]);
+    add_convoy(&mut bundle, at(3, 1));
+    let turns = vec![(1, UK, vec![embark("uk_unit")])];
+    let record = play_script(bundle, turns, &stop_after(2));
+    let turn = power_round(&record, 2, UK);
+    assert_eq!(turn.ground_units, 1);
+    assert_eq!(turn.rear_idle_ground_units, 0);
+}
+
+/// Returns the capacity that the engine gives Britain for its first turn.
+fn british_capacity(bundle: ScenarioBundle) -> i64 {
+    let engine = TurnEngine::from_scenario(bundle, MATCH_SEED).expect("fixture: the game starts");
+    assert_eq!(engine.active_power().as_str(), UK, "fixture");
+    let world = engine.world().expect("fixture: a sound engine");
+    world.economy().stockpiles[UK].available_ic
+}
+
+/// A power that orders nothing leaves its whole capacity unspent.
+#[test]
+fn idle_industry_leaves_the_whole_capacity_unspent() {
+    let capacity = british_capacity(border_bundle());
+    assert!(capacity > 0, "fixture: Britain has an industry");
+    let record = play_british_turn(border_bundle(), Vec::new());
+    let turn = power_round(&record, 1, UK);
+    assert_eq!(turn.capacity_available, Some(capacity));
+    assert_eq!(turn.capacity_unspent, Some(capacity));
+}
+
+/// A power that queues production for its whole capacity shows none of it as unspent, although the
+/// engine pays the queue only when the turn ends.
+#[test]
+fn queued_production_is_not_unspent_capacity() {
+    let capacity = british_capacity(border_bundle());
+    let items = capacity / 50 + 1;
+    let orders = (0..items)
+        .map(|_| order_infantry(UK, at(2, 1)))
+        .collect::<Vec<_>>();
+    let record = play_british_turn(border_bundle(), orders);
+    let turn = power_round(&record, 1, UK);
+    assert_eq!(turn.capacity_available, Some(capacity));
+    assert_eq!(turn.capacity_unspent, Some(0));
+}
