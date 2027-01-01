@@ -1,0 +1,206 @@
+# Rail and road lines. The comment above a line names its waypoints that are not named places, in order.
+# kind | line name | depot spacing | depot level | waypoint ; waypoint ; ...
+# Dover ; Birmingham ; Crewe ; Carlisle ; Glasgow ; Edinburgh
+rail | West Coast main line | 8 | 3 | 92,51 ; London ; 88,47 ; 87,45 ; 88,41 ; 86,38 ; 88,38
+# Crewe ; Leeds ; York ; Hull
+rail | Liverpool and Hull line | 8 | 3 | 87,45 ; Liverpool ; 89,44 ; 90,44 ; 91,44
+# Portsmouth ; Peterborough ; York ; Newcastle ; Edinburgh ; Perth ; Inverness ; Thurso
+rail | East Coast and Highland line | 8 | 3 | 88,51 ; London ; 91,47 ; 90,44 ; 90,41 ; 88,38 ; 88,37 ; 88,34 ; 89,32
+# Bristol ; Exeter ; Plymouth
+rail | Great Western line | 8 | 3 | London ; 86,49 ; 84,51 ; 83,51
+# Cardiff ; Bristol ; Birmingham
+rail | South Wales line | 10 | 2 | 85,49 ; 86,49 ; 88,47
+# Londonderry ; Limerick Junction ; Cork
+rail | Irish main line | 10 | 2 | 81,39 ; Belfast ; Dublin ; 77,44 ; 76,46
+# Le Mans ; Rennes
+rail | Paris to Brest | 8 | 3 | Paris ; 89,58 ; 85,57 ; Brest
+# Dijon ; Nimes ; Toulon ; Nice ; Genoa ; La Spezia ; Pisa ; Grosseto
+rail | Paris to Marseille, Nice and Rome | 8 | 3 | Paris ; 98,61 ; Lyon ; 95,69 ; Marseille ; 98,72 ; 101,70 ; 104,69 ; 106,70 ; 107,71 ; 108,73 ; Rome
+# Orleans ; Tours ; Poitiers ; Bordeaux ; Bayonne ; San Sebastian ; Burgos ; Valladolid
+rail | Paris to Bordeaux and Madrid | 8 | 3 | Paris ; 92,59 ; 89,60 ; 88,62 ; 85,65 ; 83,68 ; 82,69 ; 78,70 ; 75,71 ; Madrid
+# Reims ; Metz ; Nancy ; Strasbourg ; Mulhouse ; Basel ; Brig
+rail | Paris to Strasbourg, Bern and Milan | 8 | 3 | Paris ; 96,57 ; 100,57 ; 100,58 ; 103,58 ; 102,61 ; 103,61 ; Bern ; 103,64 ; Milan
+# Amiens ; Lille ; Antwerp ; Rotterdam ; Hengelo ; Osnabruck ; Hanover
+rail | Paris to Brussels, Amsterdam and Hanover | 8 | 3 | Paris ; 94,55 ; 95,53 ; Brussels ; 97,51 ; 98,50 ; Amsterdam ; 102,50 ; 105,49 ; 107,49
+# Rouen ; Caen ; Cherbourg
+rail | Cherbourg line | 10 | 2 | Paris ; 91,55 ; 88,55 ; 87,54
+# Le Havre ; Rouen ; Amiens ; Reims
+rail | Le Havre line | 10 | 2 | 90,55 ; 91,55 ; 94,55 ; 96,57
+# Saint-Nazaire ; Nantes ; Bordeaux ; Toulouse ; Narbonne
+rail | French Atlantic and southern line | 10 | 2 | 84,59 ; 85,59 ; 85,65 ; 89,69 ; 92,71
+# Liege ; Luxembourg ; Metz ; Nancy ; Dijon
+rail | Lorraine and Burgundy line | 10 | 2 | 100,54 ; 100,56 ; 100,57 ; 100,58 ; 98,61
+# Lille ; Dunkirk ; Ostend
+rail | Flanders line | 10 | 2 | 95,53 ; 94,52 ; 96,52 ; Brussels
+# Liege ; Cologne ; Hanover
+rail | Brussels to Cologne and Berlin | 8 | 3 | Brussels ; 100,54 ; 102,53 ; Essen ; 107,49 ; Berlin
+# Flensburg ; Fredericia ; Aarhus ; Aalborg
+rail | Berlin to Hamburg and Denmark | 8 | 3 | Berlin ; Hamburg ; Kiel ; 107,44 ; 108,42 ; 109,40 ; 109,38
+# Osnabruck ; Bremen ; Rostock ; Stettin
+rail | Ruhr to the Baltic ports | 10 | 2 | Essen ; 105,49 ; 106,48 ; Hamburg ; 112,46 ; 116,47 ; Berlin
+# Hanover ; Kassel ; Frankfurt ; Karlsruhe ; Freiburg ; Basel
+rail | Hamburg to Basel | 8 | 3 | Hamburg ; 107,49 ; 107,52 ; 105,55 ; 104,58 ; 103,60 ; 103,61
+# Leipzig ; Nuremberg ; Innsbruck ; Bolzano ; Verona ; Bologna ; Florence ; Paola ; Catanzaro ; Reggio Calabria
+rail | Berlin to Munich, Rome and Reggio | 8 | 3 | Berlin ; 112,53 ; 109,57 ; Munich ; 110,62 ; 109,64 ; 109,66 ; 109,69 ; 109,71 ; Rome ; Naples ; 119,82 ; 120,83 ; 118,85
+# Cologne ; Frankfurt ; Nuremberg ; Regensburg ; Passau ; Linz ; Graz ; Maribor ; Ljubljana ; Trieste
+rail | Cologne to Vienna and Trieste | 8 | 3 | 102,53 ; 105,55 ; 109,57 ; 111,58 ; 114,59 ; 115,60 ; Vienna ; 117,63 ; 119,64 ; 115,65 ; 114,67
+# Strasbourg ; Karlsruhe ; Stuttgart ; Salzburg ; Linz
+rail | Strasbourg to Munich and Linz | 10 | 2 | 103,58 ; 104,58 ; 106,59 ; Munich ; 113,61 ; 115,60
+# Basel ; Zurich ; Bellinzona ; Genoa
+rail | Gotthard line | 10 | 2 | 103,61 ; 104,62 ; 105,64 ; Milan ; 104,69
+# Schneidemuhl ; Bydgoszcz ; Allenstein ; Insterburg ; Kaunas ; Dvinsk ; Pskov ; Luga
+rail | Berlin to Koenigsberg and Leningrad | 8 | 3 | Berlin ; 119,47 ; 122,48 ; 126,46 ; Koenigsberg ; 128,44 ; 131,43 ; 135,40 ; 136,35 ; 138,33 ; Leningrad
+# Breslau ; Katowice ; Krakow ; Przemysl ; Lwow ; Tarnopol ; Zhmerinka ; Konotop ; Bryansk ; Kaluga
+rail | Berlin to Silesia, Lwow, Kiev and Moscow | 8 | 3 | Berlin ; 120,53 ; 124,55 ; 125,55 ; 131,55 ; 133,55 ; 136,56 ; 140,56 ; Kiev ; 148,50 ; 149,44 ; 151,40 ; Moscow
+# Dresden ; Brno ; Gyor ; Novi Sad ; Nis ; Plovdiv ; Edirne
+rail | Berlin to Vienna, Budapest and Istanbul | 8 | 3 | Berlin ; 114,53 ; Prague ; 119,57 ; Vienna ; Bratislava ; 121,61 ; Budapest ; 126,67 ; Belgrade ; 131,71 ; Sofia ; 137,73 ; 141,74 ; Istanbul
+# Frankfurt an der Oder ; Poznan ; Kutno ; Brest-Litovsk ; Baranovichi ; Orsha ; Smolensk ; Vyazma
+rail | Berlin to Warsaw, Minsk and Moscow | 8 | 3 | Berlin ; 116,50 ; 120,50 ; 124,50 ; Warsaw ; 131,50 ; 135,47 ; Minsk ; 141,42 ; 144,42 ; 147,39 ; Moscow
+# Ostrava ; Katowice ; Czestochowa ; Lodz ; Bialystok ; Grodno ; Vilna ; Dvinsk
+rail | Vienna to Warsaw and Vilna | 8 | 3 | Vienna ; 122,56 ; 124,55 ; 124,54 ; 124,51 ; Warsaw ; 130,48 ; 131,46 ; 133,43 ; 135,40
+# Czestochowa ; Kutno ; Bydgoszcz ; Gdynia
+rail | Polish coal line | 10 | 2 | 124,54 ; 124,50 ; 122,48 ; 122,45
+# Allenstein ; Mlawa ; Lublin ; Kovel ; Korosten ; Poltava ; Kharkov ; Liski ; Voronezh ; Kursk
+rail | Koenigsberg to Warsaw, Kiev and Voronezh | 10 | 2 | Koenigsberg ; 126,46 ; 126,48 ; Warsaw ; 130,52 ; 133,52 ; 140,52 ; Kiev ; 152,53 ; 154,51 ; 159,47 ; 158,46 ; 153,47
+# Tilsit ; Siauliai ; Valga ; Tartu ; Tallinn ; Narva ; Volkhov ; Tikhvin ; Vologda ; Kirov
+rail | Baltic and Vologda line | 10 | 2 | Koenigsberg ; 128,43 ; 130,41 ; Riga ; 133,35 ; 134,34 ; 131,32 ; 135,31 ; Leningrad ; 141,29 ; 143,29 ; 152,28 ; 166,25
+# Liepaja ; Siauliai ; Dvinsk ; Rezekne ; Velikiye Luki ; Rzhev ; Gorky ; Kazan
+rail | Liepaja to Moscow and Kazan | 10 | 2 | 126,40 ; 130,41 ; 135,40 ; 136,39 ; 141,38 ; 146,37 ; Moscow ; 161,32 ; 169,31
+# Zilina ; Kosice ; Miskolc ; Nagykanizsa ; Zagreb ; Knin ; Split
+rail | Slovak, Hungarian and Dalmatian line | 10 | 2 | Bratislava ; 123,57 ; 128,59 ; 127,60 ; Budapest ; 120,64 ; 118,66 ; 119,70 ; 119,71
+# Chambery ; Turin ; Verona ; Venice ; Trieste ; Ljubljana ; Zagreb ; Brod
+rail | Lyon to Turin, Trieste and Belgrade | 8 | 3 | Lyon ; 99,65 ; 102,67 ; Milan ; 109,66 ; 111,67 ; 114,67 ; 115,65 ; 118,66 ; 122,68 ; Belgrade
+# Bologna ; Ancona ; Pescara ; Foggia ; Bari ; Brindisi
+rail | Adriatic line | 10 | 2 | Milan ; 109,69 ; 113,71 ; 115,74 ; 118,77 ; 120,78 ; 123,79 ; Taranto
+# Foggia ; Potenza
+rail | Naples to Foggia and Taranto | 10 | 2 | 118,77 ; Naples ; 118,79 ; Taranto
+# Palermo ; Messina ; Catania ; Syracuse
+rail | Sicilian lines | 10 | 2 | 113,85 ; 116,86 ; 116,87 ; 116,88
+# Cagliari ; Oristano ; Sassari
+rail | Sardinian line | 10 | 2 | 103,81 ; 103,80 ; 103,78
+# Entroncamento ; Caceres ; Talavera ; Zaragoza ; Barcelona ; Girona ; Perpignan ; Narbonne ; Nimes
+rail | Lisbon to Madrid, Barcelona and Marseille | 8 | 3 | Lisbon ; 66,75 ; 70,76 ; 74,76 ; Madrid ; 83,73 ; 89,74 ; 91,73 ; 91,72 ; 92,71 ; 95,69 ; Marseille
+# Valladolid ; Leon ; La Coruna ; Vigo ; Porto ; Coimbra ; Entroncamento
+rail | Galician and Portuguese line | 10 | 2 | 75,71 ; 74,69 ; 70,66 ; 68,68 ; 67,70 ; 66,73 ; 66,75
+# Cordoba ; Seville ; Cadiz
+rail | Madrid to Cadiz | 10 | 2 | Madrid ; 72,81 ; 69,81 ; 68,83
+# Cordoba ; Bobadilla ; Algeciras
+rail | Algeciras line | 10 | 2 | 72,81 ; 72,83 ; 70,84
+# Albacete ; Murcia ; Cartagena
+rail | Madrid to Cartagena | 10 | 2 | Madrid ; 79,79 ; 80,82 ; 80,83
+# Albacete ; Valencia ; Tarragona ; Barcelona
+rail | Spanish Mediterranean line | 10 | 2 | 79,79 ; 83,78 ; 87,75 ; 89,74
+# Korsor
+rail | Zealand line | 10 | 2 | Copenhagen ; 111,42
+# Kongsvinger ; Karlstad ; Laxa ; Norrkoping ; Nassjo ; Malmo
+rail | Oslo to Stockholm and Malmo | 8 | 3 | Oslo ; 112,31 ; 114,33 ; 116,34 ; Stockholm ; 118,35 ; 116,37 ; 114,42
+# Halden ; Gothenburg ; Laxa
+rail | Gothenburg line | 10 | 2 | Oslo ; 111,33 ; 112,37 ; 116,34
+# Gavle ; Ange ; Vannas ; Boden ; Kemi ; Oulu ; Seinajoki ; Tampere
+rail | Gulf of Bothnia line | 10 | 2 | Stockholm ; 119,29 ; 117,25 ; 123,21 ; 124,17 ; 128,16 ; 129,18 ; 127,24 ; 128,27 ; Helsinki
+# Kiruna ; Gallivare ; Boden ; Lulea
+rail | Iron ore line | 10 | 2 | Narvik ; 122,12 ; 123,13 ; 124,17 ; 125,17
+# Kristiansand ; Kongsberg ; Hamar ; Dombas ; Trondheim ; Ostersund ; Ange
+rail | Kristiansand to Trondheim and Sweden | 10 | 2 | 106,35 ; 109,32 ; Oslo ; 111,29 ; 109,26 ; 110,22 ; 116,24 ; 117,25
+# Bergen ; Voss ; Geilo ; Honefoss
+rail | Bergen line | 10 | 2 | 103,29 ; 104,29 ; 107,29 ; 110,31 ; Oslo
+# Turku ; Kouvola ; Viipuri
+rail | Turku and Helsinki to Leningrad | 8 | 3 | 127,29 ; Helsinki ; 133,28 ; 136,28 ; Leningrad
+# Szolnok ; Oradea ; Cluj ; Brasov ; Ploesti ; Constanta
+rail | Budapest to Bucharest and Constanta | 8 | 3 | Budapest ; 126,63 ; 130,63 ; 133,63 ; 137,65 ; 138,67 ; Bucharest ; 144,68
+# Szolnok ; Szeged ; Timisoara ; Turnu Severin ; Craiova ; Ruse ; Gorna Oryahovitsa ; Varna
+rail | Banat and Varna line | 10 | 2 | 126,63 ; 126,65 ; 129,65 ; 132,68 ; 134,69 ; Bucharest ; 139,69 ; 138,71 ; 143,70
+# Lwow ; Stanislawow ; Cernauti ; Iasi ; Galati ; Buzau ; Ploesti
+rail | Lwow to Ploesti | 10 | 2 | 133,55 ; 134,58 ; 137,58 ; 140,61 ; 142,65 ; 140,66 ; 138,67
+# Brod ; Sarajevo ; Mostar ; Dubrovnik
+rail | Bosnian line | 10 | 2 | 122,68 ; 123,70 ; 122,72 ; 123,73
+# Nis ; Skopje ; Salonika ; Larissa ; Corinth ; Patras
+rail | Nis to Salonika and Athens | 8 | 3 | 131,71 ; 130,75 ; 134,78 ; 133,80 ; Athens ; 134,85 ; 132,84
+# Salonika ; Drama ; Alexandroupoli ; Edirne
+rail | Thracian line | 10 | 2 | 134,78 ; 136,77 ; 140,77 ; 141,74
+# Pleven ; Gorna Oryahovitsa
+rail | Northern Bulgarian line | 10 | 2 | Sofia ; 136,71 ; 138,71
+# Chudovo ; Bologoye ; Kalinin ; Tula ; Orel ; Kursk ; Kharkov ; Dnepropetrovsk ; Zaporozhe ; Melitopol ; Dzhankoi
+rail | Leningrad to Moscow, Kharkov and Sevastopol | 8 | 3 | Leningrad ; 141,31 ; 145,33 ; 148,35 ; Moscow ; 153,40 ; 152,44 ; 153,47 ; 154,51 ; 153,55 ; 154,57 ; 155,59 ; 154,62 ; Sevastopol
+# Kharkov ; Slavyansk ; Stalino ; Rostov ; Tikhoretsk ; Armavir ; Mineralnye Vody ; Grozny ; Makhachkala ; Derbent
+rail | Kharkov to Rostov and Baku | 8 | 3 | 154,51 ; 158,53 ; 159,55 ; 163,56 ; 165,58 ; 168,60 ; 172,61 ; 178,61 ; 182,61 ; 184,62 ; Baku
+# Volkhov ; Petrozavodsk ; Belomorsk ; Kandalaksha
+rail | Kirov railway | 8 | 3 | Leningrad ; 141,29 ; 142,24 ; 141,17 ; 136,12 ; Murmansk
+# Plesetsk ; Konosha ; Vologda ; Yaroslavl ; Ryazan ; Michurinsk ; Tambov ; Povorino
+rail | Arkhangelsk to Moscow and Stalingrad | 8 | 3 | Arkhangelsk ; 149,19 ; 151,24 ; 152,28 ; 153,31 ; Moscow ; 156,39 ; 159,42 ; 161,42 ; 163,45 ; Stalingrad
+# Vitebsk ; Orsha ; Mogilev ; Gomel ; Chernigov ; Zhmerinka ; Odessa
+rail | Leningrad to Kiev and Odessa | 8 | 3 | Leningrad ; 141,41 ; 141,42 ; 142,44 ; 144,48 ; 145,49 ; Kiev ; 140,56 ; 147,61
+# Michurinsk ; Voronezh ; Liski ; Millerovo ; Likhaya ; Rostov
+rail | Voronezh to Rostov | 10 | 2 | 159,42 ; 158,46 ; 159,47 ; 162,52 ; 163,53 ; 163,56
+# Likhaya ; Stalino ; Zaporozhe ; Krivoy Rog ; Znamenka
+rail | Stalingrad to Krivoy Rog and Kiev | 10 | 2 | Stalingrad ; 163,53 ; 159,55 ; 154,57 ; 151,57 ; 149,55 ; Kiev
+# Kotelnikovo ; Salsk ; Tikhoretsk ; Krasnodar ; Novorossiysk
+rail | Stalingrad to Novorossiysk | 10 | 2 | Stalingrad ; 169,53 ; 167,56 ; 165,58 ; 163,61 ; 161,62
+# Znamenka ; Nikolaev ; Kherson ; Dzhankoi ; Kerch
+rail | Black Sea steppe line | 10 | 2 | 149,55 ; 149,60 ; 150,61 ; 154,62 ; 158,62
+# Kirovabad ; Tbilisi ; Kutaisi ; Batumi
+rail | Transcaucasian line | 10 | 2 | Baku ; 182,67 ; 178,65 ; 173,65 ; 172,68
+# Tambov ; Saratov ; Krasny Kut ; Astrakhan
+rail | Lower Volga line | 10 | 2 | 161,42 ; 169,42 ; 171,43 ; 179,52
+# Izmit ; Eskisehir ; Kayseri ; Adana ; Aleppo
+rail | Izmit to Ankara and Aleppo | 8 | 3 | 148,76 ; 150,78 ; Ankara ; 162,78 ; 163,82 ; 167,83
+# Izmir ; Afyon ; Konya ; Adana
+rail | Izmir to Adana | 10 | 2 | 143,82 ; 151,80 ; 156,82 ; 163,82
+# Kayseri ; Sivas ; Erzincan ; Erzurum ; Kars ; Leninakan ; Tbilisi
+rail | Eastern Anatolian line | 10 | 2 | 162,78 ; 164,75 ; 169,73 ; 173,71 ; 176,69 ; 177,68 ; 178,65
+# Samsun ; Sivas ; Malatya ; Diyarbakir
+rail | Samsun and Diyarbakir line | 10 | 2 | 161,71 ; 164,75 ; 168,77 ; 173,77
+# Aleppo ; Homs ; Haifa ; Gaza ; El Arish ; Ismailia ; El Alamein ; Mersa Matruh
+rail | Aleppo to Alexandria and Mersa Matruh | 8 | 3 | 167,83 ; 168,87 ; Beirut ; 166,93 ; 165,96 ; 164,98 ; 160,100 ; Suez ; Cairo ; Alexandria ; 152,101 ; 147,100
+# Rabat ; Fez ; Oujda ; Oran
+rail | Casablanca to Algiers | 8 | 3 | Casablanca ; 64,89 ; 69,89 ; 76,90 ; 80,88 ; Algiers
+# Setif ; Constantine ; Sousse ; Sfax ; Gabes
+rail | Algiers to Tunis and Gabes | 8 | 3 | Algiers ; 94,89 ; 97,88 ; Tunis ; 106,91 ; 106,93 ; 105,95
+# named places only
+rail | American coast line | 8 | 3 | Norfolk ; Washington ; New York ; Halifax
+# Gabes ; Zuara ; Misurata ; Sirte ; El Agheila ; Agedabia
+road | Libyan coast road, west | - | - | 105,95 ; 109,98 ; Tripoli ; 116,100 ; 120,103 ; 128,105 ; 130,103 ; Benghazi
+# Barce ; Derna ; Sollum ; Mersa Matruh
+road | Libyan coast road, east | - | - | Benghazi ; 131,99 ; 136,98 ; Tobruk ; 142,100 ; 147,100
+# Agedabia ; Mechili
+road | Cyrenaican desert track | - | - | 130,103 ; 135,99 ; Tobruk
+# Rovaniemi ; Ivalo ; Petsamo
+road | Arctic road to Petsamo | - | - | 129,14 ; 130,9 ; 133,5
+# Kemi ; Rovaniemi
+road | Rovaniemi road | - | - | 128,16 ; 129,14
+# Petsamo
+road | Petsamo to Murmansk track | - | - | 133,5 ; Murmansk
+# Trondheim ; Grong ; Mosjoen ; Bodo ; Tromso ; Alta ; Kirkenes
+road | Norwegian coast road | - | - | 110,22 ; 113,20 ; 114,17 ; 116,14 ; Narvik ; 121,7 ; 125,5 ; 132,6
+# Kristiansand ; Stavanger ; Bergen
+road | Stavanger road | - | - | 106,35 ; 103,33 ; 103,29
+# Shkoder ; Valona ; Ioannina ; Arta ; Patras
+road | Albanian road to Greece | - | - | 126,75 ; Tirana ; 126,79 ; 129,80 ; 130,82 ; 132,84
+# Bitola ; Florina ; Salonika
+road | Tirana to Macedonia | - | - | Tirana ; 130,77 ; 130,78 ; 134,78
+# Ohrid ; Korce ; Florina
+road | Korce road | - | - | 130,77 ; 129,78 ; 130,78
+# Shkoder ; Prizren ; Skopje
+road | Kosovo road | - | - | Tirana ; 126,75 ; 129,74 ; 130,75
+# Dubrovnik ; Podgorica ; Shkoder
+road | Montenegrin road | - | - | 123,73 ; 125,74 ; 126,75
+# Izmir ; Balikesir ; Canakkale
+road | Dardanelles road | - | - | 143,82 ; 145,79 ; 142,79
+# Izmit ; Kastamonu ; Sinop ; Samsun ; Trabzon ; Erzurum
+road | Northern Anatolian road | - | - | 148,76 ; 156,73 ; 158,71 ; 161,71 ; 169,70 ; 173,71
+# Afyon ; Burdur ; Antalya
+road | Antalya road | - | - | 151,80 ; 151,83 ; 152,85
+# Diyarbakir ; Bitlis ; Van
+road | Lake Van road | - | - | 173,77 ; 176,75 ; 179,73
+# Aleppo ; Deir ez-Zor
+road | Euphrates road | - | - | 167,83 ; 175,83
+# Damascus ; Haifa
+road | Damascus road | - | - | Beirut ; 168,90 ; 166,93
+# Ordzhonikidze ; Tbilisi
+road | Georgian military road | - | - | 176,63 ; 178,65
+# Selfoss ; Vik
+road | Icelandic southern road | - | - | Reykjavik ; 72,12 ; 74,14
+# Borgarnes ; Blonduos ; Akureyri
+road | Icelandic northern road | - | - | Reykjavik ; 72,10 ; 75,8 ; 78,10
+# Marrakesh
+road | Marrakesh road | - | - | Casablanca ; 60,94

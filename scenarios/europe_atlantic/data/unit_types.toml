@@ -1,0 +1,298 @@
+# Unit types of "Europe and the Atlantic, 1939".
+#
+# A ground unit stands for a corps, a surface or submarine unit for a flotilla or squadron, a
+# capital ship or carrier for one ship, and an air wing for about a hundred aircraft.
+# Costs are industrial capacity (ic), men and materials; attack and defence values are relative.
+
+[ground.infantry_corps]
+max_strength = 100
+soft_attack = 12
+hard_attack = 4
+hardness_bps = 500
+defense = 16
+movement_points = 3
+sensor_range = 1
+supply_use = 2
+fuel_use = 0
+ic_cost = 60
+manpower_cost = 30000
+material_costs = { iron_ore = 15, coal = 10 }
+refit_material_costs = { iron_ore = 3 }
+tech_track = "infantry_weapons"
+
+[ground.colonial_infantry_corps]
+max_strength = 90
+soft_attack = 10
+hard_attack = 3
+hardness_bps = 200
+defense = 13
+movement_points = 3
+sensor_range = 2
+supply_use = 1
+fuel_use = 0
+ic_cost = 45
+manpower_cost = 28000
+material_costs = { iron_ore = 10, coal = 8 }
+refit_material_costs = { iron_ore = 2 }
+tech_track = "infantry_weapons"
+
+[ground.fortress_infantry_corps]
+max_strength = 90
+soft_attack = 8
+hard_attack = 6
+hardness_bps = 1000
+defense = 22
+movement_points = 1
+sensor_range = 1
+supply_use = 1
+fuel_use = 0
+ic_cost = 50
+manpower_cost = 22000
+material_costs = { iron_ore = 18, coal = 12 }
+refit_material_costs = { iron_ore = 3 }
+tech_track = "infantry_weapons"
+
+[ground.motorized_infantry_corps]
+max_strength = 100
+soft_attack = 14
+hard_attack = 6
+hardness_bps = 2000
+defense = 15
+movement_points = 5
+sensor_range = 2
+supply_use = 3
+fuel_use = 30
+ic_cost = 95
+manpower_cost = 28000
+material_costs = { iron_ore = 25, coal = 15, oil = 6 }
+refit_material_costs = { iron_ore = 5, oil = 1 }
+tech_track = "infantry_weapons"
+
+[ground.armored_corps]
+max_strength = 100
+soft_attack = 20
+hard_attack = 17
+hardness_bps = 6500
+defense = 12
+movement_points = 6
+sensor_range = 2
+supply_use = 4
+fuel_use = 60
+ic_cost = 160
+manpower_cost = 22000
+material_costs = { iron_ore = 50, coal = 30, oil = 10 }
+refit_material_costs = { iron_ore = 10, oil = 2 }
+tech_track = "armored_warfare"
+
+[ground.mountain_corps]
+max_strength = 90
+soft_attack = 12
+hard_attack = 3
+hardness_bps = 300
+defense = 18
+movement_points = 4
+sensor_range = 2
+supply_use = 1
+fuel_use = 0
+ic_cost = 75
+manpower_cost = 25000
+material_costs = { iron_ore = 15, coal = 10 }
+refit_material_costs = { iron_ore = 3 }
+tech_track = "infantry_weapons"
+
+[ground.cavalry_corps]
+max_strength = 80
+soft_attack = 10
+hard_attack = 2
+hardness_bps = 0
+defense = 10
+movement_points = 5
+sensor_range = 3
+supply_use = 2
+fuel_use = 0
+ic_cost = 50
+manpower_cost = 20000
+material_costs = { iron_ore = 10, coal = 6 }
+refit_material_costs = { iron_ore = 2 }
+tech_track = "infantry_weapons"
+
+[ground.airborne_corps]
+max_strength = 70
+soft_attack = 13
+hard_attack = 4
+hardness_bps = 0
+defense = 13
+movement_points = 3
+sensor_range = 2
+supply_use = 1
+fuel_use = 0
+ic_cost = 110
+manpower_cost = 15000
+material_costs = { iron_ore = 15, coal = 10, oil = 4 }
+refit_material_costs = { iron_ore = 3 }
+tech_track = "infantry_weapons"
+
+[naval.battleship]
+max_hp = 300
+surface_attack = 40
+anti_air = 14
+asw = 0
+armor = 30
+speed_knots = 28
+range_hexes = 30
+sensor_range = 3
+fuel_use = 40
+ship_class = "capital"
+amphibious_capacity = 0
+ic_cost = 400
+manpower_cost = 1500
+material_costs = { iron_ore = 150, coal = 90, oil = 10 }
+tech_track = "naval_construction"
+
+[naval.aircraft_carrier]
+max_hp = 200
+surface_attack = 32
+anti_air = 16
+asw = 8
+armor = 8
+speed_knots = 30
+range_hexes = 32
+sensor_range = 6
+fuel_use = 35
+ship_class = "carrier"
+amphibious_capacity = 0
+ic_cost = 360
+manpower_cost = 1600
+material_costs = { iron_ore = 110, coal = 70, oil = 15 }
+tech_track = "naval_construction"
+
+[naval.cruiser_squadron]
+max_hp = 180
+surface_attack = 22
+anti_air = 12
+asw = 4
+armor = 12
+speed_knots = 32
+range_hexes = 36
+sensor_range = 4
+fuel_use = 20
+ship_class = "surface"
+amphibious_capacity = 0
+ic_cost = 200
+manpower_cost = 2000
+material_costs = { iron_ore = 70, coal = 45, oil = 8 }
+tech_track = "naval_construction"
+
+[naval.destroyer_flotilla]
+max_hp = 110
+surface_attack = 12
+anti_air = 7
+asw = 18
+armor = 3
+speed_knots = 35
+range_hexes = 22
+sensor_range = 3
+fuel_use = 12
+ship_class = "surface"
+amphibious_capacity = 0
+ic_cost = 110
+manpower_cost = 1200
+material_costs = { iron_ore = 35, coal = 25, oil = 5 }
+tech_track = "naval_construction"
+
+[naval.submarine_flotilla]
+max_hp = 80
+surface_attack = 20
+anti_air = 1
+asw = 2
+armor = 1
+speed_knots = 17
+range_hexes = 40
+sensor_range = 2
+fuel_use = 6
+ship_class = "submarine"
+amphibious_capacity = 0
+ic_cost = 90
+manpower_cost = 500
+material_costs = { iron_ore = 28, coal = 18, oil = 5 }
+tech_track = "submarine_warfare"
+
+[naval.transport_group]
+max_hp = 100
+surface_attack = 0
+anti_air = 2
+asw = 1
+armor = 1
+speed_knots = 15
+range_hexes = 45
+sensor_range = 1
+fuel_use = 10
+ship_class = "transport"
+amphibious_capacity = 1
+ic_cost = 80
+manpower_cost = 600
+material_costs = { iron_ore = 30, coal = 25 }
+
+[air.fighter_wing]
+max_strength = 100
+air_attack = 20
+ground_attack = 4
+naval_attack = 2
+strategic_bombing = 0
+defense = 15
+range_hexes = 8
+sensor_range = 3
+fuel_use = 12
+ic_cost = 90
+manpower_cost = 1000
+material_costs = { iron_ore = 12, coal = 12, oil = 6 }
+refit_material_costs = { iron_ore = 2, oil = 1 }
+tech_track = "aviation"
+
+[air.tactical_bomber_wing]
+max_strength = 100
+air_attack = 5
+ground_attack = 20
+naval_attack = 10
+strategic_bombing = 5
+defense = 9
+range_hexes = 14
+sensor_range = 3
+fuel_use = 18
+ic_cost = 110
+manpower_cost = 1200
+material_costs = { iron_ore = 15, coal = 15, oil = 8 }
+refit_material_costs = { iron_ore = 3, oil = 1 }
+tech_track = "aviation"
+
+[air.strategic_bomber_wing]
+max_strength = 100
+air_attack = 6
+ground_attack = 8
+naval_attack = 4
+strategic_bombing = 20
+defense = 10
+range_hexes = 24
+sensor_range = 3
+fuel_use = 28
+ic_cost = 160
+manpower_cost = 1500
+material_costs = { iron_ore = 22, coal = 20, oil = 12 }
+refit_material_costs = { iron_ore = 4, oil = 2 }
+tech_track = "aviation"
+
+[air.naval_patrol_wing]
+max_strength = 80
+air_attack = 3
+ground_attack = 3
+naval_attack = 18
+strategic_bombing = 2
+defense = 8
+range_hexes = 22
+sensor_range = 6
+fuel_use = 15
+ic_cost = 100
+manpower_cost = 900
+material_costs = { iron_ore = 14, coal = 12, oil = 7 }
+refit_material_costs = { iron_ore = 2, oil = 1 }
+tech_track = "aviation"

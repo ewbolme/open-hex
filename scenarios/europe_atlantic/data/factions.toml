@@ -1,0 +1,306 @@
+# Sides, major powers and minor nations on 1 September 1939.
+# Morale, mobilization and capitulation thresholds are in basis points.
+# 
+[sides.allies]
+kind = "playable"
+side = "allies"
+
+[sides.axis]
+kind = "playable"
+side = "axis"
+
+[sides.neutral_baltic_states]
+kind = "neutral"
+
+[sides.neutral_belgium]
+kind = "neutral"
+
+[sides.neutral_bulgaria]
+kind = "neutral"
+
+[sides.neutral_denmark]
+kind = "neutral"
+
+[sides.neutral_finland]
+kind = "neutral"
+
+[sides.neutral_greece]
+kind = "neutral"
+
+[sides.neutral_hungary]
+kind = "neutral"
+
+[sides.neutral_iceland]
+kind = "neutral"
+
+[sides.neutral_ireland]
+kind = "neutral"
+
+[sides.neutral_netherlands]
+kind = "neutral"
+
+[sides.neutral_norway]
+kind = "neutral"
+
+[sides.neutral_portugal]
+kind = "neutral"
+
+[sides.neutral_romania]
+kind = "neutral"
+
+[sides.neutral_spain]
+kind = "neutral"
+
+[sides.neutral_sweden]
+kind = "neutral"
+
+[sides.neutral_switzerland]
+kind = "neutral"
+
+[sides.neutral_turkey]
+kind = "neutral"
+
+[sides.neutral_yugoslavia]
+kind = "neutral"
+
+[major_powers.france]
+side_id = "allies"
+initial_belligerent = true
+initial_morale_bps = 6500
+initial_mobilization_bps = 6000
+capitulation_threshold_bps = 5000
+capital_hex = { x = 93, y = 57 } # Paris
+
+[major_powers.germany]
+side_id = "axis"
+initial_belligerent = true
+initial_morale_bps = 8500
+initial_mobilization_bps = 7000
+capitulation_threshold_bps = 1500
+capital_hex = { x = 114, y = 50 } # Berlin
+
+[major_powers.italy]
+side_id = "axis"
+initial_belligerent = false
+initial_morale_bps = 6000
+initial_mobilization_bps = 4000
+capitulation_threshold_bps = 3500
+capital_hex = { x = 111, y = 75 } # Rome
+
+[major_powers.uk]
+side_id = "allies"
+initial_belligerent = true
+initial_morale_bps = 8000
+initial_mobilization_bps = 5000
+capitulation_threshold_bps = 2500
+capital_hex = { x = 91, y = 50 } # London
+
+[major_powers.usa]
+side_id = "allies"
+initial_belligerent = false
+initial_morale_bps = 8000
+initial_mobilization_bps = 1500
+capitulation_threshold_bps = 1000
+capital_hex = { x = 2, y = 75 } # Washington
+
+[major_powers.ussr]
+side_id = "allies"
+initial_belligerent = false
+initial_morale_bps = 7500
+initial_mobilization_bps = 4500
+capitulation_threshold_bps = 2000
+capital_hex = { x = 152, y = 37 } # Moscow
+
+[minor_nations.poland]
+side_id = "allies"
+controlling_major_power = "uk"
+default_command_node_id = "polish_front"
+initial_belligerent = true
+spawnable_midgame = false
+initial_morale_bps = 7500
+initial_mobilization_bps = 7500
+capitulation_threshold_bps = 7000
+capital_hex = { x = 127, y = 50 } # Warsaw
+
+[minor_nations.slovakia]
+side_id = "axis"
+controlling_major_power = "germany"
+default_command_node_id = "german_army_group_south"
+initial_belligerent = true
+spawnable_midgame = false
+initial_morale_bps = 6000
+initial_mobilization_bps = 4000
+capitulation_threshold_bps = 6000
+capital_hex = { x = 121, y = 60 } # Bratislava
+
+[minor_nations.baltic_states]
+side_id = "neutral_baltic_states"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 5000
+initial_mobilization_bps = 2000
+capitulation_threshold_bps = 7000
+capital_hex = { x = 131, y = 38 } # Riga
+
+[minor_nations.belgium]
+side_id = "neutral_belgium"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 6000
+initial_mobilization_bps = 4000
+capitulation_threshold_bps = 7000
+capital_hex = { x = 98, y = 53 } # Brussels
+initial_alignment = { side = "allies", bps = 3000 }
+
+[minor_nations.bulgaria]
+side_id = "neutral_bulgaria"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 6000
+initial_mobilization_bps = 3000
+capitulation_threshold_bps = 7000
+capital_hex = { x = 134, y = 73 } # Sofia
+initial_alignment = { side = "axis", bps = 2500 }
+
+[minor_nations.denmark]
+side_id = "neutral_denmark"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 5000
+initial_mobilization_bps = 1500
+capitulation_threshold_bps = 8000
+capital_hex = { x = 112, y = 42 } # Copenhagen
+
+[minor_nations.finland]
+side_id = "neutral_finland"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 9000
+initial_mobilization_bps = 5000
+capitulation_threshold_bps = 5000
+capital_hex = { x = 130, y = 30 } # Helsinki
+
+[minor_nations.greece]
+side_id = "neutral_greece"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 8000
+initial_mobilization_bps = 3500
+capitulation_threshold_bps = 6000
+capital_hex = { x = 136, y = 84 } # Athens
+initial_alignment = { side = "allies", bps = 3000 }
+
+[minor_nations.hungary]
+side_id = "neutral_hungary"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 6000
+initial_mobilization_bps = 3000
+capitulation_threshold_bps = 6000
+capital_hex = { x = 124, y = 62 } # Budapest
+initial_alignment = { side = "axis", bps = 4000 }
+
+[minor_nations.iceland]
+side_id = "neutral_iceland"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 5000
+initial_mobilization_bps = 500
+capitulation_threshold_bps = 8000
+capital_hex = { x = 72, y = 11 } # Reykjavik
+
+[minor_nations.ireland]
+side_id = "neutral_ireland"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 6000
+initial_mobilization_bps = 1000
+capitulation_threshold_bps = 7000
+capital_hex = { x = 81, y = 43 } # Dublin
+
+[minor_nations.netherlands]
+side_id = "neutral_netherlands"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 6000
+initial_mobilization_bps = 3500
+capitulation_threshold_bps = 8000
+capital_hex = { x = 99, y = 49 } # Amsterdam
+initial_alignment = { side = "allies", bps = 1500 }
+
+[minor_nations.norway]
+side_id = "neutral_norway"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 7000
+initial_mobilization_bps = 2000
+capitulation_threshold_bps = 6000
+capital_hex = { x = 110, y = 32 } # Oslo
+initial_alignment = { side = "allies", bps = 1500 }
+
+[minor_nations.portugal]
+side_id = "neutral_portugal"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 6000
+initial_mobilization_bps = 1500
+capitulation_threshold_bps = 7000
+capital_hex = { x = 64, y = 76 } # Lisbon
+initial_alignment = { side = "allies", bps = 2000 }
+
+[minor_nations.romania]
+side_id = "neutral_romania"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 5500
+initial_mobilization_bps = 3500
+capitulation_threshold_bps = 6000
+capital_hex = { x = 139, y = 68 } # Bucharest
+initial_alignment = { side = "allies", bps = 1000 }
+
+[minor_nations.spain]
+side_id = "neutral_spain"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 5000
+initial_mobilization_bps = 2000
+capitulation_threshold_bps = 6000
+capital_hex = { x = 76, y = 75 } # Madrid
+initial_alignment = { side = "axis", bps = 2500 }
+
+[minor_nations.sweden]
+side_id = "neutral_sweden"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 7500
+initial_mobilization_bps = 3500
+capitulation_threshold_bps = 6000
+capital_hex = { x = 121, y = 33 } # Stockholm
+
+[minor_nations.switzerland]
+side_id = "neutral_switzerland"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 8500
+initial_mobilization_bps = 6000
+capitulation_threshold_bps = 4000
+capital_hex = { x = 102, y = 63 } # Bern
+
+[minor_nations.turkey]
+side_id = "neutral_turkey"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 7500
+initial_mobilization_bps = 3500
+capitulation_threshold_bps = 5000
+capital_hex = { x = 155, y = 76 } # Ankara
+initial_alignment = { side = "allies", bps = 1500 }
+
+[minor_nations.yugoslavia]
+side_id = "neutral_yugoslavia"
+initial_belligerent = false
+spawnable_midgame = false
+initial_morale_bps = 5500
+initial_mobilization_bps = 3000
+capitulation_threshold_bps = 6000
+capital_hex = { x = 127, y = 68 } # Belgrade

@@ -1,0 +1,102 @@
+# Weather zones and the odds of each season in basis points:
+# [clear, mud and rain, snow and blizzard, rough seas and storm].
+# Identifiers and names repeat the legend of the map source.
+
+[zones.arctic]
+name = "Arctic"
+initial_weather = "clear"
+[zones.arctic.transitions]
+spring = [3000, 1500, 3500, 2000]
+summer = [6500, 2000, 300, 1200]
+autumn = [3000, 2000, 2800, 2200]
+winter = [1500, 300, 5500, 2700]
+
+[zones.north_atlantic]
+name = "North Atlantic"
+initial_weather = "clear"
+[zones.north_atlantic.transitions]
+spring = [4500, 1500, 500, 3500]
+summer = [6500, 1500, 0, 2000]
+autumn = [3500, 2000, 300, 4200]
+winter = [2000, 1500, 1500, 5000]
+
+[zones.mid_atlantic]
+name = "Mid-Atlantic"
+initial_weather = "clear"
+[zones.mid_atlantic.transitions]
+spring = [6000, 1500, 0, 2500]
+summer = [8000, 1000, 0, 1000]
+autumn = [5500, 1500, 0, 3000]
+winter = [4000, 2000, 0, 4000]
+
+[zones.north_american_coast]
+name = "North American Coast"
+initial_weather = "clear"
+[zones.north_american_coast.transitions]
+spring = [5000, 2500, 1000, 1500]
+summer = [7000, 2000, 0, 1000]
+autumn = [5000, 2000, 500, 2500]
+winter = [3000, 1500, 3500, 2000]
+
+[zones.atlantic_coast]
+name = "Atlantic Coast"
+initial_weather = "clear"
+[zones.atlantic_coast.transitions]
+spring = [5000, 3000, 200, 1800]
+summer = [7000, 2000, 0, 1000]
+autumn = [4000, 3500, 200, 2300]
+winter = [3000, 3500, 1000, 2500]
+
+[zones.northern_europe]
+name = "Scandinavia and the Baltic"
+initial_weather = "clear"
+[zones.northern_europe.transitions]
+spring = [4500, 2500, 1800, 1200]
+summer = [7000, 2200, 0, 800]
+autumn = [4000, 3200, 1200, 1600]
+winter = [2500, 1000, 5000, 1500]
+
+[zones.central_europe]
+name = "Central Europe"
+initial_weather = "clear"
+[zones.central_europe.transitions]
+spring = [5000, 4000, 800, 200]
+summer = [7500, 2400, 0, 100]
+autumn = [4800, 4300, 600, 300]
+winter = [3000, 2800, 3900, 300]
+
+[zones.continental_east]
+name = "Continental East"
+initial_weather = "clear"
+[zones.continental_east.transitions]
+spring = [3500, 4700, 1700, 100]
+summer = [7800, 2150, 0, 50]
+autumn = [4000, 4400, 1500, 100]
+winter = [2500, 700, 6700, 100]
+
+[zones.southern_steppe]
+name = "Black Sea and Steppe"
+initial_weather = "clear"
+[zones.southern_steppe.transitions]
+spring = [4800, 4000, 900, 300]
+summer = [8300, 1500, 0, 200]
+autumn = [5300, 3700, 600, 400]
+winter = [3000, 2500, 4000, 500]
+
+[zones.mediterranean]
+name = "Mediterranean"
+initial_weather = "clear"
+[zones.mediterranean.transitions]
+spring = [6500, 2300, 200, 1000]
+summer = [9000, 600, 0, 400]
+autumn = [6500, 2200, 0, 1300]
+winter = [4800, 2800, 500, 1900]
+
+[zones.desert]
+name = "Desert"
+initial_weather = "clear"
+[zones.desert.transitions]
+spring = [8700, 500, 0, 800]
+summer = [9600, 100, 0, 300]
+autumn = [9000, 500, 0, 500]
+winter = [8200, 1100, 0, 700]

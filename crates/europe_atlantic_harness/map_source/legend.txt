@@ -1,0 +1,123 @@
+# Map size and the meaning of each character of the four grids.
+
+# size | width | height
+size   | 192   | 108
+
+# terrain | character | terrain type
+terrain   | p         | plains
+terrain   | u         | urban
+terrain   | f         | forest
+terrain   | h         | hills
+terrain   | m         | mountain
+terrain   | s         | marsh
+terrain   | d         | desert
+terrain   | t         | tundra
+terrain   | c         | coastal
+terrain   | o         | ocean
+
+# Owner "." stands on sea hexes and "#" on land of nations that are not modelled.
+# owner | character | kind  | nation
+owner   | .         | none
+owner   | A         | major | uk
+owner   | B         | major | france
+owner   | C         | major | germany
+owner   | D         | major | italy
+owner   | E         | major | ussr
+owner   | F         | major | usa
+owner   | G         | minor | poland
+owner   | H         | minor | slovakia
+owner   | I         | minor | norway
+owner   | J         | minor | denmark
+owner   | K         | minor | iceland
+owner   | L         | minor | netherlands
+owner   | M         | minor | belgium
+owner   | N         | minor | sweden
+owner   | O         | minor | switzerland
+owner   | P         | minor | spain
+owner   | Q         | minor | portugal
+owner   | R         | minor | ireland
+owner   | S         | minor | finland
+owner   | T         | minor | baltic_states
+owner   | U         | minor | romania
+owner   | V         | minor | hungary
+owner   | W         | minor | bulgaria
+owner   | X         | minor | yugoslavia
+owner   | Y         | minor | greece
+owner   | Z         | minor | turkey
+owner   | #         | none
+
+# A closed water has no passage to another sea. Zone "." stands on land hexes.
+# sea_zone | character | identifier                 | name                              | passage
+sea_zone   | .         | none
+sea_zone   | A         | hudson_strait              | Hudson Strait and Ungava Bay      | open
+sea_zone   | B         | labrador_sea               | Labrador Sea                      | open
+sea_zone   | C         | cape_farewell_approaches   | Cape Farewell Approaches          | open
+sea_zone   | D         | irminger_sea               | Irminger Sea                      | open
+sea_zone   | E         | north_atlantic_convoy_lane | North Atlantic Convoy Lane        | open
+sea_zone   | F         | gulf_of_st_lawrence        | Gulf of St Lawrence               | open
+sea_zone   | G         | grand_banks                | Grand Banks                       | open
+sea_zone   | H         | gulf_of_maine              | Gulf of Maine                     | open
+sea_zone   | I         | us_east_coast              | Eastern Seaboard                  | open
+sea_zone   | J         | mid_ocean_gap              | Mid-Ocean Gap                     | open
+sea_zone   | K         | azores                     | Azores                            | open
+sea_zone   | L         | sargasso_sea               | Sargasso Sea                      | open
+sea_zone   | M         | canaries_and_madeira       | Canaries and Madeira              | open
+sea_zone   | N         | denmark_strait             | Denmark Strait                    | open
+sea_zone   | O         | iceland_basin              | Iceland Basin                     | open
+sea_zone   | P         | iceland_gap                | Iceland-Faroes Gap                | open
+sea_zone   | Q         | western_approaches         | Western Approaches                | open
+sea_zone   | R         | rockall                    | Rockall                           | open
+sea_zone   | S         | hebridean_sea              | Hebridean Sea                     | open
+sea_zone   | T         | irish_sea                  | Irish Sea                         | open
+sea_zone   | U         | celtic_sea                 | Celtic Sea                        | open
+sea_zone   | V         | english_channel            | English Channel                   | open
+sea_zone   | W         | bay_of_biscay              | Bay of Biscay                     | open
+sea_zone   | X         | portuguese_coast           | Portuguese Coast                  | open
+sea_zone   | Y         | gulf_of_cadiz              | Gulf of Cadiz                     | open
+sea_zone   | Z         | northern_north_sea         | Northern North Sea                | open
+sea_zone   | a         | central_north_sea          | Central North Sea                 | open
+sea_zone   | b         | southern_north_sea         | Southern North Sea                | open
+sea_zone   | c         | norwegian_sea              | Norwegian Sea                     | open
+sea_zone   | d         | lofoten_coast              | Lofoten Waters                    | open
+sea_zone   | e         | north_cape                 | North Cape                        | open
+sea_zone   | f         | barents_sea                | Barents Sea                       | open
+sea_zone   | g         | white_sea                  | White Sea                         | open
+sea_zone   | h         | skagerrak                  | Skagerrak                         | open
+sea_zone   | i         | kattegat                   | Kattegat and Belts                | open
+sea_zone   | j         | western_baltic             | Western Baltic                    | open
+sea_zone   | k         | central_baltic             | Central Baltic                    | open
+sea_zone   | l         | gulf_of_riga               | Gulf of Riga                      | open
+sea_zone   | m         | gulf_of_finland            | Gulf of Finland                   | open
+sea_zone   | n         | gulf_of_bothnia            | Gulf of Bothnia                   | open
+sea_zone   | o         | alboran_sea                | Alboran Sea                       | open
+sea_zone   | p         | balearic_sea               | Balearic Sea                      | open
+sea_zone   | q         | algerian_coast             | Algerian Coast                    | open
+sea_zone   | r         | gulf_of_lions              | Gulf of Lions                     | open
+sea_zone   | s         | tyrrhenian_sea             | Tyrrhenian Sea                    | open
+sea_zone   | t         | sicilian_channel           | Sicilian Channel                  | open
+sea_zone   | u         | gulf_of_sirte              | Gulf of Sirte                     | open
+sea_zone   | v         | ionian_sea                 | Ionian Sea                        | open
+sea_zone   | w         | adriatic_sea               | Adriatic Sea                      | open
+sea_zone   | x         | libyan_sea                 | Libyan Sea                        | open
+sea_zone   | y         | northern_aegean            | Northern Aegean                   | open
+sea_zone   | z         | southern_aegean            | Southern Aegean                   | open
+sea_zone   | 0         | sea_of_marmara             | Sea of Marmara                    | open
+sea_zone   | 1         | levantine_sea              | Levantine Sea                     | open
+sea_zone   | 2         | western_black_sea          | Western Black Sea                 | open
+sea_zone   | 3         | eastern_black_sea          | Eastern Black Sea                 | open
+sea_zone   | 4         | sea_of_azov                | Sea of Azov                       | open
+sea_zone   | 5         | caspian_sea                | Caspian Sea                       | closed
+sea_zone   | 6         | gulf_of_suez               | Gulf of Suez and Northern Red Sea | closed
+
+# weather_zone | character | identifier           | name
+weather_zone   | A         | arctic               | Arctic
+weather_zone   | B         | north_atlantic       | North Atlantic
+weather_zone   | C         | mid_atlantic         | Mid-Atlantic
+weather_zone   | D         | north_american_coast | North American Coast
+weather_zone   | E         | atlantic_coast       | Atlantic Coast
+weather_zone   | F         | northern_europe      | Scandinavia and the Baltic
+weather_zone   | G         | central_europe       | Central Europe
+weather_zone   | H         | continental_east     | Continental East
+weather_zone   | I         | southern_steppe      | Black Sea and Steppe
+weather_zone   | J         | mediterranean        | Mediterranean
+weather_zone   | K         | desert               | Desert

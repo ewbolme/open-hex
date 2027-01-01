@@ -1,0 +1,5570 @@
+# Order of battle on 1 September 1939: command trees, forces at the start, and the forces
+# that minor nations raise when they join a side.
+# A unit without a known town on its hex is marked with the town it stands near.
+
+[command_nodes.french_high_command]
+major_power_id = "france"
+kind = { kind = "national_high_command" }
+
+[command_nodes.french_north_eastern_front]
+major_power_id = "france"
+parent = "french_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.french_alpine_front]
+major_power_id = "france"
+parent = "french_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.french_interior_command]
+major_power_id = "france"
+parent = "french_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.french_north_africa_command]
+major_power_id = "france"
+parent = "french_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.french_levant_command]
+major_power_id = "france"
+parent = "french_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.french_naval_command]
+major_power_id = "france"
+parent = "french_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.french_air_command]
+major_power_id = "france"
+parent = "french_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.french_first_army_group]
+major_power_id = "france"
+parent = "french_north_eastern_front"
+kind = { kind = "field_hq", hex = { x = 96, y = 57 } } # Reims
+
+[command_nodes.french_second_army_group]
+major_power_id = "france"
+parent = "french_north_eastern_front"
+kind = { kind = "field_hq", hex = { x = 100, y = 58 } } # Nancy
+
+[command_nodes.german_high_command]
+major_power_id = "germany"
+kind = { kind = "national_high_command" }
+
+[command_nodes.german_army_group_north]
+major_power_id = "germany"
+parent = "german_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.german_army_group_south]
+major_power_id = "germany"
+parent = "german_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.german_army_group_west]
+major_power_id = "germany"
+parent = "german_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.german_home_command]
+major_power_id = "germany"
+parent = "german_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.german_naval_command]
+major_power_id = "germany"
+parent = "german_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.german_air_command]
+major_power_id = "germany"
+parent = "german_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.german_fourth_army]
+major_power_id = "germany"
+parent = "german_army_group_north"
+kind = { kind = "field_hq", hex = { x = 119, y = 47 } } # Schneidemuhl
+
+[command_nodes.german_tenth_army]
+major_power_id = "germany"
+parent = "german_army_group_south"
+kind = { kind = "field_hq", hex = { x = 120, y = 53 } } # Breslau
+
+[command_nodes.italian_high_command]
+major_power_id = "italy"
+kind = { kind = "national_high_command" }
+
+[command_nodes.italian_western_command]
+major_power_id = "italy"
+parent = "italian_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.italian_eastern_command]
+major_power_id = "italy"
+parent = "italian_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.italian_central_command]
+major_power_id = "italy"
+parent = "italian_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.italian_albania_command]
+major_power_id = "italy"
+parent = "italian_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.italian_north_africa_command]
+major_power_id = "italy"
+parent = "italian_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.italian_naval_command]
+major_power_id = "italy"
+parent = "italian_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.italian_air_command]
+major_power_id = "italy"
+parent = "italian_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.italian_tenth_army]
+major_power_id = "italy"
+parent = "italian_north_africa_command"
+kind = { kind = "field_hq", hex = { x = 139, y = 99 } } # Tobruk
+
+[command_nodes.british_high_command]
+major_power_id = "uk"
+kind = { kind = "national_high_command" }
+
+[command_nodes.british_home_forces]
+major_power_id = "uk"
+parent = "british_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.british_home_fleet]
+major_power_id = "uk"
+parent = "british_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.british_air_command]
+major_power_id = "uk"
+parent = "british_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.british_middle_east_command]
+major_power_id = "uk"
+parent = "british_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.british_mediterranean_fleet]
+major_power_id = "uk"
+parent = "british_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.british_western_atlantic_command]
+major_power_id = "uk"
+parent = "british_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.polish_front]
+major_power_id = "uk"
+parent = "british_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.british_expeditionary_force]
+major_power_id = "uk"
+parent = "british_home_forces"
+kind = { kind = "field_hq", hex = { x = 88, y = 51 } } # Portsmouth
+
+[command_nodes.british_western_desert_force]
+major_power_id = "uk"
+parent = "british_middle_east_command"
+kind = { kind = "field_hq", hex = { x = 147, y = 100 } } # Mersa Matruh
+
+[command_nodes.american_high_command]
+major_power_id = "usa"
+kind = { kind = "national_high_command" }
+
+[command_nodes.american_eastern_defense_command]
+major_power_id = "usa"
+parent = "american_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.american_atlantic_fleet]
+major_power_id = "usa"
+parent = "american_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.american_army_air_corps]
+major_power_id = "usa"
+parent = "american_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.american_first_army]
+major_power_id = "usa"
+parent = "american_eastern_defense_command"
+kind = { kind = "field_hq", hex = { x = 6, y = 70 } } # New York
+
+[command_nodes.soviet_high_command]
+major_power_id = "ussr"
+kind = { kind = "national_high_command" }
+
+[command_nodes.soviet_leningrad_district]
+major_power_id = "ussr"
+parent = "soviet_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.soviet_belorussian_district]
+major_power_id = "ussr"
+parent = "soviet_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.soviet_kiev_district]
+major_power_id = "ussr"
+parent = "soviet_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.soviet_odessa_district]
+major_power_id = "ussr"
+parent = "soviet_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.soviet_caucasus_district]
+major_power_id = "ussr"
+parent = "soviet_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.soviet_interior_districts]
+major_power_id = "ussr"
+parent = "soviet_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.soviet_naval_command]
+major_power_id = "ussr"
+parent = "soviet_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.soviet_air_command]
+major_power_id = "ussr"
+parent = "soviet_high_command"
+kind = { kind = "theater_branch_command" }
+
+[command_nodes.soviet_sixth_army]
+major_power_id = "ussr"
+parent = "soviet_kiev_district"
+kind = { kind = "field_hq", hex = { x = 140, y = 56 } } # Zhmerinka
+
+[ground_units.french_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 95, y = 53 } # Lille
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_sixteenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 94, y = 54 } # near Lille
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_flanders_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 94, y = 52 } # Dunkirk
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_third_motorized_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 93, y = 54 } # near Lille
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_fourth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 94, y = 55 } # Amiens
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_fifth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 93, y = 55 } # near Amiens
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_cavalry_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 95, y = 55 } # near Amiens
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 96, y = 57 } # Reims
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_eleventh_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 95, y = 56 } # near Reims
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_tenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 96, y = 56 } # near Reims
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_forty_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 94, y = 57 } # near Reims
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_first_armored_group]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 94, y = 58 } # near Reims
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_second_armored_group]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 95, y = 58 } # near Reims
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_ardennes_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 96, y = 59 } # near Reims
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_montmedy_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 100, y = 57 } # Thionville
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_longwy_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_first_army_group"
+hex = { x = 99, y = 56 } # near Thionville
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_thionville_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 100, y = 58 } # Nancy
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_boulay_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 101, y = 57 } # near Thionville
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_sixth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 98, y = 56 } # near Metz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_twenty_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 100, y = 59 } # near Metz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_forty_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 100, y = 60 } # near Metz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_first_colonial_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 98, y = 60 } # near Metz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_sarre_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 102, y = 58 } # Sarreguemines
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_haguenau_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 103, y = 58 } # Haguenau
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_ninth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 102, y = 61 } # Mulhouse
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_twentieth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 99, y = 60 } # near Sarreguemines
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_strasbourg_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 102, y = 59 } # Strasbourg
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_colmar_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 102, y = 60 } # Colmar
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_eighth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 98, y = 61 } # Dijon
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_twelfth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 99, y = 57 } # near Nancy
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_seventeenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 99, y = 58 } # near Nancy
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_third_armored_group]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 101, y = 58 } # near Nancy
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_seventh_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 98, y = 62 } # near Mulhouse
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_thirteenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 98, y = 63 } # near Mulhouse
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_belfort_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 101, y = 60 } # near Mulhouse
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_forty_fourth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 98, y = 64 } # near Dijon
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_forty_fifth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 97, y = 60 } # near Dijon
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_burgundian_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_second_army_group"
+hex = { x = 97, y = 61 } # near Dijon
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_fourteenth_alpine_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_alpine_front"
+hex = { x = 99, y = 65 } # Chambery
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_savoy_alpine_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_alpine_front"
+hex = { x = 98, y = 65 } # near Chambery
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_fifteenth_alpine_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_alpine_front"
+hex = { x = 101, y = 70 } # Nice
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_alpes_maritimes_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_alpine_front"
+hex = { x = 100, y = 71 } # near Nice
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_lyon_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_alpine_front"
+hex = { x = 97, y = 65 } # Lyon
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_dauphine_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_alpine_front"
+hex = { x = 97, y = 66 } # near Lyon
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_second_colonial_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_alpine_front"
+hex = { x = 97, y = 71 } # Marseille
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_languedoc_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_alpine_front"
+hex = { x = 95, y = 69 } # Nimes
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_corsican_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_alpine_front"
+hex = { x = 104, y = 75 } # Ajaccio
+strength_bps = 6000
+experience_bps = 2000
+
+[ground_units.french_paris_garrison_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 93, y = 57 } # Paris
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_general_reserve_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 92, y = 58 } # near Paris
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_general_reserve_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 93, y = 56 } # near Paris
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_general_reserve_motorized_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 93, y = 58 } # near Paris
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_breton_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 85, y = 57 } # Rennes
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_loire_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 89, y = 60 } # Tours
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_orleans_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 92, y = 59 } # Orleans
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_norman_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 91, y = 55 } # Rouen
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_atlantic_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 85, y = 59 } # Nantes
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_aquitaine_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 85, y = 65 } # Bordeaux
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_pyrenees_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 89, y = 68 } # near Toulouse
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_cherbourg_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 87, y = 54 } # Cherbourg
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_brest_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_interior_command"
+hex = { x = 80, y = 56 } # Brest
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_tunisian_first_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 105, y = 88 } # Tunis
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_tunisian_second_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 106, y = 91 } # Sousse
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_mareth_line_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 105, y = 95 } # Gabes
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_constantine_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 97, y = 88 } # Constantine
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_algerian_reserve_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 96, y = 88 } # near Constantine
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_algiers_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 89, y = 86 } # Algiers
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_oran_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 80, y = 88 } # Oran
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_casablanca_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 63, y = 89 } # Casablanca
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_moroccan_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 69, y = 89 } # Fez
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_african_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_north_africa_command"
+hex = { x = 76, y = 90 } # Oujda
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_levant_first_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_levant_command"
+hex = { x = 166, y = 90 } # Beirut
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_levant_second_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_levant_command"
+hex = { x = 167, y = 83 } # Aleppo
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.french_levant_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_levant_command"
+hex = { x = 168, y = 86 } # near Homs
+strength_bps = 6000
+experience_bps = 2000
+
+[ground_units.german_nineteenth_armored_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_fourth_army"
+hex = { x = 119, y = 47 } # Schneidemuhl
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_second_motorized_group]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_fourth_army"
+hex = { x = 120, y = 47 } # near Schneidemuhl
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_fourth_army"
+hex = { x = 117, y = 48 } # near Schneidemuhl
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_third_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_fourth_army"
+hex = { x = 116, y = 48 } # near Schneidemuhl
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_pomeranian_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_fourth_army"
+hex = { x = 116, y = 49 } # near Schneidemuhl
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_netze_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_fourth_army"
+hex = { x = 113, y = 45 } # near Stettin
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_fourth_army_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_fourth_army"
+hex = { x = 113, y = 48 } # near Stettin
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 126, y = 46 } # Allenstein
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_twenty_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 125, y = 46 } # near Allenstein
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_wodrig_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 126, y = 45 } # near Allenstein
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_brand_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 126, y = 47 } # near Allenstein
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_goldap_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 128, y = 44 } # Insterburg
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_third_army_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 127, y = 43 } # near Insterburg
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_kempf_armored_group]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 124, y = 47 } # near Allenstein
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_koenigsberg_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 125, y = 44 } # Koenigsberg
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_oder_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 116, y = 50 } # Frankfurt an der Oder
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_warthe_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 115, y = 49 } # near Frankfurt an der Oder
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_northern_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 115, y = 50 } # near Frankfurt an der Oder
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_first_cavalry_group]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_north"
+hex = { x = 126, y = 44 } # near Allenstein
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_sixteenth_armored_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_tenth_army"
+hex = { x = 120, y = 53 } # Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_fifteenth_light_armored_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_tenth_army"
+hex = { x = 119, y = 52 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_fourteenth_motorized_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_tenth_army"
+hex = { x = 121, y = 53 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_fourth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_tenth_army"
+hex = { x = 122, y = 54 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_eleventh_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_tenth_army"
+hex = { x = 117, y = 51 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_tenth_army_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_tenth_army"
+hex = { x = 123, y = 54 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_tenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 116, y = 51 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_thirteenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 119, y = 53 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_silesian_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 120, y = 54 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_eighth_army_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 120, y = 57 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_eighth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 122, y = 56 } # Ostrava
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_neisse_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 121, y = 56 } # near Ostrava
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_southern_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 123, y = 55 } # near Ostrava
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_seventeenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 119, y = 57 } # Brno
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_moravian_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 118, y = 57 } # near Brno
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_twenty_second_armored_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 122, y = 58 } # near Ostrava
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_eighteenth_mountain_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 121, y = 58 } # near Ostrava
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_alpine_reserve_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 118, y = 60 } # near Vienna
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_saxon_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 114, y = 53 } # Dresden
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_lusatian_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 113, y = 52 } # near Dresden
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_glogau_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 121, y = 52 } # near Breslau
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_fourteenth_army_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_south"
+hex = { x = 119, y = 58 } # near Brno
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_twelfth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 104, y = 58 } # Karlsruhe
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_thirtieth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 103, y = 59 } # near Saarbruecken
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_saar_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 104, y = 59 } # near Saarbruecken
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_saar_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 105, y = 55 } # Frankfurt
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_palatinate_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 105, y = 56 } # near Saarbruecken
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_twenty_fourth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 105, y = 54 } # near Frankfurt
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_ninth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 106, y = 55 } # near Frankfurt
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_first_army_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 106, y = 56 } # near Frankfurt
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_twenty_sixth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 101, y = 53 } # Aachen
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_eifel_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 102, y = 53 } # Cologne
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_trier_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 101, y = 55 } # Trier
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_eifel_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 103, y = 53 } # near Trier
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_sixth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 102, y = 52 } # Essen
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_lower_rhine_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 102, y = 51 } # near Essen
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_fifth_army_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 103, y = 51 } # near Essen
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_seventh_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 103, y = 60 } # Freiburg
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_upper_rhine_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 104, y = 60 } # near Freiburg
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_karlsruhe_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 105, y = 57 } # near Karlsruhe
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_baden_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 105, y = 58 } # near Karlsruhe
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_fifth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 106, y = 59 } # Stuttgart
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_twenty_fifth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 107, y = 58 } # near Stuttgart
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_seventh_army_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 108, y = 59 } # near Stuttgart
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_twenty_seventh_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 105, y = 49 } # Osnabruck
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_ems_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 104, y = 49 } # near Osnabruck
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_rhineland_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_army_group_west"
+hex = { x = 104, y = 54 } # near Cologne
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_berlin_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 114, y = 50 } # Berlin
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_hamburg_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 109, y = 46 } # Hamburg
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_munich_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 110, y = 60 } # Munich
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_vienna_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 119, y = 60 } # Vienna
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_prague_garrison_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 115, y = 55 } # Prague
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_nuremberg_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 109, y = 57 } # Nuremberg
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_kassel_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 107, y = 52 } # Kassel
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_hanover_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 107, y = 49 } # Hanover
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_weser_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 106, y = 48 } # Bremen
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_mecklenburg_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 112, y = 46 } # Rostock
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_danube_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 115, y = 60 } # Linz
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_leipzig_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 112, y = 54 } # near Leipzig
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_salzburg_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 113, y = 61 } # Salzburg
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_bohemian_garrison_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 115, y = 54 } # near Prague
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_styrian_district_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 117, y = 63 } # Graz
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_kiel_coastal_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 108, y = 45 } # Kiel
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_wilhelmshaven_coastal_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 105, y = 47 } # Wilhelmshaven
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_seventh_airborne_corps]
+unit_type_id = "airborne_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 113, y = 49 } # near Berlin
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.german_home_motorized_reserve]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_home_command"
+hex = { x = 114, y = 49 } # near Berlin
+strength_bps = 10000
+experience_bps = 3000
+
+[ground_units.slovak_bratislava_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "slovakia" }
+command_node_id = "german_army_group_south"
+hex = { x = 121, y = 60 } # Bratislava
+strength_bps = 7000
+experience_bps = 1000
+
+[ground_units.slovak_western_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "slovakia" }
+command_node_id = "german_army_group_south"
+hex = { x = 121, y = 59 } # near Bratislava
+strength_bps = 7000
+experience_bps = 1000
+
+[ground_units.slovak_tatra_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "minor", id = "slovakia" }
+command_node_id = "german_army_group_south"
+hex = { x = 123, y = 57 } # Zilina
+strength_bps = 7000
+experience_bps = 1000
+
+[ground_units.italian_first_alpine_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 102, y = 67 } # Turin
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_second_alpine_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 103, y = 66 } # near Turin
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 104, y = 66 } # near Turin
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 102, y = 70 } # near Turin
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_third_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 103, y = 69 } # near Turin
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_fifteenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 104, y = 69 } # Genoa
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_ligurian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 105, y = 68 } # near Genoa
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_apennine_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 105, y = 69 } # near La Spezia
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_milan_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 105, y = 66 } # Milan
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_lombard_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 105, y = 65 } # near Milan
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_piedmont_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 104, y = 65 } # near Turin
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_third_army_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 105, y = 67 } # near Genoa
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_po_valley_armored_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 106, y = 66 } # near Milan
+strength_bps = 6000
+experience_bps = 1500
+
+[ground_units.italian_po_valley_motorized_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 106, y = 67 } # near Milan
+strength_bps = 7000
+experience_bps = 1500
+
+[ground_units.italian_celere_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_western_command"
+hex = { x = 107, y = 65 } # near Milan
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_fourth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 109, y = 66 } # Verona
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_verona_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 108, y = 66 } # near Verona
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_fifth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 111, y = 67 } # Venice
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_venetian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 110, y = 67 } # near Venice
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_eleventh_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 114, y = 67 } # Trieste
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_julian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 114, y = 66 } # near Trieste
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_third_alpine_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 109, y = 64 } # Bolzano
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_julian_alpine_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 115, y = 66 } # near Trieste
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_istrian_frontier_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 112, y = 66 } # near Trieste
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_sixth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 109, y = 69 } # Bologna
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_emilian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 109, y = 68 } # near Bologna
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_trentino_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_eastern_command"
+hex = { x = 109, y = 65 } # near Verona
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_rome_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 111, y = 75 } # Rome
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_lazio_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 111, y = 74 } # near Rome
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_rome_motorized_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 112, y = 76 } # near Rome
+strength_bps = 7000
+experience_bps = 1500
+
+[ground_units.italian_tuscan_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 109, y = 71 } # Florence
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_marche_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 113, y = 71 } # Ancona
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_abruzzi_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 115, y = 74 } # Pescara
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_naples_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 115, y = 78 } # Naples
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_apulian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 118, y = 77 } # Foggia
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_campanian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 115, y = 77 } # near Naples
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_lucanian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 118, y = 79 } # Potenza
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_tyrrhenian_coast_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 119, y = 82 } # Paola
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_ninth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 120, y = 78 } # Bari
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_taranto_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 122, y = 79 } # Taranto
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_calabrian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 120, y = 83 } # Catanzaro
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_twelfth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 113, y = 85 } # Palermo
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_sixteenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 116, y = 86 } # Messina
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_sicilian_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 114, y = 86 } # near Syracuse
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_messina_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 115, y = 85 } # near Messina
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_cagliari_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 103, y = 81 } # Cagliari
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_sardinian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 103, y = 78 } # Sassari
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_aegean_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_central_command"
+hex = { x = 147, y = 87 } # Rhodes
+strength_bps = 7000
+experience_bps = 1500
+
+[ground_units.italian_twenty_sixth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_albania_command"
+hex = { x = 127, y = 76 } # Tirana
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_albanian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_albania_command"
+hex = { x = 126, y = 76 } # near Tirana
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_albanian_alpine_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_albania_command"
+hex = { x = 126, y = 77 } # near Tirana
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_tobruk_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_tenth_army"
+hex = { x = 139, y = 99 } # Tobruk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_twenty_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_tenth_army"
+hex = { x = 138, y = 99 } # near Tobruk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_twenty_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_tenth_army"
+hex = { x = 138, y = 100 } # near Tobruk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_cyrenaican_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_north_africa_command"
+hex = { x = 130, y = 100 } # Benghazi
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_libyan_colonial_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_north_africa_command"
+hex = { x = 130, y = 101 } # near Benghazi
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_tripoli_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_north_africa_command"
+hex = { x = 112, y = 99 } # Tripoli
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_tenth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_north_africa_command"
+hex = { x = 111, y = 98 } # near Tripoli
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_tripolitanian_colonial_corps]
+unit_type_id = "colonial_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_north_africa_command"
+hex = { x = 111, y = 99 } # near Tripoli
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.italian_libyan_motorized_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_north_africa_command"
+hex = { x = 112, y = 100 } # near Tripoli
+strength_bps = 6000
+experience_bps = 1500
+
+[ground_units.british_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_expeditionary_force"
+hex = { x = 88, y = 51 } # Portsmouth
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_expeditionary_force"
+hex = { x = 88, y = 50 } # near Portsmouth
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_third_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_expeditionary_force"
+hex = { x = 89, y = 50 } # near Portsmouth
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_first_armored_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_expeditionary_force"
+hex = { x = 86, y = 50 } # near Portsmouth
+strength_bps = 6000
+experience_bps = 2500
+
+[ground_units.british_london_district_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 91, y = 50 } # London
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_eastern_command_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 90, y = 50 } # near London
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_guards_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 90, y = 51 } # near London
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_kent_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 92, y = 51 } # Canterbury
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_southern_command_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 84, y = 51 } # Exeter
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_plymouth_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 83, y = 51 } # Plymouth
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_western_command_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 86, y = 49 } # Bristol
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_welsh_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 85, y = 49 } # Cardiff
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_midland_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 88, y = 47 } # Birmingham
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_lancashire_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 87, y = 45 } # Crewe
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_northern_command_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 90, y = 44 } # York
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_northumbrian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 90, y = 41 } # Newcastle
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_scottish_command_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 88, y = 38 } # Rosyth
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_highland_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 88, y = 36 } # near Inverness
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_east_anglian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 91, y = 47 } # Peterborough
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_lowland_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 88, y = 37 } # Perth
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_yorkshire_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 89, y = 44 } # Leeds
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_border_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 88, y = 41 } # Carlisle
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_clyde_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 86, y = 38 } # Glasgow
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_orkney_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 90, y = 31 } # Scapa Flow
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_northern_ireland_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 83, y = 40 } # Belfast
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_home_armored_reserve]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_forces"
+hex = { x = 90, y = 48 } # near Peterborough
+strength_bps = 5000
+experience_bps = 2500
+
+[ground_units.british_mobile_armored_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_western_desert_force"
+hex = { x = 149, y = 101 } # near Mersa Matruh
+strength_bps = 7000
+experience_bps = 2500
+
+[ground_units.british_western_desert_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_western_desert_force"
+hex = { x = 147, y = 100 } # Mersa Matruh
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_alexandria_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 154, y = 100 } # Alexandria
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_cairo_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 158, y = 102 } # Cairo
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_indian_expeditionary_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 157, y = 101 } # near Cairo
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_nile_delta_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 153, y = 100 } # near Alexandria
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_canal_defence_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 161, y = 101 } # Suez
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_palestine_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 166, y = 93 } # Haifa
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_palestine_mobile_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 165, y = 96 } # Gaza
+strength_bps = 7000
+experience_bps = 2500
+
+[ground_units.british_transjordan_frontier_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 166, y = 92 } # near Haifa
+strength_bps = 5000
+experience_bps = 2500
+
+[ground_units.british_cyprus_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 161, y = 87 } # Famagusta
+strength_bps = 5000
+experience_bps = 2500
+
+[ground_units.british_gibraltar_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 70, y = 84 } # Gibraltar
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_malta_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+hex = { x = 115, y = 90 } # Malta
+strength_bps = 10000
+experience_bps = 2500
+
+[ground_units.british_first_canadian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_western_atlantic_command"
+hex = { x = 20, y = 59 } # Halifax
+strength_bps = 7000
+experience_bps = 2500
+
+[ground_units.british_second_canadian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_western_atlantic_command"
+hex = { x = 20, y = 58 } # near Halifax
+strength_bps = 5000
+experience_bps = 2500
+
+[ground_units.polish_pomeranian_army_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 122, y = 48 } # Bydgoszcz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_pomeranian_army_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 121, y = 47 } # near Bydgoszcz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_pomeranian_army_third_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 122, y = 47 } # near Bydgoszcz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_coastal_defence_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 122, y = 45 } # Gdynia
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_poznan_army_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 120, y = 50 } # Poznan
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_poznan_army_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 119, y = 49 } # near Poznan
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_poznan_army_third_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 121, y = 49 } # near Poznan
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_greater_poland_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 122, y = 49 } # near Poznan
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_lodz_army_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 124, y = 51 } # Lodz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_lodz_army_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 124, y = 50 } # Kutno
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_lodz_army_third_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 124, y = 52 } # near Lodz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_volhynian_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 125, y = 50 } # near Lodz
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_krakow_army_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 124, y = 55 } # Katowice
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_krakow_army_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 124, y = 54 } # Czestochowa
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_tenth_motorized_cavalry_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 125, y = 55 } # Krakow
+strength_bps = 6000
+experience_bps = 2000
+
+[ground_units.polish_carpathian_first_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 126, y = 55 } # near Krakow
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_carpathian_second_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 131, y = 55 } # Przemysl
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_modlin_army_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 126, y = 48 } # Mlawa
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_modlin_army_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 127, y = 48 } # near Mlawa
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_masovian_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 124, y = 49 } # near Mlawa
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_narew_group_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 130, y = 48 } # Bialystok
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_narew_group_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 129, y = 48 } # near Bialystok
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_grodno_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 131, y = 46 } # Grodno
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_lublin_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 130, y = 52 } # Lublin
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_lwow_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 133, y = 55 } # Lwow
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_kovel_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 133, y = 52 } # Kovel
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_vilna_frontier_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 131, y = 45 } # near Vilna
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_warsaw_garrison_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 127, y = 50 } # Warsaw
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_prussian_army_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 126, y = 50 } # near Warsaw
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_prussian_army_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 127, y = 49 } # near Warsaw
+strength_bps = 10000
+experience_bps = 2000
+
+[ground_units.polish_warsaw_armored_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+hex = { x = 128, y = 50 } # near Warsaw
+strength_bps = 5000
+experience_bps = 2000
+
+[ground_units.american_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_first_army"
+hex = { x = 5, y = 70 } # near New York
+strength_bps = 6000
+experience_bps = 1000
+
+[ground_units.american_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_first_army"
+hex = { x = 6, y = 69 } # near New York
+strength_bps = 5000
+experience_bps = 1000
+
+[ground_units.american_new_york_harbor_defences]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_first_army"
+hex = { x = 6, y = 70 } # New York
+strength_bps = 6000
+experience_bps = 1000
+
+[ground_units.american_third_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_eastern_defense_command"
+hex = { x = 2, y = 74 } # near Washington
+strength_bps = 5000
+experience_bps = 1000
+
+[ground_units.american_fourth_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_eastern_defense_command"
+hex = { x = 2, y = 79 } # near Norfolk
+strength_bps = 5000
+experience_bps = 1000
+
+[ground_units.american_chesapeake_bay_defences]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_eastern_defense_command"
+hex = { x = 3, y = 79 } # Norfolk
+strength_bps = 6000
+experience_bps = 1000
+
+[ground_units.american_washington_provisional_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_eastern_defense_command"
+hex = { x = 2, y = 75 } # Washington
+strength_bps = 4000
+experience_bps = 1000
+
+[ground_units.american_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_eastern_defense_command"
+hex = { x = 2, y = 76 } # near Washington
+strength_bps = 4000
+experience_bps = 1000
+
+[ground_units.american_mechanized_cavalry_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_eastern_defense_command"
+hex = { x = 2, y = 73 } # near Washington
+strength_bps = 3000
+experience_bps = 1000
+
+[ground_units.american_new_england_national_guard_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_eastern_defense_command"
+hex = { x = 4, y = 71 } # near New York
+strength_bps = 4000
+experience_bps = 1000
+
+[ground_units.american_pennsylvania_national_guard_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_eastern_defense_command"
+hex = { x = 6, y = 68 } # near New York
+strength_bps = 4000
+experience_bps = 1000
+
+[ground_units.american_carolina_national_guard_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_eastern_defense_command"
+hex = { x = 2, y = 78 } # near Norfolk
+strength_bps = 4000
+experience_bps = 1000
+
+[ground_units.soviet_nineteenth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 138, y = 31 } # near Leningrad
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fiftieth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 139, y = 29 } # near Leningrad
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_thirty_fourth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 139, y = 30 } # near Leningrad
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_tenth_tank_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 136, y = 31 } # near Leningrad
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_kronstadt_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 137, y = 30 } # Kronstadt
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_leningrad_fortress_corps]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 138, y = 30 } # Leningrad
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_first_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 141, y = 29 } # Volkhov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fifty_sixth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 140, y = 29 } # near Volkhov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_eighth_army_first_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 142, y = 24 } # Petrozavodsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_eighth_army_second_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 141, y = 24 } # near Petrozavodsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_forty_seventh_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 141, y = 17 } # Belomorsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_kandalaksha_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 136, y = 12 } # Kandalaksha
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_arctic_mountain_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 136, y = 7 } # Murmansk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fourteenth_army_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 136, y = 8 } # near Murmansk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_pskov_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 136, y = 35 } # Pskov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_ostrov_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 136, y = 34 } # near Pskov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_novgorod_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 141, y = 31 } # Chudovo
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_ladoga_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 143, y = 29 } # Tikhvin
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_arkhangelsk_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_leningrad_district"
+hex = { x = 147, y = 15 } # Arkhangelsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_sixteenth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 138, y = 44 } # near Minsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_twenty_third_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 139, y = 43 } # near Minsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_twenty_eighth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 140, y = 43 } # near Minsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fifteenth_tank_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 137, y = 43 } # near Minsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_third_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 137, y = 45 } # near Minsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_minsk_fortified_region]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 137, y = 44 } # Minsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_polotsk_fortified_region]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 141, y = 41 } # Vitebsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fourth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 141, y = 40 } # near Vitebsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_twenty_fourth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 141, y = 42 } # Orsha
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_sixth_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 142, y = 42 } # near Orsha
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_eleventh_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 142, y = 43 } # near Orsha
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_third_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 142, y = 44 } # Mogilev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_sixth_tank_brigade_group]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 143, y = 41 } # near Orsha
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_twenty_first_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 143, y = 44 } # near Mogilev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_forty_seventh_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 144, y = 45 } # near Mogilev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_gomel_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 144, y = 48 } # Gomel
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fifth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 145, y = 48 } # near Gomel
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_second_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 144, y = 42 } # Smolensk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_smolensk_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 144, y = 41 } # near Smolensk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_western_motorized_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 145, y = 40 } # near Smolensk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_tenth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 141, y = 38 } # Velikiye Luki
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_velikiye_luki_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 140, y = 38 } # near Velikiye Luki
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_vyazma_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 147, y = 39 } # Vyazma
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_pripet_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_belorussian_district"
+hex = { x = 144, y = 46 } # near Gomel
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_seventeenth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_sixth_army"
+hex = { x = 140, y = 56 } # Zhmerinka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_thirteenth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_sixth_army"
+hex = { x = 139, y = 55 } # near Zhmerinka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_twenty_seventh_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_sixth_army"
+hex = { x = 140, y = 55 } # near Zhmerinka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_thirty_sixth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_sixth_army"
+hex = { x = 141, y = 55 } # near Zhmerinka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_twenty_fifth_tank_corps]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_sixth_army"
+hex = { x = 141, y = 56 } # near Zhmerinka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_second_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_sixth_army"
+hex = { x = 138, y = 55 } # near Zhmerinka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fourth_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_sixth_army"
+hex = { x = 140, y = 54 } # near Zhmerinka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_letychiv_fortified_region]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_sixth_army"
+hex = { x = 142, y = 55 } # near Zhmerinka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_korosten_fortified_region]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 140, y = 52 } # Korosten
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_novograd_fortified_region]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 139, y = 51 } # near Korosten
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_eighth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 141, y = 51 } # near Korosten
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fifteenth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 141, y = 53 } # near Korosten
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_thirty_seventh_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 142, y = 51 } # near Korosten
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_kiev_fortified_region]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 144, y = 52 } # Kiev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_forty_fourth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 143, y = 51 } # near Kiev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_sixth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 143, y = 52 } # near Kiev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_seventh_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 144, y = 53 } # near Kiev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_twenty_fourth_tank_group]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 145, y = 51 } # near Kiev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_kiev_tank_reserve]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 145, y = 52 } # near Kiev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_southern_motorized_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 142, y = 53 } # near Kiev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_konotop_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 148, y = 50 } # Konotop
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_forty_ninth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 147, y = 50 } # near Konotop
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_chernigov_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 145, y = 49 } # Chernigov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_poltava_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 152, y = 53 } # Poltava
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_forty_fifth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 149, y = 55 } # Znamenka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_dniester_mountain_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_kiev_district"
+hex = { x = 142, y = 57 } # near Zhmerinka
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_thirty_fifth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 147, y = 61 } # Odessa
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fourteenth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 147, y = 60 } # near Odessa
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_bug_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 147, y = 59 } # near Odessa
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_tiraspol_fortified_region]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 146, y = 59 } # near Odessa
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fifth_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 149, y = 58 } # near Nikolaev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_ninth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 151, y = 60 } # near Nikolaev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_dnieper_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 151, y = 57 } # Krivoy Rog
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_dnepropetrovsk_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 153, y = 55 } # Dnepropetrovsk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_crimean_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 154, y = 62 } # Dzhankoi
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_zaporozhe_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 154, y = 57 } # Zaporozhe
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_tauric_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 155, y = 59 } # Melitopol
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_sevastopol_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_odessa_district"
+hex = { x = 154, y = 65 } # Sevastopol
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_third_mountain_rifle_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 178, y = 65 } # Tbilisi
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_georgian_mountain_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 177, y = 65 } # near Tbilisi
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_armenian_mountain_corps]
+unit_type_id = "mountain_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 177, y = 68 } # Leninakan
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_batumi_fortified_region]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 172, y = 68 } # Batumi
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_fortieth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 182, y = 67 } # Kirovabad
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_baku_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 189, y = 64 } # Baku
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_transcaucasian_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 181, y = 66 } # near Kirovabad
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_terek_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 178, y = 61 } # Grozny
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_kuban_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 165, y = 60 } # near Krasnodar
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_kuban_cavalry_corps]
+unit_type_id = "cavalry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 168, y = 60 } # Armavir
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_don_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 163, y = 56 } # Rostov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_black_sea_coast_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 161, y = 62 } # Novorossiysk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_dagestan_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_caucasus_district"
+hex = { x = 182, y = 61 } # Makhachkala
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_moscow_garrison]
+unit_type_id = "fortress_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 152, y = 37 } # Moscow
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_moscow_proletarian_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 151, y = 36 } # near Moscow
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_thirtieth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 151, y = 37 } # near Moscow
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_moscow_tank_reserve]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 153, y = 36 } # near Moscow
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_moscow_motorized_corps]
+unit_type_id = "motorized_infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 153, y = 37 } # near Moscow
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_kalinin_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 148, y = 35 } # Kalinin
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_upper_volga_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 147, y = 34 } # near Kalinin
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_rzhev_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 146, y = 37 } # Rzhev
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_tula_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 153, y = 40 } # Tula
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_twentieth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 149, y = 44 } # Bryansk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_orel_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 152, y = 44 } # Orel
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_thirty_third_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 153, y = 47 } # Kursk
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_voronezh_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 158, y = 46 } # Voronezh
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_twenty_fifth_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 154, y = 51 } # Kharkov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_ukrainian_reserve_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 153, y = 51 } # near Kharkov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_kharkov_tank_reserve]
+unit_type_id = "armored_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 154, y = 50 } # near Kharkov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_donbas_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 159, y = 55 } # Stalino
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_stalingrad_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 170, y = 50 } # Stalingrad
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_saratov_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 169, y = 42 } # Saratov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_tambov_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 161, y = 42 } # Tambov
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_ryazan_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 156, y = 39 } # Ryazan
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_lower_volga_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 179, y = 52 } # Astrakhan
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_gorky_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 162, y = 32 } # near Gorky
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_kazan_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 168, y = 31 } # near Kazan
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_vologda_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 152, y = 28 } # Vologda
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_yaroslavl_rifle_corps]
+unit_type_id = "infantry_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 153, y = 31 } # Yaroslavl
+strength_bps = 10000
+experience_bps = 1500
+
+[ground_units.soviet_airborne_brigade_group]
+unit_type_id = "airborne_corps"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_interior_districts"
+hex = { x = 150, y = 36 } # near Moscow
+strength_bps = 10000
+experience_bps = 1500
+
+[port_ships.french_dunkerque]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 80, y = 56 } # Brest
+hp_bps = 10000
+
+[port_ships.french_strasbourg]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 80, y = 56 } # Brest
+hp_bps = 10000
+
+[port_ships.french_provence]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_bretagne]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_lorraine]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_courbet]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 80, y = 88 } # Oran
+hp_bps = 10000
+
+[port_ships.french_paris]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 87, y = 54 } # Cherbourg
+hp_bps = 10000
+
+[port_ships.french_bearn]
+unit_type_id = "aircraft_carrier"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 80, y = 56 } # Brest
+hp_bps = 10000
+
+[port_ships.french_first_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_second_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_third_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_fourth_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 80, y = 56 } # Brest
+hp_bps = 10000
+
+[port_ships.french_sixth_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 103, y = 87 } # Bizerte
+hp_bps = 10000
+
+[port_ships.french_first_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_third_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_fifth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_second_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 80, y = 56 } # Brest
+hp_bps = 10000
+
+[port_ships.french_sixth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 80, y = 56 } # Brest
+hp_bps = 10000
+
+[port_ships.french_fourth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 80, y = 88 } # Oran
+hp_bps = 10000
+
+[port_ships.french_moroccan_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 63, y = 89 } # Casablanca
+hp_bps = 10000
+
+[port_ships.french_seventh_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 103, y = 87 } # Bizerte
+hp_bps = 10000
+
+[port_ships.french_first_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_third_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 98, y = 72 } # Toulon
+hp_bps = 10000
+
+[port_ships.french_fourth_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 103, y = 87 } # Bizerte
+hp_bps = 10000
+
+[port_ships.french_second_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 80, y = 56 } # Brest
+hp_bps = 10000
+
+[port_ships.french_marseille_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 97, y = 71 } # Marseille
+hp_bps = 10000
+
+[port_ships.french_algiers_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+port_hex = { x = 89, y = 86 } # Algiers
+hp_bps = 10000
+
+[port_ships.german_scharnhorst]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 105, y = 47 } # Wilhelmshaven
+hp_bps = 10000
+
+[port_ships.german_gneisenau]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 105, y = 47 } # Wilhelmshaven
+hp_bps = 10000
+
+[port_ships.german_schlesien]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 108, y = 45 } # Kiel
+hp_bps = 10000
+
+[port_ships.german_schleswig_holstein]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 116, y = 47 } # Stettin
+hp_bps = 10000
+
+[port_ships.german_first_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 108, y = 45 } # Kiel
+hp_bps = 10000
+
+[port_ships.german_training_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 108, y = 45 } # Kiel
+hp_bps = 10000
+
+[port_ships.german_scouting_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 105, y = 47 } # Wilhelmshaven
+hp_bps = 10000
+
+[port_ships.german_first_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 105, y = 47 } # Wilhelmshaven
+hp_bps = 10000
+
+[port_ships.german_second_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 105, y = 47 } # Wilhelmshaven
+hp_bps = 10000
+
+[port_ships.german_fourth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 108, y = 45 } # Kiel
+hp_bps = 10000
+
+[port_ships.german_baltic_torpedo_boat_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 108, y = 45 } # Kiel
+hp_bps = 10000
+
+[port_ships.german_fifth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 116, y = 47 } # Stettin
+hp_bps = 10000
+
+[port_ships.german_coastal_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 108, y = 45 } # Kiel
+hp_bps = 10000
+
+[port_ships.german_training_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 108, y = 45 } # Kiel
+hp_bps = 10000
+
+[port_ships.german_second_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 105, y = 47 } # Wilhelmshaven
+hp_bps = 10000
+
+[port_ships.german_hamburg_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 109, y = 46 } # Hamburg
+hp_bps = 10000
+
+[port_ships.german_baltic_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+port_hex = { x = 116, y = 47 } # Stettin
+hp_bps = 10000
+
+[port_ships.italian_giulio_cesare]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_conte_di_cavour]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_littorio]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 106, y = 70 } # La Spezia
+hp_bps = 5000
+
+[port_ships.italian_first_cruiser_division]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_fourth_cruiser_division]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_eighth_cruiser_division]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_third_cruiser_division]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 116, y = 87 } # Augusta
+hp_bps = 10000
+
+[port_ships.italian_seventh_cruiser_division]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 115, y = 78 } # Naples
+hp_bps = 10000
+
+[port_ships.italian_second_cruiser_division]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 106, y = 70 } # La Spezia
+hp_bps = 10000
+
+[port_ships.italian_first_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_seventh_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_eighth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_ninth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_eleventh_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 116, y = 87 } # Augusta
+hp_bps = 10000
+
+[port_ships.italian_twelfth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 116, y = 87 } # Augusta
+hp_bps = 10000
+
+[port_ships.italian_thirteenth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 115, y = 78 } # Naples
+hp_bps = 10000
+
+[port_ships.italian_tenth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 106, y = 70 } # La Spezia
+hp_bps = 10000
+
+[port_ships.italian_libyan_torpedo_boat_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 112, y = 99 } # Tripoli
+hp_bps = 10000
+
+[port_ships.italian_adriatic_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 123, y = 79 } # Brindisi
+hp_bps = 10000
+
+[port_ships.italian_first_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 106, y = 70 } # La Spezia
+hp_bps = 10000
+
+[port_ships.italian_second_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 106, y = 70 } # La Spezia
+hp_bps = 10000
+
+[port_ships.italian_third_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 115, y = 78 } # Naples
+hp_bps = 10000
+
+[port_ships.italian_fourth_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 122, y = 79 } # Taranto
+hp_bps = 10000
+
+[port_ships.italian_sixth_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 139, y = 99 } # Tobruk
+hp_bps = 10000
+
+[port_ships.italian_seventh_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 103, y = 81 } # Cagliari
+hp_bps = 10000
+
+[port_ships.italian_naples_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 115, y = 78 } # Naples
+hp_bps = 10000
+
+[port_ships.italian_adriatic_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+port_hex = { x = 123, y = 79 } # Brindisi
+hp_bps = 10000
+
+[port_ships.british_nelson]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_rodney]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_royal_oak]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_royal_sovereign]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_ramillies]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_hood]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 38 } # Rosyth
+hp_bps = 10000
+
+[port_ships.british_repulse]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 38 } # Rosyth
+hp_bps = 10000
+
+[port_ships.british_resolution]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 51 } # Portsmouth
+hp_bps = 10000
+
+[port_ships.british_revenge]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 51 } # Portsmouth
+hp_bps = 10000
+
+[port_ships.british_renown]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 51 } # Portsmouth
+hp_bps = 10000
+
+[port_ships.british_ark_royal]
+unit_type_id = "aircraft_carrier"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_courageous]
+unit_type_id = "aircraft_carrier"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 83, y = 51 } # Plymouth
+hp_bps = 10000
+
+[port_ships.british_hermes]
+unit_type_id = "aircraft_carrier"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 83, y = 51 } # Plymouth
+hp_bps = 10000
+
+[port_ships.british_furious]
+unit_type_id = "aircraft_carrier"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 38 } # Rosyth
+hp_bps = 10000
+
+[port_ships.british_second_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_eighteenth_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_seventh_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 38 } # Rosyth
+hp_bps = 10000
+
+[port_ships.british_channel_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 51 } # Portsmouth
+hp_bps = 10000
+
+[port_ships.british_humber_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 91, y = 44 } # Hull
+hp_bps = 10000
+
+[port_ships.british_sixth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_eighth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 90, y = 31 } # Scapa Flow
+hp_bps = 10000
+
+[port_ships.british_fifteenth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 38 } # Rosyth
+hp_bps = 10000
+
+[port_ships.british_sixteenth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 51 } # Portsmouth
+hp_bps = 10000
+
+[port_ships.british_eighteenth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 51 } # Portsmouth
+hp_bps = 10000
+
+[port_ships.british_eleventh_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 83, y = 51 } # Plymouth
+hp_bps = 10000
+
+[port_ships.british_twelfth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 83, y = 51 } # Plymouth
+hp_bps = 10000
+
+[port_ships.british_seventeenth_escort_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 87, y = 44 } # Liverpool
+hp_bps = 10000
+
+[port_ships.british_nineteenth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 92, y = 51 } # Canterbury
+hp_bps = 10000
+
+[port_ships.british_second_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 38 } # Rosyth
+hp_bps = 10000
+
+[port_ships.british_sixth_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 91, y = 44 } # Hull
+hp_bps = 10000
+
+[port_ships.british_fifth_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 51 } # Portsmouth
+hp_bps = 10000
+
+[port_ships.british_channel_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 88, y = 51 } # Portsmouth
+hp_bps = 10000
+
+[port_ships.british_mersey_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 87, y = 44 } # Liverpool
+hp_bps = 10000
+
+[port_ships.british_clyde_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+port_hex = { x = 86, y = 38 } # Glasgow
+hp_bps = 10000
+
+[port_ships.british_barham]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 154, y = 100 } # Alexandria
+hp_bps = 10000
+
+[port_ships.british_malaya]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 154, y = 100 } # Alexandria
+hp_bps = 10000
+
+[port_ships.british_valiant]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 154, y = 100 } # Alexandria
+hp_bps = 10000
+
+[port_ships.british_glorious]
+unit_type_id = "aircraft_carrier"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 154, y = 100 } # Alexandria
+hp_bps = 10000
+
+[port_ships.british_first_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 154, y = 100 } # Alexandria
+hp_bps = 10000
+
+[port_ships.british_third_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 154, y = 100 } # Alexandria
+hp_bps = 10000
+
+[port_ships.british_first_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 154, y = 100 } # Alexandria
+hp_bps = 10000
+
+[port_ships.british_third_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 154, y = 100 } # Alexandria
+hp_bps = 10000
+
+[port_ships.british_second_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 115, y = 90 } # Malta
+hp_bps = 10000
+
+[port_ships.british_gibraltar_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 70, y = 84 } # Gibraltar
+hp_bps = 10000
+
+[port_ships.british_gibraltar_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 70, y = 84 } # Gibraltar
+hp_bps = 10000
+
+[port_ships.british_first_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 115, y = 90 } # Malta
+hp_bps = 10000
+
+[port_ships.british_eastern_mediterranean_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_mediterranean_fleet"
+port_hex = { x = 154, y = 100 } # Alexandria
+hp_bps = 10000
+
+[port_ships.british_eighth_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_western_atlantic_command"
+port_hex = { x = 20, y = 59 } # Halifax
+hp_bps = 10000
+
+[port_ships.british_canadian_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_western_atlantic_command"
+port_hex = { x = 20, y = 59 } # Halifax
+hp_bps = 10000
+
+[port_ships.polish_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+port_hex = { x = 122, y = 45 } # Gdynia
+hp_bps = 10000
+
+[port_ships.polish_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+port_hex = { x = 122, y = 45 } # Gdynia
+hp_bps = 10000
+
+[port_ships.polish_coastal_defence_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+port_hex = { x = 122, y = 45 } # Gdynia
+hp_bps = 6000
+
+[port_ships.american_new_york]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 3, y = 79 } # Norfolk
+hp_bps = 10000
+
+[port_ships.american_texas]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 3, y = 79 } # Norfolk
+hp_bps = 10000
+
+[port_ships.american_arkansas]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 3, y = 79 } # Norfolk
+hp_bps = 10000
+
+[port_ships.american_ranger]
+unit_type_id = "aircraft_carrier"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 3, y = 79 } # Norfolk
+hp_bps = 10000
+
+[port_ships.american_seventh_cruiser_division]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 3, y = 79 } # Norfolk
+hp_bps = 10000
+
+[port_ships.american_eighth_cruiser_division]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 6, y = 70 } # New York
+hp_bps = 10000
+
+[port_ships.american_tenth_destroyer_squadron]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 3, y = 79 } # Norfolk
+hp_bps = 10000
+
+[port_ships.american_eleventh_destroyer_squadron]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 3, y = 79 } # Norfolk
+hp_bps = 10000
+
+[port_ships.american_thirtieth_destroyer_squadron]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 6, y = 70 } # New York
+hp_bps = 10000
+
+[port_ships.american_second_submarine_squadron]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 6, y = 70 } # New York
+hp_bps = 10000
+
+[port_ships.american_atlantic_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+port_hex = { x = 6, y = 70 } # New York
+hp_bps = 10000
+
+[port_ships.soviet_marat]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 137, y = 30 } # Kronstadt
+hp_bps = 10000
+
+[port_ships.soviet_october_revolution]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 137, y = 30 } # Kronstadt
+hp_bps = 10000
+
+[port_ships.soviet_paris_commune]
+unit_type_id = "battleship"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 154, y = 65 } # Sevastopol
+hp_bps = 10000
+
+[port_ships.soviet_baltic_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 137, y = 30 } # Kronstadt
+hp_bps = 10000
+
+[port_ships.soviet_black_sea_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 154, y = 65 } # Sevastopol
+hp_bps = 10000
+
+[port_ships.soviet_first_baltic_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 137, y = 30 } # Kronstadt
+hp_bps = 10000
+
+[port_ships.soviet_third_baltic_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 137, y = 30 } # Kronstadt
+hp_bps = 10000
+
+[port_ships.soviet_first_black_sea_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 154, y = 65 } # Sevastopol
+hp_bps = 10000
+
+[port_ships.soviet_second_black_sea_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 154, y = 65 } # Sevastopol
+hp_bps = 10000
+
+[port_ships.soviet_northern_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 136, y = 7 } # Murmansk
+hp_bps = 10000
+
+[port_ships.soviet_first_baltic_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 137, y = 30 } # Kronstadt
+hp_bps = 10000
+
+[port_ships.soviet_second_baltic_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 137, y = 30 } # Kronstadt
+hp_bps = 10000
+
+[port_ships.soviet_black_sea_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 154, y = 65 } # Sevastopol
+hp_bps = 10000
+
+[port_ships.soviet_northern_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 136, y = 7 } # Murmansk
+hp_bps = 10000
+
+[port_ships.soviet_black_sea_transport_group]
+unit_type_id = "transport_group"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 147, y = 61 } # Odessa
+hp_bps = 10000
+
+[port_ships.soviet_caspian_gunboat_flotilla]
+unit_type_id = "destroyer_flotilla"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+port_hex = { x = 189, y = 64 } # Baku
+hp_bps = 6000
+
+[air_wings.french_levant_air_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_levant_command"
+airfield_hex = { x = 166, y = 90 } # Beirut
+strength_bps = 7000
+
+[air_wings.french_first_fighter_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 96, y = 57 } # Reims
+strength_bps = 10000
+
+[air_wings.french_second_fighter_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 96, y = 57 } # Reims
+strength_bps = 10000
+
+[air_wings.french_paris_fighter_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 93, y = 57 } # Paris
+strength_bps = 10000
+
+[air_wings.french_alpine_fighter_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 97, y = 65 } # Lyon
+strength_bps = 10000
+
+[air_wings.french_first_bomber_group]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 96, y = 57 } # Reims
+strength_bps = 10000
+
+[air_wings.french_second_bomber_group]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 93, y = 57 } # Paris
+strength_bps = 10000
+
+[air_wings.french_north_african_bomber_group]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 89, y = 86 } # Algiers
+strength_bps = 10000
+
+[air_wings.french_night_bomber_group]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 93, y = 57 } # Paris
+strength_bps = 10000
+
+[air_wings.french_atlantic_naval_air_group]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 80, y = 56 } # Brest
+strength_bps = 10000
+
+[air_wings.french_mediterranean_naval_air_group]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_air_command"
+airfield_hex = { x = 103, y = 87 } # Bizerte
+strength_bps = 10000
+
+[air_wings.german_second_fighter_wing]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 114, y = 50 } # Berlin
+strength_bps = 10000
+
+[air_wings.german_third_fighter_wing]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 114, y = 50 } # Berlin
+strength_bps = 10000
+
+[air_wings.german_seventy_seventh_fighter_wing]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 120, y = 53 } # Breslau
+strength_bps = 10000
+
+[air_wings.german_first_fighter_wing]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 125, y = 44 } # Koenigsberg
+strength_bps = 10000
+
+[air_wings.german_twenty_sixth_fighter_wing]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 104, y = 51 } # Muenster
+strength_bps = 10000
+
+[air_wings.german_fifty_third_fighter_wing]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 104, y = 58 } # Karlsruhe
+strength_bps = 10000
+
+[air_wings.german_seventy_sixth_fighter_wing]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 119, y = 60 } # Vienna
+strength_bps = 10000
+
+[air_wings.german_second_dive_bomber_wing]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 120, y = 53 } # Breslau
+strength_bps = 10000
+
+[air_wings.german_seventy_seventh_dive_bomber_wing]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 120, y = 53 } # Breslau
+strength_bps = 10000
+
+[air_wings.german_first_dive_bomber_wing]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 116, y = 47 } # Stettin
+strength_bps = 10000
+
+[air_wings.german_third_bomber_wing]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 125, y = 44 } # Koenigsberg
+strength_bps = 10000
+
+[air_wings.german_first_bomber_wing]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 114, y = 50 } # Berlin
+strength_bps = 10000
+
+[air_wings.german_twenty_seventh_bomber_wing]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 114, y = 50 } # Berlin
+strength_bps = 10000
+
+[air_wings.german_seventy_sixth_bomber_wing]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 119, y = 60 } # Vienna
+strength_bps = 10000
+
+[air_wings.german_fifty_first_bomber_wing]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 110, y = 60 } # Munich
+strength_bps = 10000
+
+[air_wings.german_fifty_fifth_bomber_wing]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 104, y = 51 } # Muenster
+strength_bps = 10000
+
+[air_wings.german_twenty_sixth_bomber_wing]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 109, y = 46 } # Hamburg
+strength_bps = 10000
+
+[air_wings.german_baltic_coastal_wing]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 108, y = 45 } # Kiel
+strength_bps = 10000
+
+[air_wings.german_north_sea_coastal_wing]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_air_command"
+airfield_hex = { x = 105, y = 47 } # Wilhelmshaven
+strength_bps = 10000
+
+[air_wings.italian_first_air_fleet_fighters]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 105, y = 66 } # Milan
+strength_bps = 10000
+
+[air_wings.italian_third_air_fleet_fighters]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 111, y = 75 } # Rome
+strength_bps = 10000
+
+[air_wings.italian_second_air_fleet_fighters]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 116, y = 87 } # Augusta
+strength_bps = 10000
+
+[air_wings.italian_fourth_air_fleet_fighters]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 118, y = 77 } # Foggia
+strength_bps = 10000
+
+[air_wings.italian_first_air_fleet_bombers]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 105, y = 66 } # Milan
+strength_bps = 10000
+
+[air_wings.italian_fourth_air_fleet_bombers]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 118, y = 77 } # Foggia
+strength_bps = 10000
+
+[air_wings.italian_sardinian_bombers]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 103, y = 81 } # Cagliari
+strength_bps = 10000
+
+[air_wings.italian_second_air_fleet_bombers]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 116, y = 87 } # Augusta
+strength_bps = 10000
+
+[air_wings.italian_adriatic_naval_patrol]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 123, y = 79 } # Brindisi
+strength_bps = 10000
+
+[air_wings.italian_aegean_naval_patrol]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_air_command"
+airfield_hex = { x = 147, y = 87 } # Rhodes
+strength_bps = 10000
+
+[air_wings.italian_libyan_fighters]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_north_africa_command"
+airfield_hex = { x = 112, y = 99 } # Tripoli
+strength_bps = 10000
+
+[air_wings.italian_libyan_bombers]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_north_africa_command"
+airfield_hex = { x = 130, y = 100 } # Benghazi
+strength_bps = 10000
+
+[air_wings.british_eleventh_fighter_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 91, y = 50 } # London
+strength_bps = 10000
+
+[air_wings.british_kent_fighter_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 92, y = 51 } # Canterbury
+strength_bps = 10000
+
+[air_wings.british_twelfth_fighter_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 90, y = 46 } # Cranwell
+strength_bps = 10000
+
+[air_wings.british_thirteenth_fighter_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 88, y = 38 } # Rosyth
+strength_bps = 10000
+
+[air_wings.british_second_bomber_group]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 91, y = 50 } # London
+strength_bps = 10000
+
+[air_wings.british_advanced_striking_force]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 88, y = 51 } # Portsmouth
+strength_bps = 10000
+
+[air_wings.british_third_bomber_group]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 90, y = 46 } # Cranwell
+strength_bps = 10000
+
+[air_wings.british_fourth_bomber_group]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 90, y = 46 } # Cranwell
+strength_bps = 10000
+
+[air_wings.british_fifth_bomber_group]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 90, y = 46 } # Cranwell
+strength_bps = 10000
+
+[air_wings.british_fifteenth_coastal_group]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 83, y = 51 } # Plymouth
+strength_bps = 10000
+
+[air_wings.british_eighteenth_coastal_group]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 90, y = 31 } # Scapa Flow
+strength_bps = 10000
+
+[air_wings.british_northern_ireland_coastal_group]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_air_command"
+airfield_hex = { x = 83, y = 40 } # Belfast
+strength_bps = 10000
+
+[air_wings.british_egypt_fighter_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+airfield_hex = { x = 154, y = 100 } # Alexandria
+strength_bps = 10000
+
+[air_wings.british_egypt_bomber_group]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+airfield_hex = { x = 158, y = 102 } # Cairo
+strength_bps = 10000
+
+[air_wings.british_gibraltar_coastal_group]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+airfield_hex = { x = 70, y = 84 } # Gibraltar
+strength_bps = 10000
+
+[air_wings.british_malta_coastal_group]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_middle_east_command"
+airfield_hex = { x = 115, y = 90 } # Malta
+strength_bps = 10000
+
+[air_wings.british_canadian_coastal_group]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_western_atlantic_command"
+airfield_hex = { x = 20, y = 59 } # Halifax
+strength_bps = 10000
+
+[air_wings.polish_pursuit_wing]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+airfield_hex = { x = 127, y = 50 } # Warsaw
+strength_bps = 8000
+
+[air_wings.polish_bomber_wing]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "minor", id = "poland" }
+command_node_id = "polish_front"
+airfield_hex = { x = 131, y = 50 } # Brest-Litovsk
+strength_bps = 8000
+
+[air_wings.american_eighth_pursuit_group]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_army_air_corps"
+airfield_hex = { x = 6, y = 70 } # New York
+strength_bps = 10000
+
+[air_wings.american_eastern_attack_group]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_army_air_corps"
+airfield_hex = { x = 2, y = 75 } # Washington
+strength_bps = 10000
+
+[air_wings.american_second_bombardment_group]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_army_air_corps"
+airfield_hex = { x = 3, y = 79 } # Norfolk
+strength_bps = 10000
+
+[air_wings.american_atlantic_patrol_wing]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_army_air_corps"
+airfield_hex = { x = 3, y = 79 } # Norfolk
+strength_bps = 10000
+
+[air_wings.soviet_leningrad_fighter_division]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 138, y = 30 } # Leningrad
+strength_bps = 10000
+
+[air_wings.soviet_minsk_fighter_division]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 137, y = 44 } # Minsk
+strength_bps = 10000
+
+[air_wings.soviet_kiev_fighter_division]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 144, y = 52 } # Kiev
+strength_bps = 10000
+
+[air_wings.soviet_moscow_fighter_division]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 152, y = 37 } # Moscow
+strength_bps = 10000
+
+[air_wings.soviet_odessa_fighter_division]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 147, y = 61 } # Odessa
+strength_bps = 10000
+
+[air_wings.soviet_baku_fighter_division]
+unit_type_id = "fighter_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 189, y = 64 } # Baku
+strength_bps = 10000
+
+[air_wings.soviet_leningrad_bomber_division]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 138, y = 30 } # Leningrad
+strength_bps = 10000
+
+[air_wings.soviet_smolensk_bomber_division]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 144, y = 42 } # Smolensk
+strength_bps = 10000
+
+[air_wings.soviet_minsk_assault_division]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 137, y = 44 } # Minsk
+strength_bps = 10000
+
+[air_wings.soviet_kiev_bomber_division]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 144, y = 52 } # Kiev
+strength_bps = 10000
+
+[air_wings.soviet_kiev_assault_division]
+unit_type_id = "tactical_bomber_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 144, y = 52 } # Kiev
+strength_bps = 10000
+
+[air_wings.soviet_first_special_air_army]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 152, y = 37 } # Moscow
+strength_bps = 10000
+
+[air_wings.soviet_second_special_air_army]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 154, y = 51 } # Kharkov
+strength_bps = 10000
+
+[air_wings.soviet_third_special_air_army]
+unit_type_id = "strategic_bomber_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 144, y = 42 } # Smolensk
+strength_bps = 10000
+
+[air_wings.soviet_black_sea_naval_wing]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 154, y = 65 } # Sevastopol
+strength_bps = 10000
+
+[air_wings.soviet_northern_naval_wing]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 136, y = 7 } # Murmansk
+strength_bps = 10000
+
+[air_wings.soviet_baltic_naval_wing]
+unit_type_id = "naval_patrol_wing"
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_air_command"
+airfield_hex = { x = 138, y = 30 } # Leningrad
+strength_bps = 10000
+
+[task_forces.french_atlantic_patrol]
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+sea_hex = { x = 75, y = 61 } # Bay of Biscay
+
+[task_forces.french_atlantic_patrol.ships.french_eighth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+hp_bps = 10000
+
+[task_forces.french_atlantic_patrol.ships.french_sixth_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+hp_bps = 10000
+
+[task_forces.french_mediterranean_patrol]
+owner_nation = { kind = "major", id = "france" }
+command_node_id = "french_naval_command"
+sea_hex = { x = 94, y = 83 } # Algerian Coast
+
+[task_forces.french_mediterranean_patrol.ships.french_seventh_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+hp_bps = 10000
+
+[task_forces.french_mediterranean_patrol.ships.french_ninth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+hp_bps = 10000
+
+[task_forces.german_raider_group_north]
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+sea_hex = { x = 37, y = 10 } # Cape Farewell Approaches
+
+[task_forces.german_raider_group_north.ships.german_deutschland]
+unit_type_id = "cruiser_squadron"
+hp_bps = 10000
+
+[task_forces.german_raider_group_south]
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+sea_hex = { x = 34, y = 75 } # Azores
+
+[task_forces.german_raider_group_south.ships.german_admiral_graf_spee]
+unit_type_id = "cruiser_squadron"
+hp_bps = 10000
+
+[task_forces.german_atlantic_wolfpack]
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+sea_hex = { x = 66, y = 49 } # Western Approaches
+
+[task_forces.german_atlantic_wolfpack.ships.german_sixth_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+hp_bps = 10000
+
+[task_forces.german_atlantic_wolfpack.ships.german_seventh_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+hp_bps = 10000
+
+[task_forces.german_north_sea_patrol]
+owner_nation = { kind = "major", id = "germany" }
+command_node_id = "german_naval_command"
+sea_hex = { x = 97, y = 40 } # Central North Sea
+
+[task_forces.german_north_sea_patrol.ships.german_first_submarine_flotilla]
+unit_type_id = "submarine_flotilla"
+hp_bps = 10000
+
+[task_forces.italian_tyrrhenian_squadron]
+owner_nation = { kind = "major", id = "italy" }
+command_node_id = "italian_naval_command"
+sea_hex = { x = 109, y = 80 } # Tyrrhenian Sea
+
+[task_forces.italian_tyrrhenian_squadron.ships.italian_sixth_cruiser_division]
+unit_type_id = "cruiser_squadron"
+hp_bps = 10000
+
+[task_forces.italian_tyrrhenian_squadron.ships.italian_fifteenth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+hp_bps = 10000
+
+[task_forces.british_northern_patrol]
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+sea_hex = { x = 87, y = 13 } # Iceland-Faroes Gap
+
+[task_forces.british_northern_patrol.ships.british_twelfth_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+hp_bps = 10000
+
+[task_forces.british_northern_patrol.ships.british_eleventh_cruiser_squadron]
+unit_type_id = "cruiser_squadron"
+hp_bps = 10000
+
+[task_forces.british_home_fleet_patrol]
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+sea_hex = { x = 96, y = 30 } # Northern North Sea
+
+[task_forces.british_home_fleet_patrol.ships.british_warspite]
+unit_type_id = "battleship"
+hp_bps = 10000
+
+[task_forces.british_home_fleet_patrol.ships.british_fourth_destroyer_flotilla]
+unit_type_id = "destroyer_flotilla"
+hp_bps = 10000
+
+[task_forces.british_western_escort_group]
+owner_nation = { kind = "major", id = "uk" }
+command_node_id = "british_home_fleet"
+sea_hex = { x = 78, y = 50 } # Celtic Sea
+
+[task_forces.british_western_escort_group.ships.british_thirteenth_escort_flotilla]
+unit_type_id = "destroyer_flotilla"
+hp_bps = 10000
+
+[task_forces.british_western_escort_group.ships.british_fourteenth_escort_flotilla]
+unit_type_id = "destroyer_flotilla"
+hp_bps = 10000
+
+[task_forces.american_neutrality_patrol]
+owner_nation = { kind = "major", id = "usa" }
+command_node_id = "american_atlantic_fleet"
+sea_hex = { x = 13, y = 79 } # Eastern Seaboard
+
+[task_forces.american_neutrality_patrol.ships.american_neutrality_patrol_cruisers]
+unit_type_id = "cruiser_squadron"
+hp_bps = 10000
+
+[task_forces.american_neutrality_patrol.ships.american_neutrality_patrol_destroyers]
+unit_type_id = "destroyer_flotilla"
+hp_bps = 10000
+
+[task_forces.soviet_gulf_of_finland_patrol]
+owner_nation = { kind = "major", id = "ussr" }
+command_node_id = "soviet_naval_command"
+sea_hex = { x = 130, y = 31 } # Gulf of Finland
+
+[task_forces.soviet_gulf_of_finland_patrol.ships.soviet_gulf_patrol_flotilla]
+unit_type_id = "destroyer_flotilla"
+hp_bps = 10000
+
+[[minor_mobilization_forces.norway]]
+unit_type_id = "infantry_corps"
+hex = { x = 110, y = 32 } # Oslo
+
+[[minor_mobilization_forces.norway]]
+unit_type_id = "mountain_corps"
+hex = { x = 118, y = 11 } # Narvik
+
+[[minor_mobilization_forces.denmark]]
+unit_type_id = "infantry_corps"
+hex = { x = 112, y = 42 } # Copenhagen
+
+[[minor_mobilization_forces.denmark]]
+unit_type_id = "infantry_corps"
+hex = { x = 109, y = 40 } # Aarhus
+
+[[minor_mobilization_forces.netherlands]]
+unit_type_id = "infantry_corps"
+hex = { x = 99, y = 49 } # Amsterdam
+
+[[minor_mobilization_forces.netherlands]]
+unit_type_id = "infantry_corps"
+hex = { x = 98, y = 50 } # Rotterdam
+
+[[minor_mobilization_forces.belgium]]
+unit_type_id = "infantry_corps"
+hex = { x = 98, y = 53 } # Brussels
+
+[[minor_mobilization_forces.belgium]]
+unit_type_id = "fortress_infantry_corps"
+hex = { x = 100, y = 54 } # Liege
+
+[[minor_mobilization_forces.sweden]]
+unit_type_id = "infantry_corps"
+hex = { x = 121, y = 33 } # Stockholm
+
+[[minor_mobilization_forces.sweden]]
+unit_type_id = "infantry_corps"
+hex = { x = 124, y = 17 } # Boden
+
+[[minor_mobilization_forces.switzerland]]
+unit_type_id = "mountain_corps"
+hex = { x = 102, y = 63 } # Bern
+
+[[minor_mobilization_forces.switzerland]]
+unit_type_id = "infantry_corps"
+hex = { x = 104, y = 62 } # Zurich
+
+[[minor_mobilization_forces.spain]]
+unit_type_id = "infantry_corps"
+hex = { x = 76, y = 75 } # Madrid
+
+[[minor_mobilization_forces.spain]]
+unit_type_id = "infantry_corps"
+hex = { x = 89, y = 74 } # Barcelona
+
+[[minor_mobilization_forces.portugal]]
+unit_type_id = "infantry_corps"
+hex = { x = 64, y = 76 } # Lisbon
+
+[[minor_mobilization_forces.portugal]]
+unit_type_id = "infantry_corps"
+hex = { x = 67, y = 70 } # Porto
+
+[[minor_mobilization_forces.ireland]]
+unit_type_id = "infantry_corps"
+hex = { x = 81, y = 43 } # Dublin
+
+[[minor_mobilization_forces.ireland]]
+unit_type_id = "infantry_corps"
+hex = { x = 76, y = 46 } # Cork
+
+[[minor_mobilization_forces.finland]]
+unit_type_id = "infantry_corps"
+hex = { x = 130, y = 30 } # Helsinki
+
+[[minor_mobilization_forces.finland]]
+unit_type_id = "fortress_infantry_corps"
+hex = { x = 136, y = 28 } # Viipuri
+
+[[minor_mobilization_forces.baltic_states]]
+unit_type_id = "infantry_corps"
+hex = { x = 131, y = 38 } # Riga
+
+[[minor_mobilization_forces.baltic_states]]
+unit_type_id = "infantry_corps"
+hex = { x = 131, y = 43 } # Kaunas
+
+[[minor_mobilization_forces.romania]]
+unit_type_id = "infantry_corps"
+hex = { x = 139, y = 68 } # Bucharest
+
+[[minor_mobilization_forces.romania]]
+unit_type_id = "infantry_corps"
+hex = { x = 140, y = 61 } # Iasi
+
+[[minor_mobilization_forces.hungary]]
+unit_type_id = "infantry_corps"
+hex = { x = 124, y = 62 } # Budapest
+
+[[minor_mobilization_forces.hungary]]
+unit_type_id = "motorized_infantry_corps"
+hex = { x = 127, y = 60 } # Miskolc
+
+[[minor_mobilization_forces.bulgaria]]
+unit_type_id = "infantry_corps"
+hex = { x = 134, y = 73 } # Sofia
+
+[[minor_mobilization_forces.bulgaria]]
+unit_type_id = "infantry_corps"
+hex = { x = 137, y = 73 } # Plovdiv
+
+[[minor_mobilization_forces.yugoslavia]]
+unit_type_id = "infantry_corps"
+hex = { x = 127, y = 68 } # Belgrade
+
+[[minor_mobilization_forces.yugoslavia]]
+unit_type_id = "mountain_corps"
+hex = { x = 123, y = 70 } # Sarajevo
+
+[[minor_mobilization_forces.greece]]
+unit_type_id = "mountain_corps"
+hex = { x = 129, y = 80 } # Ioannina
+
+[[minor_mobilization_forces.greece]]
+unit_type_id = "infantry_corps"
+hex = { x = 134, y = 78 } # Salonika
+
+[[minor_mobilization_forces.turkey]]
+unit_type_id = "infantry_corps"
+hex = { x = 155, y = 76 } # Ankara
+
+[[minor_mobilization_forces.turkey]]
+unit_type_id = "infantry_corps"
+hex = { x = 146, y = 75 } # Istanbul
