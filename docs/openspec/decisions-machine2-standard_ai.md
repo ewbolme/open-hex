@@ -129,7 +129,9 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 
 **Recorded at the owner's request on 2027-01-01. These are failings of the Elephant (Machine 2), not of the reviewers.** In each case below the Goldfish review did its job: it pointed out the gap. It was the Elephant's job to see that the gap would make the game bad, and the Elephant instead closed the finding by writing the gap down as accepted. None of these choices was put to the owner as a decision; each was recorded only in this ledger as an Elephant decision.
 
-**The failing, stated once:** the Elephant judged each design by "the document is consistent and the games finish", not by "a person would want to play this". Where a finding offered a real fix beside "accept it in writing", the Elephant took the writing. This also broke a rule the owner had already given ("MVP means few features, not a shrunken game"; the first map proposal of 64 × 42 hexes was the same fault).
+**The root failing:** it was the Elephant's job to make "a playable, believable game on the real map" an explicit goal of each design, and it never did. The goals it wrote for `standard_ai` asked for legal turns, games that end, determinism, a few activity counts and a cost budget; the scenario's goals asked for a valid pack and a plausible start position; none asked that the result be worth playing. Every later choice, and every review finding, was then judged against goals that a bad game could meet. The reviewers can only hold a design to the goals it states, so a missing goal is the author's fault and not theirs.
+
+**How it showed in triage:** the Elephant judged each design by "the document is consistent and the games finish", not by "a person would want to play this". Where a finding offered a real fix beside "accept it in writing", the Elephant took the writing. This also broke a rule the owner had already given ("MVP means few features, not a shrunken game"; the first map proposal of 64 × 42 hexes was the same fault).
 
 | # | Cut | Drawback accepted | Review finding | Fix the reviewers offered | What the Elephant did | Effect on play |
 |---|---|---|---|---|---|---|
@@ -145,6 +147,7 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 Other deferrals of the Cut 13 design that were accepted without a game to test them and may prove to be the same failing: no movement of units between commands, no return of damaged task forces to port, no new military factories, no repair of infrastructure, default options for every decision.
 
 **What changes:**
+0. Playability becomes a stated goal: the `standard_ai` design gets a goal that full games on the released pack show competent, believable play by every power (with measurable checks taken from the once-over), and the designs of Cuts 14 to 16 each state what a player must be able to do and see, before any other goal.
 1. The bar for every design choice in the remaining cuts is whether the finished game is worth playing on the real map, and a finding is closed by "accepted in writing" only when the Elephant can say why play does not suffer.
 2. A drawback that removes something a player would expect of the game is put to the owner as a decision, not settled in the ledger.
 3. Sea transport and landings come into scope of Cut 13 (both transport to a friendly coast and opposed landings).
