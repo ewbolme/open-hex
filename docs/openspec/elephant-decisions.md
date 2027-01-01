@@ -1514,6 +1514,20 @@
 - **Affected Contracts / Cuts:** Cut 12 `match_protocol` only (`G-2`, `G-5`, `INV-4`); zero cross-cut or `architecture_brief.md` changes.
 - **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 3 (`DesignAmended: true`, `AmendedRequirements: ["G-2", "G-5", "INV-4"]`).
 
+### DEC-105 — Cut 12 (`match_protocol`) Test Audit Iteration 3 Triage (`TEST-001`–`TEST-007`)
+- **Authority:** Elephant decision (delegated upfront by user — Test Review Policy triage)
+- **Cut:** `match_protocol` (strictly 6 test files under `crates/match_protocol/tests/`; zero edits to `design.md`, `src/**`, or untouched test files)
+- **Impact:** Low (closes the final 1 Blocker and 4 Majors with zero active Nits, converging cleanly toward `APPROVED` for `.test_lock.json` snapshot and Step 4 Elephant Green)
+- **Related Findings:** `match_protocol` `test_audit_report.md` Iteration 3 (`CHANGES_REQUESTED`: `1` Blocker `TEST-001`, `4` Majors `TEST-002`–`TEST-005`, `0` active Nits, `2` deferred carryover Nits `TEST-006`–`TEST-007`; `0` compactions, `test_fidelity: PASS`, `practical_verification: PASS`)
+- **Decision:**
+  1. **`ACCEPTED` (`TEST-001`–`TEST-005`):** Reused `red_worker_id` (`5dc185b7-c25c-4a09-ba9a-a7fb2117cc46`) across strictly `save_container_validation.rs`, `cinv3_scanner.rs`, `replay_session.rs`, `wasm_parity.rs`, `staff_dispatches.rs`, and `tests/common/save_codec.rs` (plus `common/mod.rs` only if named re-exports require it) to isolate Step 11 `chain_hash` recomputation vs. inter-turn `prev_chain_hash` linking (`TEST-001`), add `MatchSession::new` `CINV-3` `match_id` rejection (`TEST-002`), test LRU exact-hit promotion & no-op non-promotion (`TEST-003`), add same-side cross-power Step 13 load owner rejection (`TEST-004`), and factor shared `retain_checkpoints` / `repack_sparse_checkpoints_save` into `tests/common/save_codec.rs` (`TEST-005`).
+  2. **`DEFERRED` (`TEST-006`, `TEST-007`):** Carryover Nits on untouched `session_lifecycle_and_privacy.rs` and `src/unit_tests/fixtures.rs` kept unchanged per Step 3.2 no-Nit-churn rule.
+- **Rationale:** Every accepted finding closes a distinct unmasked invariant or shared-helper violation in just 6 files with zero bloat.
+- **Main Alternative & Trade-off:** Also clean up `vp` abbreviations (`TEST-006`) or split `fixtures.rs` (`TEST-007`). Declined to keep 13 files `"unchanged"` for minimal delta Iteration 4.
+- **Affected Contracts / Cuts:** `match_protocol` tests only.
+- **How to Revisit:** Re-verified by delta-scoped `sdd_egm_synthesizer_test_audit` Iteration 4 (`RepairBase = 5199b5e`).
+
+
 
 
 
