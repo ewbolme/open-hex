@@ -54,3 +54,44 @@ Decisions here are Elephant decisions under the owner's standing delegation, nev
 * Round 2 verdict `PASSED`: 0 blockers, 17 majors, 25 nits (REV-060 to REV-101), seven lenses, peak four reviewers, no relitigation.
 * By the owner's instruction the Elephant pauses here until the 5-hour usage limit resets at 12:00 UTC on 2027-01-01. Nothing of round 2 is triaged yet.
 * After the reset: triage REV-060 to REV-101 (Elephant decisions; the majors are mostly missing definitions in the record and the scoring rules, and are expected to be accepted), one remediation pass through the design remediator with `FINALIZE`, link and structure checks, commit; no third swarm unless the remediation changes a contract materially; then `/sdd-egm:build ai_gym`.
+
+## DEC-M2-131 — Triage of review round 2 (Elephant decisions, never human approval)
+
+The usage limit reset at 12:00 UTC on 2027-01-01 (5-hour limit at 0% used) and work resumed.
+
+* **Accepted as written or with the wording below: all 17 majors and 20 nits of Tables 1 and 4** (REV-060 to REV-090, REV-096 to REV-101). None asks for a new component; they are missing definitions and unstated outcomes.
+* **Left to the build (`DEFERRED_TO_IMPLEMENTATION`): REV-091 to REV-095.**
+* **Rejected: none.**
+
+Choices made where the finding left one open:
+
+1. REV-060: the report and error items the adapter reads join the Standard AI's stable entry point (an amendment of that design, listed in §2.7). The diagnostics are kept; version 1 already has them.
+2. REV-061: a side of `play_game` is a seat or a start fault; an absent commit is `null` in JSON and the word `unknown` only in text.
+3. REV-063: a round holds a row only for a power that played in it; measures read only rows that exist.
+4. REV-064: "at war" is the engine's `can_attack_or_raid` against at least one nation, which is the Standard AI's meaning.
+5. REV-067: entrenching does not count as employing a unit.
+6. REV-068: the score peak is the first round that reached the side's highest total.
+7. REV-069: at a round limit the "never" kinds are judged on the rounds played and `victor` is not met; in a game that did not finish they are not met.
+8. REV-070: once the engine has a victor, no seat fault changes the outcome.
+9. REV-072: the referee never waits on a seat's streams after the deadline; the process group is ended on Unix only, and the hand-off notes say what that leaves on other systems.
+10. REV-073: `--candidate` limits a tournament to the new version's games; 40 games for three entries within 75 minutes.
+11. REV-079: record files are separated with `+`.
+12. REV-085: the gym keeps `ten_round_loss` without a precondition, and C-1 is listed among the Standard AI's amendments.
+13. REV-089: the cut delivers a draft milestone file for H-1 to H-12 in its own document folder; the `standard_ai` cut moves it into the harness.
+
+No third swarm is planned: the remediation defines terms and outcomes and adds one option (`--candidate`), one helper (`resolve_baseline`) and result types, none of which changes the architecture that two rounds have reviewed. The structure and link checks run after it.
+
+## DEC-M2-132 — Remediation of round 2 closed; design ready for the build (Elephant decisions)
+
+* Three remediation batches acknowledged and `FINALIZE` returned `Status: SUCCESS`. Link and structure checks exit 0. All 42 findings of round 2 have a disposition: 37 accepted, 5 left to the build, none rejected.
+* **Follow-up decisions taken when the remediation workers asked:**
+  1. A victory or a round-limit stop inside a `side_regains` window is judged on the rounds played, like `score_peaks`; so is `capitulates` at a round limit.
+  2. `resolve_baseline` returns the checked-out commit and whether the rule crates are clean. A run always has a baseline commit; only building a seat needs a clean tree. Records and tables carry `baseline_clean` and the output says when it is false.
+  3. On Unix the process group of a seat is ended with the system `kill` program (no new crate). A seat exits with code 0 when its input ends.
+  4. `ScoreResult` carries the final round and totals.
+  5. A game that forfeits before any step carries the values read at engine creation as its final values; only a game whose engine could not be created has none, and its header has no starting totals and no victory hexes.
+  6. A fault `code` is a short identifier; anything else is recorded as `Other` with the seat's text in the message.
+* **Left as they are, noted for the build:** `play` prints the run's header as `tournament` does. Uncommitted changes under `crates/standard_ai/src` do not make the baseline unclean: trying an uncommitted AI as the `self` entry against committed versions is the intended use, and the `self` seat carries no entry commit.
+* **For the Standard AI's design (amendment part 2):** the stable-entry items, G-11, G-12, C-1, C-3, C-4 and C-5 are to be reworded as §2.7 of the gym design lists; the 5 per cent limit of C-4 needs another look because entrenched rear garrisons now count as idle.
+* **Roadmap file:** the gym's entry now names the error of a failed turn among the calls into `standard_ai` and the candidate tournament (covered by the owner's permission of 2027-01-01 for this cut's entry and notes).
+* **No third swarm.** The cap is three; two rounds ran. The changes of this round add definitions, outcomes, one option and result types to an architecture both rounds reviewed, so the build proceeds. Elephant decision, never human approval.
