@@ -49,6 +49,15 @@ pub struct SeatDescription {
     pub entry_commit: Option<String>,
 }
 
+/// What an AI did in one power turn. Its steps never include the end of the turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiTurn {
+    /// Steps it applied to its engine, in order.
+    pub steps: Vec<ReplayStep>,
+    /// What it reports about the turn.
+    pub diagnostics: SeatDiagnostics,
+}
+
 /// One power turn as a seat played it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeatTurn {

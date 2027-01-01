@@ -13,19 +13,20 @@ use sim_core::{
     CommandNodeId, HexRect, MajorPowerId, PlayableSide, RoleTopology, SideId, StaticScenario,
     TurnAction, WorldStateHash,
 };
+use turn_engine::TurnEngine;
 
 use crate::seat::SeatFaultKind;
 
 /// Forwards every call to an engine except `end_turn`, the observer views and a query for a side
 /// other than the one that was active when it was created. It remembers each refusal.
-pub struct RestrictedEngine<'engine, E: SimulationEngine> {
+pub struct RestrictedEngine<'engine> {
     /// The engine that answers the permitted calls.
-    engine: PhantomData<&'engine mut E>,
+    engine: PhantomData<&'engine mut TurnEngine>,
 }
 
-impl<'engine, E: SimulationEngine> RestrictedEngine<'engine, E> {
+impl<'engine> RestrictedEngine<'engine> {
     /// Restricts `engine` to the side that is active now.
-    pub fn new(engine: &'engine mut E) -> Self {
+    pub fn new(engine: &'engine mut TurnEngine) -> Self {
         let _ = engine;
         unimplemented!()
     }
@@ -37,7 +38,7 @@ impl<'engine, E: SimulationEngine> RestrictedEngine<'engine, E> {
     }
 }
 
-impl<E: SimulationEngine> SimulationEngine for RestrictedEngine<'_, E> {
+impl SimulationEngine for RestrictedEngine<'_> {
     fn static_scenario(&self) -> &Arc<StaticScenario> {
         unimplemented!()
     }

@@ -45,7 +45,7 @@ pub use expectations::{
 };
 pub use game::{GameJob, GameOptions, SeatSlot, play_game};
 pub use history::{HistoryScore, MilestoneResult, score_history};
-pub use in_process_seat::InProcessSeat;
+pub use in_process_seat::{InProcessSeat, TurnPlayer};
 pub use process_seat::ProcessSeat;
 pub use record::{
     Capitulation, ControlChange, GameOutcome, GameRecord, HexSide, LostUndefended, MapSnapshot,
@@ -53,7 +53,9 @@ pub use record::{
 };
 pub use restricted_engine::RestrictedEngine;
 pub use results::{PlayResult, ScoreResult};
-pub use seat::{Seat, SeatDescription, SeatDiagnostics, SeatFault, SeatFaultKind, SeatTurn};
+pub use seat::{
+    AiTurn, Seat, SeatDescription, SeatDiagnostics, SeatFault, SeatFaultKind, SeatTurn,
+};
 pub use seat_builder::{Baseline, BuiltSeat, build_seat, resolve_baseline};
 pub use tournament::{
     CompetenceFailure, CompetenceTally, ExcludedEntry, ForfeitCount, GameLine, HistoryCount,
