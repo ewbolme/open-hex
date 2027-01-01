@@ -14,8 +14,8 @@ use fog_of_war::{
 use ground_and_supply::{GroundActionValidator, execute_ground_action};
 use naval_and_air_ops::{NavalAirActionValidator, execute_naval_air_action};
 use sim_core::{
-    CommandNodeId, DomainEvent, GroundAction, HexRect, MajorPowerId, PlayableSide, RoleTopology,
-    ScenarioBundle, SideId, StaticScenario, TurnAction, WorldState, WorldStateHash,
+    CommandNodeId, GroundAction, HexRect, MajorPowerId, PlayableSide, RoleTopology, ScenarioBundle,
+    SideId, StaticScenario, TurnAction, WorldState, WorldStateHash,
 };
 
 use crate::error::{
@@ -27,15 +27,29 @@ use crate::lifecycle::{
     validate_turn_one_world,
 };
 use crate::reconciliation::{
-    execute_attack_hex_fenced, prioritize_headline_events, reconcile_campaign_pass,
-    reconcile_captured_facilities,
+    execute_attack_hex_fenced, prioritize_headline_events, reconcile_annotated_facilities,
+    reconcile_campaign_pass,
 };
 
 /// Pure-Rust authoritative four-domain turn-phase orchestrator implementing [`SimulationEngine`].
+///
+/// # Poisoned Sessions
+///
+/// If a post-write closure fault occurs, [`TurnEngine`] latches its terminal fail-closed poison bit
+/// (inspectable via [`TurnEngine::is_poisoned`]):
+///
+/// 1. Every fallible [`SimulationEngine`] method fails closed with `FowErrorCode::SimCoreError`
+///    (wrapped in `ApplyActionError::Engine` for `apply_action`), while [`TurnEngine::world`] and
+///    [`TurnEngine::victory_points`] return [`TurnEngineErrorCode::SessionPoisoned`].
+/// 2. [`SimulationEngine::validate_action`] returns `ValidationErrorCode::RuleViolation` because
+///    its error type cannot carry `FowErrorCode::SimCoreError`; callers must never use
+///    `validate_action` as a liveness check.
+/// 3. Poisoning is terminal: callers must not rely on the infallible metadata/hash getters, take
+///    checkpoints, or invoke `replay_steps(engine, &[])` on a poisoned [`TurnEngine`]. Recover
+///    solely from a clean checkpoint or action-only replay.
 #[derive(Debug)]
 pub struct TurnEngine {
     /// Authoritative `fog_of_war` session wrapping the owned `WorldState`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) session: FowSession,
     /// Mounted four-domain read-only action validator.
     validator: CompositeActionValidator,
@@ -50,14 +64,6 @@ fn build_composite_validator() -> CompositeActionValidator {
         .with_economy(EconomyActionValidator)
         .with_campaign(CampaignActionValidator)
         .with_naval_air(NavalAirActionValidator)
-}
-
-/// Collects raw [`DomainEvent`] clones from annotated events for facility reconciliation.
-fn extract_domain_events(events: &[AnnotatedDomainEvent]) -> Vec<DomainEvent> {
-    events
-        .iter()
-        .map(|annotated| annotated.event.clone())
-        .collect()
 }
 
 /// Dispatches `action` inside `apply_action`'s closure, setting `should_poison` per the strict
@@ -77,8 +83,7 @@ fn dispatch_action_in_closure(
         } => match execute_attack_hex_fenced(world, attacker_id, *target_hex) {
             Ok((mut events, combat_reports)) => {
                 *should_poison = true;
-                let raw_events = extract_domain_events(&events);
-                events.extend(reconcile_captured_facilities(world, &raw_events)?);
+                reconcile_annotated_facilities(world, &mut events)?;
                 Ok((events, combat_reports))
             }
             Err((error, poison_flag)) => {
@@ -92,10 +97,7 @@ fn dispatch_action_in_closure(
             *should_poison = true;
             let mut outcome =
                 execute_ground_action(world, ground_action).map_err(FowError::from)?;
-            let raw_events = extract_domain_events(&outcome.events);
-            outcome
-                .events
-                .extend(reconcile_captured_facilities(world, &raw_events)?);
+            reconcile_annotated_facilities(world, &mut outcome.events)?;
             Ok((outcome.events, outcome.combat_reports))
         }
         TurnAction::Economy {
@@ -112,8 +114,7 @@ fn dispatch_action_in_closure(
             let ground_units_before = world.entities().ground_units.len();
             let outcome =
                 execute_campaign_action(world, campaign_action).map_err(FowError::from)?;
-            let events =
-                reconcile_campaign_pass(world, &outcome.events, ground_units_before, true)?;
+            let events = reconcile_campaign_pass(world, &outcome.events, ground_units_before)?;
             Ok((events, Vec::new()))
         }
         TurnAction::NavalAir {
@@ -122,10 +123,7 @@ fn dispatch_action_in_closure(
             *should_poison = true;
             let mut outcome =
                 execute_naval_air_action(world, naval_air_action).map_err(FowError::from)?;
-            let raw_events = extract_domain_events(&outcome.events);
-            outcome
-                .events
-                .extend(reconcile_captured_facilities(world, &raw_events)?);
+            reconcile_annotated_facilities(world, &mut outcome.events)?;
             Ok((outcome.events, outcome.combat_reports))
         }
     }

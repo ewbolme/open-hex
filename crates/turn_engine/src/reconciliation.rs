@@ -13,7 +13,7 @@ use naval_and_air_ops::{
 };
 use sim_core::{DomainEvent, GroundAction, HexCoord, HexId, NationId, UnitId, WorldState};
 
-use crate::error::sim_fow_error;
+use crate::error::{map_sim_to_fow_error, sim_fow_error};
 
 /// Stably partitions non-`HexCaptured` headline events ahead of bulk `HexCaptured` entries
 /// while preserving exact relative order within each partition (`design.md` §2.3.5).
@@ -55,12 +55,11 @@ pub(crate) fn reconcile_captured_facilities(
         let DomainEvent::HexCaptured { hex, .. } = event else {
             continue;
         };
-        let Ok(hex_id) = world.hex_id(*hex) else {
-            continue;
-        };
-        let Ok(static_hex) = world.static_scenario().static_hex(hex_id) else {
-            continue;
-        };
+        let hex_id = world.hex_id(*hex).map_err(map_sim_to_fow_error)?;
+        let static_hex = world
+            .static_scenario()
+            .static_hex(hex_id)
+            .map_err(map_sim_to_fow_error)?;
         if static_hex.port_level > 0 || static_hex.airfield_level > 0 {
             facility_hex_ids.insert(hex_id);
         }
@@ -70,14 +69,14 @@ pub(crate) fn reconcile_captured_facilities(
     for hex_id in facility_hex_ids {
         let owner_slot = world
             .hex_dynamic(hex_id)
-            .map_err(|error| sim_fow_error(error.message))?
+            .map_err(map_sim_to_fow_error)?
             .owner;
         let Some(live_owner_slot) = owner_slot else {
             continue;
         };
         let live_owner = world
             .nation_for_slot(live_owner_slot)
-            .map_err(|error| sim_fow_error(error.message))?
+            .map_err(map_sim_to_fow_error)?
             .clone();
         let outcome =
             reconcile_captured_facility(world, hex_id, &live_owner).map_err(FowError::from)?;
@@ -87,6 +86,20 @@ pub(crate) fn reconcile_captured_facilities(
     Ok(reconciled_events)
 }
 
+/// Extracts raw `DomainEvent`s from `events`, reconciles any captured port/airfield facilities
+/// against live ownership, and appends emitted `FacilityReconciled` events to `events`.
+pub(crate) fn reconcile_annotated_facilities(
+    world: &mut WorldState,
+    events: &mut Vec<AnnotatedDomainEvent>,
+) -> Result<(), FowError> {
+    let raw_events: Vec<DomainEvent> = events
+        .iter()
+        .map(|annotated| annotated.event.clone())
+        .collect();
+    events.extend(reconcile_captured_facilities(world, &raw_events)?);
+    Ok(())
+}
+
 /// Annotates `raw_events` from a campaign pass, reconciles captured facilities, performs
 /// capitulation queue pruning and defensive mission expiry, and refreshes supply when triggered
 /// (`design.md` §2.3.4).
@@ -94,7 +107,6 @@ pub(crate) fn reconcile_campaign_pass(
     world: &mut WorldState,
     raw_events: &[DomainEvent],
     ground_units_before: usize,
-    run_supply_refresh: bool,
 ) -> Result<Vec<AnnotatedDomainEvent>, FowError> {
     let mut annotated_events = annotate_campaign_events(raw_events);
     annotated_events.extend(reconcile_captured_facilities(world, raw_events)?);
@@ -113,10 +125,7 @@ pub(crate) fn reconcile_campaign_pass(
 
     let spawned_ground_unit = world.entities().ground_units.len() > ground_units_before;
     let triggered_by_event = raw_events.iter().any(event_requires_supply_refresh);
-    if run_supply_refresh
-        && world.turn_meta().victor.is_none()
-        && (triggered_by_event || spawned_ground_unit)
-    {
+    if world.turn_meta().victor.is_none() && (triggered_by_event || spawned_ground_unit) {
         recompute_supply(world).map_err(FowError::from)?;
     }
 

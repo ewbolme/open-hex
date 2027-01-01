@@ -85,6 +85,39 @@ pub(crate) fn validate_turn_one_world(world: &WorldState) -> Result<(), TurnEngi
     Ok(())
 }
 
+/// Evaluates capitulations, reconciles resulting events, and checks non-end-of-round victory.
+fn evaluate_capitulations_and_victory(
+    world: &mut WorldState,
+    events: &mut Vec<AnnotatedDomainEvent>,
+) -> Result<(), FowError> {
+    let units_before_capitulation = world.entities().ground_units.len();
+    let capitulation_report = evaluate_capitulations(world).map_err(FowError::from)?;
+    events.extend(reconcile_campaign_pass(
+        world,
+        &capitulation_report.events,
+        units_before_capitulation,
+    )?);
+    let victory_outcome = evaluate_victory(world, false).map_err(FowError::from)?;
+    events.extend(annotate_campaign_events(&victory_outcome.events));
+    Ok(())
+}
+
+/// Runs side-half interdiction expiry (when entering a new side half or round), land turn
+/// transition, and entering-power mission expiry for `next_cursor`.
+fn advance_to_turn_cursor(
+    world: &mut WorldState,
+    previous_turn: u32,
+    previous_side: PlayableSide,
+    next_cursor: &TurnCursor,
+) -> Result<(), FowError> {
+    if next_cursor.active_side != previous_side || next_cursor.turn > previous_turn {
+        expire_air_interdiction(world, next_cursor.active_side).map_err(FowError::from)?;
+    }
+    run_land_turn_transition(world, next_cursor).map_err(FowError::from)?;
+    expire_power_missions(world, &next_cursor.active_power).map_err(FowError::from)?;
+    Ok(())
+}
+
 /// Shared round-start campaign event, reconciliation, capitulation, and victory helper reused by
 /// Turn-1 initialization (§2.3.1 Step 2) and Phase B rollover (§2.3.3 Step 8).
 fn run_round_start_campaign_events(
@@ -92,20 +125,10 @@ fn run_round_start_campaign_events(
 ) -> Result<Vec<AnnotatedDomainEvent>, FowError> {
     let ground_units_before = world.entities().ground_units.len();
     let event_report = evaluate_campaign_events(world).map_err(FowError::from)?;
-    let mut events =
-        reconcile_campaign_pass(world, &event_report.events, ground_units_before, true)?;
+    let mut events = reconcile_campaign_pass(world, &event_report.events, ground_units_before)?;
 
     if world.turn_meta().victor.is_none() {
-        let units_before_capitulation = world.entities().ground_units.len();
-        let capitulation_report = evaluate_capitulations(world).map_err(FowError::from)?;
-        events.extend(reconcile_campaign_pass(
-            world,
-            &capitulation_report.events,
-            units_before_capitulation,
-            true,
-        )?);
-        let victory_outcome = evaluate_victory(world, false).map_err(FowError::from)?;
-        events.extend(annotate_campaign_events(&victory_outcome.events));
+        evaluate_capitulations_and_victory(world, &mut events)?;
     }
 
     Ok(events)
@@ -119,7 +142,11 @@ pub(crate) fn run_turn_one_init(
     let mut events = run_round_start_campaign_events(world)?;
 
     if world.turn_meta().victor.is_none() {
-        while world.turn_meta().victor.is_none() {
+        let max_skip_iterations = world.diplomacy_weather().major_powers.len();
+        for _ in 0..=max_skip_iterations {
+            if world.turn_meta().victor.is_some() {
+                break;
+            }
             let current_power = world.turn_meta().active_power.clone();
             if !is_power_capitulated(world, &current_power) {
                 break;
@@ -129,6 +156,11 @@ pub(crate) fn run_turn_one_init(
             expire_power_missions(world, &next_cursor.active_power).map_err(FowError::from)?;
         }
         let opening_power = world.turn_meta().active_power.clone();
+        if world.turn_meta().victor.is_none() && is_power_capitulated(world, &opening_power) {
+            return Err(sim_fow_error(
+                "capitulated-power skip exceeded major power count on turn one",
+            ));
+        }
         let _ = start_power_economy_turn(world, &opening_power).map_err(FowError::from)?;
     }
 
@@ -211,7 +243,6 @@ pub(crate) fn run_end_turn_phase_a(
             world,
             &decision_report.events,
             units_before,
-            true,
         )?);
         if world.turn_meta().victor.is_some() {
             return finish_phase_a(events, combat_reports);
@@ -223,16 +254,7 @@ pub(crate) fn run_end_turn_phase_a(
     }
 
     if world.turn_meta().victor.is_none() {
-        let units_before = world.entities().ground_units.len();
-        let capitulation_report = evaluate_capitulations(world).map_err(FowError::from)?;
-        events.extend(reconcile_campaign_pass(
-            world,
-            &capitulation_report.events,
-            units_before,
-            true,
-        )?);
-        let victory_outcome = evaluate_victory(world, false).map_err(FowError::from)?;
-        events.extend(annotate_campaign_events(&victory_outcome.events));
+        evaluate_capitulations_and_victory(world, &mut events)?;
         if world.turn_meta().victor.is_some() {
             return finish_phase_a(events, combat_reports);
         }
@@ -244,11 +266,7 @@ pub(crate) fn run_end_turn_phase_a(
         return finish_phase_a(events, combat_reports);
     };
 
-    if next_cursor.active_side != completed_side || next_cursor.turn > completed_turn {
-        expire_air_interdiction(world, next_cursor.active_side).map_err(FowError::from)?;
-    }
-    run_land_turn_transition(world, &next_cursor).map_err(FowError::from)?;
-    expire_power_missions(world, &next_cursor.active_power).map_err(FowError::from)?;
+    advance_to_turn_cursor(world, completed_turn, completed_side, &next_cursor)?;
     if next_cursor.turn == completed_turn {
         let _ =
             start_power_economy_turn(world, &next_cursor.active_power).map_err(FowError::from)?;
@@ -272,23 +290,28 @@ pub(crate) fn run_end_turn_phase_b(
     }
 
     let mut step_9_ran_for_active = false;
-    while world.turn_meta().victor.is_none() {
+    let max_skip_iterations = world.diplomacy_weather().major_powers.len();
+    for _ in 0..=max_skip_iterations {
+        if world.turn_meta().victor.is_some() {
+            break;
+        }
         let current_power = world.turn_meta().active_power.clone();
         if !is_power_capitulated(world, &current_power) {
             break;
         }
         let next_cursor = compute_next_turn_cursor(world).map_err(FowError::from)?;
-        if next_cursor.active_side != cursor_side || next_cursor.turn > cursor_turn {
-            expire_air_interdiction(world, next_cursor.active_side).map_err(FowError::from)?;
-        }
-        run_land_turn_transition(world, &next_cursor).map_err(FowError::from)?;
+        advance_to_turn_cursor(world, cursor_turn, cursor_side, &next_cursor)?;
         cursor_turn = next_cursor.turn;
         cursor_side = next_cursor.active_side;
-        expire_power_missions(world, &next_cursor.active_power).map_err(FowError::from)?;
         step_9_ran_for_active = true;
     }
 
     let entering_power = world.turn_meta().active_power.clone();
+    if world.turn_meta().victor.is_none() && is_power_capitulated(world, &entering_power) {
+        return Err(sim_fow_error(
+            "capitulated-power skip exceeded major power count during round rollover",
+        ));
+    }
     let received_transferred_minor = events.iter().any(|annotated| {
         matches!(
             &annotated.event,
