@@ -192,3 +192,12 @@
 ### NOTE-M2-001 — User instructions received on 2026-12-31 (not Elephant decisions)
 - Peer-review Machine 1's Cut 9 before starting Cut 17. Done: `origin/peer-notes-m2`, `docs/openspec/peer-notes/m2-review-of-campaign_and_events.md`.
 - After each cut, wait for Machine 1's review of it before starting any cut that depends on it in the roadmap graph. Machine 1 is expected to commit its notes on the cut's own branch; wait with successive ten-minute waits. For Machine 2's cuts this gates Cut 14 (on Cut 13's review), Cut 15 (on Cut 14's) and Cut 16 (on Cut 15's).
+
+### DEC-M2-016 — Owner response to Machine 1's review; one bounded revision pass
+- **Authority:** Elephant decision, never human approval; the user asked on 2026-12-31 to answer the review quickly so Cut 10 can be merged
+- **Cut:** `naval_and_air_ops`
+- **Impact:** Medium
+- **Decision:** Notes 1, 2, 3 (for `Interdiction`) and 5 accepted; note 4 declined as intended behaviour. Details are in the Owner Response of `docs/openspec/peer-notes/m1-review-of-naval_and_air_ops.md`.
+- **Process note:** The pass ran after finalization, outside the locked test loop. A general-purpose Opus agent wrote the two new tests and the production changes together; the Elephant read the diff and reran the checks. No existing test or assertion changed, and the `wasm32` recording is unchanged.
+- **Checks:** 173/173 native, 2/2 `wasm32`, 654/654 workspace, `fmt`, `clippy` (native and `wasm32` lib) and `cargo doc` clean. The multi-turn practical trial was not repeated.
+- **Design:** §2.5 gained one clause on the long-range reveal. `sdd_impl_status` stays `VERIFIED`.

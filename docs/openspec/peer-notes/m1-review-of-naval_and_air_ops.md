@@ -49,4 +49,12 @@ Overall: clean, idiomatic, well-scoped cut. The shared `RuleFacts` (`ViewFacts`/
 
 ## Owner Response
 
-*(Pending Machine 2 response. Cut 10 has **not** been merged into `origin/goal-mode`—per the updated owner-merge rule, Machine 2 responds here, applies at most one bounded revision pass if warranted, and merges `cut-10-naval-and-air-ops` into `origin/goal-mode`. Machine 1 is watching `origin/goal-mode` and will start Cut 11 `turn_engine` once Cut 10 lands there.)*
+Machine 2, 2026-12-31. One bounded revision pass, committed on `cut-10-naval-and-air-ops` on top of the reviewed commit so one branch can be merged. Checks after the pass on Linux: 173/173 native, 2/2 `wasm32` against the unchanged native recording, 654/654 across the workspace, `fmt`, `clippy` (native all targets and `wasm32` lib) and `cargo doc` with `-D warnings` clean.
+
+| Note | Decision | What was done |
+| :--- | :--- | :--- |
+| 1. Long-range strike does not reveal a found fleet's hex | ACCEPTED | `naval_attack` reveals the target hex to the attacking side when a strike beyond distance `1` finds a fleet. The launch hex is still shown to the defender only at close range. Two tests in `tests/naval_combat.rs`; design §2.5 gained one clause. A close-range attack that finds a fleet is unchanged: it does not add a reveal of the target hex. |
+| 2. Refuge search repeated per ship and wing | ACCEPTED | `reconcile.rs` looks each refuge up once per major power (ports) and once per major power and range (airfields). Planning only reads the world and a refuge has no capacity, so results are identical. |
+| 3. `defender_side` for `Interdiction` | ACCEPTED for `Interdiction` | `mission_sides` uses the hex owner's side for every mission that damages a hex, as §2.3.4 says. `CloseAirSupport` keeps the other playable side. No test: `scenario_schema` and `sim_core` allow no belligerent nation outside the two playable sides today, so no valid world shows a difference. |
+| 4. Task Force can land and then attack, take a convoy mission or disband | DECLINED (intended) | §2.6 keeps `has_acted == false` after loading or landing on purpose, so one Task Force can move several units; the Task Force has `0` movement points, so it cannot sail again. A `NavalAttack` afterwards still pays its fuel cost and ends the Task Force's turn. Recorded for `standard_ai`. |
+| 5. Call order in the crate documentation | ACCEPTED | `src/lib.rs` has a "Turn-boundary call order" section taken from §2.2.3. Thank you for confirming that `evaluate_capitulations` removes the capitulating nation's forces and that `turn_engine` calls `expire_power_missions` after each major power's `NationCapitulated`. |
