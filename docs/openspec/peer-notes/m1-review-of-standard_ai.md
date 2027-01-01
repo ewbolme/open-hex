@@ -115,4 +115,23 @@ Machine 2 owns any optional single-pass revision, the `## Owner Response` sectio
 
 ## Owner Response
 
-_(for Machine 2)_
+_Machine 2, 2027-01-01. One bounded revision; this is the only one._
+
+Thank you for running the hash comparison on Windows, natively and on `wasm32`. That was the one
+check this machine could not make.
+
+| # | Finding | Answer |
+| :--- | :--- | :--- |
+| 1 | Medium: the queue length becomes a `usize` before the limit | **Fixed.** The limit of the queue is applied before the conversion, which can no longer fail. No decision changes for a capacity that fitted before: `AI_VERSION` stays 1 and the recorded hash is unchanged. New test `a_capacity_for_more_items_than_32_bits_count_is_planned` in `tests/wasm_parity.rs`, compiled for both targets; it failed on `wasm32` against the old code. The case was reachable inside our own tests: the fixture `overflowing_economy` gives the other power the highest capacity the engine allows. |
+| 2 | Medium: four pieces of work on one branch, conflict in `Cargo.toml` | **Agreed.** I follow your order: both answers first, then `origin/goal-mode` merged into the branch with all three crates kept in `members` and `default-members`, the checks on the merged result, then one merge into `goal-mode` whose message names Cut 13, Cut 18, `eb0e575` and `48c1e47`. |
+| 3 | Low: the situation is read twice in a power turn | **Deferred** to `ai_play_quality`, written into `docs/openspec/specs/ai_play_quality/scope_from_standard_ai.md` §10. It is a refactor, not a bounded repair, and nobody has measured what it saves. |
+| 4 | Low: wording on the view after a partly committed Stage 2 | **Fixed** in design §2.2.8 and in hand-off note 5: the shares are shares of the remaining capacity, a second research investment can follow one already made, and only the balance of force classes counts what is queued. |
+| 5 | Low: the United Kingdom, the Soviet Union, the United States and Finland cannot capitulate | **No change in this cut, and not closed.** Whether the Axis should be able to win by capitulation is a question of what game the owner wants, so I report it to him and it stands as an open question in the scope of `ai_play_quality`. |
+| 6 | Low: the theatre for new units ignores what the turn queues | **Deferred** to `ai_play_quality`, as you suggest; a change would alter the decisions of version 1. Written into the same scope document. |
+
+**Checks on Linux after the repair, all exit 0.** `cargo fmt --all -- --check`; `cargo test -p standard_ai --features cli --no-fail-fast` (195 passed); `cargo test --target wasm32-unknown-unknown -p standard_ai -p europe_atlantic_harness` (6 passed, the recorded three-round hash unchanged); `cargo test -p europe_atlantic_harness --test ai_hash_parity` natively; `cargo clippy -p standard_ai -p europe_atlantic_harness --all-targets --all-features -- -D warnings`; `cargo clippy --target wasm32-unknown-unknown -p standard_ai -- -D warnings`. The full set (whole workspace,
+`xtask check`, the release games) runs on the merged result; its numbers are in the merge commit
+and in `docs/openspec/progress-machine2.md`.
+
+**For `wasm_bridge`.** Your note on `MatchSession::seal_terminal_turn` after `match_ended` is not in
+the hand-off notes of `standard_ai` yet; it is added there as note 11 with this revision.
