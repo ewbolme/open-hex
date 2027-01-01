@@ -34,7 +34,7 @@ pub const AI_THREE_ROUND_STATE_HASH: &str =
 
 /// Number of the AI version (`standard_ai::AI_VERSION`) that played the game whose hash is
 /// [`AI_THREE_ROUND_STATE_HASH`]. Record it again together with that hash.
-pub const AI_VERSION_OF_THREE_ROUND_GAME: u32 = 0;
+pub const AI_VERSION_OF_THREE_ROUND_GAME: u32 = 1;
 
 /// The pack's files as one `.openhex` archive, embedded at compile time.
 ///

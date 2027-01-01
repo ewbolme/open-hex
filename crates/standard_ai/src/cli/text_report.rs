@@ -1,5 +1,6 @@
 //! The `text` format: one line per game, its round digests and a closing count.
 
+use std::fmt::Display;
 use std::io::{self, Write};
 
 use sim_core::{NationId, PlayableSide};
@@ -73,7 +74,7 @@ fn side_name(side: PlayableSide) -> &'static str {
 }
 
 /// Continues the outcome with final round, scores and hash, or returns `None` for a game without
-/// final values.
+/// final values. Each score stands behind the name of its side.
 fn final_values_text(summary: &MatchSummary) -> Option<String> {
     let round_label = match summary.outcome {
         MatchOutcome::Victory { .. } | MatchOutcome::RoundLimitReached => " in round",
@@ -81,15 +82,24 @@ fn final_values_text(summary: &MatchSummary) -> Option<String> {
         MatchOutcome::Failed { .. } => ", final round",
     };
     Some(format!(
-        "{round_label} {}, VP {} to {}, hash {}",
+        "{round_label} {}, VP {}, hash {}",
         summary.final_turn?,
-        summary.allied_victory_points?,
-        summary.axis_victory_points?,
+        figures_by_side(summary.allied_victory_points?, summary.axis_victory_points?),
         summary.final_state_hash.as_ref()?
     ))
 }
 
-/// Describes one round: scores and ground attacks, Allies first, and the nations that fell.
+/// Shows a pair of figures, each behind the name of its side, so that no reader has to know which
+/// side comes first.
+fn figures_by_side(allied: impl Display, axis: impl Display) -> String {
+    format!(
+        "{} {allied}, {} {axis}",
+        side_name(PlayableSide::Allies),
+        side_name(PlayableSide::Axis)
+    )
+}
+
+/// Describes one round: scores, then ground attacks, each by side, and the nations that fell.
 fn digest_line(digest: &RoundDigest) -> String {
     let fallen: Vec<&str> = digest.capitulations.iter().map(nation_name).collect();
     let fallen = if fallen.is_empty() {
@@ -98,12 +108,10 @@ fn digest_line(digest: &RoundDigest) -> String {
         format!(", fallen: {}", fallen.join(", "))
     };
     format!(
-        "round {}: VP {} to {}, ground attacks {} to {}{fallen}",
+        "round {}: VP {}, ground attacks {}{fallen}",
         digest.turn,
-        digest.allied_victory_points,
-        digest.axis_victory_points,
-        digest.allied_ground_attacks,
-        digest.axis_ground_attacks
+        figures_by_side(digest.allied_victory_points, digest.axis_victory_points),
+        figures_by_side(digest.allied_ground_attacks, digest.axis_ground_attacks)
     )
 }
 
