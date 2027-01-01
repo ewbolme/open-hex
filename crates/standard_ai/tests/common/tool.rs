@@ -19,12 +19,17 @@ pub struct ToolRun {
     pub diagnostics: String,
 }
 
-/// Runs the tool on the scenario at `scenario` with the further command-line `arguments`.
-pub fn run_tool(scenario: &Path, arguments: &[&str]) -> ToolRun {
+/// Parses the command line for the scenario at `scenario` with the further `arguments`.
+pub fn parse_arguments(scenario: &Path, arguments: &[&str]) -> BatchArguments {
     let scenario = scenario.to_str().expect("fixture: a readable path");
     let command_line = ["standard-ai-batch", "--scenario", scenario];
-    let parsed = BatchArguments::try_parse_from(command_line.iter().chain(arguments))
-        .expect("fixture: the command line has the right form");
+    BatchArguments::try_parse_from(command_line.iter().chain(arguments))
+        .expect("fixture: the command line has the right form")
+}
+
+/// Runs the tool on the scenario at `scenario` with the further command-line `arguments`.
+pub fn run_tool(scenario: &Path, arguments: &[&str]) -> ToolRun {
+    let parsed = parse_arguments(scenario, arguments);
     let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
     let exit_code = run(&parsed, &mut output, &mut diagnostics);
     ToolRun {

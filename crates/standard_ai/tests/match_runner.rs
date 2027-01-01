@@ -1,14 +1,14 @@
-//! How a game of `run_match` ends: victory, round limit, replay verification and repeatability
-//! (design §2.2.5, goals G-2 and G-3, invariants INV-1 and INV-2). What the record counts is in
-//! `match_records.rs`.
+//! How a game of `run_match` ends: victory, round limit, failure, replay verification and
+//! repeatability (design §2.2.5, goals G-2 and G-3, invariants INV-1 and INV-2). What the record
+//! counts is in `match_records.rs`.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use common::scenario::{MATCH_SEED, match_job, short_war, small_war};
+use common::scenario::{MATCH_SEED, match_job, overflowing_economy, short_war, slug, small_war};
 use sim_core::PlayableSide;
-use standard_ai::{MatchOptions, MatchOutcome, MatchSummary, run_match};
+use standard_ai::{MatchOptions, MatchOutcome, MatchSummary, StandardAiErrorCode, run_match};
 
 /// Last round of [`small_war`].
 const MAX_ROUNDS: u32 = 4;
@@ -124,4 +124,32 @@ fn the_same_seed_gives_the_same_game() {
 
     assert!(has_victor(&summary), "{:?}", summary.outcome);
     assert_eq!(summary, play_small_war(&options));
+}
+
+/// The engine breaks when the first British turn ends, because the German economy that it starts then
+/// overflows. The record names that turn, counts it, and has no final values.
+#[test]
+fn a_failure_in_the_middle_of_a_game_keeps_what_was_counted() {
+    let job = match_job(overflowing_economy("germany"), MATCH_SEED);
+
+    let summary = run_match(&job, &MatchOptions::default());
+
+    let MatchOutcome::Failed {
+        code,
+        turn,
+        major_power_id,
+        ..
+    } = summary.outcome
+    else {
+        panic!("the game breaks: {:?}", summary.outcome);
+    };
+    assert_eq!(code, StandardAiErrorCode::EngineFault);
+    assert_eq!(turn, Some(1));
+    assert_eq!(major_power_id, Some(slug("uk")));
+    assert_eq!(summary.power_turns, 1);
+    assert!(summary.applied_actions > 0, "Britain spends its economy");
+    assert_eq!(summary.final_turn, None);
+    assert_eq!(summary.final_state_hash, None);
+    assert_eq!(summary.allied_victory_points, None);
+    assert_eq!(summary.axis_victory_points, None);
 }

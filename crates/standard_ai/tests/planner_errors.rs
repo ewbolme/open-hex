@@ -1,12 +1,13 @@
-//! Errors of the three planners for a wrong power or theatre (design §2.2.1 and §2.5,
-//! `StandardAiError`).
+//! Errors of the three planners for a wrong power or theatre, and of the strategic planner for a view
+//! that lacks something (design §2.2.1 and §2.5, `StandardAiError`).
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
 use common::planning::{directive, planner_input};
-use common::scenario::{GERMANY_MAIN, UK_MAIN, front_bundle, slug, start};
+use common::scenario::{GERMANY_MAIN, UK_MAIN, front_bundle, front_with_units, slug, start};
+use fog_of_war::FowView;
 use sim_core::MajorPowerId;
 use standard_ai::{
     PlannerInput, StandardAiError, StandardAiErrorCode, plan_strategic_turn, plan_theater,
@@ -55,5 +56,43 @@ fn theatre_planner_refuses_a_node_that_is_no_own_theatre() {
         order.theater_command_id = slug(node);
         let error = plan_theater(&input, &order, None).expect_err(node);
         assert_planner_error(&error, StandardAiErrorCode::UnknownTheater);
+    }
+}
+
+/// Change that takes something out of a view.
+type ViewDamage = fn(&mut FowView);
+
+/// Takes the economy of Britain out of `view`.
+fn remove_british_stockpile(view: &mut FowView) {
+    let stockpile = view.economy.stockpiles.remove("uk");
+    assert!(stockpile.is_some(), "fixture: Britain has an economy");
+}
+
+/// Gives `unit_0` in `view` a type that the scenario does not define.
+fn make_unit_type_unknown(view: &mut FowView) {
+    let unit = view.friendly_ground_units.get_mut("unit_0");
+    unit.expect("fixture: the unit is in the view").unit_type_id = slug("unheard_of");
+}
+
+/// A view without the economy of the active power, or with a unit of an unknown type, is an engine
+/// fault. No engine gives such a view, so it is changed.
+#[test]
+fn strategic_planner_reports_an_incomplete_view_as_an_engine_fault() {
+    let engine = start(front_with_units(&[(2, 1)]));
+    let cases: [(&str, ViewDamage); 2] = [
+        ("no economy", remove_british_stockpile),
+        ("unknown unit type", make_unit_type_unknown),
+    ];
+    for (case, damage) in cases {
+        let mut view = planner_input(&engine).view.clone();
+        damage(&mut view);
+        let input = PlannerInput {
+            view: &view,
+            ..planner_input(&engine)
+        };
+
+        let error = plan_strategic_turn(&input).expect_err(case);
+
+        assert_planner_error(&error, StandardAiErrorCode::EngineFault);
     }
 }

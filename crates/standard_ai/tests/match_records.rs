@@ -1,6 +1,7 @@
 //! What the record of a game counts and keeps: counters, activity per power, capitulations, round
-//! digests and the step log (design §2.2.5, `MatchSummary`, invariant INV-2). The comparison with the
-//! reports of a game played by hand is in `match_report_totals.rs`.
+//! digests and the step log, and the record of a game that never started (design §2.2.5,
+//! `MatchSummary`, invariant INV-2). The comparison with the reports of a game played by hand is in
+//! `match_report_totals.rs`.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -8,15 +9,16 @@ mod common;
 
 use common::planning::{count_actions, is_ground_attack, is_production_order, is_research};
 use common::scenario::{
-    MATCH_SEED, add_decision, add_event, add_power, add_theater, at, attacking_britain_bundle,
-    major_nation, make_sea, match_job, rectangle, set_peace, short_war, small_war, start,
-    static_scenario,
+    MATCH_SEED, SCENARIO_ID, add_decision, add_event, add_power, add_theater, at,
+    attacking_britain_bundle, major_nation, make_sea, match_job, rectangle, set_peace, short_war,
+    small_war, start, static_scenario,
 };
 use fog_of_war::SimulationEngine;
 use scenario_schema::EventEffect;
 use sim_core::{NationId, PlayableSide, ScenarioBundle};
 use standard_ai::{
-    CapitulationRecord, MatchOptions, MatchOutcome, MatchSummary, PowerActivity, run_match,
+    CapitulationRecord, MatchOptions, MatchOutcome, MatchSummary, PowerActivity,
+    StandardAiErrorCode, run_match,
 };
 use turn_engine::{ReplayStep, replay_from_static_scenario};
 
@@ -298,4 +300,26 @@ fn the_last_digest_shows_the_final_scores() {
         Some(last_digest.axis_victory_points),
         summary.axis_victory_points
     );
+}
+
+/// The record of a game that could not be started holds the given reason, counts nothing and has no
+/// final state.
+#[test]
+fn a_game_that_never_started_is_recorded_as_failed() {
+    let (code, message) = (StandardAiErrorCode::ScenarioLoad, "no such pack");
+
+    let summary =
+        MatchSummary::failed_before_start(SCENARIO_ID.to_owned(), MATCH_SEED, code, message.into());
+
+    assert_eq!(
+        summary.outcome,
+        MatchOutcome::Failed {
+            code,
+            message: message.to_owned(),
+            turn: None,
+            major_power_id: None,
+        }
+    );
+    assert_eq!(summary.power_turns, 0);
+    assert_eq!(summary.final_state_hash, None);
 }

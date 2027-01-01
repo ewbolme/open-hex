@@ -264,13 +264,22 @@ pub fn short_war() -> ScenarioBundle {
 /// Builds a valid scenario on which no game can start: the industrial capacity of Britain in the
 /// first round leaves the range of the engine's numbers.
 pub fn unplayable_scenario() -> ScenarioBundle {
+    overflowing_economy("uk")
+}
+
+/// Builds a valid scenario in which the industrial capacity of `power` leaves the range of the
+/// engine's numbers as soon as its first turn begins. `power` holds every hex between the two
+/// columns of the capitals.
+pub fn overflowing_economy(power: &str) -> ScenarioBundle {
     let mut bundle = front_bundle(12, 4);
     add_tech_track(&mut bundle, "boom", 1);
     let track = bundle.tech.tracks.get_mut("boom");
     track.expect("fixture: the track exists").tier_modifiers[0].ic_efficiency_bps = i32::MAX;
-    unlock_british_tier(&mut bundle, "boom", 1);
+    unlock_tier(&mut bundle, power, "boom", 1);
     bundle.economy.factory_rules.ic_per_military_factory = i64::MAX;
-    for coord in rectangle(at(0, 0), at(10, 3)) {
+    let industrial_hexes = rectangle(at(1, 0), at(10, 3));
+    give_hexes(&mut bundle, power, industrial_hexes.clone());
+    for coord in industrial_hexes {
         hex_mut(&mut bundle, coord).military_factories = u16::MAX;
     }
     bundle
@@ -622,10 +631,15 @@ pub fn add_tech_track(bundle: &mut ScenarioBundle, track: &str, max_tier: u8) {
 
 /// Sets the tier of a track that Britain has unlocked at the start.
 pub fn unlock_british_tier(bundle: &mut ScenarioBundle, track: &str, tier: u8) {
+    unlock_tier(bundle, "uk", track, tier);
+}
+
+/// Sets the tier of a track that `power` has unlocked at the start.
+fn unlock_tier(bundle: &mut ScenarioBundle, power: &str, track: &str, tier: u8) {
     bundle
         .tech
         .initial_tech_tiers
-        .entry(slug("uk"))
+        .entry(slug(power))
         .or_default()
         .insert(slug(track), tier);
 }

@@ -9,8 +9,9 @@ mod common;
 use std::path::Path;
 
 use common::scenario::{SCENARIO_ID, match_job, short_war, small_war, unplayable_scenario};
-use common::tool::{run_tool, write_pack};
+use common::tool::{parse_arguments, run_tool, write_pack};
 use sim_core::{NationId, PlayableSide};
+use standard_ai::cli::run;
 use standard_ai::{MatchOptions, MatchOutcome, MatchSummary, RoundDigest, run_match};
 
 /// Plays the small war directly, as the tool should for each seed.
@@ -320,6 +321,20 @@ fn a_failed_game_is_printed_with_code_and_message() {
     }
     let letters = game_lines[0].replace(['_', ' '], "").to_lowercase();
     assert!(letters.contains("enginefault"), "{}", run.output);
+}
+
+/// An output without room for the results gives exit code 1 and a message, although the game is played.
+#[test]
+fn results_that_cannot_be_written_give_exit_code_1() {
+    let pack = write_pack("full_output", &small_war());
+    let arguments = parse_arguments(&pack, &["--seeds", "1", "--round-limit", "1"]);
+    let mut full_output: &mut [u8] = &mut [];
+    let mut diagnostics = Vec::new();
+
+    let exit_code = run(&arguments, &mut full_output, &mut diagnostics);
+
+    assert_eq!(exit_code, 1);
+    assert!(!diagnostics.is_empty(), "the failure is explained");
 }
 
 /// The times of each game, at least three numbers in a line with its scenario and seed, go to

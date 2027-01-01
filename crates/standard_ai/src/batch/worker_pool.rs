@@ -79,3 +79,22 @@ fn join_worker<Results>(worker: ScopedJoinHandle<'_, Results>) -> Result<Results
 fn worker_failure(message: String) -> StandardAiError {
     failure(StandardAiErrorCode::WorkerFailed, message)
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    //! What a batch reports when it loses a worker (design §2.2.5, `WorkerFailed`).
+
+    use super::*;
+    use crate::pack_job::pack_job;
+
+    /// A worker that panics gives an error and does not take the caller down.
+    #[test]
+    fn a_worker_that_panics_is_reported_as_worker_failed() {
+        let result = play_on_workers(&[&pack_job()], NonZeroUsize::MIN, |_| -> u32 {
+            panic!("injected panic of a worker")
+        });
+
+        let error = result.expect_err("the worker is lost");
+        assert_eq!(error.code, StandardAiErrorCode::WorkerFailed);
+    }
+}

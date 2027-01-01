@@ -91,6 +91,7 @@ pub struct WatchedEngine {
     calls_before_fault: Cell<Option<usize>>,
     last_validated_action: RefCell<Option<TurnAction>>,
     unvalidated_actions: Vec<TurnAction>,
+    late_refusals: Vec<ValidationError>,
 }
 
 impl WatchedEngine {
@@ -105,6 +106,7 @@ impl WatchedEngine {
             calls_before_fault: Cell::new(None),
             last_validated_action: RefCell::new(None),
             unvalidated_actions: Vec::new(),
+            late_refusals: Vec::new(),
         }
     }
 
@@ -122,6 +124,11 @@ impl WatchedEngine {
     /// Lists the actions that were applied although another action, or none, was validated last.
     pub fn unvalidated_actions(&self) -> &[TurnAction] {
         &self.unvalidated_actions
+    }
+
+    /// Lists the validation errors with which the real engine answered `apply_action`.
+    pub fn late_refusals(&self) -> &[ValidationError] {
+        &self.late_refusals
     }
 
     /// Records `call`.
@@ -287,7 +294,11 @@ impl SimulationEngine for WatchedEngine {
         if (self.refuses)(action) {
             return Err(ApplyActionError::Validation(injected_refusal()));
         }
-        self.engine.apply_action(action)
+        let result = self.engine.apply_action(action);
+        if let Err(ApplyActionError::Validation(refusal)) = &result {
+            self.late_refusals.push(refusal.clone());
+        }
+        result
     }
 
     fn end_turn(&mut self) -> Result<EndTurnResult, FowError> {

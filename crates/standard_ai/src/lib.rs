@@ -30,6 +30,8 @@ mod error;
 mod failure;
 mod match_runner;
 mod match_summary;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod pack_job;
 mod planner_input;
 mod situation;
 mod standing_orders;

@@ -132,7 +132,8 @@ fn a_refused_candidate_is_dropped_and_counted() {
     assert!(report.theaters_executed > 0, "the turn goes on");
 }
 
-/// The engine validates every action right before it applies that same action.
+/// The engine validates every action right before it applies that same action, and then refuses none
+/// of them.
 #[test]
 fn every_action_is_validated_before_it_is_applied() {
     let mut engine = WatchedEngine::new(start(small_war()));
@@ -141,6 +142,7 @@ fn every_action_is_validated_before_it_is_applied() {
 
     assert!(engine.calls().contains(&EngineCall::ApplyAction));
     assert_eq!(engine.unvalidated_actions(), []);
+    assert_eq!(engine.late_refusals(), []);
 }
 
 /// A decision whose default option ends the game stops the call at once, as a strategic and as a

@@ -13,6 +13,7 @@ use common::scenario::{
     GERMANY_MAIN, UK_MAIN, add_british_minor, add_city, add_ground_unit, add_power, add_theater,
     at, front_with_units, give_hexes, major_nation, start,
 };
+use ground_and_supply::MAX_ENTRENCHMENT;
 use sim_core::{GroundAction, ScenarioBundle, TurnAction};
 use standard_ai::tuning::GARRISON_THREAT_DISTANCE;
 use standard_ai::{PlannerInput, TheaterOrders};
@@ -125,6 +126,27 @@ fn a_hostile_unit_near_a_victory_hex_makes_a_garrison() {
     let orders = orders_for(&input, UK_MAIN, OperationalPosture::Offensive, None);
 
     assert_eq!(entrenched_garrisons(&orders), ["unit_0"]);
+}
+
+/// A garrison that is entrenched as deeply as the engine allows gets no action, and it stays a
+/// garrison: no objective names it. No unit starts a game entrenched, so the view is changed.
+#[test]
+fn a_fully_entrenched_garrison_gets_no_order() {
+    let engine = start(unit_on_victory_hex(GARRISON_THREAT_DISTANCE));
+    let mut view = planner_input(&engine).view.clone();
+    let garrison = view.friendly_ground_units.get_mut("unit_0");
+    garrison
+        .expect("fixture: the unit is in the view")
+        .entrenchment = MAX_ENTRENCHMENT;
+    let input = PlannerInput {
+        view: &view,
+        ..planner_input(&engine)
+    };
+
+    let orders = orders_for(&input, UK_MAIN, OperationalPosture::Offensive, None);
+
+    assert!(entrenched_garrisons(&orders).is_empty());
+    assert!(all_assigned_units(&orders).is_empty());
 }
 
 /// An attacking theatre sends nobody to a threatened victory hex on which no unit stands.

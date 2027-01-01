@@ -1,9 +1,10 @@
 //! Batches: order, worker counts, refused and failing jobs, and timings (design §2.2.5, goal G-3,
 //! invariants INV-1 and INV-8).
 //!
-//! The codes `GameDidNotEnd`, `ReplayMismatch`, `WorkerFailed` and `IntegerOverflow`, and a failure
-//! in the middle of a game, have no test here or in `match_runner.rs`: with a sound engine the public
-//! interface gives no way to reach them.
+//! A failure in the middle of a game is in `match_runner.rs`. The public interface gives no way to
+//! reach a lost worker or a replay that differs, so the tests of both stand beside the production
+//! code, in `worker_pool.rs` and `replay_check.rs`. A record with the code `ReplayMismatch`,
+//! `GameDidNotEnd` or `IntegerOverflow` has no test: with a sound engine no game gives one.
 
 #![cfg(not(target_arch = "wasm32"))]
 

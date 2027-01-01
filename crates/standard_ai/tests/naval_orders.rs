@@ -145,8 +145,8 @@ fn convoy_mission(task_force: &str, route: &str, mission: ConvoyMissionKind) -> 
     }
 }
 
-/// An escort in the sea of the own route escorts it; a submarine in the sea of the hostile route
-/// raids it.
+/// An escort in the sea of the own route, or in the next sea one hex from it, escorts it in this turn;
+/// a submarine in the sea of the hostile route raids it.
 #[test]
 fn task_forces_on_station_get_the_duty_of_their_class() {
     let cases = [
@@ -154,6 +154,13 @@ fn task_forces_on_station_get_the_duty_of_their_class() {
             "escort",
             DESTROYER,
             at(4, 5),
+            ALLIED_ROUTE,
+            ConvoyMissionKind::Escort,
+        ),
+        (
+            "escort beside the route",
+            DESTROYER,
+            at(8, 5),
             ALLIED_ROUTE,
             ConvoyMissionKind::Escort,
         ),
