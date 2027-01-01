@@ -218,3 +218,36 @@ The economy worker has reported (condensed report `cut13/onceover/economy_report
 7. `ai_play_quality` is registered in `docs/openspec/architecture_brief.md` (Section 3 graph and Section 5, status Proposed, depends on `standard_ai` and `ai_gym`) under the owner's permission of 2027-01-01 to edit the brief. The cross-references of the `ai_gym` design that pointed at the moved goals now point at the new cut.
 
 **Checks:** structure and link checks of both designs exit 0. The amendment changes no behaviour that a remaining test covers except the removed clause of G-4. As a material change it goes to one Goldfish review.
+
+## DEC-M2-146 — Design review iteration 3 of the amended design: triage (`standard_ai`)
+
+**Elephant decision, never human approval** (delegated by the owner).
+
+**Review:** `PASSED` on the design at `2d425f3`: 0 blockers, 13 majors, 30 nits (REV-101 to REV-143). ReviewDispatch: `batch; peak 4/4; eligible 7; delivery`; seven lenses answered, the operability lens was omitted by the fast pass for a module. This is the third and last review of this design (the cap of three iterations).
+
+**Dispositions.** 40 accepted, 8 of them in a modified form; 3 left to the build. None rejected. The design editor confirmed every batch, and its closing audit of the design against the report ended with status SUCCESS.
+
+| Finding | Disposition | What changes |
+| :--- | :--- | :--- |
+| REV-101 | Accepted | The design records that the Poland clause left G-4 for `ai_play_quality`; the test author removes the test. |
+| REV-102 | Accepted (modified) | The lint gate is the workspace without `--all-features` plus `standard_ai` and the harness with all features; the `scenario_schema` fault is reported, not fixed here. |
+| REV-103, REV-105, REV-143 | Accepted | §3.1 names the brief (notes on this cut, registration of `ai_play_quality`, path of the cut's design) and the hand-over file as documents of the cut; the brief is corrected at finalization. |
+| REV-104 | Accepted | Version 1 is the AI source at the commit that finalizes this cut; the rule to raise the number starts after it. |
+| REV-106 | Accepted | The 30-minute budget of the full-game test is restored. |
+| REV-107 | Accepted (modified) | The account of one game uses the tool's round digests and, for who held which victory hex, the gym's record of the same game. |
+| REV-108 | Accepted | Reports, plans, summaries and errors of a power turn are private to the acting side in a live match; recorded for `wasm_bridge`. |
+| REV-109 | Accepted | Third seam limit: the budget rules hold behind the seam only on the current Stage 2 validation view. |
+| REV-110 | Accepted (modified) | A planner error must not leave the seam as a failed policy; recorded as a requirement on `wasm_bridge`, whose design owns the how. |
+| REV-111 | Accepted | Caller rule after an error: keep the applied steps, try `end_turn` once, else restore a checkpoint. |
+| REV-112 | Accepted | G-7 gains a worst-turn limit on `wasm32` (10 s) and measures median and worst over a whole game; the call belongs in a worker. The limit was set before the measurement, from what a player would take for a hang. Refined after the measurement only in wording: a game can end before round 150, so the goal says "a whole game". |
+| REV-113, REV-114, REV-118, REV-122 to REV-128, REV-130, REV-131 | Accepted | Wording brought in line with the code and with earlier decisions (I checked each claim against the code). |
+| REV-115 | Accepted (modified) | A proposed version is identified by its source content, a number is unique only among accepted versions; the rest belongs to `ai_play_quality`. |
+| REV-116, REV-117 | Accepted (REV-116 modified) | The harness records the AI version beside the 3-round hash and one test asserts they agree. No stronger check. |
+| REV-119 | Accepted | Hand-off note to the owner of `turn_engine`: `run_match` is a Tier 2 caller on `wasm32` too. |
+| REV-121 | Accepted | Every pair of figures in the tool's text output is labelled with its side; the tool and its tests change. |
+| REV-134 | Accepted (modified) | Repetition is cut, but the limit "functions, is not worth playing" stays in the purpose, the non-goals and the deferred options, because the owner requires it to be visible (DEC-M2-122). |
+| REV-135 to REV-142 | Accepted | Formatting and wording. |
+| REV-120 | Accepted (modified) | No contract change; the hand-off notes tell `wasm_bridge` to pass each directive exactly as `plan_theater_directives` returned it. |
+| REV-129, REV-132, REV-133 | Left to the build | No design change; the build names the diff base, keeps rule 3 in words, and serializes a summary from a power-turn report for the consumer check. |
+
+**Consequences for the build:** tests change through the test author (removal of `poland_capitulates_early`, labelled text lines, the recorded AI version); the tool's text report changes; one more measurement (a whole game on `wasm32` under Node).
