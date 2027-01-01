@@ -32,10 +32,13 @@ The design's §2.2.8 describes the wiring. The points below are the ones a bridg
 4. **Pass directives unchanged.** Give `plan_theater` each directive exactly as
    `plan_theater_directives` returned it. What a hand-made directive does is not specified, apart
    from `UnknownTheater` for a theatre the power does not have.
-5. **The view after a partly committed Stage 2.** The budget rules (the 40% share, one research
-   investment, the balance of force classes) hold only if the bridge passes the current Stage 2
-   validation view. From a view frozen at turn start the planner cannot see what was already spent.
-   The engine's validation still keeps the turn legal.
+5. **The view after a partly committed Stage 2.** Pass the current Stage 2 validation view. From a
+   view frozen at turn start the planner cannot see what was already spent or queued. Even the
+   current view does not tell what was spent earlier in the turn, so the budget rules apply to what
+   is left: the 40% share and the research share are shares of the remaining capacity, and the
+   planner can add a second research investment to one that an earlier stage already made (the
+   engine allows several in a turn). Only the balance of force classes counts what is already in
+   the queue. The engine's validation keeps the turn legal in every case.
 6. **A planner error must not fail the policy.** A planner can return an error, and a second call
    on the same input returns the same error. When `plan_strategic_turn` fails, add no actions. When
    `plan_theater_directives` fails, use the standing orders of the orchestrator's trivial policy.
@@ -52,6 +55,11 @@ The design's §2.2.8 describes the wiring. The points below are the ones a bridg
    window, pass the High Command summary again each turn.
 10. **Changes to the types.** A new field on a serialized type of this crate changes the type the
     bridge exports, so it needs a design amendment together with `wasm_bridge`.
+11. **After a turn that ended the match.** When `PowerTurnReport::match_ended` is true, do not end
+    the turn. With the session of `match_protocol`, seal the last turn with
+    `MatchSession::seal_terminal_turn` instead of `MatchSession::end_turn`. This comes from Machine
+    1's review, which checked the two crates against each other by reading; no test plays a game
+    through both yet.
 
 **Checked against the TypeScript side.** A scratch Node program passed the standing-order summaries
 of 36 power turns on the real pack (seed 1939, rounds 1 to 6) through

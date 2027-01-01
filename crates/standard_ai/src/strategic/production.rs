@@ -8,7 +8,6 @@ use sim_core::{CommandNodeId, EconomyAction, HexCoord};
 use crate::error::StandardAiError;
 use crate::planner_input::PlannerInput;
 use crate::situation::PowerSituation;
-use crate::situation::planner_errors::integer_overflow;
 use crate::situation::war_status::major_nation;
 
 use super::arrival::arrival_hex;
@@ -41,7 +40,7 @@ pub(super) fn fill_queue(
     situation: &PowerSituation<'_>,
     spending: &mut Spending,
 ) -> Result<Vec<EconomyAction>, StandardAiError> {
-    let missing_items = missing_queue_items(input, spending.production_capacity())?;
+    let missing_items = missing_queue_items(input, spending.production_capacity());
     if missing_items == 0 {
         return Ok(Vec::new());
     }
@@ -66,21 +65,23 @@ pub(super) fn fill_queue(
 
 /// Counts the items to add: the queue holds one item for each full turn's work on an item that
 /// `capacity` pays for, and one more to use up the rest.
-fn missing_queue_items(input: &PlannerInput<'_>, capacity: i64) -> Result<usize, StandardAiError> {
-    let fully_paid_items = usize::try_from(capacity.max(0) / MAX_PRODUCTION_IC_PER_ITEM_PER_TURN)
-        .map_err(|_| integer_overflow("the length of the production queue"))?;
-    let queue_length = fully_paid_items
-        .saturating_add(1)
-        .min(MAX_PRODUCTION_QUEUE_LEN);
+fn missing_queue_items(input: &PlannerInput<'_>, capacity: i64) -> usize {
+    let fully_paid_items = capacity.max(0) / MAX_PRODUCTION_IC_PER_ITEM_PER_TURN;
+    // A count that a `usize` cannot hold is more than the queue takes. The width of `usize` must not
+    // decide the plan: on `wasm32` it has 32 bits and natively 64.
+    let queue_length = usize::try_from(fully_paid_items)
+        .map_or(MAX_PRODUCTION_QUEUE_LEN, |items| {
+            items.saturating_add(1).min(MAX_PRODUCTION_QUEUE_LEN)
+        });
     let queue = input
         .view
         .economy
         .production_queue
         .get(input.major_power_id);
     let queued_items = queue.map_or(0, Vec::len);
-    Ok(queue_length
+    queue_length
         .saturating_sub(queued_items)
-        .min(MAX_PRODUCTION_CANDIDATES))
+        .min(MAX_PRODUCTION_CANDIDATES)
 }
 
 /// Lists the classes that have an arrival hex and a theatre with room.
