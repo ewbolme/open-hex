@@ -85,3 +85,13 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Decision:** Option 1. The map is `160 × 108` hexes (17,280), rows `0..=107`; projection, Europe window and strip are unchanged. Option 2 would be false geography, and option 3 breaks the North African campaign that Italy's presence as a major power calls for.
 - **Design edits:** §1.2, §2.3.1 (size and the window's south), §2.4 (layer rows), §3.2 (lower edge about 29° N). The test author was told while still writing; no test was locked yet.
 - **How to Revisit:** `design.md` §2.3.1.
+
+### DEC-M2-109 — Mid-build design amendment: the map is `192 × 108` with an American coast block
+- **Authority:** User direction on the first map picture (2026-12-31: "the african west coast is not good"; "can you extend map to the west a bit to make the american / canadian coastline look more natural?"), with the details an Elephant decision, never human approval of the details
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Medium
+- **Discovery:** (1) The true-position window began at column 28, but Morocco's coast south of Casablanca lies west of it, so the coast was cut into a straight edge. (2) The North American coast in four columns could not have a natural shape.
+- **Decision:** 32 columns are added at the west. The map is `192 × 108` hexes (20,736). The projection's column constant is 60 instead of 28. The Europe window is columns `40..=191` (it now reaches Madeira and Cape Juby). Columns `0..=35` are an American coast block in its own frame (column = `35 + 1.3 × (longitude + 52)`, row as the projection gives that latitude at column 60), showing Newfoundland to Cape Hatteras; columns `36..=39` are ocean. The four American ports are checked against the block rule instead of "columns `0..=3`". Cape Juby, the Spanish Sahara and the Canaries belong to `spain`, Madeira to `portugal`.
+- **Why not true scale for America:** the coast would need about 50 more columns; the user asked for "a bit". East–west compression in the block is about 1.7 to 1.
+- **Design edits:** §1.2, G-3, §2.3.1, §2.3.3 convoy row, §2.4, §2.5 Coast. No test was locked yet; the test author updates the tests before the audit.
+- **How to Revisit:** `design.md` §2.3.1.

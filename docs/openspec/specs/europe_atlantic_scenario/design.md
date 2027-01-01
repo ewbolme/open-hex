@@ -19,7 +19,7 @@ This cut ships the first real scenario for Open-Hex: the European theatre from 1
 
 ### 1.2 Problem Statement
 
-Every scenario in the repository so far is a test fixture of a few dozen hexes, built in Rust code. Nothing proves that the schema, the loaders and the rule crates work on a map of real size with real nations, and the browser client has nothing to play. A map of 17,280 hexes cannot be written or reviewed as a list of hex records, and the schema accepts packs that are valid but broken for play: a sea zone in two pieces, a misspelled material, a nation that starts out of supply.
+Every scenario in the repository so far is a test fixture of a few dozen hexes, built in Rust code. Nothing proves that the schema, the loaders and the rule crates work on a map of real size with real nations, and the browser client has nothing to play. A map of 20,736 hexes cannot be written or reviewed as a list of hex records, and the schema accepts packs that are valid but broken for play: a sea zone in two pieces, a misspelled material, a nation that starts out of supply.
 
 ### 1.3 Measurable Goals
 
@@ -27,7 +27,7 @@ Every scenario in the repository so far is a test fixture of a few dozen hexes, 
 | :--- | :--- |
 | **G-1** | `open-hex-scenario validate scenarios/europe_atlantic` exits `0`, and so does validation of the `.openhex` archive packed from it. |
 | **G-2** | The pack matches the calendar of §2.2.2 and the content scope of §2.3: map extent and size, powers and minor nations, and the minimum counts of each kind of content. |
-| **G-3** | Every named place of §2.3.2 lies on land with the stated owner. A place in the Europe window lies within one hex of the position that the harness projects from its reference table (§2.4). Halifax, New York, Washington and Norfolk lie in columns `0..=3` and within one hex of the row of their latitude (§2.3.1). |
+| **G-3** | Every named place of §2.3.2 lies on land with the stated owner. A place in the Europe window lies within one hex of the position that the harness projects from its reference table (§2.4). Halifax, New York, Washington and Norfolk lie in the American coast block, within one hex of the position that the block rule of §2.3.1 gives them. |
 | **G-4** | The committed map module equals the map that the harness derives from the map source of §2.4. |
 | **G-5** | The pack passes every authoring check of §2.5, which the schema does not make. |
 | **G-6** | The pack loads into `sim_core`, the start position is sound and the calendar sweep passes (§2.6) under the rule crates on the integration branch `goal-mode`, where verified cuts are merged. |
@@ -99,15 +99,15 @@ The schema allows no text file in a pack. The pack carries the scenario's displa
 
 #### 2.3.1 Map
 
-- **Size:** `160 × 108` hexes (17,280), flat-top `odd-q`, north at `y = 0`.
+- **Size:** `192 × 108` hexes (20,736), flat-top `odd-q`, north at `y = 0`.
 - **Scale:** about 45 km from hex centre to hex centre, the size of an H3 resolution-4 cell. H3, a public hexagonal grid of the globe, is a size and visual reference only; no H3 index appears in the pack.
-- **Projection:** Lambert conformal conic on a sphere of radius 6,371 km, standard parallels 40° N and 60° N, origin 52° N 15° E. With `x` and `y` the projected distance in km east and north of the origin, column = `28 + (x + 2200) / 38.97` and row = `(2300 − y) / 45`, rounded to the nearest hex. The harness keeps these constants, so each hex can be related to a latitude and longitude.
-- **Europe window:** columns `28..=159`. It holds Iceland, Lisbon and Casablanca in the west, Baku in the east, the sea north of the North Cape (so that a convoy can round it to Murmansk) in the north, and Cairo, Suez and the Libyan coast south of the Gulf of Sirte in the south. The polar ice beyond that is not on the map.
-- **Atlantic strip:** columns `0..=27`, compressed about four to one east to west. Halifax, New York, Washington and Norfolk lie in columns `0..=3` in the row of their latitude, which is the row that the projection gives that latitude at the Europe window's western edge (column 28).
+- **Projection:** Lambert conformal conic on a sphere of radius 6,371 km, standard parallels 40° N and 60° N, origin 52° N 15° E. With `x` and `y` the projected distance in km east and north of the origin, column = `60 + (x + 2200) / 38.97` and row = `(2300 − y) / 45`, rounded to the nearest hex. The harness keeps these constants, so each hex can be related to a latitude and longitude.
+- **Europe window:** columns `40..=191`, drawn at projected position. It holds Iceland, Lisbon, Madeira and the Moroccan coast down to Cape Juby in the west, Baku in the east, the sea north of the North Cape (so that a convoy can round it to Murmansk) in the north, and Cairo, Suez and the Libyan coast south of the Gulf of Sirte in the south. The polar ice beyond that is not on the map.
+- **American coast block:** columns `0..=35`. It shows the coast of North America from Newfoundland to Cape Hatteras in its own frame, so that the coast keeps a natural shape; the ocean between the block and the Europe window is not to scale. In the block, column = `35 + 1.3 × (longitude + 52)` with longitude in degrees east, rounded, and the row is the row that the projection gives that latitude at column 60. Halifax, New York, Washington and Norfolk lie in this block. Columns `36..=39` are open ocean.
 - **Straits:** the schema allows strait edges only between two land hexes. Gibraltar, Dover, the Danish straits, Messina, the Dardanelles and the Bosporus are therefore shaped by sea hexes and sea zones.
 - **Sea zones:** between 30 and 60, covering every sea hex.
 - **Weather zones:** between 6 and 12, among them the Arctic, the Atlantic coast, the continental east and the Mediterranean.
-- **Ownership:** every land hex of a modelled nation has that nation as owner in its borders of 1 September 1939. French Morocco, Algeria, Tunisia and the Levant mandate belong to `france`, Libya to `italy`, and Egypt, Palestine, Transjordan and Cyprus to `uk`. In the Atlantic strip, Canadian and Newfoundland land belongs to `uk` and United States land to `usa`. Any Greenland or Faroe land drawn on the map has no owner, although `denmark` is modelled. Land of nations that are not modelled, such as Iraq, Iran and Arabia, has no owner.
+- **Ownership:** every land hex of a modelled nation has that nation as owner in its borders of 1 September 1939. French Morocco, Algeria, Tunisia and the Levant mandate belong to `france`, Libya to `italy`, and Egypt, Palestine, Transjordan and Cyprus to `uk`. Spanish Morocco, Cape Juby, the Spanish Sahara and the Canary Islands belong to `spain`, and Madeira to `portugal`. In the American coast block, Canadian and Newfoundland land belongs to `uk` and United States land to `usa`. Any Greenland or Faroe land drawn on the map has no owner, although `denmark` is modelled. Land of nations that are not modelled, such as Iraq, Iran and Arabia, has no owner.
 
 #### 2.3.2 Named places
 
@@ -172,7 +172,7 @@ This roster refines that of the [architecture brief](../../architecture_brief.md
 | Mobilization forces | 2 per unaligned minor nation except `iceland` | `iceland` has none. |
 | Materials | 2 to 4 | |
 | Deposits | 30 | Among them the oil of Ploesti and Baku and the iron ore of northern Sweden. |
-| Convoy routes | 5 | Between two Allied or two Axis major powers. At least one joins `uk` and `france`, one joins `usa` and `uk` across the Atlantic strip, and one runs from the `uk` round the North Cape to Murmansk or Arkhangelsk. |
+| Convoy routes | 5 | Between two Allied or two Axis major powers. At least one joins `uk` and `france`, one joins `usa` and `uk` across the Atlantic, and one runs from the `uk` round the North Cape to Murmansk or Arkhangelsk. |
 | Technology tracks | 4 | Each major power has an affinity for at least one. |
 | Events | 13 | Among them Italy's entry into the war, the German attack on the USSR, the entry of the USA, the alignment of Hungary, Romania, Bulgaria and Finland, and a history event dated 10 May 1940 that aligns `iceland` with `uk`. |
 | Decisions | 3 | Each with at least two options and a default. |
@@ -188,12 +188,12 @@ The pack uses the engine's two routes only: a side wins when all opposing major 
 
 The harness keeps the map in a form that a person can read and review as a picture.
 
-- **Layers:** text grids of 160 columns and 108 rows, one character per hex, for terrain, owner, sea zone and weather zone. A legend file gives the meaning of each character, including the identifier and name of each sea zone and weather zone, and which waters are closed (§2.5). The hand-written `data/weather.toml` repeats the legend's weather-zone identifiers and names, which the Text check of §2.5 compares.
+- **Layers:** text grids of 192 columns and 108 rows, one character per hex, for terrain, owner, sea zone and weather zone. A legend file gives the meaning of each character, including the identifier and name of each sea zone and weather zone, and which waters are closed (§2.5). The hand-written `data/weather.toml` repeats the legend's weather-zone identifiers and names, which the Text check of §2.5 compares.
 - **Sites:** one table. Each row has a coordinate, an optional name, victory points, factories, and port, airfield, depot and fort levels. A named row is a named place, and its name becomes the hex's city name. An unnamed row only adds these facilities to its hex: it gives no city name and carries no victory points.
 - **Lines:** one table. Each rail line and each road line is a named ordered list of waypoints; a waypoint is a named place or a grid coordinate. A rail line may state a depot spacing and a depot level; derivation then places a depot of that level on the line's first hex and on every hex at that spacing along it. The engine charges supply per hex, so at this hex size supply reaches about four rail hexes from a full depot in snow and about sixteen in clear weather; a line that must carry supply through winter therefore states a spacing.
 - **River edges** between land hexes are listed in their own table.
 - **Reference table:** the real latitude and longitude of each named place, kept apart from the grid positions of the Sites table. G-3 projects it and compares the result with the Sites table.
-- **Derivation** is deterministic and uses no randomness, clock or environment: the same source always gives the same bytes of `data/map.json`. It marks every hex on the shortest land hex path between consecutive waypoints of a line as rail or road. It computes sea-zone adjacency from the grid: two zones are adjacent when a hex of one touches a hex of the other, and adjacency is never written by hand. A waypoint on a sea hex, two consecutive waypoints with no land path, or a named place (other than the four strip ports of §2.3.1) that projects outside the Europe window fails the derivation.
+- **Derivation** is deterministic and uses no randomness, clock or environment: the same source always gives the same bytes of `data/map.json`. It marks every hex on the shortest land hex path between consecutive waypoints of a line as rail or road. It computes sea-zone adjacency from the grid: two zones are adjacent when a hex of one touches a hex of the other, and adjacency is never written by hand. A waypoint on a sea hex, two consecutive waypoints with no land path, or a named place (other than the four ports of the American coast block, §2.3.1) that projects outside the Europe window fails the derivation.
 - **`regenerate-map`,** the harness's only command, rewrites `scenarios/europe_atlantic/data/map.json` from the source. It takes no argument and exits `0` on success. It exits `1` when the derivation fails or the source is malformed, naming the source line of a malformed source. It changes no other file.
 
 ### 2.5 Authoring checks
@@ -203,7 +203,7 @@ The harness checks the loaded pack for the faults that the schema accepts.
 | Check | Rule |
 | :--- | :--- |
 | Sea zones | Every sea zone is one connected group of hexes and none is empty. Adjacency follows §2.4. There is a sea path through each strait that §2.3.1 names. |
-| Coast | Open sea is the set of sea hexes connected by sea to the west edge of the Atlantic strip. Every port can reach open sea, and every sea hex belongs to a zone that some port can reach. The closed waters (the Caspian Sea, and the Gulf of Suez south of Suez) are exempt, and a port on them does not count as an open-sea port. The Suez Canal is not a passage in this release. |
+| Coast | Open sea is the set of sea hexes connected by sea to the ocean columns `36..=39` between the American coast block and the Europe window. Every port can reach open sea, and every sea hex belongs to a zone that some port can reach. The closed waters (the Caspian Sea, and the Gulf of Suez south of Suez) are exempt, and a port on them does not count as an open-sea port. The Suez Canal is not a passage in this release. |
 | Convoys | Each route's ports belong to its sender and receiver, and each step of its path is a real adjacency. |
 | Materials | Every material that appears in a cost, recipe, yield, stockpile, grant or convoy is one of the declared few. |
 | Rail | Every rail hex has a rail neighbour, and every capital of a major power lies on rail. The check runs on the hexes that derivation marks from the line table. |
