@@ -1,7 +1,7 @@
 //! Cross-domain `HexCaptured` port and airfield reconciliation across `GroundAction::MoveUnit`,
 //! Stage 2 `CampaignAction::RespondDecision` (including double-flipped hexes, deduplicated
-//! ascending `HexId` order, and unmasked pre-to-post supply transitions), `end_turn` Step 1
-//! expired decisions, and `NavalAirAction::AmphibiousAssault` (`G-3`, `INV-4`).
+//! ascending `HexId` order, and `100 -> 80` / `85 -> 0` / `0 -> > 0` supply transitions),
+//! `end_turn` Step 1 expired decisions, and `NavalAirAction::AmphibiousAssault` (`G-3`, `INV-4`).
 
 mod common;
 
@@ -125,7 +125,8 @@ fn ground_action_capture_reconciles_airfield_in_same_closure() {
 
 /// Verifies Stage 2 `CampaignAction::RespondDecision` reconciles captured facilities strictly
 /// against live post-step ownership (ignoring double-flipped `(7, 5)`) in ascending `HexId` order
-/// and recomputes supply with observable `100 -> 0` and `0 -> > 0` transitions (`G-3`, `INV-4`).
+/// and recomputes supply with observable `100 -> 80` (Berlin `(11, 0)`), `85 -> 0` (untouched
+/// German `(10, 0)`), and `0 -> > 0` (`(4, 0)`) transitions (`G-3`, `INV-4`).
 #[test]
 fn respond_decision_in_stage2_reconciles_against_live_owner_and_refreshes_supply() {
     let mut engine = TurnEngine::new(build_stage2_channel_deal_world(302)).expect("init engine");
@@ -135,8 +136,10 @@ fn respond_decision_in_stage2_reconciles_against_live_owner_and_refreshes_supply
             .expect("valid hex")
             .supply_level
     };
-    assert_eq!(supply_at(engine.world().expect("world"), 11, 0), 100);
-    assert_eq!(supply_at(engine.world().expect("world"), 4, 0), 0);
+    let pre_world = engine.world().expect("pre-decision world");
+    assert_eq!(supply_at(pre_world, 11, 0), 100);
+    assert_eq!(supply_at(pre_world, 10, 0), 85);
+    assert_eq!(supply_at(pre_world, 4, 0), 0);
 
     engine.begin_stage2().expect("enter Stage 2");
     let _ = engine
@@ -158,8 +161,13 @@ fn respond_decision_in_stage2_reconciles_against_live_owner_and_refreshes_supply
     }
     assert_eq!(
         supply_at(post_world, 11, 0),
+        80,
+        "transferred non-capital city Berlin (11, 0) must drop from 100 to 80 supply"
+    );
+    assert_eq!(
+        supply_at(post_world, 10, 0),
         0,
-        "isolated transferred Berlin (11, 0) must drop from 100 to 0 supply"
+        "untouched German (10, 0) must drop from 85 to 0 once Berlin leaves German control"
     );
     assert!(
         supply_at(post_world, 4, 0) > 0,
