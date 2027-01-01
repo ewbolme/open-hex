@@ -400,7 +400,19 @@ fn apply_declare_war_effect(
     let Some(aggressor_side) = resolve_playable_side(scenario, &aggressor_status.side_id) else {
         return Ok(());
     };
-    let Some(opposing_controller) = select_opposing_controller(world, aggressor_side) else {
+    let NationId::Minor { id: neutral_minor } = target else {
+        return Ok(());
+    };
+    let Some(target_capital_coord) = scenario
+        .minor_nation_defs()
+        .get(neutral_minor)
+        .map(|definition| definition.capital_hex)
+    else {
+        return Ok(());
+    };
+    let Some(opposing_controller) =
+        select_opposing_controller(world, aggressor_side, target_capital_coord)?
+    else {
         return Ok(());
     };
     execute_declare_war_transition(world, aggressor, target, Some(&opposing_controller), events)

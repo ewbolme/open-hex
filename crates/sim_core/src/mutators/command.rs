@@ -14,7 +14,7 @@ use crate::checkpoint::{
 use crate::dto::CommandableEntityRef;
 use crate::error::{SimError, SimErrorCode};
 use crate::state::WorldState;
-use crate::types::CommandNodeState;
+use crate::types::{CommandNodeState, GroundUnitLocation};
 
 /// Maximum UTF-8 byte length permitted for canonical scenario/runtime identifier slugs.
 const MAX_SLUG_BYTES: usize = 64;
@@ -444,6 +444,85 @@ impl WorldState {
         Ok(())
     }
 
+    /// Updates the stored `command_node_id` on an active commandable entity after spatial updates.
+    fn set_entity_command_node(
+        &mut self,
+        target: &CommandableEntityRef,
+        new_command_node_id: CommandNodeId,
+    ) {
+        match target {
+            CommandableEntityRef::GroundUnit { id } => {
+                if let Some(unit) = self.entities.ground_units.get_mut(id) {
+                    unit.command_node_id = new_command_node_id;
+                }
+            }
+            CommandableEntityRef::PortShip { id } => {
+                if let Some(ship) = self.entities.port_ships.get_mut(id) {
+                    ship.command_node_id = new_command_node_id;
+                }
+            }
+            CommandableEntityRef::TaskForce { id } => {
+                if let Some(task_force) = self.entities.task_forces.get_mut(id) {
+                    task_force.command_node_id = new_command_node_id;
+                }
+            }
+            CommandableEntityRef::AirWing { id } => {
+                if let Some(air_wing) = self.entities.air_wings.get_mut(id) {
+                    air_wing.command_node_id = new_command_node_id;
+                }
+            }
+        }
+    }
+
+    /// Collects every active commandable entity owned by `owner_nation` with its current command node.
+    fn collect_nation_commandable_entities(
+        &self,
+        owner_nation: &NationId,
+    ) -> Vec<(CommandableEntityRef, CommandNodeId)> {
+        let mut collected = Vec::new();
+        for (unit_id, unit) in &self.entities.ground_units {
+            if &unit.owner_nation == owner_nation {
+                collected.push((
+                    CommandableEntityRef::GroundUnit {
+                        id: unit_id.clone(),
+                    },
+                    unit.command_node_id.clone(),
+                ));
+            }
+        }
+        for (ship_id, ship) in &self.entities.port_ships {
+            if &ship.owner_nation == owner_nation {
+                collected.push((
+                    CommandableEntityRef::PortShip {
+                        id: ship_id.clone(),
+                    },
+                    ship.command_node_id.clone(),
+                ));
+            }
+        }
+        for (task_force_id, task_force) in &self.entities.task_forces {
+            if &task_force.owner_nation == owner_nation {
+                collected.push((
+                    CommandableEntityRef::TaskForce {
+                        id: task_force_id.clone(),
+                    },
+                    task_force.command_node_id.clone(),
+                ));
+            }
+        }
+        for (air_wing_id, air_wing) in &self.entities.air_wings {
+            if &air_wing.owner_nation == owner_nation {
+                collected.push((
+                    CommandableEntityRef::AirWing {
+                        id: air_wing_id.clone(),
+                    },
+                    air_wing.command_node_id.clone(),
+                ));
+            }
+        }
+        collected
+    }
+
     /// Reassigns an active commandable entity across same-power operational command nodes
     /// (`TheaterBranchCommand | FieldHq`), updating `field_hq_subordinates` and `command_links`
     /// atomically without rasterizing links for embarked ground units.
@@ -474,29 +553,238 @@ impl WorldState {
             &previous_command_node_id,
             &new_command_node_id,
         )?;
-        match &target {
-            CommandableEntityRef::GroundUnit { id } => {
-                if let Some(unit) = self.entities.ground_units.get_mut(id) {
-                    unit.command_node_id = new_command_node_id;
+        self.set_entity_command_node(&target, new_command_node_id);
+        Ok(())
+    }
+
+    /// Validates that transferring `minor_nation` will not violate mixed-nation task force ship
+    /// conservation or non-belligerent cross-nation embarkation invariants (`CINV-6`).
+    fn validate_minor_transfer_custody(
+        &self,
+        minor_nation: &NationId,
+        minor_belligerent: bool,
+    ) -> Result<(), SimError> {
+        for task_force in self.entities.task_forces.values() {
+            if task_force.owner_nation == *minor_nation {
+                if task_force
+                    .ships
+                    .values()
+                    .any(|ship| ship.owner_nation != *minor_nation)
+                {
+                    return Err(SimError::new(
+                        SimErrorCode::ShipConservationViolation,
+                        "minor task force contains ships owned by another nation",
+                    ));
                 }
-            }
-            CommandableEntityRef::PortShip { id } => {
-                if let Some(ship) = self.entities.port_ships.get_mut(id) {
-                    ship.command_node_id = new_command_node_id;
+                if !minor_belligerent {
+                    for embarked_unit_id in &task_force.embarked_ground_units {
+                        let embarked_unit = self
+                            .entities
+                            .ground_units
+                            .get(embarked_unit_id)
+                            .ok_or_else(|| {
+                                SimError::new(
+                                    SimErrorCode::UnknownEntity,
+                                    "embarked ground unit does not exist",
+                                )
+                            })?;
+                        if embarked_unit.owner_nation != *minor_nation {
+                            return Err(SimError::new(
+                                SimErrorCode::BelligerentRequired,
+                                "non-belligerent minor task force carries another nation's unit",
+                            ));
+                        }
+                    }
                 }
+            } else if task_force
+                .ships
+                .values()
+                .any(|ship| ship.owner_nation == *minor_nation)
+            {
+                return Err(SimError::new(
+                    SimErrorCode::ShipConservationViolation,
+                    "minor ships are embarked inside another nation's task force",
+                ));
             }
-            CommandableEntityRef::TaskForce { id } => {
-                if let Some(task_force) = self.entities.task_forces.get_mut(id) {
-                    task_force.command_node_id = new_command_node_id;
+        }
+
+        if !minor_belligerent {
+            for unit in self.entities.ground_units.values() {
+                if unit.owner_nation != *minor_nation {
+                    continue;
                 }
-            }
-            CommandableEntityRef::AirWing { id } => {
-                if let Some(air_wing) = self.entities.air_wings.get_mut(id) {
-                    air_wing.command_node_id = new_command_node_id;
+                if let GroundUnitLocation::Embarked { task_force_id } = &unit.location {
+                    let task_force =
+                        self.entities
+                            .task_forces
+                            .get(task_force_id)
+                            .ok_or_else(|| {
+                                SimError::new(
+                                    SimErrorCode::UnknownEntity,
+                                    "embarked ground unit references unknown task force",
+                                )
+                            })?;
+                    if task_force.owner_nation != *minor_nation {
+                        return Err(SimError::new(
+                            SimErrorCode::BelligerentRequired,
+                            "non-belligerent minor unit is embarked on another nation's task force",
+                        ));
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Moves all `minor_nation` production queue items from `previous_controller` to
+    /// `new_controlling_major_power`, preserving relative order and reparenting `command_node_id`.
+    fn migrate_minor_production_queue(
+        &mut self,
+        minor_nation: &NationId,
+        previous_controller: &MajorPowerId,
+        new_controlling_major_power: &MajorPowerId,
+        resolved_node_id: &CommandNodeId,
+    ) {
+        let mut migrated_items = Vec::new();
+        if let Some(previous_queue) = self.economy.production_queue.get_mut(previous_controller) {
+            let mut retained_items = Vec::with_capacity(previous_queue.len());
+            for mut item in previous_queue.drain(..) {
+                if item.owner_nation == *minor_nation {
+                    item.command_node_id = resolved_node_id.clone();
+                    migrated_items.push(item);
+                } else {
+                    retained_items.push(item);
+                }
+            }
+            *previous_queue = retained_items;
+        }
+        if !migrated_items.is_empty()
+            && let Some(new_queue) = self
+                .economy
+                .production_queue
+                .get_mut(new_controlling_major_power)
+        {
+            new_queue.extend(migrated_items);
+        }
+    }
+
+    /// Transfers control of an active aligned minor nation to another active major power on the
+    /// same side and matching belligerency, reparenting all of the minor's active forces and
+    /// migrating its `production_queue` items onto the new controller's resolved operational
+    /// command node while preserving `CINV-6`.
+    ///
+    /// Returns the existing or newly created operational [`CommandNodeId`] assigned as the minor
+    /// nation's `default_command_node_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SimErrorCode::UnknownEntity`], [`SimErrorCode::InvalidStateTransition`],
+    /// [`SimErrorCode::ImmutableSideViolation`], [`SimErrorCode::BelligerentRequired`],
+    /// [`SimErrorCode::ShipConservationViolation`], [`SimErrorCode::CommandTreeViolation`],
+    /// [`SimErrorCode::TheaterLimitExceeded`], or [`SimErrorCode::RoleTopologyViolation`] with
+    /// zero mutation.
+    pub fn transfer_minor_control(
+        &mut self,
+        minor_id: &MinorNationId,
+        new_controlling_major_power: &MajorPowerId,
+        target_command_node: Option<CommandNodeId>,
+    ) -> Result<CommandNodeId, SimError> {
+        let minor = self
+            .diplomacy_weather
+            .minor_nations
+            .get(minor_id)
+            .ok_or_else(|| {
+                SimError::new(SimErrorCode::UnknownEntity, "minor nation does not exist")
+            })?;
+        let new_controller = self
+            .diplomacy_weather
+            .major_powers
+            .get(new_controlling_major_power)
+            .ok_or_else(|| {
+                SimError::new(
+                    SimErrorCode::UnknownEntity,
+                    "new controlling major power does not exist",
+                )
+            })?;
+
+        let previous_controller = minor.controlling_major_power.clone().ok_or_else(|| {
+            SimError::new(
+                SimErrorCode::InvalidStateTransition,
+                "unaligned minor nation cannot transfer control",
+            )
+        })?;
+        let minor_belligerent = minor.belligerent;
+        if !minor.spawned
+            || minor.capitulated
+            || new_controller.capitulated
+            || &previous_controller == new_controlling_major_power
+        {
+            return Err(SimError::new(
+                SimErrorCode::InvalidStateTransition,
+                "minor nation or target controller is ineligible for control transfer",
+            ));
+        }
+        if minor.side_id != new_controller.side_id {
+            return Err(SimError::new(
+                SimErrorCode::ImmutableSideViolation,
+                "minor control transfer must stay within the same side",
+            ));
+        }
+        if minor_belligerent != new_controller.belligerent {
+            return Err(SimError::new(
+                SimErrorCode::BelligerentRequired,
+                "minor control transfer requires matching belligerency",
+            ));
+        }
+
+        let minor_nation = NationId::Minor {
+            id: minor_id.clone(),
+        };
+        self.validate_minor_transfer_custody(&minor_nation, minor_belligerent)?;
+
+        let (resolved_node_id, planned_binding) = match target_command_node {
+            Some(existing_node_id) => {
+                validate_operational_command_node(
+                    &self.entities.command_nodes,
+                    &existing_node_id,
+                    new_controlling_major_power,
+                )?;
+                (existing_node_id, None)
+            }
+            None => {
+                let theater_plan =
+                    self.plan_minor_theater_binding(minor_id, new_controlling_major_power)?;
+                (theater_plan.command_node_id.clone(), Some(theater_plan))
+            }
+        };
+
+        let entities_to_reparent = self.collect_nation_commandable_entities(&minor_nation);
+
+        if let Some(theater_plan) = planned_binding {
+            self.apply_minor_theater_binding(new_controlling_major_power, theater_plan)?;
+        }
+        for (entity_ref, previous_node_id) in entities_to_reparent {
+            self.spatial_index.reassign_subordinate(
+                &self.static_scenario,
+                &self.entities,
+                &entity_ref,
+                &previous_node_id,
+                &resolved_node_id,
+            )?;
+            self.set_entity_command_node(&entity_ref, resolved_node_id.clone());
+        }
+        if let Some(minor_mut) = self.diplomacy_weather.minor_nations.get_mut(minor_id) {
+            minor_mut.controlling_major_power = Some(new_controlling_major_power.clone());
+            minor_mut.default_command_node_id = Some(resolved_node_id.clone());
+        }
+        self.migrate_minor_production_queue(
+            &minor_nation,
+            &previous_controller,
+            new_controlling_major_power,
+            &resolved_node_id,
+        );
+
+        Ok(resolved_node_id)
     }
 
     /// Aligns an unaligned minor nation (or spawns a `spawnable_midgame` minor) under

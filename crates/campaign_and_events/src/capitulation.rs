@@ -10,7 +10,10 @@ use sim_core::{
     TaskForceId, UnitId, WorldState,
 };
 
-use crate::diplomacy::{opposing_side, resolve_playable_side};
+use crate::diplomacy::{
+    compute_major_power_controlled_vps, opposing_side, resolve_playable_side,
+    select_minor_target_command_node, select_surviving_allied_controller,
+};
 use crate::error::{CampaignError, CampaignErrorCode, map_sim_error};
 use crate::hex_transfer::{
     DisplacedEntities, PreindexedHexAssets, apply_hex_transfer_subpass_a,
@@ -28,9 +31,27 @@ struct CapitulationBatchEntry {
     conqueror_power: Option<MajorPowerId>,
 }
 
-/// Runs the two-phase simultaneous-collapse nation capitulation snapshot, controlling-major
-/// cascade, entity/attachment/`FieldHq` disbandment, and three-sweep territory cleanup
-/// (`PHASE_CAPITULATION_CHECK`).
+/// Complete pre-pass plan separating nations capitulating in this batch from surviving minors
+/// transferring to a surviving allied major power when their controller capitulates.
+struct CapitulationPlan {
+    /// Nations capitulating in canonical `[Minor, Major]` order.
+    batch: Vec<CapitulationBatchEntry>,
+    /// Surviving non-capitulating minors re-homed to a surviving allied major power.
+    minor_transfers: Vec<(MinorNationId, MajorPowerId)>,
+}
+
+/// Partition of active minors into those capitulating in this batch and those transferring to a
+/// surviving allied major power.
+struct MinorPartition {
+    /// Minors that meet direct eligibility or cascade because no matching allied major survives.
+    eligible_minors: BTreeMap<MinorNationId, PlayableSide>,
+    /// Surviving minors to re-home to a surviving allied major power before HQ removal.
+    minor_transfers: Vec<(MinorNationId, MajorPowerId)>,
+}
+
+/// Runs the two-phase simultaneous-collapse nation capitulation snapshot, surviving-minor control
+/// transfer (or cascade when zero matching allied majors survive), entity/attachment/`FieldHq`
+/// disbandment, and three-sweep territory cleanup (`PHASE_CAPITULATION_CHECK`).
 ///
 /// # After This Call
 ///
@@ -51,35 +72,61 @@ pub fn evaluate_capitulations(world: &mut WorldState) -> Result<CapitulationRepo
         ));
     }
 
-    let batch = build_capitulation_batch(world)?;
-    if batch.is_empty() {
+    let plan = build_capitulation_plan(world)?;
+    if plan.batch.is_empty() {
         return Ok(CapitulationReport {
             capitulated_nations: Vec::new(),
             events: Vec::new(),
         });
     }
 
-    let batch_nation_set: BTreeSet<NationId> =
-        batch.iter().map(|entry| entry.nation.clone()).collect();
+    let batch_nation_set: BTreeSet<NationId> = plan
+        .batch
+        .iter()
+        .map(|entry| entry.nation.clone())
+        .collect();
 
-    // Phase 2a: Dynamic per-nation disbandment across the entire batch before any hex transfers.
-    for entry in &batch {
-        disband_capitulating_nation_entities(world, &entry.nation)?;
+    // Phase 2a-i: Disband mobile/based forces of every capitulating nation before transfers or HQ removal.
+    for entry in &plan.batch {
+        disband_capitulating_nation_forces(world, &entry.nation)?;
     }
 
     let mut events = Vec::new();
+
+    // Phase 2a-ii: Transfer surviving minors of capitulating majors to surviving allied controllers
+    // before removing the capitulating majors' Field HQs.
+    for (minor_id, new_controller) in &plan.minor_transfers {
+        let target_node = select_minor_target_command_node(world, new_controller)?;
+        let bound_node_id = world
+            .transfer_minor_control(minor_id, new_controller, target_node)
+            .map_err(map_sim_error)?;
+        events.push(DomainEvent::MinorAligned {
+            minor_nation_id: minor_id.clone(),
+            controlling_major_power: new_controller.clone(),
+            command_node_id: bound_node_id,
+        });
+    }
+
+    // Phase 2a-iii: Remove fixed attachments, now-empty Field HQs, and pending decisions of capitulating majors.
+    for entry in &plan.batch {
+        if let NationId::Major { id: major_power } = &entry.nation {
+            disband_major_power_structures_and_decisions(world, major_power)?;
+        }
+    }
+
     let mut displaced = DisplacedEntities::default();
     let assets = PreindexedHexAssets::build(world)?;
 
     // Phase 2b-i: Single O(H) pre-bucket scan followed by batch-wide Sub-pass A hex transfers.
-    let conquered_nations: BTreeSet<NationId> = batch
+    let conquered_nations: BTreeSet<NationId> = plan
+        .batch
         .iter()
         .filter(|entry| entry.conqueror_power.is_some())
         .map(|entry| entry.nation.clone())
         .collect();
     let owned_hexes_by_nation = bucket_owned_land_hexes_for_batch(world, &conquered_nations)?;
 
-    for entry in &batch {
+    for entry in &plan.batch {
         if let Some(conqueror_power) = &entry.conqueror_power
             && let Some(owned_hexes) = owned_hexes_by_nation.get(&entry.nation)
         {
@@ -101,8 +148,8 @@ pub fn evaluate_capitulations(world: &mut WorldState) -> Result<CapitulationRepo
     apply_hex_transfer_subpass_b(world, &displaced, &batch_nation_set)?;
 
     // Phase 2b-iii: Commit capitulation flags and emit NationCapitulated in canonical order.
-    let mut capitulated_nations = Vec::with_capacity(batch.len());
-    for entry in batch {
+    let mut capitulated_nations = Vec::with_capacity(plan.batch.len());
+    for entry in plan.batch {
         world
             .capitulate_nation(&entry.nation)
             .map_err(map_sim_error)?;
@@ -119,14 +166,11 @@ pub fn evaluate_capitulations(world: &mut WorldState) -> Result<CapitulationRepo
     })
 }
 
-/// Phase 1: Evaluates eligibility against the pre-pass snapshot, expands controlling-major
-/// cascades, resolves conqueror powers strictly from surviving majors, and orders `[Minor, Major]`.
-fn build_capitulation_batch(
-    world: &WorldState,
-) -> Result<Vec<CapitulationBatchEntry>, CampaignError> {
+/// Phase 1: Evaluates eligibility against the pre-pass snapshot, partitions surviving minors under
+/// capitulating majors into allied transfers vs. last-major cascades, resolves conqueror powers
+/// strictly from surviving majors, and orders `[Minor, Major]`.
+fn build_capitulation_plan(world: &WorldState) -> Result<CapitulationPlan, CampaignError> {
     let eligible_majors = collect_eligible_majors(world)?;
-    let eligible_minors = collect_eligible_minors(world, &eligible_majors)?;
-
     let surviving_majors: BTreeSet<MajorPowerId> = world
         .diplomacy_weather()
         .major_powers
@@ -134,9 +178,17 @@ fn build_capitulation_batch(
         .filter(|(major_id, state)| !state.capitulated && !eligible_majors.contains_key(*major_id))
         .map(|(major_id, _)| major_id.clone())
         .collect();
+    let power_vps = compute_major_power_controlled_vps(world)?;
+    let minor_partition = collect_eligible_minors_and_transfers(
+        world,
+        &eligible_majors,
+        &surviving_majors,
+        &power_vps,
+    )?;
 
-    let mut batch = Vec::with_capacity(eligible_minors.len() + eligible_majors.len());
-    for (minor_id, victor_side) in eligible_minors {
+    let mut batch =
+        Vec::with_capacity(minor_partition.eligible_minors.len() + eligible_majors.len());
+    for (minor_id, victor_side) in minor_partition.eligible_minors {
         batch.push(build_batch_entry(
             world,
             NationId::Minor { id: minor_id },
@@ -152,7 +204,10 @@ fn build_capitulation_batch(
             &surviving_majors,
         )?);
     }
-    Ok(batch)
+    Ok(CapitulationPlan {
+        batch,
+        minor_transfers: minor_partition.minor_transfers,
+    })
 }
 
 /// Collects all active major powers meeting direct capitulation eligibility against the snapshot.
@@ -182,11 +237,15 @@ fn collect_eligible_majors(
     Ok(eligible_majors)
 }
 
-/// Collects all active minor nations meeting direct eligibility or cascading from `eligible_majors`.
-fn collect_eligible_minors(
+/// Collects all active minor nations meeting direct eligibility, re-homes surviving minors of
+/// capitulating majors to the best surviving allied major matching belligerency, and cascades a
+/// minor only when zero matching surviving allied majors remain.
+fn collect_eligible_minors_and_transfers(
     world: &WorldState,
     eligible_majors: &BTreeMap<MajorPowerId, PlayableSide>,
-) -> Result<BTreeMap<MinorNationId, PlayableSide>, CampaignError> {
+    surviving_majors: &BTreeSet<MajorPowerId>,
+    power_vps: &BTreeMap<MajorPowerId, i64>,
+) -> Result<MinorPartition, CampaignError> {
     let scenario = world.static_scenario();
     let diplomacy = world.diplomacy_weather();
     let mut eligible_minors = BTreeMap::new();
@@ -210,19 +269,38 @@ fn collect_eligible_minors(
         }
     }
 
+    let mut minor_transfers = Vec::new();
     for (minor_id, minor_state) in &diplomacy.minor_nations {
-        if !minor_state.spawned || minor_state.capitulated {
+        if !minor_state.spawned || minor_state.capitulated || eligible_minors.contains_key(minor_id)
+        {
             continue;
         }
-        if let Some(controller_id) = &minor_state.controlling_major_power
-            && let Some(&controller_victor_side) = eligible_majors.get(controller_id)
-        {
-            eligible_minors
-                .entry(minor_id.clone())
-                .or_insert(controller_victor_side);
+        let Some(controller_id) = &minor_state.controlling_major_power else {
+            continue;
+        };
+        let Some(&controller_victor_side) = eligible_majors.get(controller_id) else {
+            continue;
+        };
+        let Some(minor_def) = scenario.minor_nation_defs().get(minor_id) else {
+            continue;
+        };
+        if let Some(new_controller) = select_surviving_allied_controller(
+            world,
+            &minor_state.side_id,
+            minor_state.belligerent,
+            minor_def.capital_hex,
+            surviving_majors,
+            power_vps,
+        ) {
+            minor_transfers.push((minor_id.clone(), new_controller));
+        } else {
+            eligible_minors.insert(minor_id.clone(), controller_victor_side);
         }
     }
-    Ok(eligible_minors)
+    Ok(MinorPartition {
+        eligible_minors,
+        minor_transfers,
+    })
 }
 
 /// Constructs one [`CapitulationBatchEntry`] by resolving `nation`'s capital, side, and conqueror.
@@ -390,9 +468,9 @@ fn select_conqueror_power(
     Ok(None)
 }
 
-/// Phase 2a Steps 1–4: Dynamically queries and removes all entities, surviving task-force ships
-/// (`REV-062`), attachments, `FieldHq`s, and pending decisions belonging to `nation`.
-fn disband_capitulating_nation_entities(
+/// Phase 2a-i: Dynamically queries and removes all ground units, task forces, surviving task-force
+/// ships (`REV-062`), port ships, and air wings belonging to `nation`.
+fn disband_capitulating_nation_forces(
     world: &mut WorldState,
     nation: &NationId,
 ) -> Result<(), CampaignError> {
@@ -462,9 +540,6 @@ fn disband_capitulating_nation_entities(
         world.destroy_air_wing(&wing_id).map_err(map_sim_error)?;
     }
 
-    if let NationId::Major { id: major_power } = nation {
-        disband_major_power_structures_and_decisions(world, major_power)?;
-    }
     Ok(())
 }
 

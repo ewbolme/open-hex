@@ -545,32 +545,14 @@ fn from_checkpoint_rejects_corrupted_meta_diplomacy_and_hex_invariants() {
                 .expect("germany exists")
                 .belligerent = false;
         }),
-        ("pre-aligned minor controller changed", |checkpoint| {
-            checkpoint
-                .diplomacy_weather
-                .major_powers
-                .get_mut("usa")
-                .expect("usa exists")
-                .belligerent = true;
+        ("pre-aligned minor reverted to unaligned", |checkpoint| {
             let canada = checkpoint
                 .diplomacy_weather
                 .minor_nations
                 .get_mut("canada")
                 .expect("canada exists");
-            canada.controlling_major_power = Some(slug("usa"));
-            canada.default_command_node_id = Some(slug("usa_theater_atlantic"));
-            checkpoint
-                .entities
-                .ground_units
-                .get_mut("canada_infantry_1")
-                .expect("canada_infantry_1 exists")
-                .command_node_id = slug("usa_theater_atlantic");
-            checkpoint
-                .entities
-                .port_ships
-                .get_mut("canada_destroyer_1")
-                .expect("canada_destroyer_1 exists")
-                .command_node_id = slug("usa_theater_atlantic");
+            canada.controlling_major_power = None;
+            canada.default_command_node_id = None;
         }),
         ("unspawned minor marked belligerent", |checkpoint| {
             checkpoint

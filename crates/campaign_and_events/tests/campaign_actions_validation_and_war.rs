@@ -7,8 +7,8 @@ mod common;
 
 use campaign_and_events::{CampaignErrorCode, execute_campaign_action};
 use common::{
-    AlignedMinorParameters, add_aligned_minor, add_axis_italy, add_axis_minor_hungary,
-    add_italy_minor_albania, add_usa_minor_philippines,
+    AlignedMinorParameters, add_aligned_minor, add_allied_france, add_axis_italy,
+    add_axis_minor_hungary, add_italy_minor_albania, add_usa_minor_philippines,
     assert_campaign_action_accepted_and_execute, assert_campaign_action_rejected_atomically,
     campaign_sandbox_bundle, campaign_sandbox_world, live_entity_count, major_nation, minor_nation,
     slug, with_checkpoint_override, world_with_active_power, world_with_uk_active,
@@ -581,4 +581,74 @@ fn declare_war_at_u64_max_next_entity_seq_bypasses_headroom_check_when_zero_spaw
             ..
         } if minor_nation_id == &slug("norway")
     )));
+}
+
+/// Verifies `DeclareWar` on an unaligned neutral selects the belligerent opposing major by
+/// highest controlled victory points first, then nearest capital distance, and finally lowest
+/// `MajorPowerId` (`G-3`, `INV-4`).
+#[test]
+fn declare_war_on_neutral_minor_ranks_opposing_controller_by_vp_then_distance_then_id() {
+    // Case 1: Higher controlled VP wins even though "france" < "uk" alphabetically.
+    let mut vp_bundle = campaign_sandbox_bundle();
+    add_allied_france(&mut vp_bundle);
+    let mut vp_world = world_with_active_power(vp_bundle, 212, PlayableSide::Axis, "germany");
+    let vp_outcome = assert_campaign_action_accepted_and_execute(
+        &mut vp_world,
+        &CampaignAction::DeclareWar {
+            target: minor_nation("norway"),
+        },
+        "Germany declares war on Norway; UK beats France on controlled VPs",
+    );
+    assert!(vp_outcome.events.contains(&DomainEvent::MinorAligned {
+        minor_nation_id: slug("norway"),
+        controlling_major_power: slug("uk"),
+        command_node_id: slug("minor_theater_norway"),
+    }));
+
+    // Case 2: Equal VPs -> nearer capital wins (France at (4, 3) is closer to Norway moved to
+    // (4, 2) than UK at (0, 0)).
+    let mut distance_bundle = campaign_sandbox_bundle();
+    add_allied_france(&mut distance_bundle);
+    distance_bundle
+        .factions
+        .minor_nations
+        .get_mut("norway")
+        .expect("norway def")
+        .capital_hex = HexCoord::new(4, 2);
+    distance_bundle
+        .map
+        .hex_overrides
+        .entry(common::sandbox_hex_id(4, 2))
+        .or_default()
+        .initial_owner = Some(minor_nation("norway"));
+    distance_bundle
+        .map
+        .hex_overrides
+        .get_mut(&common::sandbox_hex_id(4, 3))
+        .expect("paris hex")
+        .victory_points = 15;
+    distance_bundle
+        .map
+        .hex_overrides
+        .get_mut(&common::sandbox_hex_id(0, 0))
+        .expect("london hex")
+        .victory_points = 10;
+    let mut distance_world =
+        world_with_active_power(distance_bundle, 213, PlayableSide::Axis, "germany");
+    let distance_outcome = assert_campaign_action_accepted_and_execute(
+        &mut distance_world,
+        &CampaignAction::DeclareWar {
+            target: minor_nation("norway"),
+        },
+        "Germany declares war on Norway; tied VPs break by nearest capital",
+    );
+    assert!(
+        distance_outcome
+            .events
+            .contains(&DomainEvent::MinorAligned {
+                minor_nation_id: slug("norway"),
+                controlling_major_power: slug("france"),
+                command_node_id: slug("minor_theater_norway"),
+            })
+    );
 }

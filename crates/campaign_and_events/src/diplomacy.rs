@@ -2,10 +2,13 @@
 //! war-entry propagation, opposing-controller selection, and runtime minor alignment/spawning
 //! (`G-3`, `INV-2`, `REV-028`).
 
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
 use sim_core::{
-    CommandNodeId, CommandNodeKind, DiplomaticStatusView, DomainEvent, MAX_THEATERS_PER_POWER,
-    MajorPowerId, MinorNationId, NationDiplomaticStatus, NationId, PlayableSide, SideDef, SideId,
-    StaticScenario, WorldState,
+    CommandNodeId, CommandNodeKind, DiplomaticStatusView, DomainEvent, HexCoord, MAX_JS_SAFE_INT,
+    MAX_THEATERS_PER_POWER, MajorPowerId, MinorNationId, NationDiplomaticStatus, NationId,
+    PlayableSide, SideDef, SideId, StaticScenario, WorldState, hex_distance,
 };
 
 use crate::error::{CampaignError, CampaignErrorCode, map_sim_error};
@@ -101,15 +104,55 @@ pub(crate) fn resolve_active_controller(
     }
 }
 
+/// Sums victory points across land hexes currently owned by each active major power or its
+/// active aligned minors in a single `O(H)` pass, clamped to `0..=MAX_JS_SAFE_INT`.
+pub(crate) fn compute_major_power_controlled_vps(
+    world: &WorldState,
+) -> Result<BTreeMap<MajorPowerId, i64>, CampaignError> {
+    let scenario = world.static_scenario();
+    let static_hexes = scenario.static_hexes();
+    let mut totals: BTreeMap<MajorPowerId, i128> = BTreeMap::new();
+
+    for (index, dynamic_hex) in world.hexes().iter().enumerate() {
+        let Some(owner_slot) = dynamic_hex.owner else {
+            continue;
+        };
+        let Some(static_hex) = static_hexes.get(index) else {
+            continue;
+        };
+        if !static_hex.terrain.is_land() || static_hex.victory_points == 0 {
+            continue;
+        }
+        let owner_nation = world.nation_for_slot(owner_slot).map_err(map_sim_error)?;
+        let Some(controller) = resolve_active_controller(world, owner_nation) else {
+            continue;
+        };
+        let entry = totals.entry(controller).or_insert(0);
+        *entry = entry.saturating_add(i128::from(static_hex.victory_points));
+    }
+
+    let safe_limit = i128::from(MAX_JS_SAFE_INT);
+    Ok(totals
+        .into_iter()
+        .map(|(power_id, total_vp)| {
+            let clamped = i64::try_from(total_vp.clamp(0, safe_limit)).unwrap_or(MAX_JS_SAFE_INT);
+            (power_id, clamped)
+        })
+        .collect())
+}
+
 /// Selects the opposing major power that assumes control of an attacked unaligned neutral minor,
-/// preferring belligerent powers first and breaking ties by lowest [`MajorPowerId`].
+/// ranking active opposing powers by belligerent first, highest controlled victory points, nearest
+/// capital to `target_capital_coord`, and lowest [`MajorPowerId`].
 pub(crate) fn select_opposing_controller(
     world: &WorldState,
     aggressor_side: PlayableSide,
-) -> Option<MajorPowerId> {
+    target_capital_coord: HexCoord,
+) -> Result<Option<MajorPowerId>, CampaignError> {
     let target_side = opposing_side(aggressor_side);
     let scenario = world.static_scenario();
-    world
+    let power_vps = compute_major_power_controlled_vps(world)?;
+    let chosen = world
         .diplomacy_weather()
         .major_powers
         .iter()
@@ -117,8 +160,56 @@ pub(crate) fn select_opposing_controller(
             !power_state.capitulated
                 && resolve_playable_side(scenario, &power_state.side_id) == Some(target_side)
         })
-        .min_by_key(|(power_id, power_state)| (u8::from(!power_state.belligerent), *power_id))
-        .map(|(power_id, _)| power_id.clone())
+        .min_by_key(|(power_id, power_state)| {
+            let controlled_vp = power_vps.get(*power_id).copied().unwrap_or(0);
+            let capital_distance = scenario
+                .major_power_defs()
+                .get(*power_id)
+                .map_or(u32::MAX, |definition| {
+                    hex_distance(definition.capital_hex, target_capital_coord)
+                });
+            (
+                u8::from(!power_state.belligerent),
+                Reverse(controlled_vp),
+                capital_distance,
+                *power_id,
+            )
+        })
+        .map(|(power_id, _)| power_id.clone());
+    Ok(chosen)
+}
+
+/// Selects the best surviving major power on `minor_side_id` matching `minor_belligerent` to assume
+/// control of a surviving aligned minor when its controller capitulates, ranking by highest
+/// controlled victory points, nearest capital to `minor_capital_coord`, and lowest [`MajorPowerId`].
+pub(crate) fn select_surviving_allied_controller(
+    world: &WorldState,
+    minor_side_id: &SideId,
+    minor_belligerent: bool,
+    minor_capital_coord: HexCoord,
+    surviving_majors: &BTreeSet<MajorPowerId>,
+    power_vps: &BTreeMap<MajorPowerId, i64>,
+) -> Option<MajorPowerId> {
+    let scenario = world.static_scenario();
+    let diplomacy = world.diplomacy_weather();
+    surviving_majors
+        .iter()
+        .filter_map(|major_id| {
+            let power_state = diplomacy.major_powers.get(major_id)?;
+            (&power_state.side_id == minor_side_id && power_state.belligerent == minor_belligerent)
+                .then_some(major_id)
+        })
+        .min_by_key(|major_id| {
+            let controlled_vp = power_vps.get(*major_id).copied().unwrap_or(0);
+            let capital_distance = scenario
+                .major_power_defs()
+                .get(*major_id)
+                .map_or(u32::MAX, |definition| {
+                    hex_distance(definition.capital_hex, minor_capital_coord)
+                });
+            (Reverse(controlled_vp), capital_distance, *major_id)
+        })
+        .cloned()
 }
 
 /// Selects `target_command_node` for `sim_core::align_or_spawn_minor_nation`, returning `None`
