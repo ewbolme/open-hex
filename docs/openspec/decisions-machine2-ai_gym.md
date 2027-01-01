@@ -150,3 +150,12 @@ All five live checks of design §4.3.3 were run on the real pack with a release 
 
 * A first run failed because `cargo` was not on the path; the tool said so plainly ("the program cargo cannot be run") and left the entries out.
 * **Confirmation 2: proceed to the code critic.** Elephant decision, never human approval. The user asked in chat for the code review to be run.
+
+## DEC-M2-139 — Code critic iteration 1: triage (Elephant decisions)
+
+* Iteration 1 on the production code of `a72f0d0`: `CHANGES_REQUESTED`, 1 blocker, 9 majors, 14 nits (CODE-001 to CODE-024). `ReviewDispatch: batch; peak 4/4; eligible 5; delivery`; two lenses pruned (no prompts or model calls in the cut). All 62 production files had a clean full audit.
+* **CODE-001 (blocker), accepted with a cut-local design amendment:** INV-1, INV-9 and §2.6 now give the builder's `git`, `tar` and `cargo` calls time limits (two minutes, thirty minutes) and a waiting message for the build lock. Structure check exit 0.
+* **Accepted as proposed:** CODE-002 (the build directory setting), CODE-003 (final hash kept as it is read), CODE-004 (records written by rename), CODE-005 (no silent empty results), CODE-010 (one `count`), and all nits CODE-011 to CODE-024.
+* **CODE-006, accepted:** `GameOutcome` refuses unknown fields; the record type's comment says that a missing optional key reads as absent.
+* **CODE-007, accepted as a lock-file-only update** of `serde_json` to the newest 1.0 release (inside §3.1; the workspace requirement in the root manifest is not raised). The advisories were reported from web summaries and were not verified by the Elephant; the update is harmless either way. Machine 1 is told in the hand-off notes, because the lock file is shared.
+* **Tests (policy: real gaps with the smallest meaningful check):** accepted for CODE-001 (waiting message; one deadline check), CODE-002, CODE-003 (only if an existing fixture can poison an engine after a turn), CODE-006, CODE-008 items 1 and 2 (a panicking player, a panicking seat), CODE-009 (archive scenario, seed cap, one table for the unit-use arms). **Rejected:** the test of CODE-004 (a failing write needs file-system scaffolding) and CODE-008 item 3 (a panicking worker needs a seam made only for that test; item 2 covers the same guard from the referee's side).
