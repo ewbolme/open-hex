@@ -45,7 +45,7 @@ pub(super) fn fill_queue(
     if missing_items == 0 {
         return Ok(Vec::new());
     }
-    let mut force_counts = ForceCounts::read(input);
+    let mut force_counts = ForceCounts::read(input)?;
     let mut production_lines = open_production_lines(input, situation);
     let mut orders = Vec::new();
     while orders.len() < missing_items {

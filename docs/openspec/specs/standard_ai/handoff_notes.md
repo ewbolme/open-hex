@@ -121,6 +121,12 @@ All eight games ended with a victor and replayed to the same hash without the AI
   4,096 games, a scenario path that does not exist, zero workers, an unknown format, a missing
   required flag. Each gave exit code 2, nothing on standard output, and a message that names the
   entry and says what to write instead.
+* After the code review the message for a scenario path was split in two and tried again. A path
+  that cannot be read (it does not exist, or it is neither a directory nor a regular file, such as
+  a named pipe) tells the operator to name a scenario directory or an `.openhex` archive. A path
+  that can be read and holds a faulty pack (tried: a wrong `schema_version`, and a file that is no
+  archive) says `correct the pack`. All five cases gave exit code 2, and a named pipe no longer
+  makes the tool wait.
 
 **What was unclear, and what was done about it:**
 
@@ -188,6 +194,14 @@ Each of these was seen in the game above or in the other seven recorded games.
    victory.
 10. **Many degraded objectives.** The executor degraded between 7,300 and 16,200 objectives per
     game, which says that the planners often ask it for something it cannot do as asked.
+
+11. **A far unit can stall on the way to a capture target.** Found by the code review by reading,
+    not seen in a game: a free unit is ordered straight at a capture target however long its land
+    route is, while the executor guides a unit only within 16 hexes of its goal. Where the route
+    needs a detour, for example around a bay, such a unit does not march. The advance rule already
+    avoids this with a point at most 12 hexes ahead; the capture rule should do the same. The fix
+    changes a decision of the AI, so it was left for the cut that judges each change by a
+    tournament (`crates/standard_ai/src/theater/ground_orders/capture.rs`, `capture_targets`).
 
 Pack and rule questions that came up and were not settled here: the manpower cost of units, the
 USA's iron, fuel, that the executor attacks at any odds, Germany's capitulation threshold, and

@@ -24,6 +24,8 @@ impl WarStatus {
             .map(major_nation)
             .chain(minor_nations.map(|id| NationId::Minor { id: id.clone() }));
         Self {
+            // The nations come from the view's own lists, so the lookup fails only for a `power`
+            // that the view does not know, and such a power may attack nobody.
             attackable_nations: nations
                 .filter(|nation| can_attack_or_raid(view, power, nation).unwrap_or(false))
                 .collect(),
@@ -53,6 +55,7 @@ pub(crate) fn controls_nation(view: &FowView, power: &MajorPowerId, nation: &Nat
 
 /// Tells whether `power` may use the land and ports of `nation`.
 pub(crate) fn is_friendly(view: &FowView, power: &MajorPowerId, nation: &NationId) -> bool {
+    // A nation that the view's diplomacy does not know has granted no access.
     can_share_friendly_access(view, power, nation).unwrap_or(false)
 }
 

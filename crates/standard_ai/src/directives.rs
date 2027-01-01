@@ -57,8 +57,8 @@ pub struct TheaterDirectivePlan {
 ///
 /// # Errors
 ///
-/// Returns [`StandardAiError`] when the power is not the view's active power or a calculation
-/// overflows.
+/// Returns [`StandardAiError`] when the power is not the view's active power, when the view does not
+/// fit the scenario or when a calculation overflows.
 pub fn plan_theater_directives(
     input: &PlannerInput<'_>,
 ) -> Result<TheaterDirectivePlan, StandardAiError> {

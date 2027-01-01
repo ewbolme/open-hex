@@ -25,8 +25,8 @@ pub struct TheaterOrders {
     /// Plan for the tactical executor, or `None` when the executor's hold fallback covers the
     /// theatre.
     pub plan: Option<TheaterPlanBundle>,
-    /// One entrench action per garrison that can still entrench this turn. The caller validates and applies them before it executes
-    /// `plan`.
+    /// One entrench action per garrison that can still entrench this turn. The caller validates and
+    /// applies them before it executes `plan`.
     pub garrison_actions: Vec<TurnAction>,
 }
 
@@ -46,8 +46,8 @@ pub(crate) struct CountedTheaterOrders {
 ///
 /// # Errors
 ///
-/// Returns [`StandardAiError`] when the power is not the view's active power, `directive` names no
-/// theatre of the power or a calculation overflows.
+/// Returns [`StandardAiError`] when the power is not the view's active power, when `directive` names
+/// no theatre of the power, when the view does not fit the scenario or when a calculation overflows.
 pub fn plan_theater(
     input: &PlannerInput<'_>,
     directive: &TheaterDirective,
@@ -69,7 +69,7 @@ pub(crate) fn plan_theater_with(
     let domain_orders = DomainOrders {
         ground: plan_ground_orders(input, situation, theater, directive.posture),
         air: plan_air_orders(input, situation, theater, directive, national_focus)?,
-        naval: plan_naval_orders(input, situation, theater, directive, national_focus)?,
+        naval: plan_naval_orders(input, situation, theater),
     };
     Ok(CountedTheaterOrders {
         units_without_orders: domain_orders.units_without_orders(),

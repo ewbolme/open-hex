@@ -17,7 +17,8 @@ pub enum StandardAiErrorCode {
     NotActivePower,
     /// A directive names a node that is not a theatre of the power.
     UnknownTheater,
-    /// The engine returned an error that is not a validation refusal, or the session is poisoned.
+    /// The engine returned an error that is not a validation refusal, the session is poisoned, or a
+    /// planner found the view or the scenario without something it must hold.
     EngineFault,
     /// The tactical executor returned an error or a response that halted.
     TacticalFault,

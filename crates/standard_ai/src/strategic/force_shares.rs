@@ -1,6 +1,8 @@
 //! Size of each force class of the power against its target share.
 
+use crate::error::StandardAiError;
 use crate::planner_input::PlannerInput;
+use crate::situation::planner_errors::unknown_unit_type;
 use crate::situation::war_status::controls_nation;
 use crate::tuning::{
     AIR_FORCE_TARGET_PERCENT, GROUND_FORCE_TARGET_PERCENT, NAVAL_FORCE_TARGET_PERCENT,
@@ -21,7 +23,8 @@ pub(super) struct ForceCounts {
 
 impl ForceCounts {
     /// Counts the forces that the power owns in the view and the items in its production queue.
-    pub(super) fn read(input: &PlannerInput<'_>) -> Self {
+    /// Fails with `EngineFault` when a queued item has a unit type that the scenario lacks.
+    pub(super) fn read(input: &PlannerInput<'_>) -> Result<Self, StandardAiError> {
         let view = input.view;
         let is_own = |owner| controls_nation(view, input.major_power_id, owner);
         let mut counts = Self::default();
@@ -44,11 +47,11 @@ impl ForceCounts {
         }
         let queue = view.economy.production_queue.get(input.major_power_id);
         for item in queue.into_iter().flatten() {
-            if let Some(unit_type) = find_unit_type(input.scenario, &item.unit_type_id) {
-                counts.add(unit_type.class);
-            }
+            let unit_type = find_unit_type(input.scenario, &item.unit_type_id)
+                .ok_or_else(|| unknown_unit_type(item.unit_type_id.as_str()))?;
+            counts.add(unit_type.class);
         }
-        counts
+        Ok(counts)
     }
 
     /// Counts one more force of `class`.

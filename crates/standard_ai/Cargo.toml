@@ -29,7 +29,6 @@ scenario_schema = { path = "../scenario_schema", optional = true }
 serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
-economy_and_production = { path = "../economy_and_production" }
 scenario_schema = { path = "../scenario_schema" }
 serde_json = { workspace = true }
 

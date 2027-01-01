@@ -34,7 +34,35 @@ pub(crate) struct TheaterSituation<'a> {
     pub(super) garrison_ids: BTreeSet<&'a UnitId>,
 }
 
+/// What the free ground units of a theatre do under a posture. The ground orders and the text of
+/// the standing orders both follow it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FreeUnitTask<'t> {
+    /// Stay where they stand.
+    Hold,
+    /// Hold the own hexes nearest the enemy.
+    Defend,
+    /// March toward the advance target, because nothing hostile is in reach.
+    Advance,
+    /// Take these hexes, best first; there is at least one.
+    Capture(&'t [CaptureTarget]),
+}
+
 impl<'a> TheaterSituation<'a> {
+    /// Chooses the task of the free ground units under `posture`.
+    pub(crate) fn free_unit_task(&self, posture: OperationalPosture) -> FreeUnitTask<'_> {
+        match posture {
+            OperationalPosture::Hold => FreeUnitTask::Hold,
+            OperationalPosture::Defensive => FreeUnitTask::Defend,
+            OperationalPosture::Offensive | OperationalPosture::Balanced => {
+                match self.capture_targets(posture) {
+                    [] => FreeUnitTask::Advance,
+                    targets => FreeUnitTask::Capture(targets),
+                }
+            }
+        }
+    }
+
     /// Tells whether a hostile hex is in reach of the theatre by land.
     pub(crate) fn has_hostile_hex_in_reach(&self) -> bool {
         !self.hostile_hexes_in_reach.is_empty()

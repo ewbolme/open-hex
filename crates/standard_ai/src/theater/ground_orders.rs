@@ -11,7 +11,7 @@ use tactical_executor::{GroundObjective, OperationalPosture};
 
 use crate::planner_input::PlannerInput;
 use crate::situation::theaters::LandUnit;
-use crate::situation::{PowerSituation, TheaterSituation};
+use crate::situation::{FreeUnitTask, PowerSituation, TheaterSituation};
 
 use self::advance::advance_to_target;
 use self::capture::capture_targets;
@@ -50,23 +50,24 @@ pub(super) fn plan_ground_orders(
     theater: &TheaterSituation<'_>,
     posture: OperationalPosture,
 ) -> GroundOrders {
-    if !situation.war.is_at_war() || posture == OperationalPosture::Hold {
+    let task = theater.free_unit_task(posture);
+    if !situation.war.is_at_war() || matches!(task, FreeUnitTask::Hold) {
         return GroundOrders::default();
     }
     let free_units = free_units_nearest_enemy_first(situation, theater);
     let mut objectives = ObjectiveList::default();
-    let targets = theater.capture_targets(posture);
-    if posture == OperationalPosture::Defensive {
-        defend_nearest_hexes(input.view, situation, &free_units, &mut objectives);
-    } else if targets.is_empty() {
-        advance_to_target(
-            situation,
-            theater.advance_target,
-            &free_units,
-            &mut objectives,
-        );
-    } else {
-        capture_targets(situation, targets, &free_units, &mut objectives);
+    match task {
+        FreeUnitTask::Hold => {}
+        FreeUnitTask::Defend => {
+            defend_nearest_hexes(input.view, situation, &free_units, &mut objectives);
+        }
+        FreeUnitTask::Advance => {
+            let target = theater.advance_target;
+            advance_to_target(situation, target, &free_units, &mut objectives);
+        }
+        FreeUnitTask::Capture(targets) => {
+            capture_targets(situation, targets, &free_units, &mut objectives);
+        }
     }
     objectives.into_orders()
 }

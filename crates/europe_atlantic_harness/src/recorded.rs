@@ -26,8 +26,9 @@ pub const RECORDED_MATCH_SEED: u64 = 1939;
 /// Final state hash of the game that the Standard AI plays on the released pack for 3 rounds with
 /// [`RECORDED_MATCH_SEED`], as 64 lower-case hexadecimal digits.
 ///
-/// The hash belongs to AI version 1 on the pack of [`RECORDED_BUNDLE_HASH`]. A change to the pack,
-/// to a rule crate or to how the AI decides changes it; record it again with
+/// The hash belongs to the AI version of [`AI_VERSION_OF_THREE_ROUND_GAME`] on the pack of
+/// [`RECORDED_BUNDLE_HASH`]. A change to the pack, to a rule crate or to how the AI decides changes
+/// it; record it again with
 /// `standard-ai-batch --scenario scenarios/europe_atlantic --seeds 1939 --round-limit 3 --format json`.
 pub const AI_THREE_ROUND_STATE_HASH: &str =
     "f0f0e5e0ea01561698dff4d9c6f06d4fc113c8dcf0e530ecc8f64632c9828482";

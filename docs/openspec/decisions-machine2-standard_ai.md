@@ -287,3 +287,78 @@ The test author made the two fixes (commit `4a7ddab`); I checked the diff again.
 **One game was read** (seed 1939) and its account and the faults of play are in `docs/openspec/specs/standard_ai/handoff_notes.md`. The game is legal and repeatable and is not believable as a war; that is the stated limit of this cut.
 
 **Not verified:** any platform other than Linux x86_64; a browser; a human opponent.
+
+## DEC-M2-149 — Code critic iteration 1 over the whole cut: triage (`standard_ai`)
+
+**Elephant decision, never human approval** (delegated by the owner).
+
+**Review.** `APPROVED` on revision `c0f0023`: 0 blockers, 9 majors, 14 nits (CODE-001 to CODE-023). ReviewDispatch: `batch; peak 4/4; eligible 5; delivery`. The general lens reported that its context was compacted, so no file earned a clean full-audit mark. Report committed as `97c2801`.
+
+| Finding | Disposition | Reason and change |
+| :--- | :--- | :--- |
+| CODE-001 (major): a unit far from a capture target can be sent straight at it and stall where the land route needs a detour | Deferred to `ai_play_quality` | It is a fault of play, traced and not seen in a game, and its fix changes a decision of version 1. That would move the recorded hash and make the measured games and the account of the read game stale. Decisions change in the cut that judges each change by a tournament. Written into the hand-off notes as a fault of play, and reported to the owner. |
+| CODE-002 (major): no test would notice `apply_action` refusing one of the turn player's actions | Accepted | The test engine records such refusals and one existing test asserts that there are none. Tests only. |
+| CODE-003 (major): the handling of a failure in the middle of a game has no test | Accepted (modified) | One test, if the existing failing fixture can be moved to the second power with a small change; the test author reports back if the engine does not fail there. The header comment that calls this unreachable is corrected either way. |
+| CODE-004 (major): `ReplayMismatch` and `WorkerFailed` have no test | Accepted | Two small in-module tests. This replaces the earlier decision to leave them untested (TEST-007), because they need no seam. |
+| CODE-005 (major): exit code 1 for output that cannot be written | Accepted | One test. |
+| CODE-006 (major): the two planner `EngineFault` cases | Accepted | One two-row test; `wasm_bridge` must handle these errors. |
+| CODE-007 (major): garrison that cannot entrench; convoy duty on arrival | Accepted | One check each. |
+| CODE-008, CODE-009, CODE-017 | Accepted | The doc comments name the error for a view that does not fit the scenario. |
+| CODE-010 | Accepted | The tool checks that a path which is no directory is a regular file before it opens it. |
+| CODE-011 | Accepted | Path advice only when the path cannot be read; otherwise the message says to correct the pack. |
+| CODE-012 | Accepted | A comment at each place says why the lookup cannot fail. |
+| CODE-013 | Accepted | An unknown unit type in the queue is an `EngineFault` like everywhere else. |
+| CODE-014 | Accepted | One direct test of `failed_before_start`. |
+| CODE-015, CODE-018, CODE-019, CODE-020, CODE-022, CODE-023 | Accepted | Cleanups without a change of behaviour. |
+| CODE-016 | Accepted | The design sentence of §2.3.2 gains the word "threatened"; the code is the decision of version 1 and stays. |
+| CODE-021 | Deferred | The shared place for the helper is a rule crate this cut may not change. |
+
+**What the test author found.** All seven checks were added and pass, so none of them found a defect (commit `cd91c0a`). A failure in the middle of a game is reachable without a seam: the fixture of the overflowing economy now takes the power, and with the second power the engine breaks when the first power's turn ends. The two tests inside the crate share one test-only module that loads the repository's pack; the design's verification plan now says so (commit `1f0a7f1`, with the wording change of CODE-016).
+
+## DEC-M2-150 — Test audit iteration 5 over the tests added after the code review: triage (`standard_ai`)
+
+**Elephant decision, never human approval** (delegated by the owner).
+
+**Why an audit.** The additions changed a shared fixture and the test engine, so the build's rule for a fixture change applied and the changed test files were audited again, in delta mode.
+
+**Audit.** `APPROVED` on revision `cd91c0a`: 0 blockers, 2 majors, 3 nits (TEST-048 to TEST-052). ReviewDispatch: `batch; peak 4/4; eligible 4; delivery (results returned grouped, no peak shortfall)`. No compacted reviewer. Report committed as `de7ae27`. The auditors did not audit the two tests inside the crate, which are outside the listed test files; I read them myself.
+
+| Finding | Disposition | Change |
+| :--- | :--- | :--- |
+| TEST-048 (major): the record of a game that never started is checked in three values only | Accepted | The whole record is compared with one assertion. |
+| TEST-049 (major): no test checks that the tool's line for a failed game names round and power | Accepted | One test on the game that fails in the middle. |
+| TEST-050 (nit): a failed game's replay result | Accepted | The same game is played with the replay check asked for, and the result must be absent. |
+| TEST-051 (nit): four assertions written twice | Accepted | One shared helper. |
+| TEST-052 (nit): a fixture comment leaves out a fact | Accepted | One sentence. |
+
+**What was done.** The test author made the five changes (commit `e46564a`); 194 crate tests pass. I read the diff: every change adds or strengthens a check and none is weakened. The tests were sealed again (39 files, digest `5a3c9d35...460b8a`). No further audit round: the audit approved, and the fixes are the ones it named.
+
+## DEC-M2-151 — Code review repairs checked; Confirmation 3 (`standard_ai`)
+
+**Elephant decision, never human approval** (delegated by the owner).
+
+**Repairs made by me** (production code, one commit): CODE-008, 009, 010, 011, 012, 013, 015, 017, 018, 019, 020, 022 and 023 as decided in DEC-M2-149. CODE-016 is the design wording of commit `1f0a7f1`. CODE-001 is written into the hand-off notes as fault of play 11.
+
+**My own check of the diff.** I read the whole diff of the repairs against the decisions. Twelve of the thirteen change no behaviour. One does: with CODE-013 an item of an unknown unit type in the production queue is an engine fault, where the code used to skip it. That had no test, so the test author added one row to the table of views that do not fit their scenario (commit `76e7f6b`). I ran that test on the code before the repair, where it fails in the new row, and on the repaired code, where it passes. The tests were sealed again (39 files, digest `076636bb...376ea2cc`).
+
+**Tried as an operator.** The two new messages for a scenario path: a named pipe, `/dev/null` and a missing path give the advice to name a directory or an archive; a pack with a wrong `schema_version` and a file that is no archive say `correct the pack`. All five end with exit code 2, and the named pipe no longer makes the tool wait. A game on the real pack still runs.
+
+**Checks on the final state, run by me on 2027-01-01, all with exit code 0:**
+
+| Check | Result |
+| :--- | :--- |
+| `cargo fmt --all -- --check` | clean |
+| Test lock | 39 files intact |
+| `cargo test -p standard_ai --features cli --no-fail-fast` | 194 passed |
+| `cargo test --workspace --no-fail-fast` | 1,521 passed, 0 failed |
+| `cargo test -p ai_gym --no-fail-fast` | 315 passed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo clippy -p standard_ai -p europe_atlantic_harness --all-targets --all-features -- -D warnings` | clean |
+| `cargo clippy --target wasm32-unknown-unknown -p standard_ai -- -D warnings` and the `wasm32` build | clean |
+| `cargo test --target wasm32-unknown-unknown -p standard_ai -p europe_atlantic_harness` | 5 passed, among them the recorded three-round hash |
+| `cargo run -p xtask -- check` | up to date |
+| `cargo test --release -p europe_atlantic_harness --test ai_full_game` | 6 passed in 416 s |
+
+The recorded three-round hash is unchanged, natively and on `wasm32`, so no repair changed a decision of version 1. The cost figures of DEC-M2-148 were not measured again, because no repair touches the path of a turn.
+
+**Confirmation 3.** The code review had no blocker, so the swarm does not run again. Decision: proceed to finalization.

@@ -4,7 +4,7 @@ use sim_core::HexId;
 
 use crate::directives::{MainEffort, TheaterDirective};
 use crate::planner_input::PlannerInput;
-use crate::situation::{PowerSituation, TheaterSituation};
+use crate::situation::{FreeUnitTask, PowerSituation, TheaterSituation};
 
 use super::texts::{MainEffortText, TheaterTask, national_intent, objectives_summary};
 use super::{MAX_SUMMARY_ENTRIES, StandingOrderEntry, StandingOrderSource, StandingOrderSummary};
@@ -69,18 +69,21 @@ fn theater_task(
     theater: &TheaterSituation<'_>,
     directive: &TheaterDirective,
 ) -> TheaterTask {
-    let capture_targets = theater.capture_targets(directive.posture);
-    if !capture_targets.is_empty() {
-        let labels = capture_targets
-            .iter()
-            .map(|target| hex_label(situation, target.hex));
-        return TheaterTask::Capture(labels.collect());
-    }
-    match theater.advance_target {
-        Some(target) if theater.advances(directive.posture) => {
-            TheaterTask::Advance(hex_label(situation, target))
+    match theater.free_unit_task(directive.posture) {
+        FreeUnitTask::Capture(targets) => {
+            let labels = targets
+                .iter()
+                .map(|target| hex_label(situation, target.hex));
+            TheaterTask::Capture(labels.collect())
         }
-        _ => TheaterTask::Hold,
+        // The text names the advance only when a free unit has a way to its target.
+        FreeUnitTask::Advance => match theater.advance_target {
+            Some(target) if theater.advances(directive.posture) => {
+                TheaterTask::Advance(hex_label(situation, target))
+            }
+            _ => TheaterTask::Hold,
+        },
+        FreeUnitTask::Hold | FreeUnitTask::Defend => TheaterTask::Hold,
     }
 }
 

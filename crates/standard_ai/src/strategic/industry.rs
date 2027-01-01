@@ -43,12 +43,12 @@ fn conversion_site(input: &PlannerInput<'_>, situation: &PowerSituation<'_>) -> 
         .diplomacy
         .major_powers
         .get(input.major_power_id)?;
-    let required_mobilization = input.scenario.economy_rules();
-    if power.mobilization_bps? < required_mobilization.min_mobilization_bps_for_conversion {
+    let economy_rules = input.scenario.economy_rules();
+    if power.mobilization_bps? < economy_rules.min_mobilization_bps_for_conversion {
         return None;
     }
-    let own_hexes = input.view.hexes.iter();
-    own_hexes
+    let seen_hexes = input.view.hexes.iter();
+    seen_hexes
         .filter(|seen| situation.map.is_own(seen.hex_id))
         .filter(|seen| seen.civilian_factories.unwrap_or(0) > 0)
         .filter(|seen| {

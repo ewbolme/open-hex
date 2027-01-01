@@ -42,7 +42,7 @@ use self::sea_routes::ConvoySeaRoutes;
 use self::theater_assessment::TheaterAssessment;
 use self::war_status::WarStatus;
 
-pub(crate) use self::theater_situation::TheaterSituation;
+pub(crate) use self::theater_situation::{FreeUnitTask, TheaterSituation};
 
 /// The situation of the active power at one moment of its turn.
 ///

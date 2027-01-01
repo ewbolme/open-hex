@@ -1,6 +1,6 @@
 //! Loading of the scenario that `--scenario` names.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
@@ -35,6 +35,16 @@ enum ScenarioSourceError {
     Content(#[from] SimError),
 }
 
+impl ScenarioSourceError {
+    /// Says what the operator should correct: the path, or the pack that the path names.
+    fn advice(&self) -> &'static str {
+        match self {
+            Self::Read(_) => "name a scenario directory or an .openhex archive",
+            Self::Pack(_) | Self::Content(_) => "correct the pack",
+        }
+    }
+}
+
 /// Loads the scenario directory or `.openhex` archive at `path`.
 ///
 /// # Errors
@@ -45,9 +55,9 @@ pub(super) fn load_scenario(path: &Path) -> Result<PlayableScenario, StandardAiE
         failure(
             StandardAiErrorCode::ScenarioLoad,
             format!(
-                "--scenario: cannot load {}: {error}; name a scenario directory or an .openhex \
-                 archive",
-                path.display()
+                "--scenario: cannot load {}: {error}; {}",
+                path.display(),
+                error.advice()
             ),
         )
     })
@@ -72,6 +82,11 @@ fn load_archive(path: &Path) -> Result<LoadedScenario, ScenarioSourceError> {
     let read_limit = u64::try_from(MAX_ARCHIVE_COMPRESSED_BYTES)
         .unwrap_or(u64::MAX)
         .saturating_add(1);
+    // Anything else, such as a named pipe without a writer, could block the read for ever.
+    if !fs::metadata(path)?.is_file() {
+        let no_regular_file = "it is neither a directory nor a regular file";
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, no_regular_file).into());
+    }
     let mut archive = Vec::new();
     File::open(path)?
         .take(read_limit)
