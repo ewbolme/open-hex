@@ -2,7 +2,8 @@
 
 use fog_of_war::{FowView, SimulationEngine};
 use sim_core::{
-    CampaignAction, CommandNodeId, EconomyAction, HexCoord, NationId, TurnAction, UnitId,
+    CampaignAction, CommandNodeId, EconomyAction, GroundAction, HexCoord, NationId, TurnAction,
+    UnitId,
 };
 use standard_ai::{
     PlannerInput, TheaterDirective, TheaterDirectivePlan, TheaterOrders, TurnOptions,
@@ -96,6 +97,26 @@ pub fn is_decision_or_economy(action: &TurnAction) -> bool {
             | TurnAction::Campaign {
                 action: CampaignAction::RespondDecision { .. }
             }
+    )
+}
+
+/// Tells whether `action` is a ground attack.
+pub fn is_ground_attack(action: &TurnAction) -> bool {
+    matches!(
+        action,
+        TurnAction::Ground {
+            action: GroundAction::AttackHex { .. }
+        }
+    )
+}
+
+/// Tells whether `action` orders a unit, wing or ship.
+pub fn is_production_order(action: &TurnAction) -> bool {
+    matches!(
+        action,
+        TurnAction::Economy {
+            action: EconomyAction::QueueProduction { .. }
+        }
     )
 }
 

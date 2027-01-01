@@ -9,10 +9,10 @@ mod common;
 use common::catalog::{ARMOR, INFANTRY};
 use common::planning::{directives, planner_input};
 use common::scenario::{
-    UK_MAIN, add_ground_unit, add_theater, at, duel, give_hexes, make_sea, set_ground_strength,
-    slug, start,
+    UK_MAIN, add_ground_unit, add_theater, at, duel, give_hexes, make_sea, rectangle,
+    set_ground_strength, slug, start,
 };
-use sim_core::{BPS_SCALE, HexCoord, ScenarioBundle};
+use sim_core::{BPS_SCALE, HexCoord, ScenarioBundle, hex_distance};
 use standard_ai::tuning::{
     BALANCED_STRENGTH_RATIO_PERCENT, ENEMY_STRENGTH_DISTANCE, LAND_REACH_DISTANCE,
     OFFENSIVE_STRENGTH_RATIO_PERCENT,
@@ -45,6 +45,21 @@ fn duel_of(british_bps: u16) -> ScenarioBundle {
 /// Puts a British unit at the given distance from the undefended Berlin.
 fn berlin_at(distance: u32) -> ScenarioBundle {
     duel(before_berlin(distance), BPS_SCALE, None)
+}
+
+/// Puts a British unit five hexes from the undefended Berlin behind a bay that leaves one way around:
+/// the land route is one hex longer than the reach, the straight distance is not.
+fn berlin_behind_a_bay() -> ScenarioBundle {
+    let (unit_hex, only_passage, berlin) = (before_berlin(5), at(13, 3), before_berlin(0));
+    let route_length = hex_distance(unit_hex, only_passage) + hex_distance(only_passage, berlin);
+    assert_eq!(route_length, LAND_REACH_DISTANCE + 1, "fixture");
+    assert!(
+        hex_distance(unit_hex, berlin) <= LAND_REACH_DISTANCE,
+        "fixture"
+    );
+    let mut bundle = berlin_at(5);
+    make_sea(&mut bundle, "bay", rectangle(at(13, 0), at(13, 2)));
+    bundle
 }
 
 /// Gives the theatre, in an equal duel, a second unit on a hex that the sea surrounds.
@@ -104,6 +119,7 @@ fn posture_changes_exactly_at_the_limits_of_the_table() {
         ("just below it", duel_of(balanced_bps - 1), Defensive),
         ("hostile hex at the reach", berlin_at(reach), Offensive),
         ("one hex beyond it", berlin_at(reach + 1), Balanced),
+        ("longer way by land", berlin_behind_a_bay(), Balanced),
         ("cut-off unit", duel_with_cut_off_unit(), Balanced),
         ("enemy at the distance", distant_enemy(sight), Defensive),
         ("one hex beyond it", distant_enemy(sight + 1), Offensive),

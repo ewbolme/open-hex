@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::path::Path;
+
 use common::scenario::{SCENARIO_ID, match_job, short_war, small_war, unplayable_scenario};
 use common::tool::{run_tool, write_pack};
 use sim_core::{NationId, PlayableSide};
@@ -84,9 +86,14 @@ fn numbers_besides<'a>(text: &'a str, expected: &[String]) -> Vec<&'a str> {
     numbers
 }
 
+/// Checks that `line` shows every one of `numbers`, each as often as it is listed. Other numbers may
+/// stand beside them.
+fn assert_shows_numbers(line: &str, numbers: &[String]) {
+    numbers_besides(line, numbers);
+}
+
 /// Checks that the closing line counts exactly `counts`; a count of zero may be shown or left out.
-fn assert_closing_counts(output: &str, counts: &[usize]) {
-    let (_, closing_line) = game_lines_and_closing_line(output);
+fn assert_closing_counts(closing_line: &str, counts: &[usize]) {
     let counts: Vec<String> = counts.iter().map(usize::to_string).collect();
     let others = numbers_besides(closing_line, &counts);
     assert!(others.iter().all(|number| *number == "0"), "{closing_line}");
@@ -121,37 +128,49 @@ fn text_output_has_one_line_per_finished_game() {
         let [allied_points, axis_points] = final_scores(&record);
         let seed = record.seed.to_string();
         let numbers = [seed, final_round, allied_points, axis_points];
-        numbers_besides(&line.replace(hash, ""), &numbers);
+        assert_shows_numbers(&line.replace(hash, ""), &numbers);
     }
 }
 
-/// The closing line counts the games and how they ended: won, stopped at the limit or failed.
+/// Runs the tool on `pack` with the seeds 1 to 5 and returns the closing line.
+fn closing_line_of_five_games(pack: &Path, options: &[&str]) -> String {
+    let run = run_tool(pack, &[&["--seeds", "1..5"], options].concat());
+    let (game_lines, closing_line) = game_lines_and_closing_line(&run.output);
+    assert_eq!(game_lines.len(), 5, "{}", run.output);
+    closing_line.to_owned()
+}
+
+/// The closing line counts the games and the victories of each side.
 #[test]
-fn the_closing_line_counts_the_games_by_their_end() {
-    let playable = write_pack("closing_line", &small_war());
-    let unplayable = write_pack("closing_line_failed", &unplayable_scenario());
-    let seeds = [1, 2, 3, 4, 5];
+fn the_closing_line_counts_the_victories() {
+    let pack = write_pack("closing_line", &small_war());
     let is_allied_victory = |record: &MatchSummary| {
         let side = PlayableSide::Allies;
         record.outcome == MatchOutcome::Victory { side }
     };
-    let records = expected_records(&seeds, &MatchOptions::default());
+    let records = expected_records(&[1, 2, 3, 4, 5], &MatchOptions::default());
     let allied_victories = records.into_iter().filter(is_allied_victory).count();
-    let mut won = vec![5, allied_victories, 5 - allied_victories];
-    won.retain(|count| *count > 0);
+    let mut counts = vec![5, allied_victories, 5 - allied_victories];
+    counts.retain(|count| *count > 0);
 
-    for (case, pack, limit, counts) in [
-        ("won", &playable, None, won),
-        ("stopped", &playable, Some("1"), vec![5, 5]),
-        ("failed", &unplayable, None, vec![5, 5]),
-    ] {
-        let mut arguments = vec!["--seeds", "1..5"];
-        arguments.extend(limit.iter().flat_map(|limit| ["--round-limit", limit]));
-        let run = run_tool(pack, &arguments);
-        let (game_lines, _) = game_lines_and_closing_line(&run.output);
-        assert_eq!(game_lines.len(), 5, "{case}: {}", run.output);
-        assert_closing_counts(&run.output, &counts);
-    }
+    let closing_line = closing_line_of_five_games(&pack, &[]);
+
+    assert_closing_counts(&closing_line, &counts);
+}
+
+/// Games stopped at the limit and failed games are counted apart: five of each give two different
+/// closing lines.
+#[test]
+fn the_closing_line_tells_stopped_games_from_failed_ones() {
+    let playable = write_pack("closing_line_stopped", &small_war());
+    let unplayable = write_pack("closing_line_failed", &unplayable_scenario());
+
+    let stopped = closing_line_of_five_games(&playable, &["--round-limit", "1"]);
+    let failed = closing_line_of_five_games(&unplayable, &[]);
+
+    assert_closing_counts(&stopped, &[5, 5]);
+    assert_closing_counts(&failed, &[5, 5]);
+    assert_ne!(stopped, failed);
 }
 
 /// A game that reached the requested limit says so and is no failure.
@@ -180,7 +199,7 @@ fn assert_shows_digest(line: &str, digest: &RoundDigest) {
         digest.allied_ground_attacks.to_string(),
         digest.axis_ground_attacks.to_string(),
     ];
-    numbers_besides(line, &numbers);
+    assert_shows_numbers(line, &numbers);
     for nation in &digest.capitulations {
         let name = match nation {
             NationId::Major { id } => id.as_str(),

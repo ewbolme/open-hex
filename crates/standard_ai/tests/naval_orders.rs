@@ -12,8 +12,9 @@ use common::scenario::{
     UK_MAIN, add_city, add_port_ship, add_power, add_task_force, add_theater, at, front_bundle,
     give_hexes, hex_mut, link_sea_zones, make_sea, materials, rectangle, set_peace, slug, start,
 };
+use scenario_schema::NavalShipPlacement;
 use sim_core::{
-    ConvoyMissionKind, ConvoyRouteDef, HexCoord, NavalAirAction, ScenarioBundle, ShipId,
+    BPS_SCALE, ConvoyMissionKind, ConvoyRouteDef, HexCoord, NavalAirAction, ScenarioBundle, ShipId,
     TurnAction, hex_distance,
 };
 use standard_ai::play_power_turn;
@@ -385,19 +386,31 @@ fn a_task_force_without_a_sea_route_gets_no_duty() {
     assert_eq!(ship_ids, [slug("reserve")]);
 }
 
-/// On a wide map the same submarine raids the hostile route only from within the raid reach.
+/// On a wide map a submarine raids the hostile route from exactly the raid reach and not from one hex
+/// farther, whether it is at sea or in port.
 #[test]
-fn a_hostile_route_beyond_the_raid_reach_is_left_alone() {
-    let nearest_route_hex = at(40, 5);
-    let (within, beyond) = (at(28, 5), at(4, 5));
-    assert!(hex_distance(within, nearest_route_hex) < CONVOY_RAID_REACH_DISTANCE);
-    assert!(hex_distance(beyond, nearest_route_hex) > CONVOY_RAID_REACH_DISTANCE);
-
-    for (case, sea_hex, raids) in [("within", within, true), ("beyond", beyond, false)] {
+fn a_hostile_route_is_raided_only_up_to_the_raid_reach() {
+    let limit = CONVOY_RAID_REACH_DISTANCE;
+    for (case, is_in_port, submarine_hex, distance) in [
+        ("at sea, at the limit", false, at(16, 5), limit),
+        ("at sea, one hex beyond", false, at(15, 5), limit + 1),
+        ("in port, at the limit", true, at(16, 3), limit),
+        ("in port, one hex beyond", true, at(15, 3), limit + 1),
+    ] {
+        let route_sea = rectangle(at(40, 4), at(47, 7)).into_iter();
+        let nearest = route_sea.map(|hex| hex_distance(submarine_hex, hex)).min();
+        assert_eq!(nearest, Some(distance), "fixture: {case}");
         let mut bundle = two_seas(48);
-        add_task_force(&mut bundle, "raider", SUBMARINE, UK_MAIN, sea_hex);
+        if is_in_port {
+            add_port(&mut bundle, "uk", submarine_hex);
+            add_port_ship(&mut bundle, "raider", SUBMARINE, UK_MAIN, submarine_hex);
+        } else {
+            add_task_force(&mut bundle, "raider", SUBMARINE, UK_MAIN, submarine_hex);
+        }
+
         let orders = orders_of_uk_main(bundle);
-        assert_eq!(!orders.is_empty(), raids, "{case}: {orders:?}");
+
+        assert_eq!(!orders.is_empty(), distance == limit, "{case}: {orders:?}");
     }
 }
 
@@ -412,6 +425,44 @@ fn an_unsuitable_ship_gets_no_duty() {
     for (case, bundle) in [("in port", in_port), ("at sea", at_sea)] {
         assert_eq!(orders_of_uk_main(bundle), [], "{case}");
     }
+}
+
+/// A task force of transports only is not free for the escort duty, so it does not keep the
+/// destroyer in port from forming one.
+#[test]
+fn transports_at_sea_do_not_stop_the_assembly_of_an_escort() {
+    let mut bundle = two_seas_without_hostile_route();
+    add_task_force(&mut bundle, "transports", TRANSPORT, UK_MAIN, at(4, 5));
+    add_port_ship(&mut bundle, "reserve", DESTROYER, UK_MAIN, PLYMOUTH);
+
+    let orders = orders_of_uk_main(bundle);
+
+    let (_, ship_ids, _) = only_assembly(&orders);
+    assert_eq!(ship_ids, [slug("reserve")]);
+}
+
+/// One destroyer makes a task force fit to escort, although the transport beside it comes first.
+#[test]
+fn one_suitable_ship_is_enough_for_a_duty() {
+    let mut bundle = two_seas_without_hostile_route();
+    add_task_force(&mut bundle, "fleet", DESTROYER, UK_MAIN, at(4, 5));
+    let transport = NavalShipPlacement {
+        unit_type_id: slug(TRANSPORT),
+        hp_bps: BPS_SCALE,
+    };
+    let fleet = bundle.oob.task_forces.get_mut("fleet").expect("fixture");
+    fleet.ships.insert(slug("a_transport"), transport);
+    let first_ship = fleet.ships.first_key_value().expect("fixture").0;
+    assert_eq!(first_ship.as_str(), "a_transport", "fixture");
+
+    assert_eq!(
+        orders_of_uk_main(bundle),
+        [convoy_mission(
+            "fleet",
+            ALLIED_ROUTE,
+            ConvoyMissionKind::Escort
+        )]
+    );
 }
 
 /// At peace task forces stay where they are and ships stay in port.

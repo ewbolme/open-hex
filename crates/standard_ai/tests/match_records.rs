@@ -1,13 +1,12 @@
 //! What the record of a game counts and keeps: counters, activity per power, capitulations, round
-//! digests and the step log (design §2.2.5, `MatchSummary`, invariant INV-2).
+//! digests and the step log (design §2.2.5, `MatchSummary`, invariant INV-2). The comparison with the
+//! reports of a game played by hand is in `match_report_totals.rs`.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use std::collections::BTreeMap;
-
-use common::planning::{is_research, turn_options};
+use common::planning::{is_ground_attack, is_production_order, is_research};
 use common::scenario::{
     MATCH_SEED, add_decision, add_event, add_power, add_theater, at, attacking_britain_bundle,
     major_nation, make_sea, match_job, rectangle, set_peace, short_war, small_war, start,
@@ -15,10 +14,9 @@ use common::scenario::{
 };
 use fog_of_war::SimulationEngine;
 use scenario_schema::EventEffect;
-use sim_core::{EconomyAction, GroundAction, NationId, PlayableSide, ScenarioBundle, TurnAction};
+use sim_core::{NationId, PlayableSide, ScenarioBundle, TurnAction};
 use standard_ai::{
-    CapitulationRecord, MatchOptions, MatchOutcome, MatchSummary, PowerActivity, play_power_turn,
-    run_match,
+    CapitulationRecord, MatchOptions, MatchOutcome, MatchSummary, PowerActivity, run_match,
 };
 use turn_engine::{ReplayStep, replay_from_static_scenario};
 
@@ -54,16 +52,6 @@ fn kept_actions(summary: &MatchSummary) -> Vec<&TurnAction> {
 fn count_actions(summary: &MatchSummary, is_counted: fn(&TurnAction) -> bool) -> u64 {
     let actions = kept_actions(summary).into_iter();
     actions.filter(|action| is_counted(action)).count() as u64
-}
-
-/// Tells whether `action` is a ground attack.
-fn is_ground_attack(action: &TurnAction) -> bool {
-    matches!(
-        action,
-        TurnAction::Ground {
-            action: GroundAction::AttackHex { .. }
-        }
-    )
 }
 
 /// The record repeats the identifier and the seed of its job.
@@ -136,12 +124,7 @@ fn activity_of_the_powers_adds_up_to_the_game() {
     );
     assert_eq!(
         total(|activity| activity.production_orders),
-        count_actions(&summary, |action| matches!(
-            action,
-            TurnAction::Economy {
-                action: EconomyAction::QueueProduction { .. }
-            }
-        ))
+        count_actions(&summary, is_production_order)
     );
     assert_eq!(
         total(|activity| activity.research_investments),
@@ -325,71 +308,4 @@ fn the_last_digest_shows_the_final_scores() {
         Some(last_digest.axis_victory_points),
         summary.axis_victory_points
     );
-}
-
-/// What the reports of one game add up to, and the ground attacks of each power.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct ReportTotals {
-    dropped_candidates: u64,
-    degraded_objectives: u64,
-    ground_attacks: BTreeMap<String, u64>,
-}
-
-/// Plays `rounds` rounds on `bundle` turn by turn and adds up the reports.
-fn totals_of_reports(bundle: ScenarioBundle, rounds: u32) -> ReportTotals {
-    let mut engine = start(bundle);
-    let mut totals = ReportTotals::default();
-    while engine.turn() <= rounds {
-        let report = play_power_turn(&mut engine, &turn_options()).expect("the turn is played");
-        engine.end_turn().expect("the turn ends");
-        totals.dropped_candidates += u64::from(report.dropped_candidates);
-        totals.degraded_objectives += u64::from(report.degraded_objectives);
-        let is_attack = |step: &&ReplayStep| matches!(step, ReplayStep::Action(action) if is_ground_attack(action));
-        let power = report.major_power_id.as_str().to_owned();
-        *totals.ground_attacks.entry(power).or_default() +=
-            report.steps.iter().filter(is_attack).count() as u64;
-    }
-    totals
-}
-
-/// Builds the small war without fuel for the British wing, whose order the executor must give up,
-/// and with a decision that hands London, where the planned units are to arrive, to Germany.
-fn war_with_refusals() -> ScenarioBundle {
-    let mut bundle = small_war();
-    let stock = bundle.economy.initial_stockpiles.get_mut("uk");
-    stock.expect("fixture: the power has a stock").fuel = 0;
-    let cede_london = EventEffect::TransferHexes {
-        hexes: vec![at(0, 0)],
-        new_owner: major_nation("germany"),
-    };
-    add_decision(&mut bundle, "aid_offer", "uk", vec![cede_london]);
-    bundle
-}
-
-/// The record adds up what the reports of its power turns say, as a game played by hand shows.
-#[test]
-fn a_record_adds_up_the_reports_of_its_power_turns() {
-    let by_hand = totals_of_reports(war_with_refusals(), 2);
-    assert!(by_hand.dropped_candidates > 0, "{by_hand:?}");
-    assert!(by_hand.degraded_objectives > 0, "{by_hand:?}");
-
-    let options = MatchOptions {
-        round_limit: Some(2),
-        ..MatchOptions::default()
-    };
-    let summary = run_match(&match_job(war_with_refusals(), MATCH_SEED), &options);
-
-    let recorded = ReportTotals {
-        dropped_candidates: summary.dropped_candidates,
-        degraded_objectives: summary.degraded_objectives,
-        ground_attacks: summary
-            .power_activity
-            .iter()
-            .map(|activity| {
-                let power = activity.major_power_id.as_str().to_owned();
-                (power, activity.ground_attacks)
-            })
-            .collect(),
-    };
-    assert_eq!(recorded, by_hand);
 }

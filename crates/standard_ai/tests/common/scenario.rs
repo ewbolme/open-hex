@@ -8,6 +8,7 @@ use std::fmt::Debug;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use fog_of_war::{SimulationEngine, TurnExecutionStage};
 use scenario_schema::{
     AirWingPlacement, CanonicalHexOverride, CommandNodeDef, DecisionOptionDef, DecisionSpec,
     DeclarativeEventDef, EconomySpec, EventEffect, FactionsSpec, GroundUnitPlacement, MapBundle,
@@ -288,6 +289,19 @@ pub fn match_job(bundle: ScenarioBundle, seed: u64) -> MatchJob {
 pub fn start(bundle: ScenarioBundle) -> TurnEngine {
     TurnEngine::from_scenario(bundle, MATCH_SEED)
         .expect("fixture: the small scenario starts a game")
+}
+
+/// Starts a game on `bundle` and brings it to `stage`.
+pub fn engine_in_stage(bundle: ScenarioBundle, stage: TurnExecutionStage) -> TurnEngine {
+    let mut engine = start(bundle);
+    if stage != TurnExecutionStage::TurnStart {
+        engine.begin_stage2().expect("fixture: the stage opens");
+    }
+    if stage == TurnExecutionStage::LiveExecution {
+        let _ = engine.finish_stage2().expect("fixture: the stage closes");
+    }
+    assert_eq!(engine.stage(), stage, "fixture");
+    engine
 }
 
 /// Checks `bundle` and returns the form that match jobs hold.

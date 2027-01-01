@@ -12,34 +12,21 @@ use common::catalog::INFANTRY;
 use common::planning::{is_decision_or_economy, is_research, turn_options};
 use common::scenario::{
     MATCH_SEED, UK_MAIN, add_city, add_decision, add_event, add_ground_unit, add_theater, at,
-    attacking_britain_bundle, front_bundle, major_nation, set_peace, slug, small_war, start,
-    static_scenario,
+    attacking_britain_bundle, engine_in_stage, front_bundle, major_nation, set_peace, slug,
+    small_war, start, static_scenario,
 };
 use common::standing_orders::{high_command_summary, standing_order};
 use common::watched_engine::{EngineCall, WatchedEngine};
 use fog_of_war::{SimulationEngine, TurnExecutionStage};
 use scenario_schema::EventEffect;
-use sim_core::{CampaignAction, GroundAction, PlayableSide, ScenarioBundle, TurnAction};
+use sim_core::{CampaignAction, GroundAction, PlayableSide, TurnAction};
 use standard_ai::{PowerTurnReport, StandardAiErrorCode, TurnOptions, play_power_turn};
 use tactical_executor::OperationalPosture;
-use turn_engine::{ReplayStep, TurnEngine, replay_from_static_scenario};
+use turn_engine::{ReplayStep, replay_from_static_scenario};
 
 /// Plays the active power's turn and returns the report.
 fn play(engine: &mut impl SimulationEngine) -> PowerTurnReport {
     play_power_turn(engine, &turn_options()).expect("the turn is played")
-}
-
-/// Starts a game on `bundle` and brings it to `stage`.
-fn engine_in_stage(bundle: ScenarioBundle, stage: TurnExecutionStage) -> TurnEngine {
-    let mut engine = start(bundle);
-    if stage != TurnExecutionStage::TurnStart {
-        engine.begin_stage2().expect("fixture: the stage opens");
-    }
-    if stage == TurnExecutionStage::LiveExecution {
-        let _ = engine.finish_stage2().expect("fixture: the stage closes");
-    }
-    assert_eq!(engine.stage(), stage, "fixture");
-    engine
 }
 
 /// Lists the stage changes among `steps`, in order.

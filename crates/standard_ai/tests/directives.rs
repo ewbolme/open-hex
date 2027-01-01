@@ -13,9 +13,10 @@ use common::scenario::{
     UK_MAIN, add_ground_unit, add_theater, at, duel, front_bundle, give_hexes, hex_mut, make_sea,
     set_peace, slug, start,
 };
-use sim_core::{RoleArchetype, ScenarioBundle, hex_distance};
+use sim_core::{RoleArchetype, RoleBindingDef, RoleTopology, ScenarioBundle, hex_distance};
 use standard_ai::{PlannerInput, TheaterDirectivePlan, plan_theater};
 use tactical_executor::OperationalPosture;
+use turn_engine::TurnEngine;
 
 /// Names the theatres that the plan marks as the main effort.
 fn main_efforts(plan: &TheaterDirectivePlan) -> Vec<&str> {
@@ -197,17 +198,26 @@ fn equal_scores_are_broken_by_a_repeatable_draw_from_the_seed() {
     assert_eq!(drawn.len(), 2, "{drawn:?}");
 }
 
+/// Copies the staff topology of a running game with only the British roles that `is_kept` accepts.
+fn topology_with_british_roles(
+    engine: &TurnEngine,
+    is_kept: fn(&RoleBindingDef) -> bool,
+) -> RoleTopology {
+    let mut role_topology = planner_input(engine).role_topology.clone();
+    let britain = role_topology.major_powers.get_mut("uk").expect("fixture");
+    britain.roles.retain(|_, binding| is_kept(binding));
+    role_topology
+}
+
 /// A theatre whose commander role the topology does not bind gets an identifier that is no role of
 /// the power and that `plan_theater` accepts.
 #[test]
 fn a_theatre_without_commander_gets_a_derived_role() {
     let engine = start(duel(at(12, 0), 10_000, None));
-    let mut role_topology = engine_topology(&engine);
-    let britain = role_topology.major_powers.get_mut("uk").expect("fixture");
-    britain
-        .roles
-        .retain(|_, binding| binding.command_node_id.as_str() != UK_MAIN);
-    let bound_roles = britain.roles.clone();
+    let role_topology = topology_with_british_roles(&engine, |binding| {
+        binding.command_node_id.as_str() != UK_MAIN
+    });
+    let bound_roles = &role_topology.major_powers["uk"].roles;
     let input = PlannerInput {
         role_topology: &role_topology,
         ..planner_input(&engine)
@@ -228,22 +238,15 @@ fn a_theatre_without_commander_gets_a_derived_role() {
 #[test]
 fn a_power_without_a_high_command_role_draws_its_main_effort() {
     let engine = start(two_equal_theaters());
-    let mut role_topology = engine_topology(&engine);
-    let britain = role_topology.major_powers.get_mut("uk").expect("fixture");
-    britain
-        .roles
-        .retain(|_, binding| binding.archetype != RoleArchetype::HighCommand);
+    let role_topology = topology_with_british_roles(&engine, |binding| {
+        binding.archetype != RoleArchetype::HighCommand
+    });
     let input = PlannerInput {
         role_topology: &role_topology,
         ..planner_input(&engine)
     };
 
     assert_eq!(main_efforts(&directives_for(&input)).len(), 1);
-}
-
-/// Copies the staff topology of a running game.
-fn engine_topology(engine: &turn_engine::TurnEngine) -> sim_core::RoleTopology {
-    planner_input(engine).role_topology.clone()
 }
 
 /// A main effort needs a score: with two targets the one with victory points beats a nearer one.
