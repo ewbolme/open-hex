@@ -2,6 +2,7 @@
 
 mod arguments;
 mod entry_argument;
+mod merge_command;
 mod play_command;
 mod play_report;
 mod report;
@@ -18,6 +19,7 @@ use std::io::{self, Write};
 use clap::{Parser, Subcommand};
 
 use self::arguments::{BuildArguments, GameArguments};
+use self::merge_command::MergeArguments;
 use self::play_command::PlayArguments;
 use self::score_command::ScoreArguments;
 use self::seat_command::SeatArguments;
@@ -52,6 +54,8 @@ enum Command {
     Tournament(TournamentArguments),
     /// Score saved records against a milestone file.
     Score(ScoreArguments),
+    /// Build one tournament table from saved records, without playing.
+    Merge(MergeArguments),
     /// Build the seat program of a revision and print its path.
     Build(BuildArguments),
     /// Serve one game as a seat over standard input and output. Started by the gym, not by people.
@@ -68,6 +72,7 @@ pub fn run(arguments: &Arguments) -> u8 {
         Command::Play(play) => play_command::run(play),
         Command::Tournament(tournament) => tournament_command::run(tournament),
         Command::Score(score) => score_command::run(score),
+        Command::Merge(merge) => merge_command::run(merge),
         Command::Build(build) => run_build(build),
         Command::Seat(seat) => seat_command::run(seat),
     };

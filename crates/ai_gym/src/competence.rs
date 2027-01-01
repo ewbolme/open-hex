@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sim_core::{MajorPowerId, NationId};
 
 use crate::error::{GymError, GymErrorCode};
-use crate::expectations::CompetenceThresholds;
+use crate::expectations::{CompetenceThresholds, Expectations};
 use crate::record::GameRecord;
 
 /// Measures of one major power over one game.
@@ -114,4 +114,21 @@ pub fn check_competence(
         .iter()
         .flat_map(|measures| checks::check_power(measures, thresholds, record.final_round))
         .collect())
+}
+
+/// Applies the checks of [`check_competence`] with the thresholds of `expectations`; without
+/// thresholds there is no result.
+///
+/// # Errors
+///
+/// Returns the error of [`check_competence`].
+pub(crate) fn check_expected_competence(
+    record: &GameRecord,
+    expectations: &Expectations,
+) -> Result<Option<Vec<CompetenceResult>>, GymError> {
+    expectations
+        .competence
+        .as_ref()
+        .map(|thresholds| check_competence(record, thresholds))
+        .transpose()
 }

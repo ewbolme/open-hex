@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use ai_gym::{
     Capitulation, ControlChange, GameOutcome, GameRecord, HexSide, LostUndefended, PowerRound,
-    RoundRow, SeatFaultKind, VictoryHex,
+    RoundRow, SeatDescription, SeatFaultKind, VictoryHex,
 };
 use sim_core::{HexCoord, NationId, PlayableSide};
 
 use super::games::{ALLIED_ENTRY, AXIS_ENTRY, fault};
 use super::scenario::{
     BELGIUM, BERLIN, BRUSSELS, GERMANY, LONDON, MATCH_SEED, OSTEND, SCENARIO_ID, UK, major, minor,
-    slug,
+    slug, small_war, static_scenario,
 };
 use super::scratch::ScratchDirectory;
 
@@ -59,6 +59,39 @@ pub fn quiet_record(final_round: u32) -> GameRecord {
         steps: None,
         snapshots: None,
     }
+}
+
+/// Builds the record of a game of a tournament on the small war that the Allies won, between seats
+/// of AI version 1 without a commit.
+pub fn tournament_record(allies: &str, axis: &str, seed: u64) -> GameRecord {
+    let bundle_hash = static_scenario(small_war()).bundle_hash().to_hex();
+    let seat = |entry_name: &str| SeatDescription {
+        entry_name: entry_name.to_owned(),
+        ai_version: 1,
+        scenario_bundle_hash: bundle_hash.clone(),
+        protocol: 1,
+        state_hash: "ef".repeat(32),
+        baseline_commit: None,
+        entry_commit: None,
+    };
+    GameRecord {
+        seed,
+        allies_entry: allies.to_owned(),
+        axis_entry: axis.to_owned(),
+        allies: Some(seat(allies)),
+        axis: Some(seat(axis)),
+        scenario_bundle_hash: bundle_hash.clone(),
+        ..quiet_record(1)
+    }
+}
+
+/// Builds the records of every game between `entries` on `seed`.
+pub fn tournament_records(entries: &[&str], seed: u64) -> Vec<GameRecord> {
+    entries
+        .iter()
+        .flat_map(|allies| entries.iter().map(move |axis| (allies, axis)))
+        .map(|(allies, axis)| tournament_record(allies, axis, seed))
+        .collect()
 }
 
 /// Saves `record` as the file `name` in `directory`.

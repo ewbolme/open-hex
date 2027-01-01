@@ -76,6 +76,25 @@ pub struct GameRecord {
     pub snapshots: Option<Vec<MapSnapshot>>,
 }
 
+impl GameRecord {
+    /// Checks that the game was played on the scenario with `bundle_hash`, the one that the user
+    /// named.
+    ///
+    /// # Errors
+    ///
+    /// Returns the problem in words, which the caller completes with the name of the record.
+    pub(crate) fn check_scenario(&self, bundle_hash: &str) -> Result<(), String> {
+        if self.scenario_bundle_hash == bundle_hash {
+            return Ok(());
+        }
+        Err(format!(
+            "it is of another scenario, {} with the bundle hash {}, while --scenario has \
+             {bundle_hash}",
+            self.scenario_id, self.scenario_bundle_hash
+        ))
+    }
+}
+
 /// How a game ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

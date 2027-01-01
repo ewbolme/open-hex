@@ -17,7 +17,8 @@
 //! In a game of the gym a referee ([`play_game`]) holds the one authoritative engine and two
 //! [`Seat`]s each play the power turns of one side. The referee keeps a [`GameRecord`], which is
 //! scored against history milestones ([`score_history`]) and measured for competence
-//! ([`measure_competence`]). [`run_tournament`] compares versions.
+//! ([`measure_competence`]). [`run_tournament`] compares versions, and
+//! [`table_from_records`] builds the same table from saved records.
 //!
 //! The crate is native only: on `wasm32` it is empty.
 
@@ -76,6 +77,6 @@ pub use seat::{
 pub use seat_builder::{Baseline, BuiltSeat, build_seat, resolve_baseline};
 pub use tournament::{
     CompetenceFailure, CompetenceTally, ExcludedEntry, ForfeitCount, GameLine, HistoryCount,
-    IncompleteGame, MilestoneTally, PairingResult, SeedMargin, SelfPlayResult, TournamentEntry,
-    TournamentPlan, TournamentTable, run_tournament,
+    IncompleteGame, MilestoneTally, MissingGame, PairingResult, SeedMargin, SelfPlayResult,
+    TournamentEntry, TournamentPlan, TournamentTable, run_tournament, table_from_records,
 };

@@ -2,37 +2,46 @@
 
 use sim_core::PlayableSide;
 
+use super::assembly::{FinishedGame, ai_version, incomplete_games};
 use super::schedule::Schedule;
-use super::{
-    CompetenceFailure, CompetenceTally, FinishedGame, MilestoneTally, SelfPlayResult, ai_version,
-    incomplete_games,
+use super::table::{
+    CompetenceFailure, CompetenceTally, MilestoneTally, MissingGame, SelfPlayResult,
 };
 use crate::competence::CompetenceResult;
 use crate::count::count;
 use crate::expectations::Expectations;
 
-/// Works out the self-play of every entry of `schedule` that has any from the `games` of the run.
+/// Works out the self-play of every entry of `schedule` that has any from its finished `games` and its
+/// `missing` ones.
 pub(super) fn self_play_results(
     schedule: &Schedule<'_>,
     games: &[FinishedGame],
+    missing: &[MissingGame],
     expectations: Option<&Expectations>,
 ) -> Vec<SelfPlayResult> {
     schedule
         .self_players()
+        .iter()
         .map(|entry| {
             let own_games: Vec<&FinishedGame> = games
                 .iter()
-                .filter(|game| game.line.allies == entry && game.line.axis == entry)
+                .filter(|game| game.line.allies == *entry && game.line.axis == *entry)
                 .collect();
             SelfPlayResult {
                 ai_version: ai_version(entry, games),
+                missing: missing
+                    .iter()
+                    .filter(|game| game.allies == *entry && game.axis == *entry)
+                    .cloned()
+                    .collect(),
                 ..self_play_result(entry, &own_games, expectations)
             }
         })
         .collect()
 }
 
-/// Works out the self-play of `entry` from `games`, without its AI version.
+/// Works out the self-play of `entry` from its finished `games`, without its AI version and its
+/// missing games.
 fn self_play_result(
     entry: &str,
     games: &[&FinishedGame],
@@ -62,6 +71,7 @@ fn self_play_result(
             .then(|| CompetenceTally::of(checks_of(&complete).map(|(_, check)| check))),
         competence_failures: failed_checks(&complete),
         incomplete: incomplete_games(games),
+        missing: Vec::new(),
     }
 }
 

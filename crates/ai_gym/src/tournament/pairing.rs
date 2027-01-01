@@ -2,33 +2,47 @@
 
 use std::collections::BTreeMap;
 
+use super::assembly::{FinishedGame, incomplete_games};
 use super::schedule::Schedule;
-use super::{FinishedGame, GameLine, PairingResult, SeedMargin, incomplete_games};
+use super::table::{GameLine, MissingGame, PairingResult, SeedMargin};
 use crate::count::count;
 use crate::record::GameOutcome;
 
-/// Works out every pairing of `schedule` from the `games` of the run.
+/// Works out every pairing of `schedule` from its finished `games` and its `missing` ones.
 pub(super) fn pairing_results(
     schedule: &Schedule<'_>,
     games: &[FinishedGame],
+    missing: &[MissingGame],
 ) -> Vec<PairingResult> {
     schedule
         .pairs()
+        .iter()
         .map(|[first, second]| {
+            let is_between_them = |allies: &str, axis: &str| {
+                [allies, axis] == [*first, *second] || [allies, axis] == [*second, *first]
+            };
             let pairing_games: Vec<&FinishedGame> = games
                 .iter()
-                .filter(|game| {
-                    let seats = [game.line.allies.as_str(), game.line.axis.as_str()];
-                    seats == [first, second] || seats == [second, first]
-                })
+                .filter(|game| is_between_them(&game.line.allies, &game.line.axis))
                 .collect();
-            pairing_result(first, second, &pairing_games)
+            let pairing_missing = missing
+                .iter()
+                .filter(|game| is_between_them(&game.allies, &game.axis))
+                .cloned()
+                .collect();
+            pairing_result(first, second, &pairing_games, pairing_missing)
         })
         .collect()
 }
 
-/// Works out the pairing of `first` and `second` from the `games` between them.
-fn pairing_result(first: &str, second: &str, games: &[&FinishedGame]) -> PairingResult {
+/// Works out the pairing of `first` and `second` from the finished `games` between them and the `missing`
+/// ones.
+fn pairing_result(
+    first: &str,
+    second: &str,
+    games: &[&FinishedGame],
+    missing: Vec<MissingGame>,
+) -> PairingResult {
     let complete: Vec<&GameLine> = games
         .iter()
         .map(|game| &game.line)
@@ -58,8 +72,9 @@ fn pairing_result(first: &str, second: &str, games: &[&FinishedGame]) -> Pairing
         seed_margin_min: margins().min(),
         seed_margin_max: margins().max(),
         seed_margins,
-        valid: incomplete.is_empty(),
+        valid: incomplete.is_empty() && missing.is_empty(),
         incomplete,
+        missing,
     }
 }
 

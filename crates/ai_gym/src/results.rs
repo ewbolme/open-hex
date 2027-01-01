@@ -4,7 +4,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::competence::{CompetenceResult, PowerCompetence, check_competence, measure_competence};
+use crate::competence::{
+    CompetenceResult, PowerCompetence, check_expected_competence, measure_competence,
+};
 use crate::error::{GymError, GymErrorCode};
 use crate::expectations::Expectations;
 use crate::history::{HistoryScore, score_history};
@@ -66,18 +68,10 @@ impl ScoreResult {
             let message = format!("record {}: {problem}", file.display());
             GymError::new(GymErrorCode::BadArguments, message)
         };
-        if record.scenario_bundle_hash != scenario_bundle_hash {
-            return Err(refuse(format!(
-                "it is of another scenario, {} with the bundle hash {}, while --scenario has \
-                 {scenario_bundle_hash}",
-                record.scenario_id, record.scenario_bundle_hash
-            )));
-        }
-        let checks = expectations
-            .competence
-            .as_ref()
-            .map(|thresholds| check_competence(&record, thresholds))
-            .transpose()
+        record
+            .check_scenario(scenario_bundle_hash)
+            .map_err(&refuse)?;
+        let checks = check_expected_competence(&record, expectations)
             .map_err(|error| refuse(error.message))?;
         Ok(Self {
             file: file.display().to_string(),

@@ -3,7 +3,7 @@
 use crate::record::GameOutcome;
 use crate::seat::SeatFault;
 use crate::sides::side_name;
-use crate::tournament::{GameLine, IncompleteGame};
+use crate::tournament::{GameLine, IncompleteGame, MissingGame};
 
 /// Most characters of a text from a seat or the compiler that a report repeats.
 const MAX_FOREIGN_TEXT: usize = 500;
@@ -104,6 +104,14 @@ pub(crate) fn incomplete_sentence(game: &IncompleteGame) -> String {
     };
     format!(
         "incomplete: {}, {end}",
+        game_name(&game.allies, &game.axis, game.seed)
+    )
+}
+
+/// Names a game that no record holds.
+pub(crate) fn missing_sentence(game: &MissingGame) -> String {
+    format!(
+        "missing: {}, no record holds this game",
         game_name(&game.allies, &game.axis, game.seed)
     )
 }

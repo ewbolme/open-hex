@@ -82,9 +82,11 @@ pub struct PairingResult {
     pub seed_margin_min: Option<i64>,
     /// Highest seed margin.
     pub seed_margin_max: Option<i64>,
-    /// Games that are not complete.
+    /// Games that were played and are not complete.
     pub incomplete: Vec<IncompleteGame>,
-    /// Whether every game was complete; otherwise the margin proves nothing.
+    /// Games that no record holds. A tournament that was just played has none.
+    pub missing: Vec<MissingGame>,
+    /// Whether every game was complete and none is missing; otherwise the margin proves nothing.
     pub valid: bool,
 }
 
@@ -118,8 +120,10 @@ pub struct SelfPlayResult {
     pub competence_checks: Option<CompetenceTally>,
     /// Checks that applied and did not pass.
     pub competence_failures: Vec<CompetenceFailure>,
-    /// Games that are not complete.
+    /// Games that were played and are not complete.
     pub incomplete: Vec<IncompleteGame>,
+    /// Games that no record holds. A tournament that was just played has none.
+    pub missing: Vec<MissingGame>,
 }
 
 /// Counts of competence checks.
@@ -134,7 +138,7 @@ pub struct CompetenceTally {
     pub not_applicable: u32,
 }
 
-/// A game that is not complete.
+/// A game that was played and is not complete.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IncompleteGame {
@@ -146,6 +150,18 @@ pub struct IncompleteGame {
     pub axis: String,
     /// How the game ended.
     pub outcome: GameOutcome,
+}
+
+/// A game that the entries and seeds of a table call for and no record holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissingGame {
+    /// Match seed.
+    pub seed: u64,
+    /// Entry that was to play the Allies.
+    pub allies: String,
+    /// Entry that was to play the Axis.
+    pub axis: String,
 }
 
 /// In how many games a milestone was met.
@@ -230,6 +246,24 @@ pub struct ForfeitCount {
     pub code: Option<String>,
     /// Games.
     pub games: u32,
+}
+
+impl TournamentTable {
+    /// Tells whether the table holds all that was asked for: every entry played, every game is
+    /// there and complete, and every record was written.
+    pub(crate) fn is_delivered(&self) -> bool {
+        self.excluded.is_empty()
+            && self.unwritten_records.is_empty()
+            && self.games.iter().all(|game| game.outcome.is_complete())
+            && self
+                .pairings
+                .iter()
+                .all(|pairing| pairing.missing.is_empty())
+            && self
+                .self_play
+                .iter()
+                .all(|result| result.missing.is_empty())
+    }
 }
 
 impl CompetenceTally {

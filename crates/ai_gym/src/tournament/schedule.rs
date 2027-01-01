@@ -1,69 +1,76 @@
-//! Which games a tournament plays (design §2.2.4).
+//! Which games a tournament calls for (design §2.2.4).
 
-use crate::contestant::Contestant;
 use crate::error::{GymError, GymErrorCode};
-use crate::run::Seating;
-use crate::tournament::TournamentPlan;
+use crate::record::GameRecord;
 
 /// The games of a tournament and how they belong together.
-pub(super) struct Schedule<'run> {
+pub(super) struct Schedule<'names> {
     /// The seeds in ascending order.
     seeds: Vec<u64>,
-    /// Pairs of different entries, in the order of the plan.
-    pairs: Vec<[&'run Contestant; 2]>,
-    /// Entries that play against themselves, in the order of the plan.
-    self_players: Vec<&'run Contestant>,
+    /// Pairs of different entries, in the order of the entries.
+    pairs: Vec<[&'names str; 2]>,
+    /// Entries that play against themselves, in the order of the entries.
+    self_players: Vec<&'names str>,
     /// Every game by Allied entry, Axis entry and seed.
-    games: Vec<Seating<'run>>,
+    games: Vec<ScheduledGame<'names>>,
 }
 
-/// Checks that the candidate of `plan` is one of its entries.
+/// One game by the names of its entries. Games are ordered by Allied entry, Axis entry and seed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ScheduledGame<'names> {
+    /// Entry that plays the Allies.
+    pub(super) allies: &'names str,
+    /// Entry that plays the Axis.
+    pub(super) axis: &'names str,
+    /// Match seed.
+    pub(super) seed: u64,
+}
+
+impl<'record> ScheduledGame<'record> {
+    /// Names the game of `record`.
+    pub(super) fn of(record: &'record GameRecord) -> Self {
+        Self {
+            allies: &record.allies_entry,
+            axis: &record.axis_entry,
+            seed: record.seed,
+        }
+    }
+}
+
+/// Checks that the `candidate`, when there is one, is among the entries with `names`.
 ///
 /// # Errors
 ///
 /// Returns `BadArguments` with the name of the candidate.
-pub(super) fn check_candidate(plan: &TournamentPlan) -> Result<(), GymError> {
-    let Some(candidate) = &plan.candidate else {
-        return Ok(());
-    };
-    if plan.entries.iter().any(|entry| entry.name == *candidate) {
-        return Ok(());
+pub(super) fn check_candidate(candidate: Option<&str>, names: &[&str]) -> Result<(), GymError> {
+    match candidate {
+        Some(candidate) if !names.contains(&candidate) => {
+            let message = format!(
+                "--candidate: no entry is named `{candidate}`; the entries are {}",
+                names.join(", ")
+            );
+            Err(GymError::new(GymErrorCode::BadArguments, message))
+        }
+        _ => Ok(()),
     }
-    let names: Vec<&str> = plan
-        .entries
-        .iter()
-        .map(|entry| entry.name.as_str())
-        .collect();
-    let message = format!(
-        "--candidate: no entry is named `{candidate}`; the entries are {}",
-        names.join(", ")
-    );
-    Err(GymError::new(GymErrorCode::BadArguments, message))
 }
 
-impl<'run> Schedule<'run> {
-    /// Lists the games of `plan` between `contestants`, its entries that could be built.
-    pub(super) fn new(plan: &TournamentPlan, contestants: &'run [Contestant]) -> Self {
-        let is_wanted = |contestant: &Contestant| {
-            plan.candidate
-                .as_ref()
-                .is_none_or(|candidate| contestant.name() == candidate)
-        };
-        let pairs: Vec<[&Contestant; 2]> = (1..)
-            .zip(contestants)
-            .flat_map(|(next, first)| {
-                contestants
-                    .iter()
-                    .skip(next)
-                    .map(move |second| [first, second])
-            })
-            .filter(|pair| pair.iter().any(|contestant| is_wanted(contestant)))
+impl<'names> Schedule<'names> {
+    /// Lists the games between the entries with `names` on `seeds`: all of them, or only those of
+    /// the `candidate`.
+    pub(super) fn new(names: &[&'names str], seeds: &[u64], candidate: Option<&str>) -> Self {
+        let is_wanted = |name: &str| candidate.is_none_or(|candidate| name == candidate);
+        let pairs: Vec<[&str; 2]> = (1..)
+            .zip(names)
+            .flat_map(|(next, first)| names.iter().skip(next).map(move |second| [*first, *second]))
+            .filter(|pair| pair.iter().any(|name| is_wanted(name)))
             .collect();
-        let self_players: Vec<&Contestant> = contestants
+        let self_players: Vec<&str> = names
             .iter()
-            .filter(|contestant| is_wanted(contestant))
+            .copied()
+            .filter(|name| is_wanted(name))
             .collect();
-        let mut seeds = plan.seeds.clone();
+        let mut seeds = seeds.to_vec();
         seeds.sort_unstable();
         seeds.dedup();
 
@@ -71,17 +78,17 @@ impl<'run> Schedule<'run> {
             .iter()
             .flat_map(|[first, second]| [(*first, *second), (*second, *first)]);
         let mirrored = self_players.iter().map(|player| (*player, *player));
-        let mut games: Vec<Seating<'_>> = both_seatings
+        let mut games: Vec<ScheduledGame<'_>> = both_seatings
             .chain(mirrored)
             .flat_map(|(allies, axis)| {
-                seeds.iter().map(move |seed| Seating {
+                seeds.iter().map(move |seed| ScheduledGame {
                     allies,
                     axis,
                     seed: *seed,
                 })
             })
             .collect();
-        games.sort_by_key(|game| (game.allies.name(), game.axis.name(), game.seed));
+        games.sort_unstable();
         Self {
             seeds,
             pairs,
@@ -96,19 +103,17 @@ impl<'run> Schedule<'run> {
     }
 
     /// Returns the names of both entries of every pairing.
-    pub(super) fn pairs(&self) -> impl Iterator<Item = [&str; 2]> {
-        self.pairs
-            .iter()
-            .map(|pair| pair.map(|contestant| contestant.name()))
+    pub(super) fn pairs(&self) -> &[[&'names str; 2]] {
+        &self.pairs
     }
 
     /// Returns the names of the entries that play against themselves.
-    pub(super) fn self_players(&self) -> impl Iterator<Item = &str> {
-        self.self_players.iter().map(|player| player.name())
+    pub(super) fn self_players(&self) -> &[&'names str] {
+        &self.self_players
     }
 
     /// Returns every game by Allied entry, Axis entry and seed.
-    pub(super) fn games(&self) -> &[Seating<'run>] {
+    pub(super) fn games(&self) -> &[ScheduledGame<'names>] {
         &self.games
     }
 }

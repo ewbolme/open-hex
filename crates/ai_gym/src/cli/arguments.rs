@@ -6,12 +6,14 @@ use std::thread::available_parallelism;
 use std::time::Duration;
 
 use clap::{Args, ValueEnum};
+use sim_core::StaticScenario;
 
 use super::seed_list::parse_seed_list;
 use crate::entry::Entry;
 use crate::error::{GymError, GymErrorCode};
 use crate::expectations::{
-    default_land_contact_reach, default_support_wing_min_ground_attack, load_expectations,
+    Expectations, default_land_contact_reach, default_support_wing_min_ground_attack,
+    load_expectations,
 };
 use crate::game::GameOptions;
 use crate::playable_scenario::{PlayableScenario, load_scenario};
@@ -98,6 +100,20 @@ pub(super) struct Places {
     pub(super) work_dir: PathBuf,
 }
 
+/// Loads the milestone file of a command that takes one but does not need it.
+///
+/// # Errors
+///
+/// Returns `ExpectationsLoad` for a file that cannot be read or does not fit `scenario`.
+pub(super) fn load_milestones(
+    milestones: Option<&Path>,
+    scenario: &StaticScenario,
+) -> Result<Option<Expectations>, GymError> {
+    milestones
+        .map(|path| load_expectations(path, scenario))
+        .transpose()
+}
+
 impl PlaceArguments {
     /// Fills in the defaults. A directory without a repository is kept: a run on it has no
     /// baseline.
@@ -130,11 +146,7 @@ impl GameArguments {
         let seeds = parse_seed_list(&self.seeds)
             .map_err(|error| GymError::new(GymErrorCode::BadArguments, error.to_string()))?;
         let scenario = load_scenario(&self.scenario)?;
-        let expectations = self
-            .milestones
-            .as_ref()
-            .map(|path| load_expectations(path, &scenario.scenario))
-            .transpose()?;
+        let expectations = load_milestones(self.milestones.as_deref(), &scenario.scenario)?;
         let plan = TournamentPlan {
             scenario_path: self.scenario.clone(),
             seeds: seeds.into_iter().collect(),

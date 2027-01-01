@@ -1,7 +1,10 @@
 //! `ai-gym tournament`: the games between several entries and their table.
 
+use std::path::Path;
+
 use clap::Args;
 
+use super::arguments::OutputFormat;
 use super::entry_argument::parse_entry;
 use super::report::render;
 use super::tournament_report::tournament_report;
@@ -34,20 +37,25 @@ pub(super) fn run(arguments: &TournamentArguments) -> Result<u8, GymError> {
     let (mut plan, scenario) = arguments.games.plan(places, entries)?;
     plan.candidate.clone_from(&arguments.candidate);
     let table = run_on_scenario(&plan, scenario, arguments.games.worker_count())?;
-    let rendered = render(arguments.games.format, &table, || {
-        tournament_report(&table, arguments.games.record_dir.as_deref())
-    });
-    let exit_code = if is_delivered(&table) {
+    Ok(print_table(
+        &table,
+        arguments.games.format,
+        arguments.games.record_dir.as_deref(),
+    ))
+}
+
+/// Prints `table` in the form `format` and returns the exit code that it calls for. When its games
+/// were played with a `record_dir`, their records are there.
+pub(super) fn print_table(
+    table: &TournamentTable,
+    format: OutputFormat,
+    record_dir: Option<&Path>,
+) -> u8 {
+    let rendered = render(format, table, || tournament_report(table, record_dir));
+    let exit_code = if table.is_delivered() {
         DELIVERED
     } else {
         NOT_DELIVERED
     };
-    Ok(print_report(rendered, exit_code))
-}
-
-/// Tells whether every entry played, every game was complete and every record was written.
-fn is_delivered(table: &TournamentTable) -> bool {
-    table.excluded.is_empty()
-        && table.unwritten_records.is_empty()
-        && table.games.iter().all(|game| game.outcome.is_complete())
+    print_report(rendered, exit_code)
 }

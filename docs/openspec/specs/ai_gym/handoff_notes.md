@@ -124,12 +124,15 @@ so machines can share the work.
    It needs `git`, `tar`, a C toolchain and Rust from `rustup`; the repository pins its toolchain.
 2. Give each machine its own seeds, for example `--seeds 1939..1942` on one and `1943..1946` on the
    other, with the same entries and `--record-dir`.
-3. Copy the record directories together and run `ai-gym score` on all records for the per-game
-   results and milestones. Every record names its scenario hash and baseline commit, so records
-   that do not belong together can be told apart.
-4. Pairing margins are sums over seeds, so the tables of the machines add. There is no command yet
-   that builds one tournament table from saved records (design §3.3 lists it as deferred); it is
-   the first thing to add when a second machine is in regular use.
+3. Copy the record directories to one machine and run
+   `ai-gym merge --scenario <path> --milestones <file> --format markdown <directory>...`. It prints
+   the table of the whole tournament; add `--candidate <name>` for a candidate tournament. A game
+   that no record holds is listed as missing and its pairing is marked "proves nothing". Entries
+   are listed by name, so a pairing can show from the other side than in a run's own table.
+   `ai-gym score` still gives the per-game results and milestones.
+4. The merge refuses records that do not belong together: another scenario, different baseline
+   commits, one entry name for two different AIs, or two differing records of one game. Equal
+   copies of one record count once.
 
 Before trusting merged results from a machine of another kind (Windows, another processor
 family), play one seed on both and compare the records' `final_state_hash`. Only this machine

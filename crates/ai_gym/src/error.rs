@@ -3,8 +3,8 @@
 /// Machine-readable reason of a [`GymError`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum GymErrorCode {
-    /// An argument or entry name is not accepted, or a record does not fit what it is scored
-    /// against.
+    /// An argument or entry name is not accepted, a record does not fit what it is scored
+    /// against, or records do not belong to one tournament.
     BadArguments,
     /// The scenario cannot be loaded.
     ScenarioLoad,

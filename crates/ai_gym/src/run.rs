@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::competence::{CompetenceResult, check_competence};
+use crate::competence::{CompetenceResult, check_expected_competence};
 use crate::contestant::{BuildSite, Contestant};
 use crate::entry::{check_name, check_names};
 use crate::error::{GymError, GymErrorCode};
@@ -202,17 +202,15 @@ impl<'plan> Run<'plan> {
         let Some(expectations) = &self.plan.expectations else {
             return Scores::default();
         };
-        let checks = expectations.competence.as_ref().and_then(|thresholds| {
-            check_competence(record, thresholds)
-                .inspect_err(|error| {
-                    report(&format!(
-                        "error: {}: the competence checks were not run: {}",
-                        game_name(&record.allies_entry, &record.axis_entry, record.seed),
-                        error.message
-                    ));
-                })
-                .ok()
-        });
+        let checks = check_expected_competence(record, expectations)
+            .inspect_err(|error| {
+                report(&format!(
+                    "error: {}: the competence checks were not run: {}",
+                    game_name(&record.allies_entry, &record.axis_entry, record.seed),
+                    error.message
+                ));
+            })
+            .unwrap_or_default();
         Scores {
             history: Some(score_history(record, expectations)),
             checks,

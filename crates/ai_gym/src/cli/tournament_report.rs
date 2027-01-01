@@ -7,10 +7,12 @@ use super::report_parts::{
     add_forfeits, add_game_table, add_record_files, add_run_header, checks_sentence,
     failed_check_words, short_hash,
 };
-use crate::tournament::{ForfeitCount, PairingResult, SelfPlayResult, TournamentTable};
-use crate::wording::{brief, incomplete_sentence};
+use crate::tournament::{
+    ForfeitCount, IncompleteGame, MissingGame, PairingResult, SelfPlayResult, TournamentTable,
+};
+use crate::wording::{brief, incomplete_sentence, missing_sentence};
 
-/// Describes `table`, whose records were written to `record_dir`.
+/// Describes `table`. When its games were played with a `record_dir`, their records are there.
 pub(super) fn tournament_report(table: &TournamentTable, record_dir: Option<&Path>) -> Report {
     let mut report = Report::default();
     add_header(&mut report, table);
@@ -70,7 +72,7 @@ fn version_words(ai_version: Option<u32>) -> String {
     ai_version.map_or_else(|| "unknown".to_owned(), |version| version.to_string())
 }
 
-/// Adds the figures of a pairing and its incomplete games.
+/// Adds the figures of a pairing and its incomplete and missing games.
 fn add_pairing(report: &mut Report, pairing: &PairingResult) {
     let (first, second) = (&pairing.first, &pairing.second);
     let meaning = match pairing.pairing_margin.signum() {
@@ -99,15 +101,14 @@ fn add_pairing(report: &mut Report, pairing: &PairingResult) {
         "complete games {}: {first} won {}, {second} won {}",
         pairing.games, pairing.wins_first, pairing.wins_second
     ));
-    if pairing.incomplete.is_empty() {
+    if pairing.incomplete.is_empty() && pairing.missing.is_empty() {
         report.item("incomplete games: none");
     }
-    for game in &pairing.incomplete {
-        report.item(incomplete_sentence(game));
-    }
+    add_unfinished_games(report, &pairing.incomplete, &pairing.missing);
 }
 
-/// Adds the figures of an entry's self-play, its failed checks and its incomplete games.
+/// Adds the figures of an entry's self-play, its failed checks and its incomplete and missing
+/// games.
 fn add_self_play(report: &mut Report, self_play: &SelfPlayResult) {
     report.heading(format!(
         "Self-play {} (AI version {}), complete games {}: Allies won {}, Axis won {}",
@@ -139,8 +140,20 @@ fn add_self_play(report: &mut Report, self_play: &SelfPlayResult) {
         );
         report.item(format!("failed: seed {}, {words}", failure.seed));
     }
-    for game in &self_play.incomplete {
+    add_unfinished_games(report, &self_play.incomplete, &self_play.missing);
+}
+
+/// Adds a line for every game that is not complete and for every one that no record holds.
+fn add_unfinished_games(
+    report: &mut Report,
+    incomplete: &[IncompleteGame],
+    missing: &[MissingGame],
+) {
+    for game in incomplete {
         report.item(incomplete_sentence(game));
+    }
+    for game in missing {
+        report.item(missing_sentence(game));
     }
 }
 
