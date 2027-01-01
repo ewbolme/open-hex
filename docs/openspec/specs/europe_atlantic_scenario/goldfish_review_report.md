@@ -1,7 +1,7 @@
 ---
 sdd_spec_id: SPEC-europe_atlantic_scenario
-sdd_review_verdict: BLOCKED
-sdd_iteration: 1
+sdd_review_verdict: PASSED
+sdd_iteration: 2
 review_dispatch: "batch; peak 4/4; eligible 7; delivery (results returned grouped, 4 then 3, no individual refill)"
 sdd_timestamp: '2026-12-31'
 responsive_agents:
@@ -452,3 +452,195 @@ No relitigations. Findings that mention RSK-026, RSK-040 or RSK-075 report that 
 * **Grounding** (Codebase Details, Zoom-Out): The default scenario path, Node packer, `open-hex-scenario validate`, `load_from_zip_bytes` on `wasm32`, harness dependencies, "France moves first", the calendar ending in early June 1945 and the Cut 13 and Cut 16 numbering were confirmed by the reviewers. The `goal-mode` branch was not verified.
 * **Readiness** (Implementation Readiness): `sdd_impl_status: NOT_STARTED` is present, deliverable rows are unique and unchecked, every pack file has a row, `Eval Scope: None` is valid and no walking skeleton is required.
 * **Economy of text** (Conciseness): No Blocker or Major. No embedded implementation code and no sprawling defensive error matrix.
+
+## Iteration 2 Review Findings
+
+### Executive Summary
+
+**Verdict: PASSED.** No Blocker and no dropped reviewer. Seven Major findings await triage. The ones that most reviewers or the game's behaviour point to are the meaning of an event's expected round (REV-056), a winter supply check that depends on one match seed (REV-057), a dated fallback that can undo a refusal (REV-058) and attacked neutrals that fall with France (REV-059).
+
+| Table | Blocker | Major | Nit | Total |
+| :--- | ---: | ---: | ---: | ---: |
+| 1. Macro architecture | 0 | 7 | 8 | 15 |
+| 2. Implementation deferrals | 0 | 0 | 2 | 2 |
+| 3. Relitigations | 0 | 0 | 1 | 1 |
+| 4. Formatting and mechanical quality | 0 | 0 | 2 | 2 |
+| **All** | **0** | **7** | **13** | **20** |
+
+* 🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module).
+* All 7 eligible reviewers replied. No retries and no dropouts. The four heavy reviewers were requested with model `opus` and effort `medium`, and the host reported no substitution.
+* ReviewDispatch: `batch; peak 4/4; eligible 7; delivery (results returned grouped, 4 then 3, no individual refill)`
+* Severity is the highest that any contributing lens gave. One Boundary finding on convoy routes was split into REV-061 and REV-062, which keep its severity.
+* Claims about engine and repository code are as the reviewers reported them. The synthesizer did not re-check source files.
+* Settled decisions were taken from `review_triage_log.md`, the iteration 1 report and the architecture brief. No `architecture_triage_log.md` exists. The brief is too large for one read, so the synthesizer read only lines 1 to 120 and 555 to 575 of it.
+
+### Table 1: Macro Architecture Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-056 | 🟡 Major | Hostile Critic, Implementation Readiness, Comprehension, Codebase Details | **Hazard**: "Fires in the round of its listed date" reads as the round that contains the date, but the engine fires a date condition in the first round that starts on or after it (§2.5, §2.6, G-6). | Define the expected round, either as the first round starting on or after the listed date or by listing round start dates. | | |
+| REV-057 | 🟡 Major | Hostile Critic, Implementation Readiness, Zoom-Out | **Hazard**: The winter supply check sees only the weather that one match seed rolls, so a rail line that fails in snow can pass (§2.4, §2.6, G-6). | Keep the sweep and add one seed-independent supply check in the most costly winter weather, or record in §3.2 that one seed is accepted. | | |
+| REV-058 | 🟡 Major | Hostile Critic | **Hazard**: The dated fallback for a flag-dependent event can also fire after a player has chosen to refuse, which cancels the decision (§2.2.3, §2.5). | Require that the fallback cannot fire once the deciding power has chosen an option that withholds the event, and check this. | | |
+| REV-059 | 🟡 Major | Codebase Details | **Hazard**: A neutral that Germany attacks joins France and passes to Germany when France capitulates, which includes Iceland if Denmark was attacked (§2.3.3, §2.3.4, §3.2). | Make each history event that attacks a neutral align it with `uk` before declaring war, or accept the behaviour in §3.2. | | |
+| REV-060 | 🟡 Major | Implementation Readiness | **Hazard**: §4.1 has no row for the hash tests and their recorded values and none names the G-3 or G-4 checks, so every row can be ticked while they are missing (§4.1). | Add a hash parity row and widen the map source row to cover derivation and the map checks. | | |
+| REV-061 | 🟡 Major | Boundary | **Hazard**: The pack can meet the convoy minimum with no `usa` to `uk` route, although the brief asks for Atlantic routes (§2.3.4). | Require at least one route between `usa` and `uk` across the Atlantic strip. | | |
+| REV-062 | 🟡 Major | Boundary | **Hazard**: The brief asks for Baltic routes, which the schema cannot express for trade with a minor nation such as Sweden, and the design records no departure (§2.3.4, §3.2). | Add a §3.2 line saying that Baltic and neutral trade is not modelled, and why. | | |
+| REV-063 | 🟢 Nit | Boundary, Zoom-Out, Implementation Readiness | **Hazard**: Weather-zone names are written in both the map legend and `data/weather.toml` with no check that they agree (§2.4, §2.5). | Add a §2.5 rule that the zone identifiers and names in `data/weather.toml` equal those of the legend. | | |
+| REV-064 | 🟢 Nit | Zoom-Out | **Hazard**: Iceland passes to the Axis at once if Denmark capitulates, and §3.2 accepts that kind of transfer only for major powers (§2.3.2, §3.2). | Extend the §3.2 acceptance to minor nations and name Iceland, or add a dated event that gives Iceland to `uk`. | | |
+| REV-065 | 🟢 Nit | Comprehension | **Hazard**: It is unclear whether an unnamed site row may carry victory points (§2.3.5, §2.4). | State that an unnamed row has no victory points. | | |
+| REV-066 | 🟢 Nit | Comprehension | **Hazard**: The owner of the Canadian land around Halifax is not stated, so a lone `uk` hex and a `uk` coast both pass (§2.3.1, §2.3.2). | Say in the ownership bullet whether Canadian land belongs to `uk`. | | |
+| REV-067 | 🟢 Nit | Boundary | **Hazard**: INV-6 does not allow an edit to this cut's status in the shared architecture brief (INV-6). | Allow this cut's entry in the brief, or state that the status edit happens outside the cut's diff. | | |
+| REV-068 | 🟢 Nit | Boundary | **Hazard**: The player-text hand-off names `web_client`, but prompts and labels can reach it only through `wasm_bridge`, which gets no note (§2.2.3, §3.2). | Extend the hand-off note to `wasm_bridge`. | | |
+| REV-069 | 🟢 Nit | Boundary | **Hazard**: The CC0 map is derived from harness data whose licence would default to the code licence (§2.4, INV-5). | State in INV-5 that the map source data is also original work under CC0 1.0. | | |
+| REV-070 | 🟢 Nit | Hostile Critic | **Hazard**: Every depot is a supply source of its own, so the supply checks pass on a cut rail line and prove local reach only (§2.4, §2.6). | Record the effect as accepted in §3.2 and say what the supply checks measure. | | |
+
+#### REV-056: The expected round of a dated event is ambiguous
+
+* **Scope**: §2.5 history events, §2.6 calendar sweep, G-6. Follows REV-010 and REV-013.
+* **What's Wrong**: A round spans 14 days. As reported from `campaign_and_events`, the `DateAtLeast` condition compares the listed date with the first day of the round. An event dated inside a round therefore fires one round later. Italy's entry on 10 June 1940 falls in the round that starts on 7 June and fires in the round of 21 June. The attack of 22 June 1941 falls in the round of 20 June and fires in that of 4 July. One builder writes a sweep assertion that rejects a correct pack, and another ships events up to 13 days late without anyone having decided that. Hostile Critic and Implementation Readiness rate this Major, Comprehension and Codebase Details Nit. The higher rating applies.
+* **How to Fix**: Trade-off between two definitions. (a) Expect the first round that starts on or after the listed date and accept the delay (all four lenses offer this). (b) If an event should fire in the round that contains the historical date, list that round's start date and keep the true date as a comment (Hostile Critic and Implementation Readiness).
+
+#### REV-057: The winter supply check samples one weather draw
+
+* **Scope**: §2.6 winter assertion, §2.4 depot spacing, G-6. Follows REV-008.
+* **What's Wrong**: Weather is rolled from the match seed and the sweep runs one world, so the winter rule covers about six rounds of one draw per zone. A zone that draws little snow passes with a depot spacing that fails in snow, where reach is about 4 rail hexes instead of 16. Another seed then puts that army out of supply, and an unrelated change to the seed or the odds can turn the check red or green. Hostile Critic and Implementation Readiness rate this Major, Zoom-Out Nit. For triage: the iteration 1 proposal under REV-008 was a check under snow, and the decision replaced it with the rolled-weather sweep. The seed dependence is a hazard of that replacement, and the fix below keeps the sweep and its thresholds.
+* **How to Fix**: Add one supply pass on the start position with every weather zone set to its most costly state that has non-zero winter odds, with the same capital and 60% thresholds. Implementation Readiness offers an alternative: record in §3.2 that winter supply is checked for one seed only and that this is accepted.
+
+#### REV-058: The dated fallback can override a refusal
+
+* **Scope**: §2.5 last Events rule, §2.2.3 option labels. Follows REV-012.
+* **What's Wrong**: The fallback was added for a deciding power that has fallen and so never sets its flag. As worded, a dated condition also fires when the power is alive and chose the other option, because the flag is unset then too. The choice has no lasting effect and its label is false. The sweep does not catch this.
+* **How to Fix**: Require that the fallback cannot fire after the deciding power has chosen an option that withholds the event. Either join the fallback date with "the deciding power has capitulated", or have the refusing option set its own flag that the fallback excludes. The reviewer reports that the current schema can express both. Add the rule to the Events check.
+
+#### REV-059: Attacked neutrals join France and fall with it
+
+* **Scope**: §2.3.3, §2.3.4 events, §3.2 "Finer capitulation rules". Follows REV-027.
+* **What's Wrong**: As reported from `campaign_and_events`, an attacked unaligned minor joins the opposing belligerent major that sorts first by identifier, which for a German attack is `france` and not `uk`. This holds for declarations by events and by players. When France capitulates, every minor it controls capitulates with it, whether or not its capital is occupied. Norway, Denmark or the Low Countries attacked before the fall of France therefore pass whole to Germany, and Denmark takes Iceland with it. §3.2 accepts only the loss of a major power's own land and forces, and the sweep runs no capitulation, so nothing shows this.
+* **How to Fix**: Choose one. (a) In every history event that attacks a neutral, apply `AlignMinor` to `uk` before `DeclareWar` in the same effects list; attacks that a player declares still go to France, so §3.2 must accept that. (b) Accept the whole behaviour in §3.2, Iceland included. Neither covers the capitulation of Denmark itself (REV-064).
+
+#### REV-060: Promised checks have no Deliverable Status row
+
+* **Scope**: §4.1 against G-3, G-4, G-7, §2.1 and §4.3.1.
+* **What's Wrong**: §4.1 lists the authoring checks, the start position checks and the calendar sweep, but not the hash tests or their recorded values, which are the only part of the harness that runs on `wasm32`. The build tracks completion from §4.1. No row names the comparison of the committed map with the derived map (G-4) or the named-place position check (G-3) either.
+* **How to Fix**: Add a row "Hash parity check with recorded values (native and `wasm32`)" with tier `unit`. Widen the map source row to "Map source, derivation and map checks", or add a row for G-3 and G-4.
+
+#### REV-061: No Atlantic convoy route is required
+
+* **Scope**: §2.3.4 "Convoy routes"; brief, this cut's Key Capabilities (`ARCHITECTURAL_DIVERGENCE`). Follows REV-028.
+* **What's Wrong**: The brief assigns this cut Atlantic, North Sea and Baltic convoy and trade routes. §2.3.4 names only a `uk` to `france` route and the North Cape route. A `usa` to `uk` route can be expressed but is not required, although the Atlantic strip exists for that theatre. REV-028 settled the other two routes and did not consider this one.
+* **How to Fix**: Add to the convoy row that at least one route joins `usa` and `uk` across the Atlantic strip.
+
+#### REV-062: The loss of Baltic trade is not recorded
+
+* **Scope**: §2.3.4, §3.2; brief, this cut's Key Capabilities (`ARCHITECTURAL_DIVERGENCE`).
+* **What's Wrong**: As reported from the schema validator, a convoy's sender and receiver must be distinct major powers on the same side. Swedish iron ore to Germany, the obvious Baltic trade, cannot be expressed because Sweden is a minor nation. §2.3.4 still requires the Swedish deposits, so a reader may expect the trade to work. §3.2 records other departures from the brief but not this one.
+* **How to Fix**: Add a §3.2 line saying that Baltic and neutral trade is not modelled, because schema 1.0 allows convoys only between major powers of one side.
+
+#### REV-063: Two copies of the weather-zone names are never compared
+
+* **Scope**: §2.4 "Layers", §2.5 "Text". Follows REV-019.
+* **What's Wrong**: The legend is the source of weather-zone names and the hand-written `data/weather.toml` repeats them. `data/map.json` carries only zone identifiers, so G-4 cannot see a mismatch, and the Text check covers only form and uniqueness. Sea-zone names are derived, so they do not have this problem.
+* **How to Fix**: Add to a §2.5 check that the weather-zone identifiers and names in `data/weather.toml` equal those of the legend.
+
+#### REV-064: Denmark's capitulation hands Iceland to the Axis
+
+* **Scope**: §2.3.2 (`denmark` owns Reykjavik), §3.2 "Finer capitulation rules". Follows REV-027.
+* **What's Wrong**: As reported from `campaign_and_events`, all land of any capitulating nation passes to the conquering major power. If Germany takes Copenhagen and Denmark capitulates, Germany gets Reykjavik and its facilities at once, at the edge of the Atlantic strip. §3.2 accepts this kind of transfer only for a major power.
+* **How to Fix**: Extend the §3.2 acceptance to minor nations and name Iceland, or add a dated `TransferHexes` event that gives Iceland to `uk`. Neither needs a schema or engine change.
+
+#### REV-065: Victory points on unnamed site rows
+
+* **Scope**: §2.4 "Sites", §2.3.5. Follows REV-003 and REV-045.
+* **What's Wrong**: §2.4 gives every row a victory-points column, says that an unnamed row only adds facilities and then that victory points follow §2.3.5, which puts them on capitals and named places. The resolution of REV-045 lists victory points among what an unnamed row adds, which does not match REV-003. An implementer cannot tell whether such points are allowed, ignored or an error, and no §2.5 check covers where they sit.
+* **How to Fix**: State one rule, for example that an unnamed row has no victory points, and note that this narrows the wording of REV-045.
+
+#### REV-066: The owner of Canadian land is undetermined
+
+* **Scope**: §2.3.1 "Ownership", §2.3.2 (`uk`: Halifax), §3.3. Follows REV-029.
+* **What's Wrong**: Halifax must be owned by `uk`. Canada is not a modelled nation, and land of unmodelled nations has no owner. The reader cannot tell whether the other Canadian hexes are unowned or belong to `uk`. G-3 tests only the Halifax hex.
+* **How to Fix**: Say in the ownership bullet whether Canadian land belongs to `uk` or only the Halifax hex does.
+
+#### REV-067: INV-6 does not cover the status edit in the brief
+
+* **Scope**: INV-6, §4.2. Follows REV-004.
+* **What's Wrong**: REV-004 allows this cut's own documents. `architecture_brief.md` is shared by all cuts and keeps a status for each one, currently `Proposed` for this cut. If finalization updates it on this branch, the INV-6 diff check fails.
+* **How to Fix**: Name this cut's entry in the brief as allowed, or state that the status edit happens outside the cut's diff. This does not reverse REV-004.
+
+#### REV-068: The player-text hand-off misses `wasm_bridge`
+
+* **Scope**: §2.2.3, §3.2. Follows REV-036.
+* **What's Wrong**: In the brief, `web_client` reaches Rust only through `wasm_bridge`, which keeps the scenario bundle on the Rust side and exports a slim summary. As reported, no existing view or transport type carries `prompt_key`. If only `web_client` receives the note, `wasm_bridge` can be finished without exposing the text.
+* **How to Fix**: Extend the §3.2 hand-off note to say that `wasm_bridge` must expose decision prompts and option labels to `web_client`.
+
+#### REV-069: The licence of the map source is not stated
+
+* **Scope**: §2.4, INV-5.
+* **What's Wrong**: `data/map.json` ships under CC0 1.0 but is derived from grids and tables in the harness crate, and the workspace licence for crates is `MIT OR Apache-2.0`. INV-5 covers only the pack. Later contributions to the map source would arrive under the code licence while their output is published as CC0.
+* **How to Fix**: Add to INV-5 that the map source data is original work under CC0 1.0, while the harness code keeps the workspace licence.
+
+#### REV-070: Derived depots supply on their own
+
+* **Scope**: §2.4 "Lines", §2.6, §3.2. Follows REV-008.
+* **What's Wrong**: As reported from `ground_and_supply`, every depot, port, named city and victory-point hex on active land is a supply source that needs no link to a capital. Spaced depots keep an encircled army supplied and give an invader new sources when captured. The supply checks still pass when a rail line is cut in the middle.
+* **How to Fix**: Keep the REV-008 mechanism. Record the effect as accepted in §3.2 and state that the supply checks measure local reach, not connection to a capital.
+
+### Table 2: Implementation Deferrals ([DEFERRED_TO_IMPLEMENTATION])
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-071 | 🟢 Nit | Zoom-Out | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] No rule says which depot level wins when a site and a line, or two lines, put one on the same hex (§2.4). | Use the highest level from any source, so that table order does not matter. | | |
+| REV-072 | 🟢 Nit | Implementation Readiness | **Hazard**: [DEFERRED_TO_IMPLEMENTATION] The hand-off notes that §3.2 promises have no named document (§3.2, §4.1). | Name the document under `docs/openspec/` that finalization writes. | | |
+
+#### REV-071: Depot level conflicts
+
+* **Scope**: §2.4 "Sites" and "Lines". Follows REV-008.
+* **What's Wrong**: A line often starts at a city that has its own depot, and lines meet at junctions. If the last one written wins, reordering the line table can silently lower a major depot.
+* **How to Fix**: The highest level from any source applies.
+
+#### REV-072: The hand-off notes have no location
+
+* **Scope**: §3.2, §4.1. Follows REV-002.
+* **What's Wrong**: The notes are the only record that `standard_ai` and `web_client` still owe part of this cut's Verification Invariant, but no document is named and no §4.1 row covers them.
+* **How to Fix**: Name the document under `docs/openspec/`, and either add a row for it or state that finalization, not the build, produces it.
+
+### Table 3: Relitigation Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-073 | 🟢 Nit | Hostile Critic | **Hazard**: Non-default options and unreached conditional events never run, which reopens the default-only sweep settled in REV-013 (§2.6). | No change is required, though this coverage may be named in the `standard_ai` hand-off. | | |
+
+#### REV-073: Only default options are exercised
+
+* **Scope**: §2.6 calendar sweep. Relitigates REV-013.
+* **What's Wrong**: REV-013 accepted a sweep in which decisions expire to their default and each conditional event fires or is reported as not reached, to be replaced later by real turns from `standard_ai`. Asking the harness to apply every other option and unreached event once reopens that scope.
+* **How to Fix**: No change is required. The reviewer's lighter alternative, naming this coverage in the `standard_ai` hand-off of §3.2, would not reverse REV-013.
+
+### Table 4: Minor Formatting & Mechanical Quality
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-074 | 🟢 Nit | Conciseness | **Hazard**: The unaligned minor nations are listed in §2.3.3 and again as owners in §2.3.2, so the two lists can drift (§2.3). | Replace the §2.3.3 list with a rule that derives it from the §2.3.2 owners. | | |
+| REV-075 | 🟢 Nit | Conciseness | **Hazard**: The American port rule appears in G-3 with a one-hex tolerance and in §2.3.1 without it (§1.3, §2.3.1). | Keep the rule and its tolerance in G-3, and leave in §2.3.1 only how the row of a latitude is found. | | |
+
+#### REV-074: The minor nations are listed twice
+
+* **Scope**: §2.3.3, §2.3.2. Follows REV-016 and REV-017.
+* **What's Wrong**: The 17 identifiers of the bullet match the owner column from `norway` to `turkey`, and the Scope check reads both.
+* **How to Fix**: Write "Unaligned minor nations: every owner in §2.3.2 that is neither a major power nor an aligned minor, each on its own neutral side."
+
+#### REV-075: The American port rule is stated twice
+
+* **Scope**: §1.3 G-3, §2.3.1 "Atlantic strip". Follows REV-030 and REV-053.
+* **What's Wrong**: Both places put the four ports in columns `0..=3` in the row of their latitude, but only G-3 allows one hex of difference, so §2.3.1 reads as an exact row. REV-053 settled that one copy of each repeated constraint is kept.
+* **How to Fix**: Keep the rule and tolerance in G-3. Reduce §2.3.1 to "In the strip, the row of a latitude is the row that the projection gives it at column 28; G-3 places the American ports."
+
+### Clean Architectural Passes
+
+* **Operability**: 🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module).
+* **Structure** (Zoom-Out, Boundary): The static pack, separate harness and single derived file are proportionate, with no new abstraction layer, no dependency cycle and no private access needed by the calendar sweep.
+* **Map frame** (Zoom-Out, Codebase Details, Hostile Critic, Implementation Readiness): Hand projection puts the limiting places inside the `160 × 104` frame, and 150 rounds end in early June 1945.
+* **Supply arithmetic** (Zoom-Out, Codebase Details, Implementation Readiness): The stated reach of about 4 rail hexes in snow and 16 in clear weather matches the engine's costs.
+* **Trust and safety** (Boundary): First-party static data with no network interface, secrets or runtime agent.
+* **Grounding** (Codebase Details): The rule crates, validator command, launcher default directory, `wasm32` test runner, France moving first, land-only strait edges and the pack's root file allowlist match the code.
+* **Readiness** (Implementation Readiness): The frontmatter status is present, deliverable rows are unique and unchecked, `Eval Scope: None` is valid and no walking skeleton is required.
+* **Economy of text** (Conciseness): No Blocker or Major. No sample code and no defensive error matrix.
