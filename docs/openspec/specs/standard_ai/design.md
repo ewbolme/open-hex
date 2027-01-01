@@ -353,7 +353,7 @@ A **ready** unit has not acted this turn and has movement left. A **garrison** i
 | Power not at war | `Hold` | Every unit holds and entrenches where it stands. |
 | At war; a hostile hex in reach; strength ratio at least 1.5 *(tuning)*, or no spotted hostile ground unit within 8 hexes | `Offensive` | Up to 3 capture targets *(tuning)*: the hostile hexes in reach with the best score (victory points, capital, port or airfield, weighed against distance). Free units are split among the targets by distance. Garrisons hold and entrench. |
 | As above, strength ratio at least 0.8 *(tuning)* and below 1.5 | `Balanced` | One capture target, the best by the same score; the rest as above. |
-| As above, strength ratio below 0.8 | `Defensive` | Free units hold the own hexes nearest the enemy, victory hexes first, and entrench. |
+| As above, strength ratio below 0.8 | `Defensive` | Free units hold the own hexes nearest the enemy, first the victory hexes that have the enemy within the garrison distance of 4 hexes, and entrench. |
 | At war; no hostile hex in reach | `Balanced` | Free units advance toward one shared target, as listed under this table. Garrisons hold. |
 
 Advance, the last row:
@@ -570,7 +570,7 @@ The branch of this cut also carries two pieces of work that are not part of it a
 
 #### 4.3.1 Offline Verification Plan
 
-* `cargo test -p standard_ai --no-fail-fast` — planners, turn player, summary, runner and batch on small scenarios built for the tests. These tests include:
+* `cargo test -p standard_ai --no-fail-fast` — planners, turn player, summary, runner and batch on small scenarios built for the tests. Two tests inside the crate, on the comparison of a replay with its recorded hash and on a batch that loses a worker, reach functions that no test outside the crate can call and use the repository's pack. These tests include:
   * An advance on a target more than 16 hexes away around a concave coast (§2.3.2).
   * Fault injection in the turn player, each case that leaves the session usable ending with a successful `end_turn`.
   * A small wartime economy that still completes units under the capacity rule (§2.3.1).
