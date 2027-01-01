@@ -34,6 +34,16 @@ pub const OFFENSIVE_STRENGTH_RATIO_PERCENT: u32 = 150;
 pub const BALANCED_STRENGTH_RATIO_PERCENT: u32 = 80;
 /// Most capture targets of a theatre with the `Offensive` posture.
 pub const MAX_OFFENSIVE_CAPTURE_TARGETS: usize = 3;
+/// Score of a capture target for each victory point on it.
+pub const CAPTURE_SCORE_PER_VICTORY_POINT: i64 = 10;
+/// Score of a capture target that is the capital of a nation.
+pub const CAPTURE_SCORE_CAPITAL: i64 = 50;
+/// Score of a capture target with a port.
+pub const CAPTURE_SCORE_PORT: i64 = 20;
+/// Score of a capture target with an airfield.
+pub const CAPTURE_SCORE_AIRFIELD: i64 = 20;
+/// Score that a capture target loses for each hex of the land route to it.
+pub const CAPTURE_SCORE_LOSS_PER_HEX: i64 = 10;
 /// Farthest point of its own route that an advancing unit is sent to in one turn.
 pub const ADVANCE_STEP_DISTANCE: u32 = 12;
 /// Distance from a port with own ships or from an own task force within which a hostile convoy

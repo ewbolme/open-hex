@@ -105,3 +105,22 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Accepted as written:** TEST-034 (blocker: the live-view fault case enters in `LiveExecution`), TEST-036, TEST-037, TEST-038, TEST-039 to TEST-042.
 - **Build plan:** TEST-032 and TEST-033 are now in the plan text (a throwaway `wasm32` shim for timing and the summary check; cost read with full heuristics before tuning, figures kept in this ledger and in the hand-off notes).
 - **How to Revisit:** `docs/openspec/specs/standard_ai/test_audit_report.md`.
+
+### DEC-M2-120 — Test audit approved, Confirmation 1, test lock (`standard_ai`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `standard_ai`
+- **Impact:** Low
+- **Audit:** iteration 3 `APPROVED` on revision `66c2ef5`: 0 blockers, 1 major (TEST-043), 1 nit (TEST-044). ReviewDispatch: `batch; peak 4/4; eligible 4`. Both were fixed by the Red worker; I checked its diff (one added test, one shared counter, no assertion weakened).
+- **Confirmation 1:** proceed to implementation and practical verification.
+- **Test lock:** 38 files at commit `083a9fb`; 186 tests in `crates/standard_ai/tests`, 15 in `crates/europe_atlantic_harness/tests/ai_*.rs`. Red state before the lock: 0 passed, 186 failed.
+- **Implementation method:** production code is written by Opus workers on separate files, and I integrate, verify and commit (the same disclosed deviation from "the Elephant writes the code" as in Cut 17, under the user's model rule). First pair: turn player, runner, batch and tool; situation analysis, directives, standing orders and ground orders. Second pair: strategic planner; air and naval orders.
+
+## DEC-M2-121 — First full game on the released pack: machinery sound, play poor; a once-over of the heuristics before Confirmation 2
+
+**Elephant decision, never human approval** (the user saw the game and asked for a once-over of the AI as a whole).
+
+**Evidence (seed 1939, native release, one thread, replay verified):** the game runs 150 rounds and ends in an Allied victory on points (1,015 to 45); 36,093 actions, 940 ground attacks, 0 dropped candidates, 13,601 degraded objectives; power turn median 124 ms, worst 1.41 s; game 175 s. G-7 cost is met. G-4 is not: Poland never capitulates, Germany's ground units fall from 85 to 15 by round 28 and to 0 by round 91, France takes the Rhineland and Munich by round 8, the USA never leaves America.
+
+**Cause found so far:** the executor attacks every adjacent enemy under `Offensive` and `Balanced` whatever the odds, and the engine's exchange favours the defender (infantry against fresh infantry on plains loses about 28% for 15% inflicted; against an entrenched unit in a city about 50% for 8%). The theatre rules assign every free unit to capture targets, so weak units attack until they are destroyed; Germany attacks on two fronts at once; its production (28 orders in 150 rounds) does not replace the losses.
+
+**Decision:** the implementation is checkpointed as it passes the locked tests; before Confirmation 2 each layer (ground, economy, air and sea) is examined against real games, rule changes are tried in separate worktrees, and what works enters the design as a cut-local amendment with tests through the Red worker (Step 4.5).

@@ -718,6 +718,8 @@ dependencies = [
  "clap",
  "economy_and_production",
  "fog_of_war",
+ "ground_and_supply",
+ "naval_and_air_ops",
  "scenario_schema",
  "serde",
  "serde_json",

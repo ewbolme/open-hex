@@ -1,11 +1,18 @@
 //! Parallel batch of games on operating-system threads, with optional timings. Native only.
 
+mod stopwatch;
+mod worker_pool;
+
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{StandardAiError, not_implemented};
-use crate::match_runner::{MatchJob, MatchOptions};
+use self::stopwatch::Stopwatch;
+use self::worker_pool::play_on_workers;
+use crate::error::{StandardAiError, StandardAiErrorCode};
+use crate::failure::failure;
+use crate::match_runner::{MatchJob, MatchOptions, play_match, run_match};
 use crate::match_summary::MatchSummary;
 
 /// Wall-clock times of one game, in microseconds. They differ from run to run.
@@ -36,14 +43,15 @@ pub struct TimedMatch {
 /// # Errors
 ///
 /// Returns [`StandardAiError`] with `DuplicateJob` when two jobs share scenario identifier and
-/// seed, or `WorkerFailed` when a worker cannot start or stops abnormally. Until the batch is
-/// written it always returns an `EngineFault`.
+/// seed, or `WorkerFailed` when a worker cannot start or stops abnormally.
 pub fn run_batch(
-    _jobs: &[MatchJob],
-    _options: &MatchOptions,
-    _worker_count: NonZeroUsize,
+    jobs: &[MatchJob],
+    options: &MatchOptions,
+    worker_count: NonZeroUsize,
 ) -> Result<Vec<MatchSummary>, StandardAiError> {
-    Err(not_implemented())
+    play_on_workers(&sorted_jobs(jobs)?, worker_count, |job| {
+        run_match(job, options)
+    })
 }
 
 /// Plays `jobs` as [`run_batch`] does and also times each game.
@@ -52,9 +60,33 @@ pub fn run_batch(
 ///
 /// Returns the same errors as [`run_batch`].
 pub fn run_batch_timed(
-    _jobs: &[MatchJob],
-    _options: &MatchOptions,
-    _worker_count: NonZeroUsize,
+    jobs: &[MatchJob],
+    options: &MatchOptions,
+    worker_count: NonZeroUsize,
 ) -> Result<Vec<TimedMatch>, StandardAiError> {
-    Err(not_implemented())
+    play_on_workers(&sorted_jobs(jobs)?, worker_count, |job| {
+        let mut stopwatch = Stopwatch::start();
+        let summary = play_match(job, options, &mut stopwatch);
+        TimedMatch {
+            summary,
+            timings: stopwatch.into_timings(),
+        }
+    })
+}
+
+/// Sorts `jobs` by scenario identifier and seed, and refuses two that share both.
+fn sorted_jobs(jobs: &[MatchJob]) -> Result<Vec<&MatchJob>, StandardAiError> {
+    let mut sorted: BTreeMap<(&str, u64), &MatchJob> = BTreeMap::new();
+    for job in jobs {
+        if sorted.insert((&job.scenario_id, job.seed), job).is_some() {
+            return Err(failure(
+                StandardAiErrorCode::DuplicateJob,
+                format!(
+                    "two jobs play the scenario {} with the seed {}",
+                    job.scenario_id, job.seed
+                ),
+            ));
+        }
+    }
+    Ok(sorted.into_values().collect())
 }

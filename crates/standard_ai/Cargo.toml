@@ -15,7 +15,10 @@ path = "src/bin/standard-ai-batch.rs"
 required-features = ["cli"]
 
 [dependencies]
+economy_and_production = { path = "../economy_and_production" }
 fog_of_war = { path = "../fog_of_war" }
+ground_and_supply = { path = "../ground_and_supply" }
+naval_and_air_ops = { path = "../naval_and_air_ops" }
 sim_core = { path = "../sim_core" }
 tactical_executor = { path = "../tactical_executor" }
 turn_engine = { path = "../turn_engine" }

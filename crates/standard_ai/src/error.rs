@@ -52,13 +52,3 @@ pub struct StandardAiError {
     /// could not or did not try, in which case the session may be unusable.
     pub stage_on_return: Option<TurnExecutionStage>,
 }
-
-/// Builds the error that every function returns until its behaviour is written.
-pub(crate) fn not_implemented() -> StandardAiError {
-    StandardAiError {
-        code: StandardAiErrorCode::EngineFault,
-        message: "standard_ai: not implemented".to_owned(),
-        steps_applied: Vec::new(),
-        stage_on_return: None,
-    }
-}

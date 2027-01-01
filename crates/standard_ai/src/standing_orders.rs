@@ -3,9 +3,19 @@
 //! Its JSON form is that of `StandingDirectivesSnapshot` in `packages/agent-prompts-and-memory`,
 //! so the orchestrator stores it without conversion.
 
+mod binding;
+mod summary;
+mod texts;
+
 use serde::{Deserialize, Serialize};
 use sim_core::{CommandNodeId, MajorPowerId, SideId};
 use tactical_executor::OperationalPosture;
+
+pub(crate) use self::binding::{BindingOrder, binding_orders};
+pub(crate) use self::summary::summarize_directives;
+
+/// Most entries of a summary that are written or read.
+const MAX_SUMMARY_ENTRIES: usize = 32;
 
 /// Who wrote a standing-order summary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

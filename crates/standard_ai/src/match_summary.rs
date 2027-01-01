@@ -109,7 +109,8 @@ pub struct MatchSummary {
     pub capitulations: Vec<CapitulationRecord>,
     /// Activity of each major power.
     pub power_activity: Vec<PowerActivity>,
-    /// Whether the replay gave the same hash, or `None` when no replay was asked for.
+    /// Whether the replay gave the same hash, or `None` when no replay was asked for or the game
+    /// failed before there was anything to compare.
     pub replay_verified: Option<bool>,
     /// One digest per round, or `None` when they were not asked for.
     pub rounds: Option<Vec<RoundDigest>>,
