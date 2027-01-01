@@ -10,9 +10,10 @@ mod unit_tests;
 use std::sync::Arc;
 
 use fog_of_war::{
-    AnnotatedDomainEvent, ApplyActionError, ApplyActionResult, CombatReportLog, EndTurnResult,
-    FowError, FowErrorCode, FowView, ObserverView, RawCombatReport, RenderSlice, SimulationEngine,
-    Stage2ValidationView, TheaterFowSlice, TurnEventLog, TurnExecutionStage, ValidationError,
+    AnnotatedDomainEvent, ApplyActionError, ApplyActionResult, CombatReportLog,
+    DomainActionValidator, EndTurnResult, FowError, FowErrorCode, FowSession, FowView,
+    ObserverView, RawCombatReport, RenderSlice, SimulationEngine, Stage2ValidationView,
+    TheaterFowSlice, TurnEventLog, TurnExecutionStage, ValidationError,
 };
 use sim_core::{
     CommandNodeId, DomainEvent, HexCoord, HexId, HexRect, MajorPowerId, PlayableSide, RoleTopology,
@@ -107,7 +108,9 @@ pub struct ReplayError {
 /// Pure-Rust authoritative four-domain turn-phase orchestrator implementing [`SimulationEngine`].
 #[derive(Debug)]
 pub struct TurnEngine {
-    _stub: (),
+    /// Authoritative `fog_of_war` session wrapping the owned `WorldState`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    session: FowSession,
 }
 
 impl TurnEngine {
@@ -203,14 +206,15 @@ impl TurnEngine {
         unimplemented!("turn_engine not yet implemented")
     }
 
-    /// Passes a post-write closure `outcome` through `TurnEngine`'s fail-closed write-fence,
-    /// latching `poisoned = true` on any returned [`FowError`].
+    /// Executes `action` through `TurnEngine`'s authoritative write-fenced closure using
+    /// `validator` (delegated by [`SimulationEngine::apply_action`] with `&self.validator`).
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn run_write_fenced<T>(
+    pub(crate) fn apply_action_with_validator(
         &mut self,
-        outcome: Result<T, FowError>,
-    ) -> Result<T, FowError> {
-        let _ = outcome;
+        validator: &dyn DomainActionValidator,
+        action: &TurnAction,
+    ) -> Result<ApplyActionResult, ApplyActionError> {
+        let _ = (validator, action);
         unimplemented!("turn_engine not yet implemented")
     }
 }
