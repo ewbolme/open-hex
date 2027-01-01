@@ -1,15 +1,15 @@
 //! Crate-internal unit tests driving real `TurnEngine::apply_action_with_validator` through
 //! read-only `AttackHex` pre-checks (unpoisoned, zero CAS engagement) and post-write / executor
-//! `PreconditionFailed` faults across `AttackHex`, `RespondDecision`, `EntrenchUnit`, and
-//! `InvestResearch` (poisoning `TurnEngine`) (`G-3`, `G-7`, `INV-3`, `INV-6`).
+//! `PreconditionFailed` faults across `AttackHex` and all four simulation domains (`Campaign`,
+//! `Ground`, `Economy`, and `NavalAir`, poisoning `TurnEngine`) (`G-3`, `G-7`, `INV-3`, `INV-6`).
 
 use fog_of_war::{
     ApplyActionError, DomainActionValidator, FowErrorCode, SimulationEngine, ValidationError,
     ValidationView,
 };
 use sim_core::{
-    CampaignAction, EconomyAction, GroundAction, HexCoord, SafeI64, StaticScenario, TurnAction,
-    WorldState,
+    CampaignAction, EconomyAction, GroundAction, HexCoord, NavalAirAction, SafeI64, StaticScenario,
+    TurnAction, WorldState,
 };
 
 use super::fixtures::{
@@ -35,8 +35,9 @@ impl DomainActionValidator for AcceptAllValidator {
     }
 }
 
-/// Builds a supported compact world identical to `build_spent_supported_attack_world` except
-/// `uk_attacker` is fresh (`has_acted == false`) so pre-checks guard active CAS/interception wings.
+/// Builds a supported compact world with a fresh `uk_attacker` (`has_acted == false`) and
+/// `radius_hexes: 2` on both `uk_cas_wing` and `germany_airfield_wing_first` so both `(3, 0)` and
+/// unoccupied `(1, 0)` lie inside active CAS/interception sectors.
 fn build_fresh_supported_attack_world(match_seed: u64) -> WorldState {
     let base_world = build_spent_supported_attack_world(match_seed);
     let mut dynamic = base_world.to_dynamic_state();
@@ -46,6 +47,17 @@ fn build_fresh_supported_attack_world(match_seed: u64) -> WorldState {
         .get_mut("uk_attacker")
         .expect("uk_attacker")
         .has_acted = false;
+    for wing_slug in ["uk_cas_wing", "germany_airfield_wing_first"] {
+        dynamic
+            .entities
+            .air_wings
+            .get_mut(wing_slug)
+            .expect(wing_slug)
+            .directive
+            .as_mut()
+            .expect("active air directive")
+            .radius_hexes = 2;
+    }
     WorldState::from_checkpoint(base_world.static_scenario().clone(), dynamic)
         .expect("fresh supported checkpoint")
 }
@@ -158,11 +170,11 @@ fn apply_action_attack_hex_post_support_fault_clears_support_and_poisons_session
     assert_unit_engine_poisoned(&mut engine, "attack_hex_post_support_fault");
 }
 
-/// Verifies `apply_action_with_validator` latches `SessionPoisoned` when real
-/// `execute_campaign_action` (`RespondDecision` missing event) or `execute_ground_action`
-/// (`EntrenchUnit` on a spent unit) returns `PreconditionFailed` (`G-7`, `INV-3`).
+/// Verifies `apply_action_with_validator` latches `SessionPoisoned` when any of the four domain
+/// executors (`Campaign`, `Ground`, `Economy`, or `NavalAir`) returns `PreconditionFailed`
+/// (`G-7`, `INV-3`).
 #[test]
-fn apply_action_precondition_faults_in_campaign_and_ground_latch_poisoned() {
+fn apply_action_precondition_faults_across_all_four_domains_latch_poisoned() {
     let base_world = compact_unit_test_world(712);
     let mut spent_dynamic = base_world.to_dynamic_state();
     spent_dynamic
@@ -178,7 +190,8 @@ fn apply_action_precondition_faults_in_campaign_and_ground_latch_poisoned() {
     let cases = [
         (
             "campaign_respond_decision_missing_event",
-            base_world,
+            base_world.clone(),
+            false,
             TurnAction::Campaign {
                 action: CampaignAction::RespondDecision {
                     event_id: slug("nonexistent_decision_event"),
@@ -189,16 +202,42 @@ fn apply_action_precondition_faults_in_campaign_and_ground_latch_poisoned() {
         (
             "ground_entrench_spent_unit",
             spent_world,
+            false,
             TurnAction::Ground {
                 action: GroundAction::EntrenchUnit {
                     unit_id: slug("uk_attacker"),
                 },
             },
         ),
+        (
+            "economy_invest_unknown_track",
+            base_world.clone(),
+            true,
+            TurnAction::Economy {
+                action: EconomyAction::InvestResearch {
+                    tech_track_id: slug("nonexistent_track"),
+                    ic_spend: SafeI64::new(10).expect("valid safe integer"),
+                },
+            },
+        ),
+        (
+            "naval_air_rebase_missing_wing",
+            base_world,
+            false,
+            TurnAction::NavalAir {
+                action: NavalAirAction::RebaseAirWing {
+                    air_wing_id: slug("missing_air_wing"),
+                    target_airfield_hex: HexCoord::new(0, 0),
+                },
+            },
+        ),
     ];
 
-    for (case_label, world, action) in cases {
+    for (case_label, world, use_stage2, action) in cases {
         let mut engine = TurnEngine::from_world_unmodified(world);
+        if use_stage2 {
+            engine.begin_stage2().expect("enter Stage 2");
+        }
         let error = engine
             .apply_action_with_validator(&AcceptAllValidator, &action)
             .expect_err(case_label);
@@ -212,31 +251,4 @@ fn apply_action_precondition_faults_in_campaign_and_ground_latch_poisoned() {
         );
         assert_unit_engine_poisoned(&mut engine, case_label);
     }
-}
-
-/// Verifies `apply_action_with_validator` latches `SessionPoisoned` when real
-/// `execute_economy_action` (`InvestResearch` targeting an unknown tech track in `Stage2Strategic`)
-/// returns `PreconditionFailed` (`G-7`, `INV-3`).
-#[test]
-fn apply_action_economy_precondition_fault_in_stage2_latches_poisoned() {
-    let mut engine = TurnEngine::from_world_unmodified(compact_unit_test_world(713));
-    engine.begin_stage2().expect("enter Stage 2");
-
-    let error = engine
-        .apply_action_with_validator(
-            &AcceptAllValidator,
-            &TurnAction::Economy {
-                action: EconomyAction::InvestResearch {
-                    tech_track_id: slug("nonexistent_track"),
-                    ic_spend: SafeI64::new(10).expect("valid safe integer"),
-                },
-            },
-        )
-        .expect_err("unknown tech track must fail execute_economy_action");
-
-    assert!(matches!(
-        error,
-        ApplyActionError::Engine(ref fow_error) if fow_error.code == FowErrorCode::SimCoreError
-    ));
-    assert_unit_engine_poisoned(&mut engine, "economy_invest_unknown_track");
 }
