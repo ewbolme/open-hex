@@ -13,7 +13,8 @@ use common::seat_programs::{
     write_dead_seat, write_forwarding_seat, write_reacting_seat, write_stuck_seat,
 };
 use common::tool::{
-    ToolBench, ToolRun, assert_line_with_words, assert_tells, parse_output, words_about_game,
+    GameWords, ToolBench, ToolRun, assert_line_of_game, assert_tells, parse_output,
+    words_about_game,
 };
 use sim_core::PlayableSide;
 
@@ -63,7 +64,7 @@ fn play_with_milestones(bench: &ToolBench, format: &str) -> ToolRun {
 }
 
 /// Lists what the line of a won game must tell, with the milestones met out of those in the file.
-fn words_about(result: &PlayResult) -> Vec<String> {
+fn words_about(result: &PlayResult) -> GameWords {
     let record = &result.record;
     let is_won = matches!(record.outcome, GameOutcome::Victory { .. });
     assert!(is_won, "fixture: a won game: {:?}", record.outcome);
@@ -80,7 +81,9 @@ fn words_about(result: &PlayResult) -> Vec<String> {
         record.final_round,
         totals,
     );
-    words.extend([history.met.to_string(), history.total.to_string()]);
+    words
+        .others
+        .extend([history.met.to_string(), history.total.to_string()]);
     words
 }
 
@@ -95,7 +98,7 @@ fn text_and_markdown_tell_each_game_on_one_line() {
         let is_row = |line: &&str| format == "text" || line.starts_with('|');
         let lines: Vec<_> = run.output.lines().filter(is_row).collect();
         for result in &results {
-            assert_line_with_words(&lines, &words_about(result));
+            assert_line_of_game(&lines, &words_about(result));
         }
     }
 }

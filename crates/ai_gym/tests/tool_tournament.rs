@@ -11,7 +11,8 @@ use common::scratch::path_text;
 use common::scratch_repository::{RULES_SOURCE, ScratchRepository, rules_source};
 use common::seat_programs::{write_dead_seat, write_idle_seat, write_idle_seat_that_quits_as_axis};
 use common::tool::{
-    ToolBench, ToolRun, assert_line_with_words, assert_tells, parse_output, words_about_game,
+    GameWords, ToolBench, ToolRun, assert_line_of_game, assert_line_with_words, assert_tells,
+    assert_tells_idle_powers, lines_with_words, parse_output, words_about_game,
 };
 
 /// Two seats of this build and a seed.
@@ -90,6 +91,22 @@ fn text_and_markdown_tell_the_header_and_the_pairing() {
     }
 }
 
+/// Text and Markdown tell each entry on a line of its own with its name, its source, its AI version
+/// and that its commit is not known.
+#[test]
+fn text_and_markdown_tell_each_entry_in_the_header() {
+    let bench = ToolBench::new();
+    let ai_version = standard_ai::AI_VERSION.to_string();
+    for format in ["text", "markdown"] {
+        let run = bench.tournament(&[&TWO_ENTRIES[..], &["--format", format]].concat());
+        let lines: Vec<_> = run.output.lines().collect();
+        for name in ["red", "blue"] {
+            let words = [name, "self", &ai_version, "unknown"].map(str::to_owned);
+            assert_line_with_words(&lines, &words);
+        }
+    }
+}
+
 /// Plays one seed between an idle entry and one that quits as the Axis, in the output form
 /// `format`. The second entry wins the only complete game of the pairing by two points.
 fn run_with_an_incomplete_game(bench: &ToolBench, format: &str) -> ToolRun {
@@ -127,32 +144,22 @@ fn text_and_markdown_tell_the_figures_of_a_pairing() {
     }
 }
 
-/// Tells whether `line` is about a game itself: its game line has both totals, 15 to 13 in every
-/// game between two seats without orders, and its forfeit cannot be repeated.
-fn is_line_of_a_game(line: &str) -> bool {
-    let has_totals = ["15", "13"].iter().all(|total| line.contains(total));
-    has_totals || line.contains("may not recur")
-}
-
-/// Text and Markdown name the incomplete game of a pairing by its seats and seed, besides the lines
-/// of the game itself.
+/// Text and Markdown name the incomplete game of a pairing by its seats and seed. Three other lines
+/// hold them too: those of the two games between the entries and that of the forfeit.
 #[test]
 fn text_and_markdown_name_the_incomplete_game_of_a_pairing() {
     let bench = ToolBench::new();
     let game_words = ["idler", "quitter", "1938"].map(str::to_owned);
     for format in ["text", "markdown"] {
         let run = run_with_an_incomplete_game(&bench, format);
-        let other_lines: Vec<_> = run
-            .output
-            .lines()
-            .filter(|line| !is_line_of_a_game(line))
-            .collect();
-        assert_line_with_words(&other_lines, &game_words);
+        let lines: Vec<_> = run.output.lines().collect();
+        let naming_lines = lines_with_words(&lines, &game_words);
+        assert!(naming_lines.len() > 3, "{format}:\n{}", run.output);
     }
 }
 
 /// Lists what the line of `game` in a tournament must tell.
-fn words_about_line(game: &GameLine) -> Vec<String> {
+fn words_about_line(game: &GameLine) -> GameWords {
     words_about_game(
         [&game.allies, &game.axis],
         game.seed,
@@ -175,29 +182,36 @@ fn text_and_markdown_tell_each_game_with_its_values() {
         let run = run_with_an_incomplete_game(&bench, format);
         let lines: Vec<_> = run.output.lines().collect();
         for game in &table.games {
-            assert_line_with_words(&lines, &words_about_line(game));
+            assert_line_of_game(&lines, &words_about_line(game));
         }
     }
+}
+
+/// Plays two seeds of an idle entry against itself with [`BORDER_MILESTONES`] in the output form
+/// `format`.
+fn run_idle_self_play(bench: &ToolBench, format: &str) -> ToolRun {
+    let milestones = bench.directory.write("milestones.toml", BORDER_MILESTONES);
+    let idler = format!("idler={}", path_text(&write_idle_seat(&bench.directory)));
+    let run = bench.tournament(&[
+        "--entry",
+        &idler,
+        "--seeds",
+        "1938..1939",
+        "--format",
+        format,
+        "--milestones",
+        path_text(&milestones),
+    ]);
+    assert_eq!(run.exit_code, Some(0), "{}", run.diagnostics);
+    run
 }
 
 /// With a milestone file the self-play tells every milestone and each failed check.
 #[test]
 fn self_play_tells_milestones_and_failed_checks() {
     let bench = ToolBench::new();
-    let milestones = bench.directory.write("milestones.toml", BORDER_MILESTONES);
-    let idler = format!("idler={}", path_text(&write_idle_seat(&bench.directory)));
     for format in ["text", "markdown"] {
-        let run = bench.tournament(&[
-            "--entry",
-            &idler,
-            "--seeds",
-            "1938",
-            "--format",
-            format,
-            "--milestones",
-            path_text(&milestones),
-        ]);
-        assert_eq!(run.exit_code, Some(0), "{}", run.diagnostics);
+        let run = run_idle_self_play(&bench, format);
         assert_tells(
             &run.output,
             &[
@@ -210,6 +224,46 @@ fn self_play_tells_milestones_and_failed_checks() {
             ],
         );
         assert!(!run.output.contains("checks not run"), "{}", run.output);
+    }
+}
+
+/// The self-play tells in how many games each milestone was met, how many checks applied, passed
+/// and did not apply, and the power, value and limit of each failed check.
+#[test]
+fn self_play_tells_its_figures() {
+    let bench = ToolBench::new();
+    for format in ["text", "markdown"] {
+        let run = run_idle_self_play(&bench, format);
+        let lines: Vec<_> = run.output.lines().collect();
+        for figures in [["B", "1", "2"], ["B", "2", "0"], ["8", "4", "20"]] {
+            assert_line_with_words(&lines, &figures.map(str::to_owned));
+        }
+        assert_tells_idle_powers(&lines);
+    }
+}
+
+/// The self-play names its incomplete game by the seed. The seed 1938, on which the entry quits,
+/// then stands in two lines more than the finished seed: that of the forfeit and that of the
+/// self-play.
+#[test]
+fn self_play_names_its_incomplete_game() {
+    let bench = ToolBench::new();
+    let quitting_seat = write_idle_seat_that_quits_as_axis(&bench.directory, &[1938]);
+    let quitter = format!("quitter={}", path_text(&quitting_seat));
+    for format in ["text", "markdown"] {
+        let run = bench.tournament(&[
+            "--entry",
+            &quitter,
+            "--seeds",
+            "1938..1939",
+            "--format",
+            format,
+        ]);
+        assert_eq!(run.exit_code, Some(1), "{}", run.diagnostics);
+        let lines: Vec<_> = run.output.lines().collect();
+        let [quit, finished] =
+            ["1938", "1939"].map(|seed| lines_with_words(&lines, &[seed.to_owned()]).len());
+        assert!(quit >= finished + 2, "{format}:\n{}", run.output);
     }
 }
 

@@ -117,7 +117,7 @@ fn unusable_value_is_refused() {
 fn zero_workers_are_refused_by_name() {
     let arguments = ["--entry", "self", "--seeds", "1", "--workers", "0"];
     let run = ToolBench::new().tournament(&arguments);
-    assert_refused_with(&run, "no worker", &["workers"]);
+    assert_refused_with(&run, "no worker", &["worker"]);
 }
 
 /// A milestone file with an unknown key is refused by that key.

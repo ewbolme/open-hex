@@ -205,9 +205,8 @@ fn fetched_remote_branch_is_built() {
     assert_eq!(seat.entry_commit, commit);
 }
 
-/// Changes of the AI's crate outside its sources stay out of the seat and are reported.
-#[test]
-fn changes_outside_the_sources_are_reported_as_not_applied() {
+/// Makes a workshop whose commit before the checked-out one has another manifest of the AI.
+fn workshop_with_an_older_manifest() -> Workshop {
     let workshop = Workshop::new();
     let manifest = library_manifest("standard_ai");
     let changed = format!("{manifest}description = \"Changed\"\n");
@@ -215,11 +214,35 @@ fn changes_outside_the_sources_are_reported_as_not_applied() {
     workshop.repository.commit("a new manifest");
     workshop.repository.write(AI_MANIFEST, &manifest);
     workshop.repository.commit("the old manifest");
+    workshop
+}
+
+/// Changes of the AI's crate outside its sources stay out of the seat and are reported.
+#[test]
+fn changes_outside_the_sources_are_reported_as_not_applied() {
+    let workshop = workshop_with_an_older_manifest();
     let seat = workshop.build("HEAD~1");
     let [path] = seat.paths_not_applied.as_slice() else {
         panic!("one file differs: {:?}", seat.paths_not_applied);
     };
     assert!(path.ends_with("Cargo.toml"), "{path}");
+}
+
+/// The identity file keeps the files that were not applied, so a reused seat still reports them.
+#[test]
+fn identity_file_keeps_the_files_that_were_not_applied() {
+    let workshop = workshop_with_an_older_manifest();
+    let built = workshop.build("HEAD~1");
+    let text = fs::read_to_string(&built.identity_file).expect("the file exists");
+    let identity: Value = serde_json::from_str(&text).expect("the file is JSON");
+    assert_eq!(built.paths_not_applied.len(), 1);
+    assert_eq!(
+        identity["paths_not_applied"],
+        Value::from(built.paths_not_applied.clone())
+    );
+    let reused = workshop.build("HEAD~1");
+    assert!(reused.reused);
+    assert_eq!(reused.paths_not_applied, built.paths_not_applied);
 }
 
 /// A build leaves the index, the refs, the worktrees, the stashes and the files of the repository

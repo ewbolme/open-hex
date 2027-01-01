@@ -13,8 +13,8 @@ use common::records::{quiet_record, save_record};
 use common::scenario::{MATCH_SEED, small_war, static_scenario};
 use common::scratch::path_text;
 use common::tool::{
-    ToolBench, ToolRun, assert_line_with_words, assert_refused, assert_tells, parse_output,
-    words_about_game,
+    ToolBench, ToolRun, assert_line_of_game, assert_refused, assert_tells,
+    assert_tells_idle_powers, parse_output, words_about_game,
 };
 
 /// The milestones of [`BORDER_MILESTONES`] without its thresholds.
@@ -104,11 +104,12 @@ fn text_and_markdown_tell_the_game_with_its_values() {
     for format in ["text", "markdown"] {
         let run = score(&bench, BORDER_MILESTONES, &record, format);
         let lines: Vec<_> = run.output.lines().collect();
-        assert_line_with_words(&lines, &words);
+        assert_line_of_game(&lines, &words);
     }
 }
 
-/// Text and Markdown tell each milestone with its text and note, and each failed check.
+/// Text and Markdown tell each milestone with its text and note, and each failed check with its
+/// power, value and limit.
 #[test]
 fn text_and_markdown_tell_milestones_and_failed_checks() {
     let bench = ToolBench::new();
@@ -134,6 +135,8 @@ fn text_and_markdown_tell_milestones_and_failed_checks() {
         for milestone in &history.milestones {
             assert_tells(&run.output, &[&milestone.id, &milestone.note]);
         }
+        let lines: Vec<_> = run.output.lines().collect();
+        assert_tells_idle_powers(&lines);
     }
 }
 

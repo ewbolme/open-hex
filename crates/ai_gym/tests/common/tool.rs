@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 
 use super::git::forget_repository;
 use super::pack::write_pack;
-use super::scenario::small_war;
+use super::scenario::{GERMANY, UK, small_war};
 use super::scratch::{ScratchDirectory, path_text};
 
 /// The program of this build.
@@ -125,24 +125,49 @@ pub fn assert_tells(text: &str, tokens: &[&str]) {
     }
 }
 
-/// Asserts that one of `lines` holds every one of `words`, which stand between other characters
-/// than letters and digits. A word that is listed twice has to be there twice, such as the name of
-/// an entry that plays itself.
-pub fn assert_line_with_words(lines: &[&str], words: &[String]) {
+/// Splits `line` into its words, which stand between other characters than letters and digits.
+fn words_in(line: &str) -> Vec<&str> {
+    line.split(|character: char| !character.is_alphanumeric())
+        .collect()
+}
+
+/// Lists the `lines` that hold every one of `words`. A word that is listed twice has to be there
+/// twice, such as the name of an entry that plays itself.
+pub fn lines_with_words<'output>(lines: &[&'output str], words: &[String]) -> Vec<&'output str> {
     let holds_all_words = |line: &&str| {
-        let found: Vec<_> = line
-            .split(|character: char| !character.is_alphanumeric())
-            .collect();
+        let found = words_in(line);
         words.iter().all(|word| {
             let asked_times = words.iter().filter(|other| *other == word).count();
             found.iter().filter(|other| *other == word).count() >= asked_times
         })
     };
+    lines.iter().copied().filter(holds_all_words).collect()
+}
+
+/// Asserts that one of `lines` holds every one of `words`, as [`lines_with_words`] finds them.
+pub fn assert_line_with_words(lines: &[&str], words: &[String]) {
     assert!(
-        lines.iter().any(holds_all_words),
+        !lines_with_words(lines, words).is_empty(),
         "no line with {words:?} in:\n{}",
         lines.join("\n")
     );
+}
+
+/// Asserts that one of `lines` tells of each power of the small war that it left its only unit idle
+/// in the rear: the power, the check, the value and the limit.
+pub fn assert_tells_idle_powers(lines: &[&str]) {
+    for power in [UK, GERMANY] {
+        let words = [power, "rear", "idle", "units", "33", "0"].map(str::to_owned);
+        assert_line_with_words(lines, &words);
+    }
+}
+
+/// What the line of a game must tell.
+pub struct GameWords {
+    /// Names and totals, each time that of the Allies and then that of the Axis.
+    sides_in_order: Vec<[String; 2]>,
+    /// Words whose place in the line is free.
+    pub others: Vec<String>,
 }
 
 /// Lists what the line of a game must tell: the seats of the Allies and the Axis, the seed, a
@@ -153,12 +178,33 @@ pub fn words_about_game(
     outcome: &GameOutcome,
     final_round: u32,
     totals: [Option<i64>; 2],
-) -> Vec<String> {
-    let mut words = seats.map(str::to_owned).to_vec();
-    words.extend([seed.to_string(), final_round.to_string()]);
-    words.extend(totals.iter().flatten().map(i64::to_string));
-    if let GameOutcome::Victory { side } = outcome {
-        words.extend([format!("{side:?}"), "win".to_owned()]);
+) -> GameWords {
+    let mut sides_in_order = vec![seats.map(str::to_owned)];
+    if let [Some(allied_total), Some(axis_total)] = totals {
+        sides_in_order.push([allied_total, axis_total].map(|total| total.to_string()));
     }
-    words
+    let mut others = vec![seed.to_string(), final_round.to_string()];
+    if let GameOutcome::Victory { side } = outcome {
+        others.extend([format!("{side:?}"), "win".to_owned()]);
+    }
+    GameWords {
+        sides_in_order,
+        others,
+    }
+}
+
+/// Asserts that one of `lines` tells the game of `expected`, the Allies before the Axis.
+pub fn assert_line_of_game(lines: &[&str], expected: &GameWords) {
+    let words = [expected.sides_in_order.concat(), expected.others.clone()].concat();
+    let has_allies_first = |line: &&str| {
+        let found = words_in(line);
+        let place = |word: &String| found.iter().position(|other| other == word);
+        let mut pairs = expected.sides_in_order.iter();
+        pairs.all(|[allied, axis]| place(allied) <= place(axis))
+    };
+    assert!(
+        lines_with_words(lines, &words).iter().any(has_allies_first),
+        "no line with {words:?}, the Allies before the Axis, in:\n{}",
+        lines.join("\n")
+    );
 }
