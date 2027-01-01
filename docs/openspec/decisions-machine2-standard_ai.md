@@ -63,3 +63,12 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Deferred to implementation:** REV-090 (route search), REV-091 (objective kind for advances), REV-092 (active-route test from the view).
 - **Re-review:** none. Two rounds have run; round 2 raised no blocker, and its accepted changes clarify rules and contracts without changing the shape of the design. This uses the discretion to cap design reviews.
 - **How to Revisit:** `docs/openspec/specs/standard_ai/goldfish_review_report.md`.
+
+### DEC-M2-117 — Build start: working plan and interface skeleton (`standard_ai`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `standard_ai`
+- **Impact:** Medium
+- **Plan:** skeleton of the public interface first, then tests by the Red worker, then code in the order turn player and runner, strategic planner, directive and theatre planners, batch and tool, real-pack game. Cost (G-7) and "the AI fights a war" (G-4) are measured on the real pack as early as the runner plays.
+- **Skeleton choices not fixed by the design:** `MatchOutcome::Victory.side` is `sim_core::PlayableSide` (what `victor()` returns); `StandardAiErrorCode` serializes in `SCREAMING_SNAKE_CASE` like the sibling crates' error codes; `MatchOutcome` serializes with a `kind` tag; `MatchSummary::failed_before_start` is a public constructor shared by the runner and the harness; `TimedMatch` and `MatchTimings` are native only.
+- **Verification command changed:** design §4.3.1 names `cargo clippy --workspace --all-targets --all-features -- -D warnings`. That command fails at `HEAD` before this cut on `clippy::needless_bool` in `crates/scenario_schema/src/bin/open_hex_scenario.rs:307`, an earlier crate that INV-10 forbids this cut to change. This cut runs `cargo clippy --workspace --all-targets -- -D warnings` and `cargo clippy -p standard_ai -p europe_atlantic_harness --all-targets --all-features -- -D warnings` instead, and reports the fault to the owner of `scenario_schema`.
+- **How to Revisit:** `crates/standard_ai/src/lib.rs`; this file.

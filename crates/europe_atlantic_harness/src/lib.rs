@@ -12,11 +12,13 @@
 )]
 
 //! Development harness of the scenario pack `scenarios/europe_atlantic`: the readable source of
-//! its map, the derivation of `data/map.json`, and the checks that `scenario_schema` does not
-//! make. It is never part of the pack.
+//! its map, the derivation of `data/map.json`, the checks that `scenario_schema` does not make, and
+//! a game of the Standard AI on the pack. It is never part of the pack.
 //!
 //! Only [`recorded`] is available on `wasm32`; everything else is native only.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ai_game;
 #[cfg(not(target_arch = "wasm32"))]
 mod authoring_checks;
 #[cfg(not(target_arch = "wasm32"))]

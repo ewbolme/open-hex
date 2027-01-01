@@ -259,8 +259,10 @@ dependencies = [
  "scenario_schema",
  "serde_json",
  "sim_core",
+ "standard_ai",
  "thiserror",
  "toml",
+ "turn_engine",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -708,6 +710,21 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "standard_ai"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "fog_of_war",
+ "scenario_schema",
+ "serde",
+ "serde_json",
+ "sim_core",
+ "tactical_executor",
+ "thiserror",
+ "turn_engine",
+]
 
 [[package]]
 name = "strsim"
