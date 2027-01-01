@@ -1423,6 +1423,22 @@
 - **Affected Contracts / Cuts:** `turn_engine` (Cut 11 owner-merged into `origin/goal-mode`), `match_protocol` (Cut 12), `standard_ai` (Cut 13).
 - **How to Revisit:** Revisit `tests/common/mod.rs` layout if future cuts extend `turn_engine`'s test suite; revisit Finding 3/4 in `campaign_and_events` or `match_protocol` if playtesting warrants.
 
+### DEC-099 — Cut 12 (`match_protocol`) Initial Architecture, Save Framing, PBEM Delta & LRU Replay Design
+- **Authority:** Elephant decision (delegated upfront by user across `/sdd-egm-design match_protocol` Stages 1–3 promotion)
+- **Cut:** `match_protocol` (`crates/match_protocol`; zero edits to Cuts 1–11, Cut 17, or `packages/**`)
+- **Impact:** High (defines the portable save container `OHSV`, relay-ready delta `PBEM` turn bundle, accidental-corruption hash chain, `TurnStart`-only live `MatchSession` checkpoint boundary, and read-only LRU-keyframed `ReplaySession` solely minting `fog_of_war::ReplayObserverSession`)
+- **Related Findings:** `architecture_brief.md` `RSK-002`, `RSK-015`, `RSK-021`, `RSK-034`, `RSK-037`, `RSK-049`, `RSK-056`, `RSK-077`, `RSK-083`, `RSK-085`, `RSK-103`, `RSK-123`, `RSK-125`, `RSK-133`, `RSK-134`, `REV-075`; `DEC-098` Finding 1
+- **Decision:**
+  1. **Framed Save Container (`OHSV`, format byte `1`):** Uncompressed `O(1)`-inspectable JSON `SaveHeader` (capped at `64 KiB`) plus `flate2` (`default-features = false`, `features = ["miniz_oxide"]` pure-Rust zero-C-`-sys` for `wasm32`) deflate-compressed JSON `SaveBody` protected by `body_sha256`; references scenarios strictly by `scenario_bundle_hash` (`REV-075`).
+  2. **Exact v1 Version Equality & Strict Allowlists:** `PROTOCOL_VERSION = "1.0"`; exact match across `schema_version`, `protocol_version`, `ruleset_version`, `canonical_hash_version`, and (on saves only, never on PBEM bundles) `memory_schema_version`; `#[serde(deny_unknown_fields)]` on every metadata/wire struct; recursive `CINV-3` scanner rejecting forbidden credential/URL keys and prefixes.
+  3. **`TurnStart`-Only Checkpoints (`DEC-098`):** Capture `RetainedCheckpoint` snapshots strictly at `TurnExecutionStage::TurnStart` boundaries (`MAX_RETAINED_CHECKPOINTS = 16`, always keeping genesis `0` and latest plus logarithmic sparse interior boundaries); `MatchSession::to_save_bytes` rejects mid-turn pending steps, `Stage2Strategic`, and poisoned engines.
+  4. **Relay-Ready Delta `PbemTurnBundle`:** Single-turn JSON delta + hash-chain link with `match_id`, `turn_seq`, `idempotency_key`; strictly zero `memory_schema_version`, staff dispatches, memories, or checkpoints; idempotent `AlreadyApplied` on matching duplicate re-import and fail-closed `IdempotencyConflict` on divergence; validates inbound bundles against a clean checkpoint clone before swapping live state.
+  5. **Read-Only LRU-Keyframed `ReplaySession`:** Holds zero mutation APIs, uses platform-independent deterministic byte estimation (serialized canonical JSON length) for LRU eviction under `DEFAULT_REPLAY_CACHE_BYTES = 16 MiB`, and solely mints `fog_of_war::ReplayObserverSession` for pre-terminal replay observer viewing (`RSK-134`).
+- **Rationale:** Satisfies every brief invariant and `RSK-*` obligation cleanly with pure-Rust `wasm32`-compatible crates already in root `Cargo.toml` (`flate2`, `serde`, `serde_json`, `sha2`, `thiserror`), zero upstream mutations, and zero `PROTOCOL_ABI_VERSION` churn.
+- **Main Alternative & Trade-off:** Add `lz4_flex` as a new dependency or persist `TurnExecutionStage` inside `WorldState`. Declined because `flate2`/`miniz_oxide` is already pinned in root `Cargo.toml`, and `TurnStart`-only checkpoints eliminate mid-turn stage ambiguity without altering frozen `sim_core`/`WorldStateHash`.
+- **Affected Contracts / Cuts:** `match_protocol` (Cut 12), `wasm_bridge` (Cut 14), `web_client` (Cut 16), `llm_orchestrator` CLI integration.
+- **How to Revisit:** Subject to full blind 8-Goldfish Design Review (`/sdd-egm-review match_protocol`) before `/sdd-egm-build match_protocol`.
+
 
 
 
