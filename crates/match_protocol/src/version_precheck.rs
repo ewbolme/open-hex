@@ -10,17 +10,11 @@ use crate::PROTOCOL_VERSION;
 use crate::error::{MatchProtocolError, MatchProtocolErrorCode};
 use crate::scanner::KeyToken;
 
-/// Implements no-op `Visitor` skip methods returning `$default` for non-matching JSON primitives
-/// and nested containers.
-macro_rules! impl_skip_visitor_methods {
+/// Implements no-op `Visitor` skip methods returning `$default` for non-integer, non-string JSON
+/// primitives and sequences.
+macro_rules! impl_skip_common_visitor_methods {
     ($default:expr) => {
         fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
-            Ok($default)
-        }
-        fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
-            Ok($default)
-        }
-        fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
             Ok($default)
         }
         fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
@@ -39,6 +33,20 @@ macro_rules! impl_skip_visitor_methods {
             while sequence.next_element::<IgnoredAny>()?.is_some() {}
             Ok($default)
         }
+    };
+}
+
+/// Implements no-op `Visitor` skip methods returning `$default` for non-string JSON primitives and
+/// sequences (reusing [`impl_skip_common_visitor_methods`]).
+macro_rules! impl_skip_visitor_methods {
+    ($default:expr) => {
+        fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+            Ok($default)
+        }
+        fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
+            Ok($default)
+        }
+        impl_skip_common_visitor_methods!($default);
     };
 }
 
@@ -135,30 +143,6 @@ impl<'de> Visitor<'de> for PositiveCountSeed {
         Ok(false)
     }
 
-    fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
-    where
-        A: SeqAccess<'de>,
-    {
-        while sequence.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(false)
-    }
-
     fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
     where
         A: MapAccess<'de>,
@@ -166,6 +150,8 @@ impl<'de> Visitor<'de> for PositiveCountSeed {
         while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
         Ok(false)
     }
+
+    impl_skip_common_visitor_methods!(false);
 }
 
 /// Accumulates top-level `SaveHeader` version observations across every duplicate key occurrence.

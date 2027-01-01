@@ -73,20 +73,7 @@ impl MatchSession {
         if self.is_poisoned() {
             return Err(poisoned_session_error());
         }
-        let scenario = self.engine.static_scenario();
-        let Some(immutable_side_id) = scenario_power_side(scenario, &envelope.major_power_id)
-        else {
-            return Err(MatchProtocolError::new(
-                MatchProtocolErrorCode::InvalidBoundary,
-                "memory envelope references unknown major power",
-            ));
-        };
-        if *caller_side != immutable_side_id {
-            return Err(MatchProtocolError::new(
-                MatchProtocolErrorCode::InvalidBoundary,
-                "caller side does not own target major power memory envelope",
-            ));
-        }
+        self.ensure_memory_owner(caller_side, &envelope.major_power_id)?;
         let world = self.engine.world().map_err(map_turn_engine_error)?;
         envelope
             .verify_for_world(world, &envelope.major_power_id, envelope.bank_kind)
@@ -147,12 +134,24 @@ impl MatchSession {
         major_power_id: &MajorPowerId,
         bank_kind: MemoryBankKind,
     ) -> Result<Option<&MemoryEnvelope>, MatchProtocolError> {
+        self.ensure_memory_owner(caller_side, major_power_id)?;
+        Ok(self
+            .memory_envelopes
+            .get(&(major_power_id.clone(), bank_kind)))
+    }
+
+    /// Verifies `major_power_id` exists in the scenario and belongs immutably to `caller_side`.
+    fn ensure_memory_owner(
+        &self,
+        caller_side: &SideId,
+        major_power_id: &MajorPowerId,
+    ) -> Result<(), MatchProtocolError> {
         let Some(immutable_side_id) =
             scenario_power_side(self.engine.static_scenario(), major_power_id)
         else {
             return Err(MatchProtocolError::new(
                 MatchProtocolErrorCode::InvalidBoundary,
-                "memory envelope lookup references unknown major power",
+                "memory envelope references unknown major power",
             ));
         };
         if *caller_side != immutable_side_id {
@@ -161,9 +160,7 @@ impl MatchSession {
                 "caller side does not own target major power memory envelope",
             ));
         }
-        Ok(self
-            .memory_envelopes
-            .get(&(major_power_id.clone(), bank_kind)))
+        Ok(())
     }
 
     /// Returns all retained staff dispatches across sides strictly after sealed campaign victory.

@@ -286,8 +286,9 @@ impl Visitor<'_> for KeyTokenVisitor {
     }
 }
 
-/// Stateless streaming JSON scanner inspecting every key (and, when `scan_values` is `true`,
-/// running `scan_string_value` over every key and decoded string value) without building a DOM.
+/// Streaming zero-DOM JSON scanner state inspecting every key (and, when `scan_values` is `true`,
+/// running `scan_string_value` over every key and decoded string value) in `O(nesting_depth)`
+/// extra space.
 struct StreamingJsonScanState {
     /// Set whenever any forbidden key or secret string value is observed.
     credential_rejected: bool,

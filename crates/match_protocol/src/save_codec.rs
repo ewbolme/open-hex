@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
 use flate2::Compression;
-use flate2::read::DeflateDecoder;
+use flate2::bufread::DeflateDecoder;
 use flate2::write::DeflateEncoder;
+use serde::Serialize;
 use sim_core::{
     CANONICAL_HASH_VERSION, DigestHex, MEMORY_SCHEMA_VERSION, MajorPowerId, MemoryBankKind,
     MemoryEnvelope, PlayableSide, RULESET_VERSION, SCHEMA_VERSION, ScenarioBundleHash, SideDef,
@@ -21,8 +22,8 @@ use crate::scanner::{
 };
 use crate::version_precheck::precheck_save_header_versions;
 use crate::wire::{
-    CommittedTurnRecord, ProtocolReplayStep, RetainedCheckpoint, SaveBody, SaveHeader,
-    StaffDispatchRecord, UnverifiedMemoryEnvelope,
+    CommittedTurnRecord, ProtocolReplayStep, RetainedCheckpoint, SaveHeader, StaffDispatchRecord,
+    UnverifiedMemoryEnvelope,
 };
 use crate::{
     MAX_RETAINED_CHECKPOINTS, MAX_RETAINED_STAFF_DISPATCHES, MAX_SAVE_BODY_UNCOMPRESSED_BYTES,
@@ -352,30 +353,95 @@ pub(crate) fn inspect_save_header(save_bytes: &[u8]) -> Result<SaveHeader, Match
     Ok(header)
 }
 
-/// Serializes and raw-DEFLATE compresses `SaveBody`, returning `(plain_len, compressed_bytes)`.
+/// Borrowed serializer mirror of `SaveBody` preventing full slice clones during save encoding.
+#[derive(Serialize)]
+struct SaveBodyRef<'a> {
+    /// Contiguous 1-based sealed turn records.
+    turn_records: &'a [CommittedTurnRecord],
+    /// Bounded ascending retained checkpoints.
+    checkpoints: &'a [RetainedCheckpoint],
+    /// Sliding-window retained staff dispatch records.
+    staff_dispatches: &'a [StaffDispatchRecord],
+    /// Flat memory envelopes in canonical `(major_power_id, bank_kind)` order.
+    memory_envelopes: Vec<UnverifiedMemoryEnvelope>,
+}
+
+/// [`Write`] adapter enforcing an exact byte ceiling before forwarding to `inner`.
+pub(crate) struct BoundedWriter<W> {
+    /// Underlying output sink (or `std::io::sink()` for pre-allocation sizing).
+    inner: W,
+    /// Total bytes emitted so far.
+    bytes_written: usize,
+    /// Strict inclusive maximum byte count allowed.
+    byte_limit: usize,
+    /// Set once writing would exceed `byte_limit`.
+    exceeded_limit: bool,
+}
+
+impl<W: Write> BoundedWriter<W> {
+    /// Wraps `inner` with an inclusive `byte_limit` ceiling.
+    pub(crate) const fn new(inner: W, byte_limit: usize) -> Self {
+        Self {
+            inner,
+            bytes_written: 0,
+            byte_limit,
+            exceeded_limit: false,
+        }
+    }
+
+    /// Returns `(inner, bytes_written, exceeded_limit)` after streaming completes.
+    pub(crate) fn into_parts(self) -> (W, usize, bool) {
+        (self.inner, self.bytes_written, self.exceeded_limit)
+    }
+}
+
+impl<W: Write> Write for BoundedWriter<W> {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        let Some(next_total) = self.bytes_written.checked_add(buffer.len()) else {
+            self.exceeded_limit = true;
+            return Err(std::io::Error::other("byte limit overflow"));
+        };
+        if next_total > self.byte_limit {
+            self.exceeded_limit = true;
+            return Err(std::io::Error::other("byte limit exceeded"));
+        }
+        let written = self.inner.write(buffer)?;
+        self.bytes_written = self.bytes_written.saturating_add(written);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Serializes `SaveBodyRef` directly through a size-bounded writer into raw RFC 1951 DEFLATE,
+/// returning `(plain_length, compressed_bytes)` without buffering uncompressed JSON in RAM.
 fn compress_save_body(input: &SaveEncodeInput<'_>) -> Result<(usize, Vec<u8>), MatchProtocolError> {
-    let body = SaveBody {
-        turn_records: input.turn_records.to_vec(),
-        checkpoints: input.checkpoints.to_vec(),
-        staff_dispatches: input.staff_dispatches.to_vec(),
+    let body = SaveBodyRef {
+        turn_records: input.turn_records,
+        checkpoints: input.checkpoints,
+        staff_dispatches: input.staff_dispatches,
         memory_envelopes: input
             .memory_envelopes
             .values()
             .map(UnverifiedMemoryEnvelope::from)
             .collect(),
     };
-    let body_plain_bytes = serde_json::to_vec(&body).map_err(|_| {
-        MatchProtocolError::new(
+    let encoder = DeflateEncoder::new(Vec::new(), Compression::new(6));
+    let mut bounded_encoder = BoundedWriter::new(encoder, MAX_SAVE_BODY_UNCOMPRESSED_BYTES);
+    let serialize_result = serde_json::to_writer(&mut bounded_encoder, &body);
+    let (encoder, plain_length, exceeded_limit) = bounded_encoder.into_parts();
+    if exceeded_limit {
+        return Err(MatchProtocolError::new(
+            MatchProtocolErrorCode::InvalidFormat,
+            "uncompressed save body exceeds 256 MiB",
+        ));
+    }
+    if serialize_result.is_err() {
+        return Err(MatchProtocolError::new(
             MatchProtocolErrorCode::SerializationError,
             "failed to serialize SaveBody to canonical JSON",
-        )
-    })?;
-    validate_save_frame_sizes(0, body_plain_bytes.len())?;
-    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::new(6));
-    if encoder.write_all(&body_plain_bytes).is_err() {
-        return Err(MatchProtocolError::new(
-            MatchProtocolErrorCode::CompressionError,
-            "failed to deflate-compress SaveBody",
         ));
     }
     let compressed_body = encoder.finish().map_err(|_| {
@@ -384,7 +450,7 @@ fn compress_save_body(input: &SaveEncodeInput<'_>) -> Result<(usize, Vec<u8>), M
             "failed to finalize raw DEFLATE SaveBody stream",
         )
     })?;
-    Ok((body_plain_bytes.len(), compressed_body))
+    Ok((plain_length, compressed_body))
 }
 
 /// Builds a checked [`SaveHeader`] matching `input` and `compressed_body`.
@@ -445,7 +511,7 @@ fn frame_save_container(
     header_bytes: &[u8],
     compressed_body: &[u8],
 ) -> Result<Vec<u8>, MatchProtocolError> {
-    let header_len_le = u32::try_from(header_bytes.len())
+    let header_length_bytes = u32::try_from(header_bytes.len())
         .map_err(|_| {
             MatchProtocolError::new(
                 MatchProtocolErrorCode::InvalidFormat,
@@ -459,7 +525,7 @@ fn frame_save_container(
     let mut framed = Vec::with_capacity(total_length);
     framed.extend_from_slice(&SAVE_CONTAINER_MAGIC);
     framed.push(SAVE_FORMAT_VERSION);
-    framed.extend_from_slice(&header_len_le);
+    framed.extend_from_slice(&header_length_bytes);
     framed.extend_from_slice(header_bytes);
     framed.extend_from_slice(compressed_body);
     Ok(framed)
@@ -481,8 +547,8 @@ pub(crate) fn encode_save_container(
     frame_save_container(&header_bytes, &compressed_body)
 }
 
-/// Decompresses `compressed_body` in bounded 64 KiB chunks enforcing the `256 MiB` ceiling and
-/// zero trailing compressed bytes without `Vec` doubling past the cap.
+/// Decompresses `compressed_body` in bounded 64 KiB chunks directly from `&[u8]`, capping `Vec`
+/// capacity strictly at `256 MiB` and rejecting trailing compressed bytes.
 pub(crate) fn decompress_save_body(compressed_body: &[u8]) -> Result<Vec<u8>, MatchProtocolError> {
     let mut decoder = DeflateDecoder::new(compressed_body);
     let mut plain_bytes = Vec::new();
@@ -508,6 +574,15 @@ pub(crate) fn decompress_save_body(compressed_body: &[u8]) -> Result<Vec<u8>, Ma
                 MatchProtocolErrorCode::CompressionError,
                 "save body DEFLATE output exceeds 256 MiB",
             ));
+        }
+        if next_length > plain_bytes.capacity() {
+            let remaining_cap = MAX_SAVE_BODY_UNCOMPRESSED_BYTES.saturating_sub(plain_bytes.len());
+            let desired_growth = plain_bytes
+                .capacity()
+                .max(DECOMPRESS_CHUNK_BYTES)
+                .max(bytes_read)
+                .min(remaining_cap);
+            plain_bytes.reserve_exact(desired_growth);
         }
         let Some(slice) = chunk.get(..bytes_read) else {
             return Err(MatchProtocolError::new(

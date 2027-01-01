@@ -4,6 +4,7 @@
 use sim_core::{CANONICAL_HASH_VERSION, RULESET_VERSION, SCHEMA_VERSION, ScenarioBundleHash};
 
 use crate::error::{MatchProtocolError, MatchProtocolErrorCode};
+use crate::save_codec::BoundedWriter;
 use crate::scanner::{scan_raw_json_keys_fallthrough, validate_idempotency_key, validate_match_id};
 use crate::version_precheck::precheck_pbem_bundle_versions;
 use crate::wire::{CommittedTurnRecord, PbemTurnBundle, PbemTurnBundleHeader};
@@ -60,25 +61,41 @@ pub(crate) fn bundle_matches_committed_record(
         && bundle.steps == record.steps
 }
 
-/// Encodes `bundle` as strict compact canonical UTF-8 JSON bounded by 16 MiB.
+/// Encodes `bundle` as strict compact canonical UTF-8 JSON bounded by 16 MiB, verifying size
+/// through a bounded sink before allocating the output `String`.
 pub(crate) fn encode_turn_bundle_json(
     bundle: &PbemTurnBundle,
 ) -> Result<String, MatchProtocolError> {
     validate_match_id(&bundle.header.match_id)?;
     validate_idempotency_key(&bundle.header.idempotency_key)?;
-    let encoded_json = serde_json::to_string(bundle).map_err(|_| {
-        MatchProtocolError::new(
-            MatchProtocolErrorCode::SerializationError,
-            "failed to serialize PbemTurnBundle to canonical JSON",
-        )
-    })?;
-    if encoded_json.len() > MAX_PBEM_BUNDLE_BYTES {
+    let mut size_check = BoundedWriter::new(std::io::sink(), MAX_PBEM_BUNDLE_BYTES);
+    let check_result = serde_json::to_writer(&mut size_check, bundle);
+    let (_, encoded_length, exceeded_limit) = size_check.into_parts();
+    if exceeded_limit {
         return Err(MatchProtocolError::new(
             MatchProtocolErrorCode::InvalidFormat,
             "encoded PBEM turn bundle exceeds 16 MiB",
         ));
     }
-    Ok(encoded_json)
+    if check_result.is_err() {
+        return Err(MatchProtocolError::new(
+            MatchProtocolErrorCode::SerializationError,
+            "failed to serialize PbemTurnBundle to canonical JSON",
+        ));
+    }
+    let mut output_bytes = Vec::with_capacity(encoded_length);
+    serde_json::to_writer(&mut output_bytes, bundle).map_err(|_| {
+        MatchProtocolError::new(
+            MatchProtocolErrorCode::SerializationError,
+            "failed to serialize PbemTurnBundle to canonical JSON",
+        )
+    })?;
+    String::from_utf8(output_bytes).map_err(|_| {
+        MatchProtocolError::new(
+            MatchProtocolErrorCode::SerializationError,
+            "serialized PBEM turn bundle was not valid UTF-8",
+        )
+    })
 }
 
 /// Decodes and validates a UTF-8 JSON `PbemTurnBundle` per `design.md` §2.4 Step 2 precedence.

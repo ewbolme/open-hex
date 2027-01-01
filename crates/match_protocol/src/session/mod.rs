@@ -512,6 +512,16 @@ impl MatchSession {
             ));
         }
         let seal_context = self.prepare_turn_seal(idempotency_key)?;
+        // Pre-validate candidate steps and serializability before mutating self.engine.
+        let mut candidate_steps = self.pending_steps.clone();
+        candidate_steps.push(ProtocolReplayStep::EndTurn {});
+        validate_step_list_structure(&candidate_steps, TrailingEndTurnPolicy::Required)?;
+        let _ = serde_json::to_vec(&candidate_steps).map_err(|_| {
+            MatchProtocolError::new(
+                MatchProtocolErrorCode::SerializationError,
+                "failed to serialize replay steps for hash chain",
+            )
+        })?;
         let end_turn_result = self.engine.end_turn().map_err(|fow_error| {
             let code = if self.engine.is_poisoned() {
                 MatchProtocolErrorCode::SessionPoisoned
@@ -522,8 +532,6 @@ impl MatchSession {
             };
             MatchProtocolError::new(code, "turn engine failed to complete turn")
         })?;
-        let mut candidate_steps = self.pending_steps.clone();
-        candidate_steps.push(ProtocolReplayStep::EndTurn {});
         let trailing_policy = if self.engine.victor().is_some() {
             TrailingEndTurnPolicy::Optional
         } else {

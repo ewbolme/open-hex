@@ -247,15 +247,23 @@ fn validate_checkpoints_step10(
     Ok((final_world, checkpoint_metadata))
 }
 
-/// Validates one committed turn record's sequence, step list, metadata, alignment, and chain link.
-#[allow(clippy::too_many_arguments)]
-fn validate_single_turn_record(
-    scenario: &StaticScenario,
-    header: &SaveHeader,
+/// Shared context passed into per-record Step 11 validation.
+struct TurnRecordValidationContext<'a> {
+    /// Bound immutable scenario definition.
+    scenario: &'a StaticScenario,
+    /// Verified save header.
+    header: &'a SaveHeader,
+    /// Whether the final checkpoint world has a declared victor.
     is_final_terminal: bool,
+    /// Interior checkpoint pre-turn metadata keyed by checkpoint `turn_seq`.
+    checkpoint_metadata: &'a BTreeMap<u32, CheckpointTurnMetadata>,
+}
+
+/// Validates one committed turn record's sequence, step list, metadata, alignment, and chain link.
+fn validate_single_turn_record(
+    context: &TurnRecordValidationContext<'_>,
     index: usize,
     record: &CommittedTurnRecord,
-    checkpoint_metadata: &BTreeMap<u32, CheckpointTurnMetadata>,
     previous_campaign_turn: u32,
     expected_previous_state: sim_core::WorldStateHash,
     expected_previous_chain: DigestHex,
@@ -273,15 +281,16 @@ fn validate_single_turn_record(
         ));
     }
     validate_idempotency_key(&record.idempotency_key)?;
-    let trailing_policy = if record.turn_seq < header.turn_seq || !is_final_terminal {
+    let trailing_policy = if record.turn_seq < context.header.turn_seq || !context.is_final_terminal
+    {
         TrailingEndTurnPolicy::Required
     } else {
         TrailingEndTurnPolicy::Optional
     };
     validate_step_list_structure(&record.steps, trailing_policy)?;
-    let owner_playable_side = scenario_power_side(scenario, &record.active_power)
+    let owner_playable_side = scenario_power_side(context.scenario, &record.active_power)
         .as_ref()
-        .and_then(|side_id| scenario_playable_side(scenario, side_id));
+        .and_then(|side_id| scenario_playable_side(context.scenario, side_id));
     if record.campaign_turn < 1
         || record.campaign_turn < previous_campaign_turn
         || owner_playable_side != Some(record.active_side)
@@ -291,7 +300,7 @@ fn validate_single_turn_record(
             "turn record campaign_turn or active_power ownership is invalid",
         ));
     }
-    if let Some(aligned) = checkpoint_metadata.get(&(record.turn_seq - 1))
+    if let Some(aligned) = context.checkpoint_metadata.get(&(record.turn_seq - 1))
         && (record.campaign_turn != aligned.campaign_turn
             || record.active_side != aligned.active_side
             || record.active_power != aligned.active_power)
@@ -343,19 +352,21 @@ fn validate_turn_records_step11(
     checkpoint_metadata: &BTreeMap<u32, CheckpointTurnMetadata>,
     turn_records: &[CommittedTurnRecord],
 ) -> Result<(), MatchProtocolError> {
+    let context = TurnRecordValidationContext {
+        scenario,
+        header,
+        is_final_terminal: latest_world.turn_meta().victor.is_some(),
+        checkpoint_metadata,
+    };
     let mut expected_previous_state = header.initial_state_hash;
     let mut expected_previous_chain = genesis_chain_hash;
     let mut previous_campaign_turn = 0u32;
-    let is_final_terminal = latest_world.turn_meta().victor.is_some();
 
     for (index, record) in turn_records.iter().enumerate() {
         validate_single_turn_record(
-            scenario,
-            header,
-            is_final_terminal,
+            &context,
             index,
             record,
-            checkpoint_metadata,
             previous_campaign_turn,
             expected_previous_state,
             expected_previous_chain,
