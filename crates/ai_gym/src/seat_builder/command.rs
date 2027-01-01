@@ -71,3 +71,66 @@ pub(super) fn run_successfully(
         diagnostics.trim()
     )))
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    //! The time limit of the builder's programs (design §2.6; INV-9), with `sh` in the place of
+    //! `git`, `cargo` and `tar`.
+
+    use std::time::Instant;
+    use std::{env, fs, process, thread};
+
+    use super::*;
+
+    /// Limit that the slow programs below pass.
+    const LIMIT: Duration = Duration::from_secs(1);
+    /// Most time a call with [`LIMIT`] may take on a busy machine.
+    const LONGEST_CALL: Duration = Duration::from_secs(10);
+
+    /// Prepares a shell that runs `script`.
+    fn shell(script: &str) -> Command {
+        let mut command = prepare("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    /// A program that outlives its limit is ended, and the error names the program and the limit.
+    #[test]
+    fn program_that_outlives_its_limit_is_a_build_error() {
+        let start = Instant::now();
+        let error = run(&mut shell("sleep 30"), LIMIT).expect_err("the limit passes first");
+        assert!(start.elapsed() < LONGEST_CALL, "{:?}", start.elapsed());
+        assert_eq!(error.code, GymErrorCode::SeatBuild);
+        let words: Vec<_> = error.message.split_whitespace().collect();
+        assert!(words.contains(&"sh"), "{}", error.message);
+        assert!(words.contains(&"1"), "{}", error.message);
+    }
+
+    /// A child that keeps the output open after its program has ended is ended at the limit too:
+    /// it notes its start in a file, but never the end that it would reach after three seconds.
+    #[test]
+    fn child_that_holds_the_output_open_is_ended_at_the_limit() {
+        let notes = env::temp_dir().join(format!("ai-gym-test-{}-notes", process::id()));
+        let script = r#"(echo started > "$NOTES"; sleep 3; echo ended >> "$NOTES") &"#;
+        let start = Instant::now();
+        let result = run(shell(script).env("NOTES", &notes), LIMIT);
+        let elapsed = start.elapsed();
+        thread::sleep(Duration::from_secs(5).saturating_sub(elapsed));
+        let noted = fs::read_to_string(&notes);
+        let _ = fs::remove_file(&notes);
+        let error = result.expect_err("the limit passes first");
+        assert_eq!(error.code, GymErrorCode::SeatBuild);
+        assert!(elapsed < LONGEST_CALL, "{elapsed:?}");
+        assert_eq!(noted.expect("the child has started"), "started\n");
+    }
+
+    /// A program that finishes in time gives its exit code and both of its outputs unchanged.
+    #[test]
+    fn program_that_finishes_in_time_gives_its_output() {
+        let script = r"printf ' result\n\n'; printf 'problem' >&2; exit 3";
+        let output = run(&mut shell(script), LONGEST_CALL).expect("the program finishes");
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(output.stdout, b" result\n\n");
+        assert_eq!(output.stderr, b"problem");
+    }
+}
