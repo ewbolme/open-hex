@@ -41,3 +41,25 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Next:** the design changed materially, so the review runs again (iteration 2 of at most 3).
 - **How to Revisit:** `docs/openspec/specs/standard_ai/goldfish_review_report.md`.
 - **Remediation (added after the batches ran):** four batches through the design remediator, each acknowledged, then a closing audit with status SUCCESS. Batches 2 to 4 refined REV-001, REV-002, REV-003, REV-008, REV-019, REV-023, REV-025, REV-042 and REV-043 where the remediator found gaps: reach is by land route; force counts include queued items; each unit traces its own route; a bound posture sets its objectives; `run_batch_timed` carries timings; sea duties are handed out anew each turn to the nearest free task force, and one is assembled only when none is at sea; one tier per row in §4.2. Open point taken to round 2: a distant task force may stall on a long sea move.
+
+### DEC-M2-116 — Design review iteration 2: triage (`standard_ai`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `standard_ai`
+- **Impact:** Medium
+- **Review:** iteration 2 verdict PASSED: 0 blockers, 14 majors, 40 nits (54 findings, REV-047 to REV-100). ReviewDispatch: `batch; peak 4/4; eligible 7; delivery`.
+- **Dispositions:** 36 ACCEPTED, 12 ACCEPTED (MODIFIED), 3 DEFERRED_TO_IMPLEMENTATION, 3 REJECTED.
+- **Decisions that change behaviour or an interface:**
+  1. REV-047: the orchestrator's fallback seam uses the planners, not `play_power_turn`; the wiring is `wasm_bridge`'s; the summary of the strategic call is provisional.
+  2. REV-049: after an engine error in the strategic stage the turn player tries `finish_stage2` once and makes no other call; only the runner confirms poisoning.
+  3. REV-050: four summary fields are optional for failed games.
+  4. REV-051 and REV-052: the planner traces sea routes itself; air wings rebase in hops within ferry range.
+  5. REV-053: one table of air orders per class and case.
+  6. REV-055 and REV-056: a garrison is the unit already on the victory hex; garrisons stay out of objectives and are entrenched before the executor call; `plan_theater` returns `TheaterOrders`.
+  7. REV-057: at war, upkeep, research, industry and refit together may spend at most 40% of capacity (tuning).
+  8. REV-058: order of units under the executor's caps; `units_without_orders` in the report; production skips a full theatre.
+  9. REV-060: round digests carry attacks per side and the nations that fell.
+  10. REV-083: new error code `WorkerFailed`.
+- **Rejected:** REV-078 (summary copy on the error type), REV-084 (synthetic late-game timing: the timings already cover whole games), REV-088 (a test for a one-sentence document correction).
+- **Deferred to implementation:** REV-090 (route search), REV-091 (objective kind for advances), REV-092 (active-route test from the view).
+- **Re-review:** none. Two rounds have run; round 2 raised no blocker, and its accepted changes clarify rules and contracts without changing the shape of the design. This uses the discretion to cap design reviews.
+- **How to Revisit:** `docs/openspec/specs/standard_ai/goldfish_review_report.md`.
