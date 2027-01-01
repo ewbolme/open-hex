@@ -1,6 +1,7 @@
 //! Scratch directories outside any repository, removed when a test ends.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -19,12 +20,19 @@ pub struct ScratchDirectory {
 impl ScratchDirectory {
     /// Makes an empty directory.
     pub fn new() -> Self {
-        let number = DIRECTORIES_MADE.fetch_add(1, Ordering::Relaxed);
-        let name = format!("ai-gym-test-{}-{number}", process::id());
-        let path = std::env::temp_dir().join(name);
-        fs::create_dir_all(&path).expect("fixture: a scratch directory");
-        Self {
-            path: path.canonicalize().expect("fixture: the directory exists"),
+        loop {
+            let number = DIRECTORIES_MADE.fetch_add(1, Ordering::Relaxed);
+            let name = format!("ai-gym-test-{}-{number}", process::id());
+            let path = std::env::temp_dir().join(name);
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    let path = path.canonicalize().expect("fixture: the directory exists");
+                    return Self { path };
+                }
+                // A killed run with the same process number left it behind.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("fixture: a scratch directory: {error}"),
+            }
         }
     }
 

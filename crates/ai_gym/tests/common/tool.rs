@@ -1,13 +1,19 @@
 //! Runs of the real `ai-gym` program on a scratch pack.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
-use sim_core::ScenarioBundle;
+use ai_gym::ProcessSeat;
+use serde::de::DeserializeOwned;
 
+use super::git::forget_repository;
 use super::pack::write_pack;
 use super::scenario::small_war;
 use super::scratch::{ScratchDirectory, path_text};
+
+/// The program of this build.
+pub const PROGRAM: &str = env!("CARGO_BIN_EXE_ai-gym");
 
 /// What one run of the tool gave.
 pub struct ToolRun {
@@ -30,13 +36,8 @@ pub struct ToolBench {
 impl ToolBench {
     /// Writes the small war as the pack.
     pub fn new() -> Self {
-        Self::with_scenario(&small_war())
-    }
-
-    /// Writes `bundle` as the pack.
-    pub fn with_scenario(bundle: &ScenarioBundle) -> Self {
         let directory = ScratchDirectory::new();
-        let scenario = write_pack(&directory, "pack", bundle);
+        let scenario = write_pack(&directory, "pack", &small_war());
         Self {
             directory,
             scenario,
@@ -77,17 +78,37 @@ impl ToolBench {
 
 /// Runs the tool with the command line `arguments`.
 pub fn run_tool(arguments: &[&str]) -> ToolRun {
-    run_command(Command::new(env!("CARGO_BIN_EXE_ai-gym")).args(arguments))
+    run_command(Command::new(PROGRAM).args(arguments))
 }
 
-/// Runs `command` to its end.
+/// Runs `command` to its end. It finds a repository only by directory.
 pub fn run_command(command: &mut Command) -> ToolRun {
-    let output = command.output().expect("fixture: the program starts");
+    let output = forget_repository(command)
+        .output()
+        .expect("fixture: the program starts");
     ToolRun {
         exit_code: output.status.code(),
         output: String::from_utf8(output.stdout).expect("the output is text"),
         diagnostics: String::from_utf8(output.stderr).expect("the diagnostics are text"),
     }
+}
+
+/// Reads the printed value of a run with `--format json`.
+pub fn parse_output<Printed: DeserializeOwned>(run: &ToolRun) -> Printed {
+    serde_json::from_str(&run.output).expect("the output is the JSON form of the result")
+}
+
+/// Starts a process seat of this build on the pack at `scenario`.
+pub fn spawn_build_seat(entry_name: &str, scenario: &Path, seed: u64) -> ProcessSeat {
+    ProcessSeat::spawn(
+        entry_name,
+        Path::new(PROGRAM),
+        None,
+        scenario,
+        seed,
+        Duration::from_secs(60),
+    )
+    .expect("the seat starts")
 }
 
 /// Asserts that `run` was refused for its arguments or files: exit code 2, a message, no result.

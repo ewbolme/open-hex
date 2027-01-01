@@ -176,16 +176,6 @@ fn impossible_condition_is_refused_by_name() {
         ),
         ("no condition", "", "conditions"),
         (
-            "hex outside the map",
-            r#"{ kind = "side_never_holds", side = "axis", hexes = [{ x = 20, y = 0 }] }"#,
-            "hexes",
-        ),
-        (
-            "hex without victory points",
-            r#"{ kind = "side_regains", side = "axis", hex = { x = 1, y = 0 }, from_round = 1, to_round = 2 }"#,
-            "hex",
-        ),
-        (
             "unknown nation",
             r#"{ kind = "never_capitulates", nation = { kind = "major", id = "atlantis" } }"#,
             "nation",
@@ -195,21 +185,58 @@ fn impossible_condition_is_refused_by_name() {
             r#"{ kind = "capitulates", nations = [{ kind = "minor", id = "uk" }], from_round = 1, to_round = 2 }"#,
             "nations",
         ),
-        (
-            "window that ends before it starts",
-            r#"{ kind = "score_peaks", side = "axis", from_round = 5, to_round = 4, at_least_percent_of_start = 1 }"#,
-            "to_round",
-        ),
     ];
     for (case, condition, key) in cases {
-        let error = load(&with_condition(condition)).expect_err(case);
-        assert_eq!(error.code, GymErrorCode::ExpectationsLoad, "{case}");
-        assert!(
-            error.message.contains("M-7") || error.message.contains(key),
-            "{case}: {}",
-            error.message
-        );
+        assert_condition_refused(case, condition, key);
     }
+}
+
+/// Asserts that `condition` is refused with a message that names its milestone or `key`.
+fn assert_condition_refused(case: &str, condition: &str, key: &str) {
+    let error = load(&with_condition(condition)).expect_err(case);
+    assert_eq!(error.code, GymErrorCode::ExpectationsLoad, "{case}");
+    assert!(
+        error.message.contains("M-7") || error.message.contains(key),
+        "{case}: {}",
+        error.message
+    );
+}
+
+/// A window that ends before it starts is refused in every kind that has one.
+#[test]
+fn reversed_window_is_refused_in_every_kind() {
+    let conditions = [
+        r#"{ kind = "capitulates", nations = [{ kind = "major", id = "uk" }], from_round = 5, to_round = 4 }"#,
+        r#"{ kind = "side_regains", side = "axis", hex = { x = 9, y = 1 }, from_round = 5, to_round = 4 }"#,
+        r#"{ kind = "score_peaks", side = "axis", from_round = 5, to_round = 4, at_least_percent_of_start = 1 }"#,
+    ];
+    for condition in conditions {
+        assert_condition_refused(condition, condition, "to_round");
+    }
+}
+
+/// A hex that is not on the map, or that has no victory points, is refused in every kind that
+/// names hexes.
+#[test]
+fn unusable_hex_is_refused_in_every_kind() {
+    let conditions = [
+        r#"{ kind = "side_holds", side = "axis", hexes = [HEX], at_round = 1 }"#,
+        r#"{ kind = "side_never_holds", side = "axis", hexes = [HEX] }"#,
+        r#"{ kind = "side_regains", side = "axis", hex = HEX, from_round = 1, to_round = 2 }"#,
+    ];
+    for hex in ["{ x = 20, y = 0 }", "{ x = 1, y = 0 }"] {
+        for condition in conditions {
+            let condition = condition.replace("HEX", hex);
+            assert_condition_refused(&condition, &condition, "hex");
+        }
+    }
+}
+
+/// A file that is no TOML is refused.
+#[test]
+fn file_that_is_no_toml_is_refused() {
+    let error = load("[[milestone\n").expect_err("the bracket stays open");
+    assert_eq!(error.code, GymErrorCode::ExpectationsLoad);
 }
 
 /// An unknown key outside a condition is refused by its name.

@@ -5,7 +5,9 @@
 mod common;
 
 use ai_gym::{GameRecord, HexSide, MilestoneCondition};
-use common::milestones::judge;
+use common::milestones::{
+    axis_peaks, capitulates, judge, side_holds, side_never_holds, side_regains,
+};
 use common::records::{
     add_capitulation, add_control_change, broken_off, forfeited, quiet_record,
     set_axis_victory_points, stopped_at_round_limit,
@@ -20,53 +22,17 @@ fn six_rounds() -> GameRecord {
     add_capitulation(&mut record, minor(BELGIUM), 2);
     add_control_change(&mut record, OSTEND, 3, HexSide::Allies, HexSide::Axis);
     add_control_change(&mut record, OSTEND, 4, HexSide::Axis, HexSide::Allies);
-    set_axis_victory_points(&mut record, 4, 120);
+    set_axis_victory_points(&mut record, 4, 96);
     record
-}
-
-/// Builds the fall of Belgium in a window.
-fn belgium_falls(from_round: u32, to_round: u32) -> MilestoneCondition {
-    MilestoneCondition::Capitulates {
-        nations: vec![minor(BELGIUM)],
-        from_round,
-        to_round,
-    }
-}
-
-/// Builds the Allied retaking of Ostend in a window.
-fn ostend_regained(from_round: u32, to_round: u32) -> MilestoneCondition {
-    MilestoneCondition::SideRegains {
-        side: Allies,
-        hex: OSTEND,
-        from_round,
-        to_round,
-    }
-}
-
-/// Builds the peak of the Axis score in a window.
-fn axis_peaks(from_round: u32, to_round: u32) -> MilestoneCondition {
-    MilestoneCondition::ScorePeaks {
-        side: Axis,
-        from_round,
-        to_round,
-        at_least_percent_of_start: 110,
-    }
-}
-
-/// Builds the Allied hold on London at a round.
-fn london_held(at_round: u32) -> MilestoneCondition {
-    MilestoneCondition::SideHolds {
-        side: Allies,
-        hexes: vec![LONDON],
-        at_round,
-    }
 }
 
 /// Every kind against a game of six rounds: whether it is met when the game stopped at the round
 /// limit, and when it broke off in a forfeit or an engine failure.
 fn cases() -> Vec<(&'static str, MilestoneCondition, bool, bool)> {
     let never_capitulates = |nation| MilestoneCondition::NeverCapitulates { nation };
-    let never_holds = |hexes| MilestoneCondition::SideNeverHolds { side: Axis, hexes };
+    let belgium_falls = |from, to| capitulates(&[minor(BELGIUM)], from, to);
+    let ostend_regained = |from, to| side_regains(Allies, OSTEND, from, to);
+    let peak = |from, to| axis_peaks(from, to, 110);
     vec![
         ("fall in a played window", belgium_falls(1, 5), true, true),
         ("fall in an open window", belgium_falls(1, 20), true, true),
@@ -78,10 +44,25 @@ fn cases() -> Vec<(&'static str, MilestoneCondition, bool, bool)> {
         ),
         ("stood so far", never_capitulates(major(UK)), true, false),
         ("fell", never_capitulates(minor(BELGIUM)), false, false),
-        ("held in a played round", london_held(6), true, true),
-        ("held in a later round", london_held(7), false, false),
-        ("never held so far", never_holds(vec![LONDON]), true, false),
-        ("held once", never_holds(vec![OSTEND]), false, false),
+        (
+            "held in a played round",
+            side_holds(Allies, &[LONDON], 6),
+            true,
+            true,
+        ),
+        (
+            "held in a later round",
+            side_holds(Allies, &[LONDON], 7),
+            false,
+            false,
+        ),
+        (
+            "never held so far",
+            side_never_holds(Axis, &[LONDON]),
+            true,
+            false,
+        ),
+        ("held once", side_never_holds(Axis, &[OSTEND]), false, false),
         (
             "regained in a played window",
             ostend_regained(4, 6),
@@ -100,9 +81,9 @@ fn cases() -> Vec<(&'static str, MilestoneCondition, bool, bool)> {
             false,
             false,
         ),
-        ("peak in a played window", axis_peaks(3, 6), true, true),
-        ("peak in an open window", axis_peaks(3, 9), true, false),
-        ("peak after the end", axis_peaks(7, 9), false, false),
+        ("peak in a played window", peak(3, 6), true, true),
+        ("peak in an open window", peak(3, 9), true, false),
+        ("peak after the end", peak(7, 9), false, false),
         (
             "victor",
             MilestoneCondition::Victor { side: Allies },
@@ -141,15 +122,20 @@ fn notes_at_the_round_limit_name_the_last_round_played() {
     let record = stopped_at_round_limit(six_rounds());
     let conditions = [
         MilestoneCondition::NeverCapitulates { nation: major(UK) },
-        MilestoneCondition::SideNeverHolds {
-            side: Axis,
-            hexes: vec![LONDON],
-        },
+        side_never_holds(Axis, &[LONDON]),
     ];
     for condition in conditions {
         let note = judge(&record, condition).note;
         assert!(note.contains('6'), "{note}");
     }
+}
+
+/// The note of an unmet `victor` tells a game at the round limit from one that broke off.
+#[test]
+fn note_of_the_victor_tells_how_the_game_ended() {
+    let note_of = |record| judge(&record, MilestoneCondition::Victor { side: Allies }).note;
+    let at_round_limit = note_of(stopped_at_round_limit(six_rounds()));
+    assert_ne!(at_round_limit, note_of(forfeited(six_rounds())));
 }
 
 /// A condition that was broken before the game broke off keeps its round.

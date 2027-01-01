@@ -9,6 +9,7 @@ use fog_of_war::SimulationEngine;
 use turn_engine::TurnEngine;
 
 use super::scratch::{ScratchDirectory, path_text};
+use super::tool::PROGRAM;
 
 /// Writes an executable shell script and returns its path.
 ///
@@ -42,11 +43,32 @@ pub fn ready_line(job: &GameJob) -> String {
 }
 
 /// Returns the state hash of `job` before any step.
-pub fn starting_hash(job: &GameJob) -> String {
+fn starting_hash(job: &GameJob) -> String {
     TurnEngine::from_static_scenario(job.scenario.clone(), job.seed)
         .expect("fixture: the scenario starts a game")
         .state_hash()
         .to_hex()
+}
+
+/// Builds the shell command that prints `line`.
+pub fn print_command(line: &str) -> String {
+    format!("printf '%s\\n' '{line}'")
+}
+
+/// Writes a seat of this build that first runs the shell commands `preamble`.
+pub fn write_forwarding_seat(directory: &ScratchDirectory, name: &str, preamble: &str) -> PathBuf {
+    write_program(
+        directory,
+        name,
+        &format!("{preamble}\nexec '{PROGRAM}' \"$@\""),
+    )
+}
+
+/// Writes a seat of `job` whose every turn fails with the code `STUCK` and the message "out of
+/// ideas".
+pub fn write_stuck_seat(directory: &ScratchDirectory, job: &GameJob) -> PathBuf {
+    let answer = r#"{"type":"failed","code":"STUCK","message":"out of ideas","steps":[]}"#;
+    write_reacting_seat(directory, "stuck", job, &print_command(answer))
 }
 
 /// Writes a seat of `job` that completes the `hello` exchange, reads one request more and then runs
@@ -57,15 +79,40 @@ pub fn write_reacting_seat(
     job: &GameJob,
     reaction: &str,
 ) -> PathBuf {
-    let ready = ready_line(job);
-    let script =
-        format!("IFS= read -r request\nprintf '%s\\n' '{ready}'\nIFS= read -r request\n{reaction}");
+    let greeting = print_command(&ready_line(job));
+    let script = format!("IFS= read -r request\n{greeting}\nIFS= read -r request\n{reaction}");
     write_program(directory, name, &script)
 }
 
-/// Writes a seat whose AI never gives an order. It passes every request to a real seat of this
-/// build, but asks that one for its state hash instead of a turn.
+/// Writes a seat whose AI never gives an order.
 pub fn write_idle_seat(directory: &ScratchDirectory) -> PathBuf {
+    write_idle_seat_with(directory, "idle-seat", "")
+}
+
+/// Writes an idle seat that ends when it is asked for its second turn in a game with the seed
+/// `seed`, so that such a game has one whole round.
+pub fn write_idle_seat_without_seed(directory: &ScratchDirectory, seed: u64) -> PathBuf {
+    let reflex = format!(
+        r#"case "$* $request" in *--seed?{seed}*'"play"'*)
+    turns=$((turns + 1))
+    [ "$turns" -lt 2 ] || exit 3 ;;
+  esac"#
+    );
+    write_idle_seat_with(directory, "seedless-seat", &reflex)
+}
+
+/// Writes an idle seat that ends as soon as it learns that it plays the Axis: its first request
+/// after the greeting is then not to play but to observe.
+pub fn write_idle_seat_without_axis(directory: &ScratchDirectory) -> PathBuf {
+    let reflex = r#"requests=$((requests + 1))
+  case "$requests $request" in "2 "*'"observe"'*) exit 3 ;; esac"#;
+    write_idle_seat_with(directory, "one-sided-seat", reflex)
+}
+
+/// Writes an idle seat that runs the shell commands `reflex` on every request, before it acts on
+/// it. It passes every request to a real seat of this build, but asks that one for its state hash
+/// instead of a turn.
+fn write_idle_seat_with(directory: &ScratchDirectory, name: &str, reflex: &str) -> PathBuf {
     let script = format!(
         r#"pipes=$(mktemp -d)
 mkfifo "$pipes/requests" "$pipes/answers"
@@ -73,11 +120,12 @@ mkfifo "$pipes/requests" "$pipes/answers"
 exec 3> "$pipes/requests" 4< "$pipes/answers"
 rm -r "$pipes"
 while IFS= read -r request; do
+  {reflex}
   case "$request" in
-    '{{"type":"stop"}}')
+    *'"stop"'*)
       printf '%s\n' "$request" >&3
       exit 0 ;;
-    '{{"type":"play"}}')
+    *'"play"'*)
       printf '%s\n' '{{"type":"observe","steps":[]}}' >&3
       IFS= read -r answer <&4
       hash=$(printf '%s' "$answer" | sed 's/.*"state_hash":"\([0-9a-f]*\)".*/\1/')
@@ -88,9 +136,9 @@ while IFS= read -r request; do
       printf '%s\n' "$answer" ;;
   esac
 done"#,
-        program = env!("CARGO_BIN_EXE_ai-gym")
+        program = PROGRAM
     );
-    write_program(directory, "idle-seat", &script)
+    write_program(directory, name, &script)
 }
 
 /// Writes a seat that ends before it has said a word.
@@ -100,7 +148,8 @@ pub fn write_dead_seat(directory: &ScratchDirectory) -> PathBuf {
 
 /// Waits up to ten seconds for the process whose identifier is in `identifier_file` to end.
 pub fn ends_soon(identifier_file: &Path) -> bool {
-    let identifier = std::fs::read_to_string(identifier_file).expect("the program noted its child");
+    let identifier =
+        std::fs::read_to_string(identifier_file).expect("the program noted the process");
     let is_running = || {
         // A process that has ended but was not waited for still takes signals, so its state counts.
         let state = Command::new("ps")

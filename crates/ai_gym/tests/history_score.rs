@@ -5,10 +5,10 @@
 mod common;
 
 use ai_gym::{Expectations, GameRecord, MilestoneCondition, score_history};
-use common::milestones::{judge_all, milestone};
+use common::milestones::{capitulates, judge_all, milestone, side_holds};
 use common::records::{add_capitulation, quiet_record};
 use common::scenario::{BELGIUM, GERMANY, LONDON, UK, major, minor};
-use sim_core::{NationId, PlayableSide::Allies};
+use sim_core::PlayableSide::Allies;
 
 /// Builds a war in which Belgium falls in round 3 and Germany in round 8.
 fn two_falls() -> GameRecord {
@@ -18,21 +18,12 @@ fn two_falls() -> GameRecord {
     record
 }
 
-/// Builds the fall of `nation` in a window.
-fn capitulates(nation: NationId, from_round: u32, to_round: u32) -> MilestoneCondition {
-    MilestoneCondition::Capitulates {
-        nations: vec![nation],
-        from_round,
-        to_round,
-    }
-}
-
 /// A milestone with all conditions met has the latest of their rounds, whatever their order.
 #[test]
 fn met_milestone_has_the_latest_round_of_its_conditions() {
     let conditions = vec![
-        capitulates(major(GERMANY), 1, 8),
-        capitulates(minor(BELGIUM), 1, 8),
+        capitulates(&[major(GERMANY)], 1, 8),
+        capitulates(&[minor(BELGIUM)], 1, 8),
         MilestoneCondition::Victor { side: Allies },
     ];
     let result = judge_all(&two_falls(), conditions);
@@ -43,9 +34,9 @@ fn met_milestone_has_the_latest_round_of_its_conditions() {
 #[test]
 fn unmet_milestone_reports_its_first_failed_condition() {
     let conditions = vec![
-        capitulates(minor(BELGIUM), 1, 8),
-        capitulates(major(GERMANY), 1, 5),
-        capitulates(minor(BELGIUM), 1, 2),
+        capitulates(&[minor(BELGIUM)], 1, 8),
+        capitulates(&[major(GERMANY)], 1, 5),
+        capitulates(&[minor(BELGIUM)], 1, 2),
     ];
     let result = judge_all(&two_falls(), conditions);
     assert_eq!((result.met, result.round), (false, Some(8)));
@@ -58,15 +49,11 @@ fn unmet_milestone_reports_its_first_failed_condition() {
 
 /// Builds two milestones that [`two_falls`] meets around one that it does not.
 fn expectations() -> Expectations {
-    let british_fall = capitulates(major(UK), 1, 8);
-    let london_held = MilestoneCondition::SideHolds {
-        side: Allies,
-        hexes: vec![LONDON],
-        at_round: 2,
-    };
+    let british_fall = capitulates(&[major(UK)], 1, 8);
+    let london_held = side_holds(Allies, &[LONDON], 2);
     Expectations {
         milestones: vec![
-            milestone("M-1", vec![capitulates(minor(BELGIUM), 1, 3)]),
+            milestone("M-1", vec![capitulates(&[minor(BELGIUM)], 1, 3)]),
             milestone("M-2", vec![british_fall]),
             milestone("M-3", vec![london_held]),
         ],

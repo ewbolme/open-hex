@@ -5,21 +5,16 @@
 
 mod common;
 
-use ai_gym::{GameOptions, GameRecord};
-use common::games::{play_script, power_round, stop_after};
-use common::orders::{embark, entrench, march, order_infantry};
+use ai_gym::GameOptions;
+use common::games::{play_british_turn, play_script, power_round, stop_after};
+use common::orders::{embark, entrench, march, order_infantry, reinforce};
 use common::scenario::{
-    GERMANY, LONDON, MATCH_SEED, OSTEND, UK, add_belgium, add_convoy, add_ground_unit, at,
-    border_bundle, flood_columns, hex_mut, major, power_mut,
+    BERLIN, GERMANY, LONDON, MATCH_SEED, OSTEND, UK, add_belgium, add_convoy, add_event,
+    add_ground_unit, add_third_power, at, border_bundle, flood_columns, hex_mut, major, power_mut,
 };
 use fog_of_war::SimulationEngine;
-use sim_core::{HexCoord, ScenarioBundle};
-use turn_engine::{ReplayStep, TurnEngine};
-
-/// Plays one round on `bundle` in which Britain takes `steps`.
-fn play_british_turn(bundle: ScenarioBundle, steps: Vec<ReplayStep>) -> GameRecord {
-    play_script(bundle, vec![(1, UK, steps)], &stop_after(1))
-}
+use sim_core::{EventEffect, HexCoord, ScenarioBundle};
+use turn_engine::TurnEngine;
 
 /// A power is at war only when there is a nation it may attack, whatever its own flag says.
 #[test]
@@ -34,7 +29,8 @@ fn power_is_at_war_only_with_a_nation_it_may_attack() {
     }
 }
 
-/// A power loses `holds_capital` while the other side controls its capital, and regains it.
+/// A power loses `holds_capital` while the other side controls its capital, and has it again once
+/// it has retaken the capital.
 #[test]
 fn capital_counts_as_lost_while_the_enemy_controls_it() {
     let mut bundle = border_bundle();
@@ -43,14 +39,33 @@ fn capital_counts_as_lost_while_the_enemy_controls_it() {
     add_ground_unit(&mut bundle, "uk_guard", UK, at(4, 3), 10_000);
     let turns = vec![
         (1, GERMANY, vec![march("german", &[LONDON])]),
-        (2, GERMANY, vec![march("german", &[at(0, 1)])]),
+        (2, GERMANY, vec![march("german", &[at(1, 0), at(2, 0)])]),
         (3, UK, vec![march("uk_guard", &[at(3, 2), at(2, 2)])]),
+        (
+            4,
+            UK,
+            vec![march("uk_guard", &[at(1, 1), at(0, 1), LONDON])],
+        ),
     ];
-    let record = play_script(bundle, turns, &stop_after(3));
-    let held: Vec<_> = (1..=3)
+    let record = play_script(bundle, turns, &stop_after(4));
+    let held: Vec<_> = (1..=4)
         .map(|round| power_round(&record, round, UK).holds_capital)
         .collect();
-    assert_eq!(held, [true, false, false]);
+    assert_eq!(held, [true, false, false, true]);
+    assert!(power_round(&record, 2, GERMANY).holds_capital);
+}
+
+/// A capital that another power of the same side controls is still held.
+#[test]
+fn capital_held_by_an_ally_counts_as_held() {
+    let mut bundle = border_bundle();
+    add_third_power(&mut bundle, "italy", at(15, 3));
+    let handover = EventEffect::TransferHexes {
+        hexes: vec![BERLIN],
+        new_owner: major("italy"),
+    };
+    add_event(&mut bundle, "handover", 2, vec![handover]);
+    let record = play_script(bundle, Vec::new(), &stop_after(2));
     assert!(power_round(&record, 2, GERMANY).holds_capital);
 }
 
@@ -105,6 +120,22 @@ fn land_contact_needs_war_reach_and_a_way_over_land() {
     }
 }
 
+/// Builds [`lone_british_unit`] far from the front with a unit that has lost strength.
+fn damaged_british_unit() -> ScenarioBundle {
+    let mut bundle = lone_british_unit(at(2, 1));
+    let unit = bundle.oob.ground_units.get_mut("uk_unit");
+    unit.expect("fixture: the unit was added").strength_bps = 9_000;
+    bundle
+}
+
+/// Builds [`lone_british_unit`] on the coast beside the task force `convoy`.
+fn beside_a_convoy() -> ScenarioBundle {
+    let mut bundle = lone_british_unit(at(2, 1));
+    flood_columns(&mut bundle, &[3]);
+    add_convoy(&mut bundle, at(3, 1));
+    bundle
+}
+
 /// A ground unit is idle in the rear only without an order, off every victory hex and more than
 /// eight hexes from the enemy; digging in is no order.
 #[test]
@@ -137,6 +168,13 @@ fn rear_idle_units_are_those_left_without_a_use() {
             vec![],
             1,
         ),
+        (
+            "reinforced",
+            damaged_british_unit(),
+            vec![reinforce("uk_unit")],
+            0,
+        ),
+        ("embarked", beside_a_convoy(), vec![embark("uk_unit")], 0),
     ];
     for (case, bundle, steps, expected) in cases {
         let record = play_british_turn(bundle, steps);
@@ -148,11 +186,8 @@ fn rear_idle_units_are_those_left_without_a_use() {
 /// A unit that is carried at sea is never idle, but it still counts among the ground units.
 #[test]
 fn unit_at_sea_is_counted_but_never_idle() {
-    let mut bundle = lone_british_unit(at(2, 1));
-    flood_columns(&mut bundle, &[3]);
-    add_convoy(&mut bundle, at(3, 1));
     let turns = vec![(1, UK, vec![embark("uk_unit")])];
-    let record = play_script(bundle, turns, &stop_after(2));
+    let record = play_script(beside_a_convoy(), turns, &stop_after(2));
     let turn = power_round(&record, 2, UK);
     assert_eq!(turn.ground_units, 1);
     assert_eq!(turn.rear_idle_ground_units, 0);

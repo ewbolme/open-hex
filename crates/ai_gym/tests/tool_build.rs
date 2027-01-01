@@ -11,7 +11,7 @@ use std::process::Command;
 use common::scratch::{ScratchDirectory, path_text};
 use common::scratch_repository::{AI_MANIFEST, RULES_SOURCE, ScratchRepository};
 use common::scratch_repository::{library_manifest, rules_source};
-use common::tool::{ToolRun, assert_tells, run_command, run_tool};
+use common::tool::{PROGRAM, ToolRun, assert_tells, run_command, run_tool};
 
 /// Builds `revision` of `repository` under `work_dir`.
 fn build(repository: &ScratchRepository, work_dir: &ScratchDirectory, revision: &str) -> ToolRun {
@@ -50,7 +50,7 @@ fn path_of_the_seat_is_printed() {
 fn repository_and_work_directory_have_defaults() {
     let repository = ScratchRepository::new();
     let run = run_command(
-        Command::new(env!("CARGO_BIN_EXE_ai-gym"))
+        Command::new(PROGRAM)
             .current_dir(repository.path().join("crates/rules"))
             .args(["build", "--rev", "main"]),
     );
@@ -63,7 +63,7 @@ fn target_directory_of_the_environment_is_not_used() {
     let (repository, work_dir) = (ScratchRepository::new(), ScratchDirectory::new());
     let other_target = repository.path().join("target/other");
     let run = run_command(
-        Command::new(env!("CARGO_BIN_EXE_ai-gym"))
+        Command::new(PROGRAM)
             .env("CARGO_TARGET_DIR", &other_target)
             .args(["build", "--rev", "main"])
             .args(["--repository", path_text(repository.path())])

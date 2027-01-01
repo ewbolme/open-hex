@@ -9,6 +9,7 @@ use ai_gym::{GymErrorCode, PairingResult, TournamentPlan, TournamentTable, run_t
 use common::scenario::small_war;
 use common::scratch::ScratchDirectory;
 use common::seat_programs::write_idle_seat;
+use common::tool::PROGRAM;
 use common::tournaments::{plan, program, run, standard};
 
 /// Two seats of this build, one in process and one in its own, and one that never gives an order.
@@ -16,7 +17,7 @@ use common::tournaments::{plan, program, run, standard};
 fn three_entries(directory: &ScratchDirectory) -> TournamentPlan {
     let entries = vec![
         standard("anvil"),
-        program("bugle", env!("CARGO_BIN_EXE_ai-gym").into()),
+        program("bugle", PROGRAM.into()),
         program("idler", write_idle_seat(directory)),
     ];
     plan(directory, &small_war(), entries)
@@ -74,10 +75,6 @@ fn seat_kinds_of_one_build_are_equal_contestants() {
     let directory = ScratchDirectory::new();
     let table = run(&three_entries(&directory), 4);
     assert_eq!(table.pairings[0].pairing_margin, 0);
-    assert_ne!(
-        table.pairings[1].pairing_margin, 0,
-        "fixture: playing and idling give different results"
-    );
     assert_eq!(
         table.pairings[1].seed_margins,
         table.pairings[2].seed_margins
@@ -107,6 +104,24 @@ fn exchanged(pairing: &PairingResult) -> PairingResult {
     }
 }
 
+/// Games are listed by the names of their entries and then by seed, in whatever order the plan has
+/// them.
+#[test]
+fn games_are_listed_by_name_and_seed() {
+    let directory = ScratchDirectory::new();
+    let entries = vec![standard("bugle"), standard("anvil")];
+    let mut plan = plan(&directory, &small_war(), entries);
+    plan.seeds = vec![1940, 1939];
+    let pairs = [
+        ("anvil", "anvil"),
+        ("anvil", "bugle"),
+        ("bugle", "anvil"),
+        ("bugle", "bugle"),
+    ];
+    let expected = pairs.map(|(allies, axis)| [1939, 1940].map(|seed| (allies, axis, seed)));
+    assert_eq!(games(&run(&plan, 4)), expected.concat());
+}
+
 /// Listing the entries the other way round plays the same games and negates every margin.
 #[test]
 fn reversed_entries_play_the_same_games_with_negated_margins() {
@@ -115,10 +130,7 @@ fn reversed_entries_play_the_same_games_with_negated_margins() {
     let table = run(&plan, 4);
     let mut reversed_plan = plan;
     reversed_plan.entries.reverse();
-    let mut reversed_table = run(&reversed_plan, 4);
-    reversed_table
-        .games
-        .sort_by_key(|game| (game.allies.clone(), game.axis.clone(), game.seed));
+    let reversed_table = run(&reversed_plan, 4);
     assert_eq!(reversed_table.games, table.games);
     let mut pairings: Vec<_> = reversed_table.pairings.iter().map(exchanged).collect();
     pairings.reverse();

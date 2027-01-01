@@ -1,5 +1,7 @@
 //! Hand-made records with known figures.
 
+use std::path::PathBuf;
+
 use ai_gym::{
     Capitulation, ControlChange, GameOutcome, GameRecord, HexSide, LostUndefended, PowerRound,
     RoundRow, SeatFaultKind, VictoryHex,
@@ -11,12 +13,13 @@ use super::scenario::{
     BELGIUM, BERLIN, BRUSSELS, GERMANY, LONDON, MATCH_SEED, OSTEND, SCENARIO_ID, UK, major, minor,
     slug,
 };
+use super::scratch::ScratchDirectory;
 
 /// Builds the record of a game that the Allies won in `final_round` and in which nothing else
 /// happened.
 ///
-/// The Allies start with London and Ostend and 100 victory points, the Axis with Berlin and 100;
-/// Brussels is neutral. Britain and Germany took a quiet turn in every round.
+/// The Allies have London, Ostend and 150 victory points in every round, the Axis has Berlin and
+/// 80; Brussels is neutral. Britain and Germany took a quiet turn in every round.
 pub fn quiet_record(final_round: u32) -> GameRecord {
     GameRecord {
         scenario_id: SCENARIO_ID.to_owned(),
@@ -33,21 +36,21 @@ pub fn quiet_record(final_round: u32) -> GameRecord {
         support_wing_min_ground_attack: 1,
         nations: vec![major(GERMANY), major(UK), minor(BELGIUM)],
         victory_hexes: vec![
-            victory_hex(LONDON, "London", HexSide::Allies),
-            victory_hex(OSTEND, "Ostend", HexSide::Allies),
-            victory_hex(BERLIN, "Berlin", HexSide::Axis),
-            victory_hex(BRUSSELS, "Brussels", HexSide::Neutral),
+            victory_hex(LONDON, "London", 10, HexSide::Allies),
+            victory_hex(OSTEND, "Ostend", 10, HexSide::Allies),
+            victory_hex(BERLIN, "Berlin", 10, HexSide::Axis),
+            victory_hex(BRUSSELS, "Brussels", 10, HexSide::Neutral),
         ],
-        allies_starting_victory_points: Some(100),
-        axis_starting_victory_points: Some(100),
+        allies_starting_victory_points: Some(150),
+        axis_starting_victory_points: Some(80),
         outcome: GameOutcome::Victory {
             side: PlayableSide::Allies,
         },
         repeatable: true,
         final_round,
         final_state_hash: Some("cd".repeat(32)),
-        allies_final_victory_points: Some(100),
-        axis_final_victory_points: Some(100),
+        allies_final_victory_points: Some(150),
+        axis_final_victory_points: Some(80),
         rounds: (1..=final_round).map(quiet_round).collect(),
         seat_diagnostics: Vec::new(),
         capitulations: Vec::new(),
@@ -58,12 +61,23 @@ pub fn quiet_record(final_round: u32) -> GameRecord {
     }
 }
 
-/// Describes a hex with 10 victory points.
-fn victory_hex(hex: HexCoord, name: &str, start_side: HexSide) -> VictoryHex {
+/// Saves `record` as the file `name` in `directory`.
+pub fn save_record(directory: &ScratchDirectory, name: &str, record: &GameRecord) -> PathBuf {
+    let text = serde_json::to_string(record).expect("a record has a JSON form");
+    directory.write(name, &text)
+}
+
+/// Describes a hex with `victory_points`.
+pub fn victory_hex(
+    hex: HexCoord,
+    name: &str,
+    victory_points: u16,
+    start_side: HexSide,
+) -> VictoryHex {
     VictoryHex {
         hex,
         name: Some(name.to_owned()),
-        victory_points: 10,
+        victory_points,
         start_side,
     }
 }
@@ -72,8 +86,8 @@ fn victory_hex(hex: HexCoord, name: &str, start_side: HexSide) -> VictoryHex {
 fn quiet_round(round: u32) -> RoundRow {
     RoundRow {
         round,
-        allies_victory_points: 100,
-        axis_victory_points: 100,
+        allies_victory_points: 150,
+        axis_victory_points: 80,
         powers: vec![quiet_turn(UK), quiet_turn(GERMANY)],
     }
 }

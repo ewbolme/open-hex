@@ -1,34 +1,29 @@
-//! The seat protocol as the real `ai-gym seat` speaks it, and the refusal of seats that do not
-//! fit the run (design §2.2.5, §2.5; G-3, INV-5).
+//! The seat protocol as the real `ai-gym seat` speaks it (design §2.2.5, §2.5; G-3).
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
-use ai_gym::{ProcessSeat, SeatFaultKind, SeatSlot, play_game};
-use common::games::{ALLIED_ENTRY, AXIS_ENTRY, forfeit, job, plain_options};
 use common::pack::write_pack;
-use common::scenario::{MATCH_SEED, border_bundle, small_war, static_scenario};
+use common::scenario::{MATCH_SEED, small_war, static_scenario};
 use common::scratch::{ScratchDirectory, path_text};
-use common::scripted_seat::{ScriptedSeat, script};
-use common::tool::{assert_refused, run_tool};
+use common::tool::{PROGRAM, assert_refused, run_tool};
 use serde_json::{Value, json};
-use sim_core::PlayableSide;
 use turn_engine::{ReplayStep, replay_from_static_scenario};
 
-/// The program of this build.
-const PROGRAM: &str = env!("CARGO_BIN_EXE_ai-gym");
+/// Longest wait for a line of a seat, far beyond the work of any test here.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 /// A running seat of the small war that the test talks to line by line.
 struct RawSeat {
     process: Child,
     requests: Option<ChildStdin>,
-    answers: BufReader<ChildStdout>,
+    answers: Receiver<String>,
     _directory: ScratchDirectory,
 }
 
@@ -44,12 +39,25 @@ impl RawSeat {
             .stdout(Stdio::piped())
             .spawn()
             .expect("the program starts");
+        let output = BufReader::new(process.stdout.take().expect("fixture: a piped output"));
+        let (sender, answers) = channel();
+        std::thread::spawn(move || {
+            let lines = output.lines().map_while(Result::ok);
+            lines.for_each(|line| sender.send(line).unwrap_or_default());
+        });
         Self {
             requests: process.stdin.take(),
-            answers: BufReader::new(process.stdout.take().expect("fixture: a piped output")),
+            answers,
             process,
             _directory: directory,
         }
+    }
+
+    /// Starts the seat and completes the first exchange.
+    fn greeted() -> Self {
+        let mut seat = Self::start();
+        seat.ask(&json!({ "type": "hello", "protocol": 1 }));
+        seat
     }
 
     /// Sends one request.
@@ -61,16 +69,26 @@ impl RawSeat {
     /// Sends one request and reads the answer.
     fn ask(&mut self, request: &Value) -> Value {
         self.send(request);
-        let mut answer = String::new();
-        self.answers
-            .read_line(&mut answer)
-            .expect("the seat answers with text");
+        let answer = self.next_line().expect("the seat answers");
         serde_json::from_str(&answer).expect("the seat answers with one JSON value")
+    }
+
+    /// Returns the next line of the seat, or nothing at the end of its output. A silent seat is
+    /// killed, so that it cannot hang the test.
+    fn next_line(&mut self) -> Option<String> {
+        match self.answers.recv_timeout(PATIENCE) {
+            Ok(line) => Some(line),
+            Err(RecvTimeoutError::Disconnected) => None,
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = self.process.kill();
+                panic!("the seat says nothing");
+            }
+        }
     }
 
     /// Returns what the seat still writes, and its exit code.
     fn finish(mut self) -> (String, Option<i32>) {
-        let rest = self.answers.lines().map_while(Result::ok).collect();
+        let rest = std::iter::from_fn(|| self.next_line()).collect();
         let status = self.process.wait().expect("the seat ends");
         (rest, status.code())
     }
@@ -102,8 +120,7 @@ fn seat_greets_with_its_protocol_version_and_state() {
 /// The seat applies observed steps to its own engine and answers with the new state.
 #[test]
 fn seat_answers_observed_steps_with_its_new_state() {
-    let mut seat = RawSeat::start();
-    seat.ask(&json!({ "type": "hello", "protocol": 1 }));
+    let mut seat = RawSeat::greeted();
     let entrench = json!({
         "domain": "ground",
         "action": { "kind": "entrench_unit", "unit_id": "uk_rear" }
@@ -127,8 +144,7 @@ fn seat_answers_observed_steps_with_its_new_state() {
 /// The seat answers `play` with the steps of a turn, its diagnostics and the state after it.
 #[test]
 fn seat_plays_a_turn() {
-    let mut seat = RawSeat::start();
-    seat.ask(&json!({ "type": "hello", "protocol": 1 }));
+    let mut seat = RawSeat::greeted();
     let answer = seat.ask(&json!({ "type": "play" }));
     assert_eq!(answer["type"], "played");
     assert!(answer["steps"].as_array().is_some_and(|steps| {
@@ -142,8 +158,7 @@ fn seat_plays_a_turn() {
 /// After `stop` the seat writes nothing and exits with code 0.
 #[test]
 fn stopped_seat_exits_in_silence() {
-    let mut seat = RawSeat::start();
-    seat.ask(&json!({ "type": "hello", "protocol": 1 }));
+    let mut seat = RawSeat::greeted();
     seat.send(&json!({ "type": "stop" }));
     assert_eq!(seat.finish(), (String::new(), Some(0)));
 }
@@ -151,8 +166,7 @@ fn stopped_seat_exits_in_silence() {
 /// A seat whose input ends, as when the run was interrupted, exits with code 0.
 #[test]
 fn seat_exits_when_its_input_ends() {
-    let mut seat = RawSeat::start();
-    seat.ask(&json!({ "type": "hello", "protocol": 1 }));
+    let mut seat = RawSeat::greeted();
     seat.requests = None;
     assert_eq!(seat.finish(), (String::new(), Some(0)));
 }
@@ -160,8 +174,7 @@ fn seat_exits_when_its_input_ends() {
 /// A seat that cannot apply a step reports the failure and exits with code 1.
 #[test]
 fn seat_exits_after_a_step_it_cannot_apply() {
-    let mut seat = RawSeat::start();
-    seat.ask(&json!({ "type": "hello", "protocol": 1 }));
+    let mut seat = RawSeat::greeted();
     let illegal = json!([{ "kind": "finish_stage2" }]);
     let answer = seat.ask(&json!({ "type": "observe", "steps": illegal }));
     assert_eq!(answer["type"], "failed");
@@ -178,42 +191,4 @@ fn seat_without_scenario_or_seed_is_refused() {
     let scenario = write_pack(&directory, "pack", &small_war());
     let run = run_tool(&["seat", "--scenario", path_text(&scenario)]);
     assert_refused(&run, "no seed");
-}
-
-/// A seat that was started on another scenario or with another seed is refused before its first
-/// turn.
-#[test]
-fn seat_of_another_game_is_refused() {
-    let directory = ScratchDirectory::new();
-    let other_scenario = write_pack(&directory, "other", &border_bundle());
-    let same_scenario = write_pack(&directory, "same", &small_war());
-    let start = |scenario: &Path, seed| {
-        ProcessSeat::spawn(
-            AXIS_ENTRY,
-            Path::new(PROGRAM),
-            None,
-            scenario,
-            seed,
-            Duration::from_secs(60),
-        )
-        .expect("the seat starts")
-    };
-    let job = job(small_war());
-    for mut axis in [
-        start(&other_scenario, MATCH_SEED),
-        start(&same_scenario, MATCH_SEED + 1),
-    ] {
-        let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, script(Vec::new()));
-        let record = play_game(
-            &job,
-            SeatSlot::Ready(&mut allies),
-            SeatSlot::Ready(&mut axis),
-            &plain_options(),
-        );
-        assert_eq!(
-            forfeit(&record),
-            (PlayableSide::Axis, SeatFaultKind::Mismatch)
-        );
-        assert_eq!(record.final_round, 0);
-    }
 }

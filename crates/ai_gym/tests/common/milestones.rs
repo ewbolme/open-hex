@@ -2,6 +2,7 @@
 
 use ai_gym::{CompetenceThresholds, Expectations, Milestone, MilestoneCondition};
 use ai_gym::{GameRecord, MilestoneResult, score_history};
+use sim_core::{HexCoord, NationId, PlayableSide};
 
 /// Milestone file with a milestone that the small war always meets, one that it never meets, and
 /// two thresholds: no power can miss that of the unspent capacity, and every power that leaves its
@@ -38,6 +39,61 @@ pub fn judge_all(record: &GameRecord, conditions: Vec<MilestoneCondition>) -> Mi
     let mut score = score_history(record, &expectations);
     assert_eq!(score.milestones.len(), 1, "one result per milestone");
     score.milestones.remove(0)
+}
+
+/// Builds the fall of `nations` in a window.
+pub fn capitulates(nations: &[NationId], from_round: u32, to_round: u32) -> MilestoneCondition {
+    MilestoneCondition::Capitulates {
+        nations: nations.to_vec(),
+        from_round,
+        to_round,
+    }
+}
+
+/// Builds the holding of `hexes` at a round.
+pub fn side_holds(side: PlayableSide, hexes: &[HexCoord], at_round: u32) -> MilestoneCondition {
+    MilestoneCondition::SideHolds {
+        side,
+        hexes: hexes.to_vec(),
+        at_round,
+    }
+}
+
+/// Builds the condition that `side` never holds one of `hexes`.
+pub fn side_never_holds(side: PlayableSide, hexes: &[HexCoord]) -> MilestoneCondition {
+    MilestoneCondition::SideNeverHolds {
+        side,
+        hexes: hexes.to_vec(),
+    }
+}
+
+/// Builds the retaking of `hex` in a window.
+pub fn side_regains(
+    side: PlayableSide,
+    hex: HexCoord,
+    from_round: u32,
+    to_round: u32,
+) -> MilestoneCondition {
+    MilestoneCondition::SideRegains {
+        side,
+        hex,
+        from_round,
+        to_round,
+    }
+}
+
+/// Builds a peak of the Axis score in a window.
+pub fn axis_peaks(
+    from_round: u32,
+    to_round: u32,
+    at_least_percent_of_start: u32,
+) -> MilestoneCondition {
+    MilestoneCondition::ScorePeaks {
+        side: PlayableSide::Axis,
+        from_round,
+        to_round,
+        at_least_percent_of_start,
+    }
 }
 
 /// Builds a milestone.

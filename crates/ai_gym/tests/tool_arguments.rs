@@ -1,23 +1,43 @@
-//! Arguments of `ai-gym` that are refused with exit code 2, and entry names (design §2.2.5, §2.8).
+//! Arguments of `ai-gym` that are refused with exit code 2 (design §2.2.5, §2.8).
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use ai_gym::PlayResult;
+use common::milestones::BORDER_MILESTONES;
+use common::records::{quiet_record, save_record};
 use common::scratch::path_text;
-use common::tool::{ToolBench, assert_refused, run_tool};
+use common::tool::{ToolBench, ToolRun, assert_refused, run_tool};
 
-/// A command line that lacks a command or a required argument is refused.
+/// Asserts that `run` was refused with a message that holds one of `clues` in any case of letters.
+fn assert_refused_with(run: &ToolRun, case: &str, clues: &[&str]) {
+    assert_refused(run, case);
+    let message = run.diagnostics.to_lowercase();
+    assert!(
+        clues
+            .iter()
+            .any(|clue| message.contains(&clue.to_lowercase())),
+        "{case}: none of {clues:?} in:\n{}",
+        run.diagnostics
+    );
+}
+
+/// A command line that lacks a command or a required argument is refused, and the message says
+/// which one.
 #[test]
 fn incomplete_command_line_is_refused() {
     let bench = ToolBench::new();
     let scenario = path_text(&bench.scenario);
-    let cases: [(&str, &[&str]); 8] = [
-        ("no command", &[]),
-        ("unknown command", &["conquer"]),
+    let milestones = bench.directory.write("milestones.toml", BORDER_MILESTONES);
+    let milestones = path_text(&milestones);
+    let record = save_record(&bench.directory, "record.json", &quiet_record(1));
+    let record = path_text(&record);
+    let cases: [(&str, &str, &[&str]); 8] = [
+        ("no command", "tournament", &[]),
+        ("unknown command", "conquer", &["conquer"]),
         (
             "play without seeds",
+            "--seeds",
             &[
                 "play",
                 "--scenario",
@@ -30,6 +50,7 @@ fn incomplete_command_line_is_refused() {
         ),
         (
             "play without an Axis entry",
+            "--axis",
             &[
                 "play",
                 "--scenario",
@@ -42,28 +63,31 @@ fn incomplete_command_line_is_refused() {
         ),
         (
             "tournament without an entry",
+            "--entry",
             &["tournament", "--scenario", scenario, "--seeds", "1"],
         ),
         (
             "score without milestones",
-            &["score", "--scenario", scenario, "record.json"],
+            "--milestones",
+            &["score", "--scenario", scenario, record],
         ),
         (
             "score without a record",
-            &["score", "--scenario", scenario, "--milestones", "m.toml"],
+            "record",
+            &["score", "--scenario", scenario, "--milestones", milestones],
         ),
-        ("build without a revision", &["build"]),
+        ("build without a revision", "--rev", &["build"]),
     ];
-    for (case, arguments) in cases {
-        assert_refused(&run_tool(arguments), case);
+    for (case, clue, arguments) in cases {
+        assert_refused_with(&run_tool(arguments), case, &[clue]);
     }
 }
 
-/// A value that no run can use is refused before any game.
+/// A value that no run can use is refused before any game, and the message names it or its
+/// flag.
 #[test]
 fn unusable_value_is_refused() {
     let bench = ToolBench::new();
-    let malformed_file = bench.directory.write("malformed.toml", "surprise = 1\n");
     let occupied = bench.directory.write("file", "").join("records");
     let missing = bench.directory.path().join("nothing");
     let cases = [
@@ -72,11 +96,6 @@ fn unusable_value_is_refused() {
         ("repeated seed", "--seeds", "1,1"),
         ("no worker", "--workers", "0"),
         ("unknown format", "--format", "xml"),
-        (
-            "malformed milestones",
-            "--milestones",
-            path_text(&malformed_file),
-        ),
         ("missing milestones", "--milestones", path_text(&missing)),
         (
             "blocked record directory",
@@ -89,86 +108,33 @@ fn unusable_value_is_refused() {
         if flag != "--seeds" {
             arguments.extend(["--seeds", "1"]);
         }
-        assert_refused(&bench.tournament(&arguments), case);
+        assert_refused_with(&bench.tournament(&arguments), case, &[flag, value]);
     }
 }
 
-/// A scenario that does not exist is refused.
+/// A milestone file with an unknown key is refused by that key.
+#[test]
+fn malformed_milestone_file_is_refused() {
+    let bench = ToolBench::new();
+    let malformed_file = bench.directory.write("malformed.toml", "surprise = 1\n");
+    let milestones = path_text(&malformed_file);
+    let run = bench.tournament(&[
+        "--entry",
+        "self",
+        "--seeds",
+        "1",
+        "--milestones",
+        milestones,
+    ]);
+    assert_refused_with(&run, "malformed milestones", &["surprise"]);
+}
+
+/// A scenario that does not exist is refused by its path.
 #[test]
 fn missing_scenario_is_refused() {
     let mut bench = ToolBench::new();
     bench.scenario = bench.directory.path().join("nothing");
     let run = bench.play(&["--seeds", "1", "--allies", "self", "--axis", "self"]);
-    assert_refused(&run, "missing scenario");
-}
-
-/// A name outside the pattern, a name given twice and an unknown candidate are refused.
-#[test]
-fn unusable_entry_names_are_refused() {
-    let bench = ToolBench::new();
-    let too_long = format!("{}=self", "a".repeat(65));
-    let cases: [(&str, &[&str]); 7] = [
-        ("a space", &["--entry", "a b=self"]),
-        ("a plus sign", &["--entry", "a+b=self"]),
-        ("a leading dot", &["--entry", ".a=self"]),
-        ("an empty name", &["--entry", "=self"]),
-        ("65 characters", &["--entry", &too_long]),
-        (
-            "one name twice",
-            &["--entry", "a=self", "--entry", "a=self"],
-        ),
-        (
-            "unknown candidate",
-            &["--entry", "a=self", "--candidate", "b"],
-        ),
-    ];
-    for (case, entries) in cases {
-        let arguments = [&["--seeds", "1"], entries].concat();
-        assert_refused(&bench.tournament(&arguments), case);
-    }
-}
-
-/// Two different entries of one name are refused, also as the two sides of a game.
-#[test]
-fn sides_with_one_name_and_different_sources_are_refused() {
-    let bench = ToolBench::new();
-    let program = format!("a={}", env!("CARGO_BIN_EXE_ai-gym"));
-    let run = bench.play(&["--seeds", "1", "--allies", "a=self", "--axis", &program]);
-    assert_refused(&run, "one name for two sources");
-}
-
-/// Plays one round between the two entries and returns their names in the record.
-fn recorded_names(bench: &ToolBench, allies: &str, axis: &str) -> (String, String) {
-    let run = bench.play(&[
-        "--seeds",
-        "1",
-        "--round-limit",
-        "1",
-        "--format",
-        "json",
-        "--allies",
-        allies,
-        "--axis",
-        axis,
-    ]);
-    assert_eq!(run.exit_code, Some(0), "{}", run.diagnostics);
-    let mut results: Vec<PlayResult> = serde_json::from_str(&run.output).expect("JSON results");
-    let record = results.remove(0).record;
-    (record.allies_entry, record.axis_entry)
-}
-
-/// A name may have 64 characters of every permitted kind, and the gym's own seat is called `self`.
-#[test]
-fn names_are_taken_as_given_and_self_is_the_default() {
-    let bench = ToolBench::new();
-    let longest = format!("A-1_b.{}", "c".repeat(58));
-    let names = recorded_names(&bench, &format!("{longest}=self"), "self");
-    assert_eq!(names, (longest, "self".to_owned()));
-}
-
-/// One entry may play both sides.
-#[test]
-fn one_entry_may_play_both_sides() {
-    let names = recorded_names(&ToolBench::new(), "a=self", "a=self");
-    assert_eq!(names, ("a".to_owned(), "a".to_owned()));
+    let missing = path_text(&bench.scenario);
+    assert_refused_with(&run, "missing scenario", &["--scenario", missing]);
 }

@@ -22,6 +22,8 @@ pub const BOMBER: &str = "bomber";
 pub const CLEAR_ZONE: &str = "clear";
 /// Weather zone with a storm that never ends.
 pub const STORM_ZONE: &str = "stormy";
+/// Weather zone that is clear in the first round and has a storm in every later one.
+pub const TURNING_ZONE: &str = "turning";
 
 /// Builds the unit catalogue.
 pub fn unit_types() -> UnitTypesSpec {
@@ -94,24 +96,30 @@ fn wing(air_attack: u16, ground_attack: u16) -> AirWingTypeDef {
     }
 }
 
-/// Builds the weather: one zone that is always clear and one that always has a storm.
+/// Builds the weather: one zone that is always clear, one that always has a storm and one that
+/// turns from the one to the other.
 pub fn weather() -> WeatherSpec {
     WeatherSpec {
         zones: BTreeMap::from([
             (
                 slug(CLEAR_ZONE),
-                constant_zone(WeatherState::Clear, [BPS_SCALE, 0, 0, 0]),
+                zone(WeatherState::Clear, [BPS_SCALE, 0, 0, 0]),
             ),
             (
                 slug(STORM_ZONE),
-                constant_zone(WeatherState::SnowBlizzard, [0, 0, BPS_SCALE, 0]),
+                zone(WeatherState::SnowBlizzard, [0, 0, BPS_SCALE, 0]),
+            ),
+            (
+                slug(TURNING_ZONE),
+                zone(WeatherState::Clear, [0, 0, BPS_SCALE, 0]),
             ),
         ]),
     }
 }
 
-/// Builds a zone whose weather starts as `weather` and stays so with the given chances.
-fn constant_zone(weather: WeatherState, chances: [u16; 4]) -> WeatherZoneDef {
+/// Builds a zone whose weather starts as `weather` and is drawn with the given chances, in the
+/// order of the weather states, in every later round.
+fn zone(weather: WeatherState, chances: [u16; 4]) -> WeatherZoneDef {
     let seasons = [
         Season::Spring,
         Season::Summer,
@@ -119,7 +127,7 @@ fn constant_zone(weather: WeatherState, chances: [u16; 4]) -> WeatherZoneDef {
         Season::Winter,
     ];
     WeatherZoneDef {
-        name: "Constant".to_owned(),
+        name: "Region".to_owned(),
         initial_weather: weather,
         transitions: seasons.map(|season| (season, chances)).into(),
     }

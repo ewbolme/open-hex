@@ -6,6 +6,7 @@
 
 pub mod catalog;
 pub mod games;
+pub mod git;
 pub mod milestones;
 pub mod orders;
 pub mod pack;

@@ -8,6 +8,7 @@ use std::fs::File;
 use std::time::{Duration, SystemTime};
 
 use ai_gym::resolve_baseline;
+use common::git::init_repository;
 use common::scratch::ScratchDirectory;
 use common::scratch_repository::{
     AI_MANIFEST, AI_SOURCE, RULES_SOURCE, ScratchRepository, rules_source,
@@ -88,11 +89,6 @@ fn check_for_changes_leaves_the_index_alone() {
 fn directory_without_a_commit_has_no_baseline() {
     let directory = ScratchDirectory::new();
     assert!(resolve_baseline(directory.path()).is_err());
-    let status = std::process::Command::new("git")
-        .current_dir(directory.path())
-        .args(["init", "--quiet"])
-        .status()
-        .expect("fixture: the git program");
-    assert!(status.success(), "fixture: a repository without a commit");
+    init_repository(directory.path());
     assert!(resolve_baseline(directory.path()).is_err());
 }

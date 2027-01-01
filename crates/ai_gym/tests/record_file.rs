@@ -91,21 +91,37 @@ fn missing_file_is_refused() {
     assert_eq!(error.code, GymErrorCode::RecordLoad);
 }
 
-/// An absent commit is written as `null`, and steps have the form of the seat protocol.
+/// Two records of one game are written byte by byte alike, with the parts in the order of the
+/// design.
 #[test]
-fn record_writes_absent_commits_as_null_and_steps_in_the_protocol_form() {
+fn record_is_written_in_a_fixed_field_order() {
+    let record_text = || {
+        let record = play_script(small_war(), Vec::new(), &stop_after(1));
+        serde_json::to_string(&record).expect("a record has a JSON form")
+    };
+    let text = record_text();
+    assert_eq!(text, record_text());
+    let positions = ["scenario_id", "seed", "outcome", "rounds", "capitulations"]
+        .map(|key| text.find(&format!("\"{key}\":")).expect(key));
+    assert!(positions.is_sorted(), "{positions:?}");
+}
+
+/// An absent commit is written as `null`.
+#[test]
+fn absent_commit_is_written_as_null() {
+    let record = record_json(&quiet_record(1));
+    assert_eq!(record.get("baseline_commit"), Some(&Value::Null));
+}
+
+/// Kept steps have the form of the seat protocol.
+#[test]
+fn kept_steps_have_the_form_of_the_protocol() {
     let options = GameOptions {
         keep_steps: true,
         ..stop_after(1)
     };
     let turns = vec![(1, UK, vec![entrench("uk_rear")])];
     let record = record_json(&play_script(small_war(), turns, &options));
-    assert_eq!(record["baseline_commit"], Value::Null);
-    assert!(
-        record
-            .as_object()
-            .is_some_and(|fields| fields.contains_key("baseline_commit"))
-    );
     assert_eq!(
         record["steps"],
         json!([

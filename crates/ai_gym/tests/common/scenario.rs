@@ -45,6 +45,8 @@ pub const AACHEN: HexCoord = HexCoord { x: 10, y: 3 };
 pub const BERLIN: HexCoord = HexCoord { x: 19, y: 0 };
 /// Capital and only hex of Belgium, 4 victory points.
 pub const BRUSSELS: HexCoord = HexCoord { x: 5, y: 3 };
+/// Where the German unit of [`battle_bundle`] stands.
+pub const GERMAN_HEX: HexCoord = at(10, 1);
 /// Victory points of the Allies and of the Axis at the start of [`border_bundle`].
 pub const STARTING_VICTORY_POINTS: (i64, i64) = (15, 13);
 
@@ -116,6 +118,21 @@ pub fn small_war() -> ScenarioBundle {
     add_ground_unit(&mut bundle, "germany_north", GERMANY, at(11, 0), 4_000);
     add_ground_unit(&mut bundle, "germany_south", GERMANY, at(11, 2), 4_000);
     add_ground_unit(&mut bundle, "germany_rear", GERMANY, at(18, 1), BPS_SCALE);
+    bundle
+}
+
+/// Builds a battle: two British units beside a German one of `german_strength_bps`.
+pub fn battle_bundle(german_strength_bps: u16) -> ScenarioBundle {
+    let mut bundle = border_bundle();
+    add_ground_unit(&mut bundle, "uk_first", UK, at(9, 0), 9_000);
+    add_ground_unit(&mut bundle, "uk_second", UK, at(9, 1), 10_000);
+    add_ground_unit(
+        &mut bundle,
+        "german",
+        GERMANY,
+        GERMAN_HEX,
+        german_strength_bps,
+    );
     bundle
 }
 
@@ -275,7 +292,7 @@ pub fn power_mut<'bundle>(
 }
 
 /// Puts a town, which is a source of supply, on an owned hex.
-pub fn add_town(bundle: &mut ScenarioBundle, coord: HexCoord, name: &str, victory_points: u16) {
+fn add_town(bundle: &mut ScenarioBundle, coord: HexCoord, name: &str, victory_points: u16) {
     let hex = hex_mut(bundle, coord);
     hex.city_name = Some(name.to_owned());
     hex.victory_points = victory_points;
@@ -435,17 +452,20 @@ pub fn add_air_wing(
     bundle.oob.air_wings.insert(slug(wing), placement);
 }
 
-/// Places a British task force of one transport, named `convoy`, on a sea hex.
+/// Places a British task force of two transports, named `convoy`, on a sea hex.
 pub fn add_convoy(bundle: &mut ScenarioBundle, sea_hex: HexCoord) {
-    let ship = NavalShipPlacement {
-        unit_type_id: slug(TRANSPORT),
-        hp_bps: BPS_SCALE,
+    let ship = |name: &str| {
+        let placement = NavalShipPlacement {
+            unit_type_id: slug(TRANSPORT),
+            hp_bps: BPS_SCALE,
+        };
+        (slug(name), placement)
     };
     let placement = TaskForcePlacement {
         owner_nation: major(UK),
         command_node_id: slug(&theater(UK)),
         sea_hex,
-        ships: BTreeMap::from([(slug("convoy_ship"), ship)]),
+        ships: BTreeMap::from([ship("first_ship"), ship("second_ship")]),
     };
     bundle.oob.task_forces.insert(slug("convoy"), placement);
 }
@@ -481,6 +501,14 @@ pub fn add_event(bundle: &mut ScenarioBundle, event: &str, round: u32, effects: 
     );
 }
 
+/// Breaks the morale of `nation`, so that it capitulates.
+pub fn collapse(nation: NationId) -> EventEffect {
+    EventEffect::AdjustMorale {
+        nation,
+        delta_bps: -10_000,
+    }
+}
+
 /// Adds the decision `event` that Britain faces from the first round. The option `accept` has
 /// `effects`; the default option `decline` does nothing.
 pub fn add_british_decision(bundle: &mut ScenarioBundle, event: &str, effects: Vec<EventEffect>) {
@@ -503,7 +531,7 @@ pub fn add_british_decision(bundle: &mut ScenarioBundle, event: &str, effects: V
     });
 }
 
-/// Adds the Axis power `power` at war, which holds `capital` without victory points.
+/// Adds the Axis power `power` at war, which holds `capital`.
 pub fn add_third_power(bundle: &mut ScenarioBundle, power: &str, capital: HexCoord) {
     hex_mut(bundle, capital).initial_owner = Some(major(power));
     add_power(bundle, power, "axis", capital);

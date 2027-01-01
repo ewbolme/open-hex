@@ -5,12 +5,12 @@
 mod common;
 
 use ai_gym::{GameRecord, HexSide, measure_competence};
-use common::games::{play_script, power_round, stop_after};
+use common::games::{falls, play_script, power_round, stop_after};
 use common::orders::{accept, attack, entrench, march};
 use common::scenario::{
     AACHEN, BELGIUM, BERLIN, BRUSSELS, GERMANY, OSTEND, UK, add_allied_belgium, add_belgium,
     add_british_decision, add_event, add_ground_unit, at, berlin_falls_bundle, border_bundle,
-    major, minor, slug,
+    collapse, major, minor, slug,
 };
 use sim_core::{EventEffect, HexCoord, ScenarioBundle};
 
@@ -42,25 +42,12 @@ fn undefended_losses(record: &GameRecord) -> Vec<(HexCoord, u32, &str, u32)> {
         .collect()
 }
 
-/// Lists the capitulations of `record`.
-fn falls(record: &GameRecord) -> Vec<(sim_core::NationId, u32)> {
-    record
-        .capitulations
-        .iter()
-        .map(|fall| (fall.nation.clone(), fall.round))
-        .collect()
-}
-
 /// A nation that capitulates when the engine is created fell in round 1.
 #[test]
 fn nation_that_falls_at_the_start_fell_in_round_one() {
     let mut bundle = border_bundle();
     add_allied_belgium(&mut bundle);
-    let collapse = EventEffect::AdjustMorale {
-        nation: minor(BELGIUM),
-        delta_bps: -10_000,
-    };
-    add_event(&mut bundle, "collapse", 1, vec![collapse]);
+    add_event(&mut bundle, "collapse", 1, vec![collapse(minor(BELGIUM))]);
     let record = play_script(bundle, Vec::new(), &stop_after(2));
     assert_eq!(falls(&record), [(minor(BELGIUM), 1)]);
 }
@@ -70,15 +57,16 @@ fn nation_that_falls_at_the_start_fell_in_round_one() {
 fn changes_of_the_rollover_belong_to_the_round_that_ended() {
     let mut bundle = border_bundle();
     add_allied_belgium(&mut bundle);
-    let collapse = EventEffect::AdjustMorale {
-        nation: minor(BELGIUM),
-        delta_bps: -10_000,
-    };
     let transfer = EventEffect::TransferHexes {
         hexes: vec![AACHEN],
         new_owner: major(UK),
     };
-    add_event(&mut bundle, "turning_point", 3, vec![collapse, transfer]);
+    add_event(
+        &mut bundle,
+        "turning_point",
+        3,
+        vec![collapse(minor(BELGIUM)), transfer],
+    );
     let record = play_script(bundle, Vec::new(), &stop_after(3));
     assert_eq!(falls(&record), [(minor(BELGIUM), 2)]);
     assert!(changes(&record).contains(&(AACHEN, 2, HexSide::Axis, HexSide::Allies)));

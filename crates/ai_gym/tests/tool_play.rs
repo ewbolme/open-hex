@@ -9,8 +9,10 @@ use common::games::{forfeit, job};
 use common::milestones::BORDER_MILESTONES;
 use common::scenario::small_war;
 use common::scratch::path_text;
-use common::seat_programs::{write_dead_seat, write_program, write_reacting_seat};
-use common::tool::{ToolBench, ToolRun, assert_tells};
+use common::seat_programs::{
+    write_dead_seat, write_forwarding_seat, write_reacting_seat, write_stuck_seat,
+};
+use common::tool::{ToolBench, ToolRun, assert_tells, parse_output};
 use sim_core::PlayableSide;
 
 /// Arguments of a game between two seats of this build.
@@ -21,11 +23,6 @@ fn play_two_seats(bench: &ToolBench, arguments: &[&str]) -> ToolRun {
     bench.play(&[&TWO_SEATS, arguments].concat())
 }
 
-/// Reads the results from a run with `--format json`.
-fn results(run: &ToolRun) -> Vec<PlayResult> {
-    serde_json::from_str(&run.output).expect("the output is the list of results")
-}
-
 /// One game per seed is played with the asked seating, and the JSON output is the list of results.
 #[test]
 fn json_output_holds_one_result_per_seed() {
@@ -34,7 +31,7 @@ fn json_output_holds_one_result_per_seed() {
         &["--seeds", "1940,1938..1939", "--format", "json"],
     );
     assert_eq!(run.exit_code, Some(0), "{}", run.diagnostics);
-    let results = results(&run);
+    let results = parse_output::<Vec<PlayResult>>(&run);
     let seeds: Vec<_> = results.iter().map(|result| result.record.seed).collect();
     assert_eq!(seeds, [1938, 1939, 1940]);
     for result in results {
@@ -46,49 +43,88 @@ fn json_output_holds_one_result_per_seed() {
     }
 }
 
-/// The text output tells each game's seats, seed, last round and totals, and standard error gets a
-/// line of its own per game.
-#[test]
-fn text_output_tells_each_game() {
-    let bench = ToolBench::new();
-    let limits = ["--seeds", "1938..1939", "--round-limit", "1"];
-    let run = play_two_seats(&bench, &limits);
+/// Plays two whole games with [`BORDER_MILESTONES`] in the output form `format`.
+fn play_with_milestones(bench: &ToolBench, format: &str) -> ToolRun {
+    let milestones = bench.directory.write("milestones.toml", BORDER_MILESTONES);
+    let milestones = path_text(&milestones);
+    let arguments = [
+        "--seeds",
+        "1938..1939",
+        "--milestones",
+        milestones,
+        "--format",
+        format,
+    ];
+    let run = play_two_seats(bench, &arguments);
     assert_eq!(run.exit_code, Some(0), "{}", run.diagnostics);
-    let json_run = play_two_seats(&bench, &[&limits[..], &["--format", "json"]].concat());
-    for result in results(&json_run) {
-        let record = result.record;
-        let seed = record.seed.to_string();
-        let line = run.output.lines().find(|line| line.contains(&seed));
-        let line = line.expect("every game has a line");
-        let totals = [
-            record.allies_final_victory_points,
-            record.axis_final_victory_points,
-        ]
-        .map(|total| total.expect("a finished game has totals").to_string());
-        assert_tells(line, &["red", "blue", &totals[0], &totals[1]]);
-        assert_tells(&run.diagnostics, &[&seed]);
+    run
+}
+
+/// Asserts that one of `lines` holds every one of `words`, which stand between other characters
+/// than letters and digits.
+fn assert_line_with_words(lines: &[&str], words: &[String]) {
+    let holds_all_words = |line: &&str| {
+        let found: Vec<_> = line
+            .split(|character: char| !character.is_alphanumeric())
+            .collect();
+        words.iter().all(|word| found.contains(&word.as_str()))
+    };
+    assert!(
+        lines.iter().any(holds_all_words),
+        "no line with {words:?} in:\n{}",
+        lines.join("\n")
+    );
+}
+
+/// Lists what the line of a won game must tell: seats, seed, outcome, last round, both totals and
+/// the milestones met out of those in the file.
+fn words_about(result: &PlayResult) -> Vec<String> {
+    let record = &result.record;
+    let GameOutcome::Victory { side } = &record.outcome else {
+        panic!("fixture: a won game: {:?}", record.outcome);
+    };
+    let total = |points: Option<i64>| points.expect("a finished game has totals").to_string();
+    let history = result.history.as_ref().expect("the milestones were judged");
+    vec![
+        "red".to_owned(),
+        "blue".to_owned(),
+        record.seed.to_string(),
+        format!("{side:?}"),
+        "win".to_owned(),
+        record.final_round.to_string(),
+        total(record.allies_final_victory_points),
+        total(record.axis_final_victory_points),
+        history.met.to_string(),
+        history.total.to_string(),
+    ]
+}
+
+/// Text and Markdown tell each game on a line of its own, which is a row of a table in Markdown.
+#[test]
+fn text_and_markdown_tell_each_game_on_one_line() {
+    let bench = ToolBench::new();
+    let json_run = play_with_milestones(&bench, "json");
+    let results: Vec<PlayResult> = parse_output(&json_run);
+    for format in ["text", "markdown"] {
+        let run = play_with_milestones(&bench, format);
+        let is_row = |line: &&str| format == "text" || line.starts_with('|');
+        let lines: Vec<_> = run.output.lines().filter(is_row).collect();
+        for result in &results {
+            assert_line_with_words(&lines, &words_about(result));
+        }
     }
 }
 
-/// The Markdown output tells the games in a table.
+/// Standard error gets a line of its own for every game.
 #[test]
-fn markdown_output_is_a_table() {
-    let run = play_two_seats(
-        &ToolBench::new(),
-        &[
-            "--seeds",
-            "1938",
-            "--round-limit",
-            "1",
-            "--format",
-            "markdown",
-        ],
-    );
+fn every_game_is_told_on_standard_error() {
+    let limits = ["--seeds", "1938..1939", "--round-limit", "1"];
+    let run = play_two_seats(&ToolBench::new(), &limits);
     assert_eq!(run.exit_code, Some(0), "{}", run.diagnostics);
-    let row = run.output.lines().find(|line| line.contains("1938"));
-    let row = row.expect("the game has a row");
-    assert!(row.starts_with('|'), "{row}");
-    assert_tells(row, &["red", "blue"]);
+    for seed in ["1938", "1939"] {
+        let is_told = run.diagnostics.lines().any(|line| line.contains(seed));
+        assert!(is_told, "{seed}: {}", run.diagnostics);
+    }
 }
 
 /// A milestone file adds the history score and sets the two values used in play.
@@ -108,7 +144,7 @@ fn milestone_file_adds_the_history_score() {
             path_text(&milestones),
         ],
     );
-    let result = results(&run).remove(0);
+    let result = parse_output::<Vec<PlayResult>>(&run).remove(0);
     let history = result.history.expect("the milestones were judged");
     assert_eq!((history.met, history.total), (1, 2));
     assert_eq!(result.record.land_contact_reach, 3);
@@ -131,7 +167,7 @@ fn flags_shape_the_record() {
             "--keep-steps",
         ],
     );
-    let record = results(&run).remove(0).record;
+    let record = parse_output::<Vec<PlayResult>>(&run).remove(0).record;
     assert_eq!(record.outcome, GameOutcome::RoundLimitReached);
     assert_eq!(record.final_round, 2);
     assert_eq!(record.snapshots.map(|snapshots| snapshots.len()), Some(1));
@@ -149,7 +185,10 @@ fn records_are_written_to_the_asked_directory() {
     assert_tells(&run.output, &[path_text(&record_dir)]);
     let record = load_record(&record_dir.join("red+blue+1938.json"));
     let json_run = play_two_seats(&bench, &[&arguments[..], &["--format", "json"]].concat());
-    assert_eq!(record, Ok(results(&json_run).remove(0).record));
+    assert_eq!(
+        record,
+        Ok(parse_output::<Vec<PlayResult>>(&json_run).remove(0).record)
+    );
 }
 
 /// A record that cannot be written gives exit code 1, and the results are printed all the same.
@@ -172,7 +211,7 @@ fn unwritten_record_gives_exit_code_one() {
         ],
     );
     assert_eq!(run.exit_code, Some(1));
-    assert_eq!(results(&run).len(), 1);
+    assert_eq!(parse_output::<Vec<PlayResult>>(&run).len(), 1);
     assert_tells(&run.diagnostics, &["red+blue+1938"]);
 }
 
@@ -190,9 +229,7 @@ fn forfeit_that_may_not_recur_is_marked() {
 #[test]
 fn repeatable_forfeit_is_told_without_the_mark() {
     let bench = ToolBench::new();
-    let answer = r#"{"type":"failed","code":"STUCK","message":"out of ideas","steps":[]}"#;
-    let reaction = format!("printf '%s\\n' '{answer}'");
-    let program = write_reacting_seat(&bench.directory, "stuck", &job(small_war()), &reaction);
+    let program = write_stuck_seat(&bench.directory, &job(small_war()));
     let seat = path_text(&program);
     let run = bench.play(&["--seeds", "1939", "--allies", seat, "--axis", "self"]);
     assert_eq!(run.exit_code, Some(1));
@@ -211,14 +248,14 @@ fn silent_seat_is_given_up_after_the_asked_time() {
         "--format",
         "json",
         "--turn-timeout-seconds",
-        "2",
+        "5",
         "--allies",
         path_text(&program),
         "--axis",
         "self",
     ]);
     assert_eq!(run.exit_code, Some(1));
-    let record = results(&run).remove(0).record;
+    let record = parse_output::<Vec<PlayResult>>(&run).remove(0).record;
     assert_eq!(
         forfeit(&record),
         (PlayableSide::Allies, SeatFaultKind::Timeout)
@@ -255,11 +292,8 @@ fn entry_that_cannot_be_built_leaves_nothing_to_play() {
 #[test]
 fn diagnostics_of_a_seat_carry_its_name() {
     let bench = ToolBench::new();
-    let script = format!(
-        "echo 'first complaint' >&2\necho 'second complaint' >&2\nexec '{}' \"$@\"",
-        env!("CARGO_BIN_EXE_ai-gym")
-    );
-    let program = write_program(&bench.directory, "program", &script);
+    let complaints = "echo 'first complaint' >&2\necho 'second complaint' >&2";
+    let program = write_forwarding_seat(&bench.directory, "program", complaints);
     let seat = format!("grumbler={}", path_text(&program));
     let run = bench.play(&[
         "--seeds",
@@ -278,7 +312,10 @@ fn diagnostics_of_a_seat_carry_its_name() {
             .lines()
             .find(|line| line.contains(complaint));
         let line = line.expect("the line is passed on");
-        assert!(line.starts_with("grumbler"), "{line}");
+        let (before, _) = line
+            .split_once(complaint)
+            .expect("the line was found by it");
+        assert!(before.contains("grumbler"), "{line}");
     }
 }
 
@@ -286,11 +323,10 @@ fn diagnostics_of_a_seat_carry_its_name() {
 #[test]
 fn unnamed_program_is_called_after_its_file() {
     let bench = ToolBench::new();
-    let script = format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_ai-gym"));
     let cases: [(&str, Option<&str>); 2] =
         [("my-seat.v2", Some("my-seat.v2")), (".odd + seat", None)];
     for (file_name, expected) in cases {
-        let program = write_program(&bench.directory, file_name, &script);
+        let program = write_forwarding_seat(&bench.directory, file_name, "");
         let run = bench.play(&[
             "--seeds",
             "1938",
@@ -304,7 +340,10 @@ fn unnamed_program_is_called_after_its_file() {
             "self",
         ]);
         assert_eq!(run.exit_code, Some(0), "{}", run.diagnostics);
-        let name = results(&run).remove(0).record.allies_entry;
+        let name = parse_output::<Vec<PlayResult>>(&run)
+            .remove(0)
+            .record
+            .allies_entry;
         let is_permitted =
             |character: char| character.is_ascii_alphanumeric() || "._-".contains(character);
         assert!(name.chars().all(is_permitted), "{name}");

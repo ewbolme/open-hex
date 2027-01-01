@@ -5,17 +5,17 @@
 
 mod common;
 
-use ai_gym::{GameOutcome, GameRecord, SeatFaultKind};
+use ai_gym::{GameOutcome, GameRecord, HexSide, SeatFaultKind};
 use common::games::{
-    ALLIED_ENTRY, AXIS_ENTRY, fault, job, plain_options, play_script, play_seats, power_round,
-    stop_after,
+    ALLIED_ENTRY, AXIS_ENTRY, falls, fault, idle_seats, job, not_started, plain_options,
+    play_script, play_seats, power_round, scripted_seats, stop_after,
 };
 use common::orders::{accept, entrench, march};
 use common::scenario::{
-    BERLIN, GERMANY, STARTING_VICTORY_POINTS, UK, add_british_decision, add_event, add_ground_unit,
-    at, berlin_falls_bundle, border_bundle, major, small_war, unplayable_bundle,
+    AACHEN, BERLIN, GERMANY, STARTING_VICTORY_POINTS, UK, add_british_decision, add_event,
+    add_ground_unit, at, berlin_falls_bundle, border_bundle, major, small_war, unplayable_bundle,
 };
-use common::scripted_seat::{ScriptedSeat, script};
+use common::scripted_seat::ScriptedSeat;
 use sim_core::{EventEffect, PlayableSide, ScenarioBundle};
 use turn_engine::ReplayStep;
 
@@ -46,9 +46,7 @@ fn play_decided_game(
     change: impl FnOnce(&mut ScriptedSeat),
 ) -> (GameRecord, ScriptedSeat, ScriptedSeat) {
     let job = job(decided_by_decision());
-    let turns = script(vec![(1, UK, winning_turn())]);
-    let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, turns.clone());
-    let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, turns);
+    let (mut allies, mut axis) = scripted_seats(&job, vec![(1, UK, winning_turn())]);
     change(&mut allies);
     let options = ai_gym::GameOptions {
         keep_steps: true,
@@ -56,6 +54,29 @@ fn play_decided_game(
     };
     let record = play_seats(&job, &mut allies, &mut axis, &options);
     (record, allies, axis)
+}
+
+/// What the winning turn changed on the map is recorded in its round, as after any other turn.
+#[test]
+fn winning_turn_records_its_control_changes() {
+    let mut bundle = border_bundle();
+    let transfer = EventEffect::TransferHexes {
+        hexes: vec![AACHEN],
+        new_owner: major(UK),
+    };
+    let victory = EventEffect::TriggerVictory {
+        winner: PlayableSide::Allies,
+    };
+    add_british_decision(&mut bundle, "peace_offer", vec![transfer, victory]);
+    let turns = vec![(1, UK, vec![accept("peace_offer")])];
+    let record = play_script(bundle, turns, &plain_options());
+    assert_eq!(record.outcome, ALLIED_VICTORY);
+    let changes: Vec<_> = record
+        .control_changes
+        .iter()
+        .map(|change| (change.hex, change.round, change.from_side, change.to_side))
+        .collect();
+    assert_eq!(changes, [(AACHEN, 1, HexSide::Axis, HexSide::Allies)]);
 }
 
 /// Once a step has decided the game, a wrong hash and a dead seat change nothing.
@@ -129,12 +150,7 @@ fn victory_in_end_turn_records_the_last_capitulation_and_totals() {
     );
     assert_eq!(record.outcome, ALLIED_VICTORY);
     assert_eq!(record.final_round, 1);
-    let falls: Vec<_> = record
-        .capitulations
-        .iter()
-        .map(|fall| (fall.nation.clone(), fall.round))
-        .collect();
-    assert_eq!(falls, [(major(GERMANY), 1)]);
+    assert_eq!(falls(&record), [(major(GERMANY), 1)]);
     assert_eq!(
         (
             record.allies_final_victory_points,
@@ -148,9 +164,7 @@ fn victory_in_end_turn_records_the_last_capitulation_and_totals() {
 #[test]
 fn seats_are_only_stopped_after_a_victory_in_end_turn() {
     let job = job(berlin_falls_bundle());
-    let turns = script(vec![(1, UK, berlin_falls())]);
-    let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, turns.clone());
-    let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, turns);
+    let (mut allies, mut axis) = scripted_seats(&job, vec![(1, UK, berlin_falls())]);
     play_seats(&job, &mut allies, &mut axis, &plain_options());
     assert!(allies.observed.is_empty() && axis.observed.is_empty());
     assert_eq!((allies.stops, axis.stops), (1, 1));
@@ -165,8 +179,7 @@ fn game_won_at_the_start_ends_before_the_seats_are_checked() {
     };
     add_event(&mut bundle, "surrender", 1, vec![victory]);
     let job = job(bundle);
-    let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, script(Vec::new()));
-    let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, script(Vec::new()));
+    let (mut allies, mut axis) = idle_seats(&job);
     allies.description.protocol = 77;
     let record = play_seats(&job, &mut allies, &mut axis, &plain_options());
     assert_eq!(
@@ -205,14 +218,10 @@ fn victory_in_the_last_round_comes_before_the_round_limit() {
 /// A scenario on which no engine can be created gives an engine failure and no figures.
 #[test]
 fn engine_that_cannot_be_created_is_an_engine_failure() {
-    let slot = |entry_name: &str| ai_gym::SeatSlot::NotStarted {
-        entry_name: entry_name.to_owned(),
-        fault: fault(SeatFaultKind::Start),
-    };
     let record = ai_gym::play_game(
         &job(unplayable_bundle()),
-        slot(ALLIED_ENTRY),
-        slot(AXIS_ENTRY),
+        not_started(ALLIED_ENTRY),
+        not_started(AXIS_ENTRY),
         &plain_options(),
     );
     assert!(

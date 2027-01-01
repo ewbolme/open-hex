@@ -2,10 +2,10 @@
 
 use ai_gym::{GameJob, GameOptions, GameRecord, PowerRound, SeatFault, SeatFaultKind, SeatSlot};
 use ai_gym::{GameOutcome, play_game};
-use sim_core::{PlayableSide, ScenarioBundle};
+use sim_core::{NationId, PlayableSide, ScenarioBundle};
 use turn_engine::ReplayStep;
 
-use super::scenario::{MATCH_SEED, static_scenario};
+use super::scenario::{MATCH_SEED, UK, static_scenario};
 use super::scripted_seat::{ScriptedSeat, script};
 
 /// Entry name of the Allied seat.
@@ -60,10 +60,38 @@ pub fn play_script(
     options: &GameOptions,
 ) -> GameRecord {
     let job = job(bundle);
-    let script = script(turns);
-    let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, script.clone());
-    let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, script);
+    let (mut allies, mut axis) = scripted_seats(&job, turns);
     play_seats(&job, &mut allies, &mut axis, options)
+}
+
+/// Plays one round on `bundle` in which Britain takes `steps`.
+pub fn play_british_turn(bundle: ScenarioBundle, steps: Vec<ReplayStep>) -> GameRecord {
+    play_script(bundle, vec![(1, UK, steps)], &stop_after(1))
+}
+
+/// Starts the Allied and the Axis seat of `job`, which both follow `turns`.
+pub fn scripted_seats(
+    job: &GameJob,
+    turns: Vec<(u32, &str, Vec<ReplayStep>)>,
+) -> (ScriptedSeat, ScriptedSeat) {
+    let script = script(turns);
+    (
+        ScriptedSeat::new(ALLIED_ENTRY, job, script.clone()),
+        ScriptedSeat::new(AXIS_ENTRY, job, script),
+    )
+}
+
+/// Starts the Allied and the Axis seat of `job`, which never give an order.
+pub fn idle_seats(job: &GameJob) -> (ScriptedSeat, ScriptedSeat) {
+    scripted_seats(job, Vec::new())
+}
+
+/// Builds the slot of a seat that could not be started.
+pub fn not_started<'seat>(entry_name: &str) -> SeatSlot<'seat> {
+    SeatSlot::NotStarted {
+        entry_name: entry_name.to_owned(),
+        fault: fault(SeatFaultKind::Start),
+    }
 }
 
 /// Builds a fault without code and steps.
@@ -88,6 +116,15 @@ pub fn forfeit_fault(record: &GameRecord) -> (PlayableSide, &SeatFault) {
         GameOutcome::Forfeit { side, fault } => (*side, fault),
         other => panic!("the game did not end in a forfeit: {other:?}"),
     }
+}
+
+/// Lists the capitulations of `record` with their rounds.
+pub fn falls(record: &GameRecord) -> Vec<(NationId, u32)> {
+    record
+        .capitulations
+        .iter()
+        .map(|fall| (fall.nation.clone(), fall.round))
+        .collect()
 }
 
 /// Returns the row of the turn that `power` took in `round`.

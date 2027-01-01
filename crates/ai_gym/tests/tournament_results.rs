@@ -6,14 +6,17 @@ mod common;
 
 use ai_gym::{
     CompetenceTally, Entry, ForfeitCount, GameOutcome, MilestoneTally, SeatFaultKind, SeedMargin,
-    TournamentPlan, load_expectations,
+    TournamentPlan, TournamentTable,
 };
 use common::games::job;
-use common::milestones::BORDER_MILESTONES;
-use common::scenario::{OSTEND, border_bundle, hex_mut, small_war, static_scenario};
+use common::scenario::{OSTEND, border_bundle, hex_mut, small_war};
 use common::scratch::ScratchDirectory;
-use common::seat_programs::{write_dead_seat, write_idle_seat, write_reacting_seat};
-use common::tournaments::{plan, program, run, standard};
+use common::seat_programs::{
+    write_dead_seat, write_idle_seat, write_idle_seat_without_axis, write_idle_seat_without_seed,
+    write_stuck_seat,
+};
+use common::tournaments::{plan, program, run, standard, with_border_milestones};
+use sim_core::PlayableSide::{Allies, Axis};
 
 /// Enters two seats that never give an order. The Allies win each of their games by 15 to 13
 /// victory points at the last round.
@@ -43,7 +46,21 @@ fn side_advantage_cancels_in_a_pairing() {
     assert!(pairing.valid);
 }
 
-/// The margins of a pairing are those of its games, and a seed goes to the entry it favours.
+/// Counts the games between two entries that the side of `entry` won.
+fn wins_of(table: &TournamentTable, entry: &str) -> u32 {
+    let won = table.games.iter().filter(|game| {
+        let winner = match &game.outcome {
+            GameOutcome::Victory { side: Allies } => &game.allies,
+            GameOutcome::Victory { side: Axis } => &game.axis,
+            other => panic!("fixture: a finished game: {other:?}"),
+        };
+        game.allies != game.axis && winner == entry
+    });
+    u32::try_from(won.count()).expect("four games")
+}
+
+/// The margins and wins of a pairing are those of its games, and a seed goes to the entry it
+/// favours.
 #[test]
 fn margins_add_up_from_the_games() {
     let directory = ScratchDirectory::new();
@@ -69,6 +86,8 @@ fn margins_add_up_from_the_games() {
     };
     let margins = [margin_on(1939), margin_on(1940)];
     let pairing = &table.pairings[0];
+    assert_eq!(pairing.wins_first, wins_of(&table, "anvil"));
+    assert_eq!(pairing.wins_second, wins_of(&table, "idler"));
     let found: Vec<_> = pairing
         .seed_margins
         .iter()
@@ -84,6 +103,36 @@ fn margins_add_up_from_the_games() {
     };
     assert_eq!(pairing.seeds_won_first, seeds_won(1));
     assert_eq!(pairing.seeds_won_second, seeds_won(-1));
+}
+
+/// Wins and margins go to the entry that earned them: the second one wins each game it plays as
+/// the Allies by two points, and its games as the Axis are forfeits that count for neither.
+#[test]
+fn wins_and_margins_go_to_the_entry_that_earned_them() {
+    let directory = ScratchDirectory::new();
+    let entries = vec![
+        program("idler", write_idle_seat(&directory)),
+        program("one-sided", write_idle_seat_without_axis(&directory)),
+    ];
+    let table = run(&plan(&directory, &small_war(), entries), 4);
+    let pairing = &table.pairings[0];
+    assert_eq!((pairing.first.as_str(), pairing.games), ("idler", 2));
+    assert_eq!((pairing.wins_first, pairing.wins_second), (0, 2));
+    assert_eq!(pairing.pairing_margin, -4);
+    let lost = |seed| SeedMargin { seed, margin: -2 };
+    assert_eq!(pairing.seed_margins, [lost(1939), lost(1940)]);
+    assert_eq!((pairing.seeds_won_first, pairing.seeds_won_second), (0, 2));
+}
+
+/// A game that the Axis wins counts as a win of the Axis.
+#[test]
+fn win_of_the_axis_is_counted_for_the_axis() {
+    let directory = ScratchDirectory::new();
+    let mut bundle = small_war();
+    hex_mut(&mut bundle, OSTEND).victory_points = 1;
+    let table = run(&plan(&directory, &bundle, two_idlers(&directory)), 4);
+    let result = &table.self_play[0];
+    assert_eq!((result.allied_wins, result.axis_wins), (0, 2));
 }
 
 /// A game stopped at the round limit goes to the side ahead.
@@ -174,9 +223,7 @@ fn forfeit_leaves_the_other_games_alone() {
 fn forfeits_are_counted_by_entry_kind_and_code() {
     let directory = ScratchDirectory::new();
     let mut plan = plan_with_dead_seat(&directory);
-    let answer = r#"{"type":"failed","code":"STUCK","message":"m","steps":[]}"#;
-    let reaction = format!("printf '%s\\n' '{answer}'");
-    let stuck_seat = write_reacting_seat(&directory, "stuck", &job(small_war()), &reaction);
+    let stuck_seat = write_stuck_seat(&directory, &job(small_war()));
     plan.entries = vec![plan.entries.remove(1), program("stuck", stuck_seat)];
     let mut forfeits = run(&plan, 2).forfeits;
     forfeits.sort_by_key(|count| count.entry.clone());
@@ -195,13 +242,11 @@ fn forfeits_are_counted_by_entry_kind_and_code() {
     );
 }
 
-/// Plans the self-play of an idle entry on two seeds with [`BORDER_MILESTONES`].
+/// Plans the self-play of an idle entry on two seeds with the border milestones.
 fn plan_with_expectations(directory: &ScratchDirectory) -> TournamentPlan {
-    let path = directory.write("milestones.toml", BORDER_MILESTONES);
-    let expectations = load_expectations(&path, &static_scenario(small_war()));
     let mut plan = plan(directory, &small_war(), two_idlers(directory));
     plan.entries.truncate(1);
-    plan.expectations = Some(expectations.expect("fixture: a sound file"));
+    with_border_milestones(&mut plan, directory);
     plan
 }
 
@@ -283,4 +328,60 @@ fn run_without_thresholds_tallies_no_checks() {
     let table = run(&plan, 2);
     assert_eq!(table.self_play[0].competence_checks, None);
     assert_eq!(table.self_play[0].milestones_met.len(), 2);
+}
+
+/// Plans two seeds with the border milestones between an idle entry and one that fails on the
+/// seed 1940.
+fn plan_with_a_lost_seed(directory: &ScratchDirectory) -> TournamentPlan {
+    let entries = vec![
+        program("idler", write_idle_seat(directory)),
+        program("seedless", write_idle_seat_without_seed(directory, 1940)),
+    ];
+    let mut plan = plan(directory, &small_war(), entries);
+    with_border_milestones(&mut plan, directory);
+    plan
+}
+
+/// A pairing with a lost seed is invalid, keeps the figures of the other seed and lists the games
+/// that are missing.
+#[test]
+fn invalid_pairing_keeps_the_figures_of_its_finished_games() {
+    let directory = ScratchDirectory::new();
+    let table = run(&plan_with_a_lost_seed(&directory), 4);
+    let pairing = &table.pairings[0];
+    assert!(!pairing.valid);
+    assert_eq!(pairing.games, 2);
+    assert_eq!((pairing.wins_first, pairing.wins_second), (1, 1));
+    let finished_seed = SeedMargin {
+        seed: 1939,
+        margin: 0,
+    };
+    assert_eq!(pairing.seed_margins, [finished_seed]);
+    let missing_seeds: Vec<_> = pairing.incomplete.iter().map(|game| game.seed).collect();
+    assert_eq!(missing_seeds, [1940, 1940]);
+}
+
+/// The tallies of an entry's self-play leave out the game that it did not finish.
+#[test]
+fn self_play_tallies_only_finished_games() {
+    let directory = ScratchDirectory::new();
+    let table = run(&plan_with_a_lost_seed(&directory), 4);
+    let result = &table.self_play[1];
+    assert_eq!((result.entry.as_str(), result.games), ("seedless", 1));
+    assert_eq!((result.allied_wins, result.axis_wins), (1, 0));
+    assert_eq!(result.incomplete.len(), 1);
+    let games_met: Vec<_> = result
+        .milestones_met
+        .iter()
+        .map(|tally| tally.games_met)
+        .collect();
+    assert_eq!(games_met, [1, 0]);
+    let checks = CompetenceTally {
+        applied: 4,
+        passed: 2,
+        not_applicable: 10,
+    };
+    assert_eq!(result.competence_checks, Some(checks));
+    let failures = &result.competence_failures;
+    assert!(failures.iter().all(|failure| failure.seed == 1939));
 }

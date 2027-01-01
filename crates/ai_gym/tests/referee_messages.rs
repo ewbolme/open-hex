@@ -5,10 +5,10 @@
 mod common;
 
 use ai_gym::{GameOptions, GameRecord};
-use common::games::{ALLIED_ENTRY, AXIS_ENTRY, job, play_seats, stop_after};
+use common::games::{job, play_seats, scripted_seats, stop_after};
 use common::orders::{entrench, march};
 use common::scenario::{GERMANY, UK, at, small_war};
-use common::scripted_seat::{ScriptedSeat, script};
+use common::scripted_seat::ScriptedSeat;
 use turn_engine::ReplayStep;
 
 /// The British turn of the first round.
@@ -28,9 +28,8 @@ fn german_turn() -> Vec<ReplayStep> {
 /// Plays one round and returns the record with both seats.
 fn play_one_round() -> (GameRecord, ScriptedSeat, ScriptedSeat) {
     let job = job(small_war());
-    let turns = script(vec![(1, UK, british_turn()), (1, GERMANY, german_turn())]);
-    let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, turns.clone());
-    let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, turns);
+    let turns = vec![(1, UK, british_turn()), (1, GERMANY, german_turn())];
+    let (mut allies, mut axis) = scripted_seats(&job, turns);
     let options = GameOptions {
         keep_steps: true,
         ..stop_after(1)

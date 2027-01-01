@@ -11,17 +11,18 @@ use ai_gym::{
     GameJob, GymErrorCode, ProcessSeat, Seat, SeatDiagnostics, SeatFault, SeatFaultKind, SeatSlot,
     play_game,
 };
-use common::games::{ALLIED_ENTRY, AXIS_ENTRY, forfeit, job, plain_options};
+use common::games::{ALLIED_ENTRY, forfeit, idle_seats, job, plain_options};
 use common::scenario::{MATCH_SEED, small_war};
 use common::scratch::{ScratchDirectory, path_text};
-use common::scripted_seat::{ScriptedSeat, script};
-use common::seat_programs::{ends_soon, ready_line, write_program, write_reacting_seat};
+use common::seat_programs::{
+    ends_soon, print_command, ready_line, write_program, write_reacting_seat,
+};
 use turn_engine::ReplayStep;
 
 /// Limit of an exchange that a seat is expected to answer.
 const AMPLE: Duration = Duration::from_secs(60);
-/// Limit of an exchange that a seat is expected to miss.
-const SHORT: Duration = Duration::from_secs(2);
+/// Limit of an exchange that a seat is expected to miss. Its greeting has to fit in as well.
+const SHORT: Duration = Duration::from_secs(5);
 /// Most time that may pass until a missed limit is noticed, with room for a busy machine. Every
 /// silent seat below would be silent for far longer.
 const MARGIN: Duration = Duration::from_secs(15);
@@ -76,31 +77,25 @@ impl Bench {
     }
 }
 
-/// Builds the shell command that prints `line`.
-fn print(line: &str) -> String {
-    format!("printf '%s\\n' '{line}'")
-}
-
 /// A line that is not one object of an expected type is a fault of the protocol.
 #[test]
 fn malformed_answer_is_a_protocol_fault() {
     let hash = "0".repeat(64);
-    let played =
-        format!(r#"{{"type":"played","steps":[],"diagnostics":{{}},"state_hash":"{hash}"}}"#);
+    let played = quiet_answer();
     let cases = [
-        ("no JSON", print("good evening")),
-        ("an empty line", print("")),
-        ("an array", print("[]")),
-        ("two objects", print(&format!("{played} {played}"))),
-        ("an unknown type", print(r#"{"type":"pondering"}"#)),
-        ("no type", print("{}")),
+        ("no JSON", print_command("good evening")),
+        ("an empty line", print_command("")),
+        ("an array", print_command("[]")),
+        ("two objects", print_command(&format!("{played} {played}"))),
+        ("an unknown type", print_command(r#"{"type":"pondering"}"#)),
+        ("no type", print_command("{}")),
         (
             "the answer to another request",
-            print(&format!(r#"{{"type":"observed","state_hash":"{hash}"}}"#)),
+            print_command(&format!(r#"{{"type":"observed","state_hash":"{hash}"}}"#)),
         ),
         (
             "an unknown step",
-            print(&played.replace("[]", r#"[{"kind":"surrender"}]"#)),
+            print_command(&played.replace("[]", r#"[{"kind":"surrender"}]"#)),
         ),
         (
             "a line of more than 64 MiB",
@@ -118,7 +113,7 @@ fn malformed_answer_is_a_protocol_fault() {
 fn silent_seat_forfeits_at_the_time_limit() {
     let bench = Bench::new();
     let mut allies = bench.reacting_seat("sleep 300", SHORT);
-    let mut axis = ScriptedSeat::new(AXIS_ENTRY, &bench.job, script(Vec::new()));
+    let (_, mut axis) = idle_seats(&bench.job);
     let start = Instant::now();
     let record = play_game(
         &bench.job,
@@ -132,6 +127,52 @@ fn silent_seat_forfeits_at_the_time_limit() {
         (sim_core::PlayableSide::Allies, SeatFaultKind::Timeout)
     );
     assert!(!record.repeatable);
+}
+
+/// A seat that sends its answer one byte at a time is given up at the time limit of the whole
+/// exchange.
+#[test]
+fn trickling_seat_is_given_up_at_the_time_limit() {
+    let bench = Bench::new();
+    let mut seat = bench.reacting_seat("while printf ' '; do sleep 1; done", SHORT);
+    let start = Instant::now();
+    let fault = seat.play_power_turn().expect_err("the answer never ends");
+    assert!(start.elapsed() < SHORT + MARGIN, "{:?}", start.elapsed());
+    assert_eq!(fault.kind, SeatFaultKind::Timeout);
+}
+
+/// Builds the answer of a turn without steps.
+fn quiet_answer() -> String {
+    format!(
+        r#"{{"type":"played","steps":[],"diagnostics":{{}},"state_hash":"{}"}}"#,
+        "0".repeat(64)
+    )
+}
+
+/// A seat that fills its standard error beyond what a pipe holds still gets its answer through.
+#[test]
+fn flood_on_standard_error_does_not_block_the_answer() {
+    let reaction = format!(
+        "head -c 500000 /dev/zero | tr '\\0' 'x' >&2\n{}",
+        print_command(&quiet_answer())
+    );
+    let turn = Bench::new()
+        .reacting_seat(&reaction, AMPLE)
+        .play_power_turn();
+    assert_eq!(turn.expect("the answer is sound").steps, []);
+}
+
+/// An answer of exactly the longest permitted line, 64 MiB with its end, is read.
+#[test]
+fn answer_of_the_longest_permitted_line_is_read() {
+    let answer = quiet_answer();
+    let padding = 64 * 1024 * 1024 - answer.len() - 1;
+    let reaction =
+        format!("printf '%s' '{answer}'\nhead -c {padding} /dev/zero | tr '\\0' ' '\nprintf '\\n'");
+    let turn = Bench::new()
+        .reacting_seat(&reaction, AMPLE)
+        .play_power_turn();
+    assert_eq!(turn.expect("the answer is sound").steps, []);
 }
 
 /// A child of the seat that holds the pipes open does not delay the end, and it is ended too.
@@ -166,7 +207,7 @@ fn seat_that_does_not_read_is_given_up_at_the_time_limit() {
     let bench = Bench::new();
     let script = format!(
         "IFS= read -r request\n{}\nsleep 300",
-        print(&ready_line(&bench.job))
+        print_command(&ready_line(&bench.job))
     );
     let program = write_program(&bench.directory, "deaf-seat", &script);
     let mut seat = bench.spawn(&program, SHORT).expect("the seat greets");
@@ -205,7 +246,7 @@ fn code_of_a_failed_turn_decides_the_fault() {
     for (code, kind, recorded_code) in cases {
         let answer =
             format!(r#"{{"type":"failed","code":"{code}","message":"out of ideas","steps":[]}}"#);
-        let fault = Bench::new().play_fault(&print(&answer), AMPLE);
+        let fault = Bench::new().play_fault(&print_command(&answer), AMPLE);
         assert_eq!(fault.kind, kind, "{code}");
         assert!(fault.message.contains("out of ideas"), "{fault:?}");
         if recorded_code.is_some() {
@@ -221,7 +262,7 @@ fn code_of_a_failed_turn_decides_the_fault() {
 #[test]
 fn failed_turn_keeps_its_steps() {
     let answer = r#"{"type":"failed","code":"STUCK","message":"m","steps":[{"kind":"begin_stage2"},{"kind":"finish_stage2"}]}"#;
-    let fault = Bench::new().play_fault(&print(answer), AMPLE);
+    let fault = Bench::new().play_fault(&print_command(answer), AMPLE);
     assert_eq!(
         fault.steps,
         [ReplayStep::BeginStage2, ReplayStep::FinishStage2]
@@ -232,7 +273,7 @@ fn failed_turn_keeps_its_steps() {
 #[test]
 fn failed_observation_is_a_divergence() {
     let answer = r#"{"type":"failed","code":"REFUSED","message":"m","steps":[]}"#;
-    let reaction = format!("{}\nexit 1", print(answer));
+    let reaction = format!("{}\nexit 1", print_command(answer));
     let fault = Bench::new()
         .reacting_seat(&reaction, AMPLE)
         .observe(&[ReplayStep::EndTurn])
@@ -248,7 +289,7 @@ fn diagnostics_may_miss_fields_and_hold_unknown_ones() {
         "0".repeat(64)
     );
     let turn = Bench::new()
-        .reacting_seat(&print(&answer), AMPLE)
+        .reacting_seat(&print_command(&answer), AMPLE)
         .play_power_turn()
         .expect("the answer is sound");
     let expected = SeatDiagnostics {
@@ -265,14 +306,14 @@ fn seat_that_does_not_greet_cannot_be_started() {
         ("it ends at once", "exit 3".to_owned()),
         (
             "it greets with nonsense",
-            format!("read -r request\n{}", print("hello yourself")),
+            format!("read -r request\n{}", print_command("hello yourself")),
         ),
         ("it says nothing", "sleep 300".to_owned()),
         (
             "it cannot play",
             format!(
                 "read -r request\n{}",
-                print(r#"{"type":"failed","code":"SICK","message":"m","steps":[]}"#)
+                print_command(r#"{"type":"failed","code":"SICK","message":"m","steps":[]}"#)
             ),
         ),
     ];
@@ -297,26 +338,51 @@ fn missing_program_cannot_be_started() {
 fn seat_of_another_protocol_is_described_with_its_number() {
     let bench = Bench::new();
     let ready = ready_line(&bench.job).replace(r#""protocol":1"#, r#""protocol":2"#);
-    let script = format!("read -r request\n{}\nread -r request", print(&ready));
+    let script = format!(
+        "read -r request\n{}\nread -r request",
+        print_command(&ready)
+    );
     let program = write_program(&bench.directory, "seat", &script);
     let seat = bench.spawn(&program, AMPLE).expect("the seat greets");
     assert_eq!(seat.describe().protocol, 2);
+}
+
+/// `stop` tells the seat to end, and the process is gone afterwards.
+#[test]
+fn stopped_seat_is_told_and_ends() {
+    let bench = Bench::new();
+    let (process_file, request_file) = (bench.file("process"), bench.file("request"));
+    let script = format!(
+        "echo $$ > '{}'\nread -r request\n{}\nIFS= read -r request\nprintf '%s' \"$request\" > '{}'",
+        path_text(&process_file),
+        print_command(&ready_line(&bench.job)),
+        path_text(&request_file)
+    );
+    let program = write_program(&bench.directory, "seat", &script);
+    let mut seat = bench.spawn(&program, AMPLE).expect("the seat greets");
+    seat.stop();
+    assert!(ends_soon(&process_file), "the seat still runs");
+    let request = std::fs::read_to_string(&request_file).expect("the seat noted its request");
+    let request: serde_json::Value = serde_json::from_str(&request).expect("a JSON request");
+    assert_eq!(request, serde_json::json!({ "type": "stop" }));
 }
 
 /// Dropping a seat ends it and its children without waiting for them.
 #[test]
 fn dropped_seat_is_ended_with_its_children() {
     let bench = Bench::new();
-    let child_file = bench.file("child");
+    let (process_file, child_file) = (bench.file("process"), bench.file("child"));
     let script = format!(
-        "sleep 300 &\necho $! > '{}'\nread -r request\n{}\nwait",
+        "echo $$ > '{}'\nsleep 300 &\necho $! > '{}'\nread -r request\n{}\nwait",
+        path_text(&process_file),
         path_text(&child_file),
-        print(&ready_line(&bench.job))
+        print_command(&ready_line(&bench.job))
     );
     let program = write_program(&bench.directory, "seat", &script);
     let seat = bench.spawn(&program, AMPLE).expect("the seat greets");
     let start = Instant::now();
     drop(seat);
     assert!(start.elapsed() < MARGIN, "{:?}", start.elapsed());
+    assert!(ends_soon(&process_file), "the seat still runs");
     assert!(ends_soon(&child_file), "the child still runs");
 }

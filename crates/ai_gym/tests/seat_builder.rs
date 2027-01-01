@@ -16,6 +16,7 @@ use common::scratch_repository::{
     AI_MANIFEST, AI_SOURCE, RULES_SOURCE, ScratchRepository, ai_source, library_manifest,
     rules_source,
 };
+use serde_json::Value;
 
 /// A scratch repository and the directory where its seats are built.
 struct Workshop {
@@ -129,6 +130,22 @@ fn seat_without_its_identity_is_built_again() {
     assert_eq!(workshop.description(&rebuilt).ai_version, 1);
 }
 
+/// A seat whose identity file names another baseline or another entry commit is built again.
+#[test]
+fn seat_of_other_commits_is_built_again() {
+    let workshop = Workshop::new();
+    workshop.repository.commit_ai_version(2);
+    for field in ["baseline_commit", "entry_commit"] {
+        let seat = workshop.build("HEAD~1");
+        let text = fs::read_to_string(&seat.identity_file).expect("the file exists");
+        let mut identity: Value = serde_json::from_str(&text).expect("the file is JSON");
+        assert!(identity[field].is_string(), "{text}");
+        identity[field] = Value::from("1".repeat(40));
+        fs::write(&seat.identity_file, identity.to_string()).expect("fixture: a writable file");
+        assert!(!workshop.build("HEAD~1").reused, "{field}");
+    }
+}
+
 /// An older AI that is built after a newer one is not mistaken for it, although its files are
 /// older than the compiled ones.
 #[test]
@@ -234,7 +251,7 @@ fn simultaneous_builds_share_one_seat() {
     assert_eq!(seats[0].program, seats[1].program);
 }
 
-/// A baseline with uncommitted changes is refused.
+/// A baseline with uncommitted changes is refused with the advice to commit them.
 #[test]
 fn baseline_that_is_not_clean_is_refused() {
     let workshop = Workshop::new();
@@ -244,6 +261,7 @@ fn baseline_that_is_not_clean_is_refused() {
     };
     let error = workshop.build_on(&baseline, "HEAD").expect_err("not clean");
     assert_eq!(error.code, GymErrorCode::SeatBuild);
+    assert!(error.message.contains("commit"), "{}", error.message);
 }
 
 /// A revision whose AI does not compile is refused with the error of the compiler.

@@ -4,9 +4,10 @@
 
 mod common;
 
-use ai_gym::{GameOptions, GameRecord, HexSide, VictoryHex};
+use ai_gym::{GameOptions, GameRecord, HexSide};
 use common::games::{ALLIED_ENTRY, AXIS_ENTRY, job, plain_options, play_script, stop_after};
 use common::orders::march;
+use common::records::victory_hex;
 use common::scenario::{
     AACHEN, BELGIUM, BERLIN, BRUSSELS, GERMANY, LONDON, MATCH_SEED, OSTEND, SCENARIO_ID,
     STARTING_VICTORY_POINTS, UK, add_belgium, add_event, add_ground_unit, at, border_bundle, major,
@@ -51,16 +52,6 @@ fn header_names_the_game_and_its_seats() {
 fn header_lists_the_nations_in_identifier_order() {
     let record = play_one_round(&stop_after(1));
     assert_eq!(record.nations, [major(GERMANY), major(UK), minor(BELGIUM)]);
-}
-
-/// Describes a victory hex.
-fn victory_hex(hex: HexCoord, name: &str, victory_points: u16, start_side: HexSide) -> VictoryHex {
-    VictoryHex {
-        hex,
-        name: Some(name.to_owned()),
-        victory_points,
-        start_side,
-    }
 }
 
 /// Every hex with victory points is listed with its first holder, a neutral's hex included.

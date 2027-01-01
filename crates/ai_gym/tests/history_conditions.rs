@@ -5,22 +5,21 @@
 mod common;
 
 use ai_gym::{GameRecord, HexSide, MilestoneCondition};
-use common::milestones::judge;
+use common::milestones::{
+    axis_peaks, capitulates, judge, side_holds, side_never_holds, side_regains,
+};
 use common::records::{
     add_capitulation, add_control_change, quiet_record, set_axis_victory_points,
 };
 use common::scenario::{BELGIUM, BERLIN, BRUSSELS, GERMANY, LONDON, OSTEND, UK, major, minor};
-use sim_core::{
-    HexCoord, NationId,
-    PlayableSide::{self, Allies, Axis},
-};
+use sim_core::PlayableSide::{Allies, Axis};
 
 /// A condition with whether the war of [`eventful_record`] meets it and the round that decided it.
 type Case = (&'static str, MilestoneCondition, bool, Option<u32>);
 
 /// Builds a war of ten rounds that the Allies win. Belgium falls in round 3 and Britain's Ostend
 /// is lost in round 4 and retaken in round 7. Brussels goes over to the Axis in round 3. The Axis
-/// has its highest score, 120 after 100 at the start, in the rounds 5 and 6.
+/// has its highest score, 96 after 80 at the start, in the rounds 5 and 6.
 fn eventful_record() -> GameRecord {
     let mut record = quiet_record(10);
     add_capitulation(&mut record, minor(BELGIUM), 3);
@@ -28,8 +27,8 @@ fn eventful_record() -> GameRecord {
     add_control_change(&mut record, BRUSSELS, 3, HexSide::Neutral, HexSide::Axis);
     add_control_change(&mut record, OSTEND, 4, HexSide::Allies, HexSide::Axis);
     add_control_change(&mut record, OSTEND, 7, HexSide::Axis, HexSide::Allies);
-    set_axis_victory_points(&mut record, 5, 120);
-    set_axis_victory_points(&mut record, 6, 120);
+    set_axis_victory_points(&mut record, 5, 96);
+    set_axis_victory_points(&mut record, 6, 96);
     record
 }
 
@@ -40,53 +39,6 @@ fn assert_judged(cases: impl IntoIterator<Item = Case>) {
         let result = judge(&record, condition);
         assert_eq!((result.met, result.round), (met, round), "{case}");
         assert!(!result.note.trim().is_empty(), "{case}: no note");
-    }
-}
-
-/// Builds the fall of `nations` in a window.
-fn capitulates(nations: &[NationId], from_round: u32, to_round: u32) -> MilestoneCondition {
-    MilestoneCondition::Capitulates {
-        nations: nations.to_vec(),
-        from_round,
-        to_round,
-    }
-}
-
-/// Builds the holding of `hexes` at a round.
-fn side_holds(side: PlayableSide, hexes: &[HexCoord], at_round: u32) -> MilestoneCondition {
-    MilestoneCondition::SideHolds {
-        side,
-        hexes: hexes.to_vec(),
-        at_round,
-    }
-}
-
-/// Builds the retaking of `hex` in a window.
-fn side_regains(
-    side: PlayableSide,
-    hex: HexCoord,
-    from_round: u32,
-    to_round: u32,
-) -> MilestoneCondition {
-    MilestoneCondition::SideRegains {
-        side,
-        hex,
-        from_round,
-        to_round,
-    }
-}
-
-/// Builds a peak of the Axis score in a window.
-fn axis_peaks(
-    from_round: u32,
-    to_round: u32,
-    at_least_percent_of_start: u32,
-) -> MilestoneCondition {
-    MilestoneCondition::ScorePeaks {
-        side: Axis,
-        from_round,
-        to_round,
-        at_least_percent_of_start,
     }
 }
 
@@ -176,21 +128,22 @@ fn side_holds_all_hexes_at_the_end_of_the_round() {
 /// start included.
 #[test]
 fn side_that_never_holds_a_hex_meets_its_condition() {
-    let never = |side, hexes: &[HexCoord]| MilestoneCondition::SideNeverHolds {
-        side,
-        hexes: hexes.to_vec(),
-    };
     assert_judged([
-        ("never taken", never(Axis, &[LONDON]), true, None),
-        ("taken for a while", never(Axis, &[OSTEND]), false, Some(4)),
+        ("never taken", side_never_holds(Axis, &[LONDON]), true, None),
+        (
+            "taken for a while",
+            side_never_holds(Axis, &[OSTEND]),
+            false,
+            Some(4),
+        ),
         (
             "any one breaks it",
-            never(Axis, &[LONDON, OSTEND, BRUSSELS]),
+            side_never_holds(Axis, &[LONDON, OSTEND, BRUSSELS]),
             false,
             Some(3),
         ),
     ]);
-    let held_at_the_start = judge(&eventful_record(), never(Axis, &[BERLIN]));
+    let held_at_the_start = judge(&eventful_record(), side_never_holds(Axis, &[BERLIN]));
     assert!(!held_at_the_start.met);
 }
 
@@ -241,6 +194,24 @@ fn side_regains_a_hex_it_had_lost() {
 #[test]
 fn hex_retaken_before_the_window_and_held_counts_as_regained() {
     assert!(judge(&eventful_record(), side_regains(Allies, OSTEND, 8, 10)).met);
+}
+
+/// A hex that went to nobody and came back was never the other side's, so it is not regained.
+#[test]
+fn hex_that_was_neutral_in_between_is_not_regained() {
+    let mut record = quiet_record(10);
+    add_control_change(&mut record, LONDON, 3, HexSide::Allies, HexSide::Neutral);
+    add_control_change(&mut record, LONDON, 5, HexSide::Neutral, HexSide::Allies);
+    assert!(!judge(&record, side_regains(Allies, LONDON, 4, 8)).met);
+}
+
+/// A hex that the other side had from the start counts as regained once it is taken and held.
+#[test]
+fn hex_of_the_other_side_at_the_start_can_be_regained() {
+    let mut record = quiet_record(10);
+    add_control_change(&mut record, BERLIN, 5, HexSide::Axis, HexSide::Allies);
+    let result = judge(&record, side_regains(Allies, BERLIN, 4, 8));
+    assert_eq!((result.met, result.round), (true, Some(5)));
 }
 
 /// The first round of the highest total must lie in the window, and the total must be high enough.

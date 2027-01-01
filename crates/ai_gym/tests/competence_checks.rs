@@ -196,13 +196,16 @@ fn check_without_its_precondition_does_not_apply() {
 }
 
 /// Contact that never followed is a failure without a value once the deadline has passed, and no
-/// verdict when the game ended first.
+/// verdict when the game ended first. Ten rounds follow the first one without contact.
 #[test]
 fn contact_that_never_follows_fails_only_past_the_deadline() {
     let never_regain_contact: RecordChange = |record| lose_contact(record, 2..=12);
-    let result = british_result("land_contact", never_regain_contact, &every_limit_at(9));
-    assert!(result.applies && !result.passed, "{result:?}");
-    assert_eq!((result.value, result.limit), (None, Some(9)));
+    for limit in [9, 10] {
+        let thresholds = every_limit_at(limit);
+        let result = british_result("land_contact", never_regain_contact, &thresholds);
+        assert!(result.applies && !result.passed, "{result:?}");
+        assert_eq!((result.value, result.limit), (None, Some(limit.into())));
+    }
     let result = british_result("land_contact", never_regain_contact, &every_limit_at(11));
     assert!(!result.applies, "{result:?}");
 }

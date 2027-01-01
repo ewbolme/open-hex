@@ -1,47 +1,23 @@
-//! Figures of a power turn that the referee counts (design §2.3.1): forces, losses, attacks and
-//! air support, and the round rows that hold them.
+//! Figures of a power turn that the referee counts (design §2.3.1; INV-3): forces, losses and
+//! attacks, and the round rows that hold them.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use ai_gym::{GameOptions, GameRecord, SeatDiagnostics, measure_competence};
-use common::catalog::{BOMBER, FIGHTER, STORM_ZONE};
+use ai_gym::{SeatDiagnostics, measure_competence};
 use common::games::{
-    ALLIED_ENTRY, AXIS_ENTRY, find_power_round, job, play_script, play_seats, power_round,
+    find_power_round, job, play_british_turn, play_script, play_seats, power_round, scripted_seats,
     stop_after,
 };
-use common::orders::{attack, march, reinforce, support_from_the_air};
+use common::orders::{attack, march, reinforce};
 use common::scenario::{
-    BELGIUM, GERMANY, LONDON, MATCH_SEED, UK, add_air_wing, add_allied_belgium, add_convoy,
-    add_event, add_ground_unit, at, border_bundle, flood_columns, hex_mut, minor, slug,
+    BELGIUM, GERMAN_HEX, GERMANY, MATCH_SEED, OSTEND, UK, add_allied_belgium, add_british_decision,
+    add_convoy, add_event, add_ground_unit, add_third_power, at, battle_bundle, border_bundle,
+    collapse, flood_columns, major, minor, slug,
 };
-use common::scripted_seat::{ScriptedSeat, script};
-use sim_core::{EventEffect, HexCoord, ScenarioBundle};
+use sim_core::ScenarioBundle;
 use turn_engine::{ReplayStep, TurnEngine, replay_steps};
-
-/// Where the German unit of [`battle_bundle`] stands.
-const GERMAN_HEX: HexCoord = at(10, 1);
-
-/// Builds a battle: two British units beside a German one of `german_strength_bps`.
-fn battle_bundle(german_strength_bps: u16) -> ScenarioBundle {
-    let mut bundle = border_bundle();
-    add_ground_unit(&mut bundle, "uk_first", UK, at(9, 0), 9_000);
-    add_ground_unit(&mut bundle, "uk_second", UK, at(9, 1), 10_000);
-    add_ground_unit(
-        &mut bundle,
-        "german",
-        GERMANY,
-        GERMAN_HEX,
-        german_strength_bps,
-    );
-    bundle
-}
-
-/// Plays one round on `bundle` in which Britain takes `steps`.
-fn play_british_turn(bundle: ScenarioBundle, steps: Vec<ReplayStep>) -> GameRecord {
-    play_script(bundle, vec![(1, UK, steps)], &stop_after(1))
-}
 
 /// Sums the strength of the ground units of `power` in the world of `engine`.
 fn strength_of(engine: &TurnEngine, power: &str) -> u64 {
@@ -50,7 +26,7 @@ fn strength_of(engine: &TurnEngine, power: &str) -> u64 {
         .entities()
         .ground_units
         .values()
-        .filter(|unit| unit.owner_nation == common::scenario::major(power))
+        .filter(|unit| unit.owner_nation == major(power))
         .map(|unit| u64::from(unit.strength_bps))
         .sum()
 }
@@ -129,93 +105,57 @@ fn ground_attacks_count_only_attacks() {
     assert_eq!(power_round(&record, 1, UK).ground_attacks, 0);
 }
 
-/// An attack is supported only while a wing on close air support covers its target in weather that
-/// lets it fly.
-#[test]
-fn attack_is_supported_only_under_a_wing_that_can_fly() {
-    let attack = || attack("uk_first", GERMAN_HEX);
-    let cases = [
-        (
-            "the wing covers the target",
-            false,
-            vec![support_from_the_air("uk_wing", GERMAN_HEX, 1), attack()],
-            1,
-        ),
-        (
-            "the target is at the edge of the sector",
-            false,
-            vec![support_from_the_air("uk_wing", at(11, 1), 1), attack()],
-            1,
-        ),
-        ("the wing has no order", false, vec![attack()], 0),
-        (
-            "the sector lies elsewhere",
-            false,
-            vec![support_from_the_air("uk_wing", at(10, 3), 0), attack()],
-            0,
-        ),
-        (
-            "the order comes after the attack",
-            false,
-            vec![attack(), support_from_the_air("uk_wing", GERMAN_HEX, 1)],
-            0,
-        ),
-        (
-            "a storm hides the target at the edge of the sector",
-            true,
-            vec![support_from_the_air("uk_wing", at(11, 1), 1), attack()],
-            0,
-        ),
-    ];
-    for (case, is_stormy, steps, supported) in cases {
-        let mut bundle = battle_bundle(10_000);
-        add_air_wing(&mut bundle, "uk_wing", BOMBER, UK, LONDON);
-        if is_stormy {
-            hex_mut(&mut bundle, GERMAN_HEX).weather_zone_id = Some(slug(STORM_ZONE));
-        }
-        let record = play_british_turn(bundle, steps);
-        let turn = power_round(&record, 1, UK);
-        assert_eq!(turn.ground_attacks, 1, "{case}");
-        assert_eq!(turn.supported_ground_attacks, supported, "{case}");
-    }
-}
-
-/// Only wings whose type reaches the asked ground-attack value count as ground-attack wings.
-#[test]
-fn ground_attack_wings_are_counted_from_the_asked_value() {
-    for (least_value, wings) in [(1, 2), (2, 2), (3, 1), (20, 1), (21, 0)] {
-        let mut bundle = border_bundle();
-        add_air_wing(&mut bundle, "uk_fighter", FIGHTER, UK, LONDON);
-        add_air_wing(&mut bundle, "uk_bomber", BOMBER, UK, LONDON);
-        let options = GameOptions {
-            support_wing_min_ground_attack: least_value,
-            ..stop_after(1)
-        };
-        let record = play_script(bundle, Vec::new(), &options);
-        let turn = power_round(&record, 1, UK);
-        assert_eq!(turn.air_wings, 2);
-        assert_eq!(turn.ground_attack_air_wings, wings, "from {least_value}");
-    }
-}
-
-/// Forces of an allied minor count for the power that controls it, and ships at sea count one by
-/// one.
-#[test]
-fn forces_of_a_controlled_minor_count_for_the_power() {
+/// Builds the border war with a British unit and one of the Belgium that Britain controls.
+fn bundle_with_belgian_guard() -> ScenarioBundle {
     let mut bundle = border_bundle();
-    flood_columns(&mut bundle, &[3]);
     add_allied_belgium(&mut bundle);
     add_ground_unit(&mut bundle, "uk_guard", UK, at(1, 1), 7_000);
     add_ground_unit(&mut bundle, "belgian_guard", UK, at(6, 3), 3_000);
     let belgian = bundle.oob.ground_units.get_mut("belgian_guard");
     belgian.expect("fixture: the unit was added").owner_nation = minor(BELGIUM);
-    add_convoy(&mut bundle, at(3, 1));
-    let record = play_script(bundle, Vec::new(), &stop_after(1));
+    bundle
+}
+
+/// Forces of an allied minor count for the power that controls it.
+#[test]
+fn forces_of_a_controlled_minor_count_for_the_power() {
+    let record = play_british_turn(bundle_with_belgian_guard(), Vec::new());
     let turn = power_round(&record, 1, UK);
     assert_eq!(turn.ground_units, 2);
     assert_eq!(turn.ground_strength, 10_000);
-    assert_eq!(turn.ships, 1);
     assert_eq!(power_round(&record, 1, GERMANY).ground_units, 0);
+}
+
+/// Ships count one by one, not by task force.
+#[test]
+fn ships_of_a_task_force_count_one_by_one() {
+    let mut bundle = border_bundle();
+    flood_columns(&mut bundle, &[3]);
+    add_convoy(&mut bundle, at(3, 1));
+    let record = play_british_turn(bundle, Vec::new());
+    assert_eq!(power_round(&record, 1, UK).ships, 2);
+}
+
+/// A unit that `end_turn` takes from its power is no loss of the power's own turn.
+#[test]
+fn strength_lost_in_end_turn_is_no_own_turn_loss() {
+    let mut bundle = bundle_with_belgian_guard();
+    add_british_decision(&mut bundle, "mutiny", vec![collapse(minor(BELGIUM))]);
+    let mutiny = bundle.events.events.get_mut("mutiny");
+    let decision = mutiny.and_then(|event| event.decision_prompt.as_mut());
+    // The engine takes the default option when the turn ends without an answer.
+    decision
+        .expect("fixture: the decision was added")
+        .default_option_id = slug("accept");
+    let mut engine =
+        TurnEngine::from_scenario(bundle.clone(), MATCH_SEED).expect("fixture: the game starts");
+    replay_steps(&mut engine, &[ReplayStep::EndTurn]).expect("fixture: the turn ends");
+    let world = engine.world().expect("fixture: a sound engine");
+    assert_eq!(world.entities().ground_units.len(), 1, "fixture");
+    let record = play_british_turn(bundle, Vec::new());
+    let turn = power_round(&record, 1, UK);
+    assert_eq!(turn.ground_units, 2);
+    assert_eq!(turn.own_turn_ground_strength_lost, 0);
 }
 
 /// The strength of a row is that of the start of the round, also for the power that moves second.
@@ -230,12 +170,8 @@ fn ground_strength_is_that_of_the_start_of_the_round() {
 #[test]
 fn capitulated_power_has_no_row() {
     let mut bundle = border_bundle();
-    common::scenario::add_third_power(&mut bundle, "italy", at(15, 3));
-    let collapse = EventEffect::AdjustMorale {
-        nation: common::scenario::major("italy"),
-        delta_bps: -10_000,
-    };
-    add_event(&mut bundle, "collapse", 2, vec![collapse]);
+    add_third_power(&mut bundle, "italy", at(15, 3));
+    add_event(&mut bundle, "collapse", 2, vec![collapse(major("italy"))]);
     let record = play_script(bundle, Vec::new(), &stop_after(2));
     assert!(find_power_round(&record, 1, "italy").is_some());
     assert!(find_power_round(&record, 2, "italy").is_none());
@@ -247,7 +183,7 @@ fn capitulated_power_has_no_row() {
 fn round_rows_hold_the_totals_at_the_end_of_the_round() {
     let mut bundle = border_bundle();
     add_ground_unit(&mut bundle, "german", GERMANY, GERMAN_HEX, 10_000);
-    let take_ostend = vec![march("german", &[common::scenario::OSTEND])];
+    let take_ostend = vec![march("german", &[OSTEND])];
     let record = play_script(bundle, vec![(2, GERMANY, take_ostend)], &stop_after(2));
     let totals: Vec<_> = record
         .rounds
@@ -268,9 +204,8 @@ fn round_rows_hold_the_totals_at_the_end_of_the_round() {
 fn claims_of_a_seat_change_no_figure_of_the_referee() {
     let play_with_claims = |diagnostics: SeatDiagnostics| {
         let job = job(battle_bundle(10_000));
-        let turns = script(vec![(1, UK, vec![attack("uk_first", GERMAN_HEX)])]);
-        let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, turns.clone());
-        let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, turns);
+        let turns = vec![(1, UK, vec![attack("uk_first", GERMAN_HEX)])];
+        let (mut allies, mut axis) = scripted_seats(&job, turns);
         allies.diagnostics = diagnostics;
         play_seats(&job, &mut allies, &mut axis, &stop_after(1))
     };

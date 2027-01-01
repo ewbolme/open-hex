@@ -7,6 +7,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use super::git::{forget_repository, init_repository, run_git};
 use super::scratch::ScratchDirectory;
 
 /// Sources of the AI in the repository.
@@ -76,7 +77,7 @@ impl ScratchRepository {
         let repository = Self {
             directory: ScratchDirectory::new(),
         };
-        repository.git(&["init", "--quiet", "--initial-branch", "main"]);
+        init_repository(repository.path());
         repository.write("Cargo.toml", ROOT_MANIFEST);
         repository.write(".gitignore", "/target/\n");
         repository.write("README.md", "A miniature.\n");
@@ -105,6 +106,11 @@ impl ScratchRepository {
     pub fn commit(&self, message: &str) -> String {
         self.git(&["add", "--all"]);
         self.git(&["commit", "--quiet", "--message", message]);
+        self.head_commit()
+    }
+
+    /// Returns the checked-out commit.
+    pub fn head_commit(&self) -> String {
         self.git(&["rev-parse", "HEAD"]).trim().to_owned()
     }
 
@@ -114,18 +120,9 @@ impl ScratchRepository {
         self.commit(&format!("version {version}"))
     }
 
-    /// Runs `git` in the repository, without the user's own settings, and returns its output.
+    /// Runs git on this repository and returns its output.
     pub fn git(&self, arguments: &[&str]) -> String {
-        let output = Command::new("git")
-            .current_dir(self.path())
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
-            .args(arguments)
-            .output()
-            .expect("fixture: the git program");
-        assert!(output.status.success(), "fixture: {arguments:?} {output:?}");
-        String::from_utf8(output.stdout).expect("fixture: git prints text")
+        run_git(self.path(), arguments)
     }
 
     /// Reads everything that a build must leave as it is.
@@ -142,7 +139,7 @@ impl ScratchRepository {
 
     /// Writes the lock file that a build with `--locked` needs.
     fn lock_dependencies(&self) {
-        let status = Command::new(env!("CARGO"))
+        let status = forget_repository(&mut Command::new(env!("CARGO")))
             .current_dir(self.path())
             .args(["generate-lockfile", "--offline", "--quiet"])
             .status()

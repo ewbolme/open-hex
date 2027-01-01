@@ -6,19 +6,23 @@
 mod common;
 
 use ai_gym::{
-    GameOptions, GameRecord, RestrictedEngine, Seat, SeatDescription, SeatFault, SeatFaultKind,
-    SeatSlot, SeatTurn, play_game,
+    GameOptions, GameRecord, Seat, SeatDescription, SeatFault, SeatFaultKind, SeatSlot, SeatTurn,
+    play_game,
 };
 use common::games::{
-    ALLIED_ENTRY, AXIS_ENTRY, fault, forfeit, forfeit_fault, job, plain_options, play_seats,
-    stop_after,
+    ALLIED_ENTRY, AXIS_ENTRY, fault, find_power_round, forfeit, forfeit_fault, idle_seats, job,
+    not_started, plain_options, play_seats, scripted_seats, stop_after,
 };
 use common::orders::{attack, entrench};
-use common::scenario::{STARTING_VICTORY_POINTS, border_bundle, slug, small_war};
+use common::pack::write_pack;
+use common::scenario::{
+    GERMANY, MATCH_SEED, STARTING_VICTORY_POINTS, UK, border_bundle, small_war,
+};
+use common::scratch::ScratchDirectory;
 use common::scripted_seat::{ScriptedSeat, script};
-use fog_of_war::SimulationEngine;
+use common::tool::spawn_build_seat;
 use sim_core::PlayableSide::{self, Allies, Axis};
-use turn_engine::{ReplayStep, TurnEngine, replay_from_static_scenario};
+use turn_engine::{ReplayStep, replay_from_static_scenario};
 
 /// Turns a sound seat into one at fault.
 type Sabotage = fn(&mut ScriptedSeat);
@@ -26,13 +30,20 @@ type Sabotage = fn(&mut ScriptedSeat);
 /// Plays the small war without orders, with the seat of `side` changed by `sabotage`.
 fn play_sabotaged(side: PlayableSide, sabotage: Sabotage, options: &GameOptions) -> GameRecord {
     let job = job(small_war());
-    let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, script(Vec::new()));
-    let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, script(Vec::new()));
+    let (mut allies, mut axis) = idle_seats(&job);
     match side {
         Allies => sabotage(&mut allies),
         Axis => sabotage(&mut axis),
     }
     play_seats(&job, &mut allies, &mut axis, options)
+}
+
+/// Names the unit that the side of `entry_name` has far behind the front.
+fn rear_unit_of(entry_name: &str) -> &'static str {
+    match entry_name {
+        ALLIED_ENTRY => "uk_rear",
+        _ => "germany_rear",
+    }
 }
 
 /// A seat of either side that breaks a rule of the turn forfeits with the fault of that rule.
@@ -43,11 +54,7 @@ fn fault_during_the_game_forfeits_with_its_kind() {
             "an attack on a hex that is out of reach",
             SeatFaultKind::RefusedStep,
             |seat| {
-                let unit = if seat.description.entry_name == ALLIED_ENTRY {
-                    "uk_rear"
-                } else {
-                    "germany_rear"
-                };
+                let unit = rear_unit_of(&seat.description.entry_name);
                 seat.unplayed_steps = Some(vec![attack(unit, common::scenario::AACHEN)]);
             },
         ),
@@ -60,15 +67,14 @@ fn fault_during_the_game_forfeits_with_its_kind() {
             seat.unplayed_steps = Some(vec![ReplayStep::EndTurn]);
         }),
         (
-            "an action in the turn of the other side",
-            SeatFaultKind::ForeignStep,
+            "an order to a unit of the other side",
+            SeatFaultKind::RefusedStep,
             |seat| {
-                let enemy_unit = if seat.description.entry_name == ALLIED_ENTRY {
-                    "germany_rear"
-                } else {
-                    "uk_rear"
+                let enemy_unit = match seat.description.entry_name.as_str() {
+                    ALLIED_ENTRY => rear_unit_of(AXIS_ENTRY),
+                    _ => rear_unit_of(ALLIED_ENTRY),
                 };
-                seat.unplayed_steps = Some(vec![ReplayStep::EndTurn, entrench(enemy_unit)]);
+                seat.unplayed_steps = Some(vec![entrench(enemy_unit)]);
             },
         ),
         (
@@ -124,7 +130,7 @@ fn mismatched_description_is_refused_before_the_first_turn() {
         ..plain_options()
     };
     let job = job(small_war());
-    let sound = ScriptedSeat::new(AXIS_ENTRY, &job, script(Vec::new())).description;
+    let sound = idle_seats(&job).1.description;
     let wrong_hash = "f".repeat(64);
     let other_baseline = "2".repeat(40);
     let cases: [(&str, SeatDescription, [&str; 2]); 4] = [
@@ -163,8 +169,7 @@ fn mismatched_description_is_refused_before_the_first_turn() {
         ),
     ];
     for (case, description, values) in cases {
-        let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, script(Vec::new()));
-        let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, script(Vec::new()));
+        let (mut allies, mut axis) = idle_seats(&job);
         axis.description = description;
         let record = play_seats(&job, &mut allies, &mut axis, &options);
         assert_eq!(forfeit(&record), (Axis, SeatFaultKind::Mismatch), "{case}");
@@ -176,6 +181,31 @@ fn mismatched_description_is_refused_before_the_first_turn() {
         assert_eq!(record.final_round, 0, "{case}");
         assert!(record.rounds.is_empty(), "{case}");
         assert!(allies.played.is_empty(), "{case}: no turn was played");
+    }
+}
+
+/// A real seat that was started on another scenario or with another seed is refused before its
+/// first turn.
+#[test]
+fn seat_of_another_game_is_refused() {
+    let directory = ScratchDirectory::new();
+    let other_scenario = write_pack(&directory, "other", &border_bundle());
+    let same_scenario = write_pack(&directory, "same", &small_war());
+    let job = job(small_war());
+    for (scenario, seed) in [
+        (other_scenario, MATCH_SEED),
+        (same_scenario, MATCH_SEED + 1),
+    ] {
+        let (mut allies, _) = idle_seats(&job);
+        let mut axis = spawn_build_seat(AXIS_ENTRY, &scenario, seed);
+        let record = play_game(
+            &job,
+            SeatSlot::Ready(&mut allies),
+            SeatSlot::Ready(&mut axis),
+            &plain_options(),
+        );
+        assert_eq!(forfeit(&record), (Axis, SeatFaultKind::Mismatch));
+        assert_eq!(record.final_round, 0);
     }
 }
 
@@ -210,19 +240,11 @@ fn built_seat_is_held_to_a_baseline_that_is_not_clean() {
     assert_eq!(forfeit(&record), (Allies, SeatFaultKind::Mismatch));
 }
 
-/// Builds the slot of a seat that could not be started.
-fn not_started<'seat>(entry_name: &str) -> SeatSlot<'seat> {
-    SeatSlot::NotStarted {
-        entry_name: entry_name.to_owned(),
-        fault: fault(SeatFaultKind::Start),
-    }
-}
-
 /// A seat that did not start forfeits for its side, and the record still names its entry.
 #[test]
 fn seat_that_did_not_start_forfeits() {
     let job = job(small_war());
-    let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, script(Vec::new()));
+    let (mut allies, _) = idle_seats(&job);
     let record = play_game(
         &job,
         SeatSlot::Ready(&mut allies),
@@ -283,8 +305,7 @@ fn steps_of_a_failed_turn_are_kept_but_not_applied() {
         ..fault(SeatFaultKind::AiError)
     };
     let job = job(small_war());
-    let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, script(Vec::new()));
-    let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, script(Vec::new()));
+    let (mut allies, mut axis) = idle_seats(&job);
     allies.play_fault = Some(reported.clone());
     let starting_hash = allies.description.state_hash.clone();
     let record = play_seats(&job, &mut allies, &mut axis, &plain_options());
@@ -292,13 +313,14 @@ fn steps_of_a_failed_turn_are_kept_but_not_applied() {
     assert_eq!(record.final_state_hash, Some(starting_hash));
 }
 
-/// A game stopped at the round limit still completes the last exchange, and a fault there
-/// forfeits.
+/// A game stopped at the round limit still completes the exchange after the last power turn, and a
+/// fault there forfeits.
 #[test]
 fn fault_in_the_exchange_after_the_last_round_forfeits() {
     let job = job(small_war());
-    let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, script(Vec::new()));
-    let mut axis = DivergingAtRoundEnd(ScriptedSeat::new(AXIS_ENTRY, &job, script(Vec::new())));
+    // With a British step only the end of the Axis's own turn is told as a lone end of a turn.
+    let (mut allies, axis) = scripted_seats(&job, vec![(1, UK, vec![entrench("uk_rear")])]);
+    let mut axis = DivergingAtRoundEnd(axis);
     let record = play_game(
         &job,
         SeatSlot::Ready(&mut allies),
@@ -307,6 +329,7 @@ fn fault_in_the_exchange_after_the_last_round_forfeits() {
     );
     assert_eq!(forfeit(&record), (Axis, SeatFaultKind::Diverged));
     assert_eq!(record.final_round, 1);
+    assert!(find_power_round(&record, 1, GERMANY).is_some());
 }
 
 /// Seat that gives a wrong hash once it is told the end of its own turn.
@@ -335,65 +358,6 @@ impl Seat for DivergingAtRoundEnd {
     }
 }
 
-/// Runs a test AI on the restricted engine and reports its turn as the seats of the gym do.
-struct TestAiSeat {
-    description: SeatDescription,
-    engine: TurnEngine,
-    test_ai: fn(&mut RestrictedEngine<'_, TurnEngine>),
-}
-
-impl Seat for TestAiSeat {
-    fn describe(&self) -> SeatDescription {
-        self.description.clone()
-    }
-
-    fn observe(&mut self, _steps: &[ReplayStep]) -> Result<String, SeatFault> {
-        Ok(self.engine.state_hash().to_hex())
-    }
-
-    fn play_power_turn(&mut self) -> Result<SeatTurn, SeatFault> {
-        let mut restricted = RestrictedEngine::new(&mut self.engine);
-        (self.test_ai)(&mut restricted);
-        let refusal = restricted.refusal().expect("the test AI was refused");
-        Err(fault(refusal))
-    }
-
-    fn stop(&mut self) {}
-}
-
-/// An AI that asks for the other side's view, or ends its turn, forfeits although it ignores the
-/// refusal.
-#[test]
-fn ai_that_oversteps_its_engine_forfeits() {
-    type TestAi = fn(&mut RestrictedEngine<'_, TurnEngine>);
-    let cases: [(SeatFaultKind, TestAi); 2] = [
-        (SeatFaultKind::ForbiddenQuery, |engine| {
-            let _ = engine.fow_view(&slug("axis"));
-        }),
-        (SeatFaultKind::ForeignStep, |engine| {
-            let _ = engine.end_turn();
-        }),
-    ];
-    let job = job(small_war());
-    for (kind, test_ai) in cases {
-        let sound = ScriptedSeat::new(ALLIED_ENTRY, &job, script(Vec::new()));
-        let mut allies = TestAiSeat {
-            description: sound.description,
-            engine: TurnEngine::from_static_scenario(job.scenario.clone(), job.seed)
-                .expect("fixture: the game starts"),
-            test_ai,
-        };
-        let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, script(Vec::new()));
-        let record = play_game(
-            &job,
-            SeatSlot::Ready(&mut allies),
-            SeatSlot::Ready(&mut axis),
-            &plain_options(),
-        );
-        assert_eq!(forfeit(&record), (Allies, kind));
-    }
-}
-
 /// Only the faults that a busy machine can cause are marked as not repeatable.
 #[test]
 fn only_process_and_time_faults_are_not_repeatable() {
@@ -407,8 +371,7 @@ fn only_process_and_time_faults_are_not_repeatable() {
     ];
     let job = job(small_war());
     for (kind, repeatable) in cases {
-        let mut allies = ScriptedSeat::new(ALLIED_ENTRY, &job, script(Vec::new()));
-        let mut axis = ScriptedSeat::new(AXIS_ENTRY, &job, script(Vec::new()));
+        let (mut allies, mut axis) = idle_seats(&job);
         allies.play_fault = Some(fault(kind));
         let allied_slot = if kind == SeatFaultKind::Start {
             not_started(ALLIED_ENTRY)

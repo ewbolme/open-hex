@@ -71,10 +71,25 @@ pub fn accept(event: &str) -> ReplayStep {
 
 /// Sends a wing on close air support over `target_hex` and the hexes around it.
 pub fn support_from_the_air(wing: &str, target_hex: HexCoord, radius_hexes: u8) -> ReplayStep {
+    fly(
+        wing,
+        AirDirectiveKind::CloseAirSupport,
+        target_hex,
+        radius_hexes,
+    )
+}
+
+/// Sends a wing on a mission over `target_hex` and the hexes around it.
+pub fn fly(
+    wing: &str,
+    directive: AirDirectiveKind,
+    target_hex: HexCoord,
+    radius_hexes: u8,
+) -> ReplayStep {
     ReplayStep::Action(TurnAction::NavalAir {
         action: NavalAirAction::SetAirDirective {
             air_wing_id: slug(wing),
-            directive: AirDirectiveKind::CloseAirSupport,
+            directive,
             target_hex,
             radius_hexes,
         },
