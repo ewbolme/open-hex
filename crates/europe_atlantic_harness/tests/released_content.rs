@@ -9,12 +9,16 @@ use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use common::named_places::MAJOR_POWERS;
-use common::{city, hexes, hexes_near, major, minor, released_pack, slug};
+use common::{
+    FIRST_EUROPEAN_COLUMN, LAST_AMERICAN_COLUMN, city, hexes, hexes_near, major, minor,
+    released_pack, slug,
+};
 use europe_atlantic_harness::{HarnessLists, project};
 use ground_and_supply::CalendarDate;
 use scenario_schema::{
-    CommandNodeKind, DeclarativeEventDef, EventEffect, HexCoord, MajorPowerId, NationId,
-    NavalShipClass, PlayableSide, RoleArchetype, ScenarioBundle, SideDef, StaffStagePhase,
+    CommandNodeKind, DeclarativeEventDef, DepositDef, EventEffect, HexCoord, MajorPowerId,
+    NationId, NavalShipClass, PlayableSide, RoleArchetype, ScenarioBundle, SideDef,
+    StaffStagePhase, UnitTypeId,
 };
 
 /// The minor nations that start unaligned.
@@ -38,12 +42,6 @@ const UNALIGNED_MINORS: [&str; 18] = [
     "turkey",
     "yugoslavia",
 ];
-
-/// Last column of the American coast block.
-const LAST_AMERICAN_COLUMN: u16 = 35;
-
-/// First column of the Europe window.
-const FIRST_EUROPEAN_COLUMN: u16 = 40;
 
 /// Counts the command nodes of a power that satisfy a condition.
 fn command_nodes(bundle: &ScenarioBundle, power: &str, kind: fn(CommandNodeKind) -> bool) -> usize {
@@ -180,94 +178,96 @@ type ContentRule = (
     RangeInclusive<usize>,
 );
 
+/// Every count that the design bounds for the pack as a whole.
+const CONTENT_RULES: [ContentRule; 15] = [
+    (
+        "ground unit types",
+        |bundle| bundle.unit_types.ground.len(),
+        6..=usize::MAX,
+    ),
+    (
+        "naval unit types",
+        |bundle| bundle.unit_types.naval.len(),
+        6..=usize::MAX,
+    ),
+    (
+        "air unit types",
+        |bundle| bundle.unit_types.air.len(),
+        4..=usize::MAX,
+    ),
+    (
+        "ground units",
+        |bundle| bundle.oob.ground_units.len(),
+        400..=usize::MAX,
+    ),
+    ("ships", |bundle| ships(bundle, |_| true), 100..=usize::MAX),
+    (
+        "air wings",
+        |bundle| bundle.oob.air_wings.len(),
+        50..=usize::MAX,
+    ),
+    (
+        "deposits",
+        |bundle| bundle.economy.deposit_hexes.len(),
+        30..=usize::MAX,
+    ),
+    (
+        "convoy routes",
+        |bundle| bundle.economy.convoy_routes.len(),
+        5..=usize::MAX,
+    ),
+    (
+        "technology tracks",
+        |bundle| bundle.tech.tracks.len(),
+        4..=usize::MAX,
+    ),
+    (
+        "events",
+        |bundle| bundle.events.events.len(),
+        13..=usize::MAX,
+    ),
+    (
+        "decisions",
+        |bundle| {
+            let events = bundle.events.events.values();
+            events
+                .filter(|event| event.decision_prompt.is_some())
+                .count()
+        },
+        3..=usize::MAX,
+    ),
+    (
+        "Polish ground units",
+        |bundle| ground_units(bundle, &minor("poland")),
+        25..=usize::MAX,
+    ),
+    (
+        "Polish air wings",
+        |bundle| {
+            let air_wings = bundle.oob.air_wings.values();
+            air_wings
+                .filter(|wing| wing.owner_nation == minor("poland"))
+                .count()
+        },
+        2..=usize::MAX,
+    ),
+    (
+        "Polish ships",
+        |bundle| ships(bundle, |owner| *owner == minor("poland")),
+        2..=usize::MAX,
+    ),
+    (
+        "Slovak ground units",
+        |bundle| ground_units(bundle, &minor("slovakia")),
+        2..=usize::MAX,
+    ),
+];
+
 /// Checks every count that the design bounds for the pack as a whole.
 #[test]
 fn content_counts_lie_within_the_bounds_of_the_design() {
-    let content_rules: [ContentRule; 15] = [
-        (
-            "ground unit types",
-            |bundle| bundle.unit_types.ground.len(),
-            6..=usize::MAX,
-        ),
-        (
-            "naval unit types",
-            |bundle| bundle.unit_types.naval.len(),
-            6..=usize::MAX,
-        ),
-        (
-            "air unit types",
-            |bundle| bundle.unit_types.air.len(),
-            4..=usize::MAX,
-        ),
-        (
-            "ground units",
-            |bundle| bundle.oob.ground_units.len(),
-            400..=usize::MAX,
-        ),
-        ("ships", |bundle| ships(bundle, |_| true), 100..=usize::MAX),
-        (
-            "air wings",
-            |bundle| bundle.oob.air_wings.len(),
-            50..=usize::MAX,
-        ),
-        (
-            "deposits",
-            |bundle| bundle.economy.deposit_hexes.len(),
-            30..=usize::MAX,
-        ),
-        (
-            "convoy routes",
-            |bundle| bundle.economy.convoy_routes.len(),
-            5..=usize::MAX,
-        ),
-        (
-            "technology tracks",
-            |bundle| bundle.tech.tracks.len(),
-            4..=usize::MAX,
-        ),
-        (
-            "events",
-            |bundle| bundle.events.events.len(),
-            13..=usize::MAX,
-        ),
-        (
-            "decisions",
-            |bundle| {
-                let events = bundle.events.events.values();
-                events
-                    .filter(|event| event.decision_prompt.is_some())
-                    .count()
-            },
-            3..=usize::MAX,
-        ),
-        (
-            "Polish ground units",
-            |bundle| ground_units(bundle, &minor("poland")),
-            25..=usize::MAX,
-        ),
-        (
-            "Polish air wings",
-            |bundle| {
-                let air_wings = bundle.oob.air_wings.values();
-                air_wings
-                    .filter(|wing| wing.owner_nation == minor("poland"))
-                    .count()
-            },
-            2..=usize::MAX,
-        ),
-        (
-            "Polish ships",
-            |bundle| ships(bundle, |owner| *owner == minor("poland")),
-            2..=usize::MAX,
-        ),
-        (
-            "Slovak ground units",
-            |bundle| ground_units(bundle, &minor("slovakia")),
-            2..=usize::MAX,
-        ),
-    ];
     let bundle = released_pack().bundle;
-    for (content, count, bounds) in content_rules {
+    for (content, count, bounds) in CONTENT_RULES {
         let found = count(&bundle);
         assert!(bounds.contains(&found), "{found} {content}");
     }
@@ -280,34 +280,62 @@ fn release_declares_two_to_four_materials() {
     assert!((2..=4).contains(&materials.len()), "{materials:?}");
 }
 
-/// Checks the required ground and air unit types by a word of their identifiers.
-#[test]
-fn unit_types_include_the_required_branches() {
-    let unit_types = released_pack().bundle.unit_types;
-    let identifiers: Vec<String> = unit_types
-        .ground
-        .keys()
-        .chain(unit_types.air.keys())
-        .map(ToString::to_string)
+/// A kind of unit that the pack must have, and the words of an identifier that stand for it.
+type UnitKind = (&'static str, &'static [&'static str]);
+
+/// Required kinds of ground unit. A type counts for the first kind it matches, so that motorized
+/// infantry does not stand in for plain infantry.
+const GROUND_KINDS: [UnitKind; 4] = [
+    ("motorized infantry", &["motorized", "motorised"]),
+    (
+        "armour",
+        &["armored", "armoured", "armor", "armour", "tank", "panzer"],
+    ),
+    ("mountain troops", &["mountain"]),
+    ("infantry", &["infantry"]),
+];
+
+/// Required kinds of air unit.
+const AIR_KINDS: [UnitKind; 4] = [
+    ("fighter", &["fighter"]),
+    ("tactical bomber", &["tactical"]),
+    ("strategic bomber", &["strategic"]),
+    ("naval patrol", &["patrol"]),
+];
+
+/// Tells whether an identifier has a word, where `_` separates words.
+fn has_word(identifier: &str, word: &str) -> bool {
+    identifier.split('_').any(|part| part == word)
+}
+
+/// Asserts that the unit types of one family cover every kind in the list.
+fn assert_kinds_are_covered<'types>(
+    unit_types: impl Iterator<Item = &'types UnitTypeId>,
+    kinds: &[UnitKind],
+) {
+    let found_kinds: BTreeSet<&str> = unit_types
+        .filter_map(|unit_type| {
+            let matches = |word: &&str| has_word(unit_type.as_str(), word);
+            kinds.iter().find(|(_, words)| words.iter().any(matches))
+        })
+        .map(|(kind, _)| *kind)
         .collect();
-    let required_words = [
-        "infantry",
-        "motor",
-        "arm",
-        "mountain",
-        "fighter",
-        "tactical",
-        "strategic",
-        "patrol",
-    ];
-    for word in required_words {
-        assert!(
-            identifiers
-                .iter()
-                .any(|identifier| identifier.contains(word)),
-            "a unit type named with {word:?} among {identifiers:?}"
-        );
-    }
+    let required_kinds: BTreeSet<&str> = kinds.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(found_kinds, required_kinds);
+}
+
+/// Checks the required kinds of ground unit.
+#[test]
+fn ground_unit_types_cover_the_required_kinds() {
+    let ground_types = released_pack().bundle.unit_types.ground;
+    assert_kinds_are_covered(ground_types.keys(), &GROUND_KINDS);
+}
+
+/// Checks the required kinds of air unit.
+#[test]
+fn air_unit_types_cover_the_required_kinds() {
+    let air_types = released_pack().bundle.unit_types.air;
+    assert_kinds_are_covered(air_types.keys(), &AIR_KINDS);
 }
 
 /// Checks that each ship class has a type and that class surface has two.
@@ -373,25 +401,21 @@ fn unaligned_minor_nations_except_iceland_mobilize_two_forces() {
 fn deposits_include_the_required_oil_and_iron() {
     let pack = released_pack();
     let map = &pack.bundle.map;
-    let has_deposit = |latitude, longitude, is_oil: bool| {
+    let has_deposit = |latitude, longitude, is_wanted: fn(&DepositDef) -> bool| {
         hexes_near(&pack, project(latitude, longitude), 2)
             .into_iter()
             .filter_map(|(coord, _)| coord.checked_to_hex_id(map.width, map.height))
             .filter_map(|hex_id| pack.bundle.economy.deposit_hexes.get(&hex_id))
-            .any(|deposit| {
-                if is_oil {
-                    deposit.fuel_yield > 0
-                } else {
-                    !deposit.yield_per_turn.is_empty()
-                }
-            })
+            .any(is_wanted)
     };
-    assert!(has_deposit(44.94, 26.02, true), "the oil of Ploesti");
-    assert!(has_deposit(40.41, 49.87, true), "the oil of Baku");
-    assert!(
-        has_deposit(67.50, 20.45, false),
-        "the iron ore of northern Sweden"
-    );
+    let yields_oil = |deposit: &DepositDef| deposit.fuel_yield > 0;
+    let yields_iron = |deposit: &DepositDef| {
+        let mut materials = deposit.yield_per_turn.keys();
+        materials.any(|material| has_word(material.as_str(), "iron"))
+    };
+    assert!(has_deposit(44.94, 26.02, yields_oil), "Ploesti");
+    assert!(has_deposit(40.41, 49.87, yields_oil), "Baku");
+    assert!(has_deposit(67.50, 20.45, yields_iron), "northern Sweden");
 }
 
 /// Checks the two routes that must join given powers in either direction.
@@ -458,7 +482,7 @@ fn events_bring_italy_the_ussr_and_the_usa_into_the_war() {
     assert!(has_effect(&bundle, |effect| *effect == germany_attacks_ussr));
 }
 
-/// Checks that events can align Hungary, Romania, Bulgaria and Finland.
+/// Checks that events can align Hungary, Romania, Bulgaria and Finland with an Axis power.
 #[test]
 fn events_align_the_four_later_axis_partners() {
     let bundle = released_pack().bundle;
@@ -466,7 +490,9 @@ fn events_align_the_four_later_axis_partners() {
         assert!(
             has_effect(&bundle, |effect| matches!(
                 effect,
-                EventEffect::AlignMinor { minor_nation, .. } if minor_nation.as_str() == nation
+                EventEffect::AlignMinor { minor_nation, controlling_major_power }
+                    if minor_nation.as_str() == nation
+                        && ["germany", "italy"].contains(&controlling_major_power.as_str())
             )),
             "{nation}"
         );

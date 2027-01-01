@@ -6,8 +6,9 @@ mod common;
 
 use common::named_places::MAJOR_POWERS;
 use common::{
-    PackFault, assert_faults_are_found, assert_names_item, edit_hex, fill_with_land, hex_label,
-    hexes, hexes_near, neighbours, released_pack, run_release_check, slug,
+    PackFault, assert_faults_are_found, assert_names_item, declare_false_neighbour, edit_hex,
+    fill_with_land, first_sea_zone, hex_label, hexes, hexes_near, neighbours, released_pack,
+    released_source, run_release_check, slug,
 };
 use europe_atlantic_harness::{AuthoringCheck, LoadedPack, project};
 use scenario_schema::{HexCoord, HexDef, SeaZoneDef, SeaZoneId, TerrainType};
@@ -41,7 +42,7 @@ fn inland_hex(pack: &LoadedPack, condition: fn(&HexDef) -> bool) -> HexCoord {
         .0
 }
 
-/// Moves a far hex of another zone into the first sea zone.
+/// Moves a far hex of another zone into the first sea zone, with the adjacency declared to match.
 fn split_sea_zone(pack: &mut LoadedPack) -> String {
     let zone = first_sea_zone(pack);
     let (far_hex, _) = hexes(pack)
@@ -55,13 +56,27 @@ fn split_sea_zone(pack: &mut LoadedPack) -> String {
         })
         .expect("another zone has a hex away from the first");
     edit_hex(pack, far_hex, |hex| hex.sea_zone_id = Some(zone.clone()));
+    declare_real_adjacency(pack);
     zone.to_string()
 }
 
-/// Returns the sea zone whose identifier sorts first.
-fn first_sea_zone(pack: &LoadedPack) -> SeaZoneId {
-    let mut zones = pack.bundle.map.sea_zones.keys();
-    zones.next().expect("the map has a sea zone").clone()
+/// Declares every sea zone's neighbours anew from the hexes, as the grid has them.
+fn declare_real_adjacency(pack: &mut LoadedPack) {
+    for definition in pack.bundle.map.sea_zones.values_mut() {
+        definition.adjacent_sea_zones.clear();
+    }
+    for (coord, hex) in hexes(pack) {
+        let Some(zone) = hex.sea_zone_id else {
+            continue;
+        };
+        let touching_zones = neighbours(pack, coord)
+            .into_iter()
+            .filter_map(|(_, neighbour)| neighbour.sea_zone_id)
+            .filter(|neighbour_zone| *neighbour_zone != zone);
+        let definition = pack.bundle.map.sea_zones.get_mut(&zone);
+        let definition = definition.expect("the hex's zone is declared");
+        definition.adjacent_sea_zones.extend(touching_zones);
+    }
 }
 
 /// Declares a sea zone without giving it a hex.
@@ -69,30 +84,26 @@ fn declare_empty_sea_zone(pack: &mut LoadedPack) -> String {
     add_sea_zone(pack, "forgotten_water").to_string()
 }
 
-/// Drops one real adjacency of a sea zone.
+/// Drops one real adjacency from both of its sea zones.
 fn forget_sea_zone_adjacency(pack: &mut LoadedPack) -> String {
-    let (zone, definition) = pack
-        .bundle
-        .map
-        .sea_zones
-        .iter_mut()
-        .find(|(_, definition)| !definition.adjacent_sea_zones.is_empty())
+    let sea_zones = &mut pack.bundle.map.sea_zones;
+    let (zone, neighbour) = sea_zones
+        .iter()
+        .find_map(|(zone, definition)| {
+            Some((zone.clone(), definition.adjacent_sea_zones.first()?.clone()))
+        })
         .expect("some sea zone has a neighbour");
-    definition.adjacent_sea_zones.pop_first();
+    for (side, forgotten) in [(&zone, &neighbour), (&neighbour, &zone)] {
+        let definition = sea_zones.get_mut(side).expect("the zone exists");
+        definition.adjacent_sea_zones.remove(forgotten);
+    }
     zone.to_string()
 }
 
 /// Declares two sea zones adjacent that do not touch.
 fn invent_sea_zone_adjacency(pack: &mut LoadedPack) -> String {
     let zone = first_sea_zone(pack);
-    let sea_zones = &mut pack.bundle.map.sea_zones;
-    let stranger = sea_zones
-        .keys()
-        .find(|other| **other != zone && !sea_zones[&zone].adjacent_sea_zones.contains(*other))
-        .expect("some zone is not adjacent to the first")
-        .clone();
-    let definition = sea_zones.get_mut(&zone).expect("the first zone exists");
-    definition.adjacent_sea_zones.insert(stranger);
+    declare_false_neighbour(pack, &zone);
     zone.to_string()
 }
 
@@ -153,24 +164,59 @@ fn cut_port_off(pack: &mut LoadedPack) -> String {
     hex_label(port)
 }
 
-/// Floods one inland hex, giving it a sea zone of its own.
-fn dig_lake_without_port(pack: &mut LoadedPack) -> String {
-    let lake = inland_hex(pack, |hex| hex.port_level == 0);
-    let zone = add_sea_zone(pack, "hidden_lake");
-    edit_hex(pack, lake, |hex| {
+/// Turns a land hex into open water of a new sea zone.
+fn flood(pack: &mut LoadedPack, coord: HexCoord, zone: &str) -> String {
+    let zone_id = add_sea_zone(pack, zone);
+    edit_hex(pack, coord, |hex| {
         *hex = Default::default();
         hex.terrain = Some(TerrainType::Ocean);
-        hex.sea_zone_id = Some(zone.clone());
+        hex.sea_zone_id = Some(zone_id);
     });
-    zone.to_string()
+    zone.to_owned()
 }
 
-/// Checks a port without a way to the open sea and a sea that no port reaches.
+/// Floods one inland hex away from every port.
+fn dig_lake_without_port(pack: &mut LoadedPack) -> String {
+    let lake = inland_hex(pack, |hex| hex.port_level == 0);
+    flood(pack, lake, "hidden_lake")
+}
+
+/// Floods one inland hex and builds a port beside it, which has water but no way out to sea.
+fn dig_lake_with_port(pack: &mut LoadedPack) -> String {
+    let lake = inland_hex(pack, |hex| hex.port_level == 0);
+    flood(pack, lake, "hidden_lake");
+    let (shore, _) = neighbours(pack, lake)[0];
+    edit_hex(pack, shore, |hex| hex.port_level = 1);
+    hex_label(shore)
+}
+
+/// Floods a hex of a closed water's shore. The new bay is not a closed water itself, and only the
+/// ports of the closed water reach it, which do not count as open-sea ports.
+fn dig_bay_of_a_closed_water(pack: &mut LoadedPack) -> String {
+    let closed_waters = released_source().closed_waters;
+    let (shore, _) = hexes(pack)
+        .into_iter()
+        .filter(|(_, hex)| hex.terrain.is_land() && hex.port_level == 0)
+        .find(|(coord, _)| {
+            let beside = neighbours(pack, *coord).into_iter();
+            let mut seas = beside.filter_map(|(_, hex)| hex.sea_zone_id).peekable();
+            seas.peek().is_some() && seas.all(|zone| closed_waters.contains(&zone))
+        })
+        .expect("a closed water has a shore away from the open sea");
+    flood(pack, shore, "hidden_bay")
+}
+
+/// Checks ports without a way to the open sea and waters that no open-sea port reaches.
 #[test]
 fn coast_check_names_the_port_or_zone_that_is_cut_off() {
-    let faults: [PackFault; 2] = [
+    let faults: [PackFault; 4] = [
         ("a port cut off from the sea", cut_port_off),
+        ("a port on a lake", dig_lake_with_port),
         ("a lake without a port", dig_lake_without_port),
+        (
+            "a bay that only ports of a closed water reach",
+            dig_bay_of_a_closed_water,
+        ),
     ];
     assert_faults_are_found(AuthoringCheck::Coast, &faults);
 }

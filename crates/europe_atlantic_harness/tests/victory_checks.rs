@@ -4,7 +4,10 @@
 
 mod common;
 
-use common::{assert_names_item, city, edit_hex, major, released_pack};
+use common::{
+    PackFault, assert_faults_are_found, assert_names_item, city, collapse_axis, edit_hex, major,
+    released_pack,
+};
 use europe_atlantic_harness::{
     AuthoringCheck, AuthoringFailure, HarnessLists, run_authoring_check,
 };
@@ -57,5 +60,20 @@ fn victory_check_fails_when_the_objectives_cannot_outweigh_the_allies() {
     let mut lists = HarnessLists::release();
     lists.axis_objectives.remove("Washington");
     let failures = run_authoring_check(AuthoringCheck::Victory, &pack, &lists);
-    assert!(!failures.is_empty(), "the Axis cannot win on points");
+    assert_names_item(
+        &failures,
+        AuthoringCheck::Victory,
+        "victory points",
+        "the Axis cannot win on points",
+    );
+}
+
+/// Checks that a start position in which one side has already won is refused.
+#[test]
+fn victory_check_names_the_side_that_has_already_won() {
+    let faults: [PackFault; 1] = [("an Axis without morale", |pack| {
+        collapse_axis(pack);
+        "allies".to_owned()
+    })];
+    assert_faults_are_found(AuthoringCheck::Victory, &faults);
 }

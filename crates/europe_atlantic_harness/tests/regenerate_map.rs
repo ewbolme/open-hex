@@ -1,4 +1,4 @@
-//! The library side of `regenerate-map`, run on a scratch directory (design §2.4).
+//! The library side of `regenerate-map`, with its exit status and message, run on a scratch directory (design §2.4).
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -11,6 +11,7 @@ use common::scratch_directory::ScratchDirectory;
 use common::small_source::{parsed, small_source_text};
 use europe_atlantic_harness::{
     MapDerivationError, MapSourceText, RegenerateMapError, derive_map_json, regenerate_map,
+    run_regenerate_map,
 };
 
 /// Text of a map file that no longer matches its source.
@@ -30,6 +31,13 @@ fn outdated_pack(label: &str) -> (ScratchDirectory, PathBuf) {
 fn underivable_source() -> MapSourceText {
     let mut source = small_source_text();
     source.lines = "rail | bay_line | - | - | London ; 2,3\n".to_owned();
+    source
+}
+
+/// Returns the small source with an unknown character in the third row of its terrain.
+fn malformed_source() -> MapSourceText {
+    let mut source = small_source_text();
+    source.terrain = source.terrain.replace('^', "?");
     source
 }
 
@@ -71,16 +79,36 @@ fn regenerate_map_changes_no_other_file() {
     assert_eq!(weather.expect("read the weather"), "# by hand\n");
 }
 
-/// Checks that the message of a malformed source names its table and line.
+/// Checks the command's exit status on success.
 #[test]
-fn regenerate_map_names_the_source_line_of_a_malformed_source() {
-    let (pack, _) = outdated_pack("malformed");
-    let mut source = small_source_text();
-    source.terrain = source.terrain.replace('^', "?");
-    let message = regenerate_map(&source, pack.path())
-        .expect_err("the terrain holds an unknown character")
-        .to_string();
-    assert!(message.contains("terrain, line 3"), "{message}");
+fn run_regenerate_map_returns_0_when_the_map_is_written() {
+    let (pack, _) = outdated_pack("status_0");
+    let exit_status = run_regenerate_map(&small_source_text(), pack.path(), &mut Vec::new());
+    assert_eq!(exit_status, 0);
+}
+
+/// Checks the command's exit status on failure, and that its message names the table and line.
+#[test]
+fn run_regenerate_map_returns_1_and_names_the_line_of_a_malformed_source() {
+    let (pack, _) = outdated_pack("status_1");
+    let mut messages = Vec::new();
+    let exit_status = run_regenerate_map(&malformed_source(), pack.path(), &mut messages);
+    let messages = String::from_utf8(messages).expect("the message is text");
+    assert_eq!(exit_status, 1);
+    assert!(messages.contains("terrain, line 3"), "{messages}");
+}
+
+/// Checks that the old map survives a malformed source.
+#[test]
+fn regenerate_map_keeps_the_old_map_when_the_source_is_malformed() {
+    let (pack, map_path) = outdated_pack("malformed");
+    let outcome = regenerate_map(&malformed_source(), pack.path());
+    assert!(
+        matches!(&outcome, Err(RegenerateMapError::MalformedSource(fault)) if fault.line == 3),
+        "{outcome:?}"
+    );
+    let map = fs::read_to_string(map_path).expect("read the old map");
+    assert_eq!(map, OUTDATED_MAP);
 }
 
 /// Checks that a failed derivation is reported as such.

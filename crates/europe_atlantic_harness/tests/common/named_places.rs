@@ -94,3 +94,9 @@ pub const NAMED_PLACES: [NamedPlace; 68] = [
     ("Ankara", "turkey", true, 39.93, 32.86),
     ("Istanbul", "turkey", false, 41.01, 28.98),
 ];
+
+/// Lists the named places in the American coast block.
+pub fn american_places() -> impl Iterator<Item = NamedPlace> {
+    let is_american = |place: &NamedPlace| AMERICAN_PORTS.contains(&place.0);
+    NAMED_PLACES.into_iter().filter(is_american)
+}

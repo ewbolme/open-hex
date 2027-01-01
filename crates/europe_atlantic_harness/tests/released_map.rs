@@ -7,19 +7,17 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::named_places::{AMERICAN_PORTS, NAMED_PLACES, nation};
-use common::{city, hexes, hexes_near, major, minor, neighbours, on_map, released_pack};
+use common::named_places::{AMERICAN_PORTS, NAMED_PLACES, american_places, nation};
+use common::{
+    FIRST_EUROPEAN_COLUMN, LAST_AMERICAN_COLUMN, city, hex_coord_of, hexes, hexes_near, major,
+    minor, neighbours, released_pack, released_source,
+};
 use europe_atlantic_harness::{
-    LoadedPack, MapSource, MapSourceText, ReferencePlace, american_block_position, derive_map_json,
+    GridPosition, LoadedPack, ReferencePlace, american_block_position, derive_map_json,
     pack_directory, project,
 };
-use scenario_schema::{HexCoord, NationId};
+use scenario_schema::{HexCoord, NationId, SeaZoneId};
 use sim_core::hex_distance;
-
-/// Parses the map source that the harness embeds.
-fn released_source() -> MapSource {
-    MapSource::parse(&MapSourceText::embedded()).expect("the embedded map source is well formed")
-}
 
 /// Returns the capital of a nation as the pack's factions module states it.
 fn capital_hex(pack: &LoadedPack, owner: &NationId) -> HexCoord {
@@ -116,7 +114,7 @@ fn places_in_the_europe_window_lie_within_one_hex_of_their_projected_position() 
         |reference: &&ReferencePlace| !AMERICAN_PORTS.contains(&reference.name.as_str());
     for reference in source.reference_places.iter().filter(in_window) {
         let (coord, _) = city(&pack, &reference.name);
-        let projected = on_map(project(reference.latitude, reference.longitude));
+        let projected = hex_coord_of(project(reference.latitude, reference.longitude));
         assert!(
             hex_distance(coord, projected) <= 1,
             "{} lies at {coord:?} and projects to {projected:?}",
@@ -129,16 +127,18 @@ fn places_in_the_europe_window_lie_within_one_hex_of_their_projected_position() 
 #[test]
 fn american_ports_lie_within_one_hex_of_their_position_in_the_coast_block() {
     let pack = released_pack();
-    for (place, _, _, latitude, longitude) in NAMED_PLACES {
-        if AMERICAN_PORTS.contains(&place) {
-            let (coord, _) = city(&pack, place);
-            let block_position = on_map(american_block_position(latitude, longitude));
-            assert!(coord.x <= 35, "{place} lies in column {}", coord.x);
-            assert!(
-                hex_distance(coord, block_position) <= 1,
-                "{place} lies at {coord:?} and belongs at {block_position:?}"
-            );
-        }
+    for (place, _, _, latitude, longitude) in american_places() {
+        let (coord, _) = city(&pack, place);
+        let block_position = hex_coord_of(american_block_position(latitude, longitude));
+        assert!(
+            coord.x <= LAST_AMERICAN_COLUMN,
+            "{place} lies in column {}",
+            coord.x
+        );
+        assert!(
+            hex_distance(coord, block_position) <= 1,
+            "{place} lies at {coord:?} and belongs at {block_position:?}"
+        );
     }
 }
 
@@ -146,7 +146,7 @@ fn american_ports_lie_within_one_hex_of_their_position_in_the_coast_block() {
 #[test]
 fn columns_between_the_coast_block_and_europe_are_open_ocean() {
     for (coord, hex) in hexes(&released_pack()) {
-        if (36..=39).contains(&coord.x) {
+        if coord.x > LAST_AMERICAN_COLUMN && coord.x < FIRST_EUROPEAN_COLUMN {
             assert!(hex.terrain.is_sea(), "{coord:?}");
         }
     }
@@ -175,6 +175,22 @@ fn places_of_the_four_required_climates_lie_in_different_weather_zones() {
     assert_eq!(weather_zones.len(), 4, "{weather_zones:?}");
 }
 
+/// Asserts that land within one hex of a position has the given owner.
+fn assert_land_owner(
+    pack: &LoadedPack,
+    region: &str,
+    position: GridPosition,
+    owner: &Option<NationId>,
+) {
+    let nearby = hexes_near(pack, position, 1);
+    assert!(
+        nearby
+            .iter()
+            .any(|(_, hex)| hex.terrain.is_land() && hex.initial_owner == *owner),
+        "{region} must belong to {owner:?}"
+    );
+}
+
 /// Checks land away from the named places against the borders of 1 September 1939.
 #[test]
 fn land_belongs_to_its_owner_of_september_1939() {
@@ -193,6 +209,7 @@ fn land_belongs_to_its_owner_of_september_1939() {
         ("Spanish Morocco", 35.20, -4.50, Some(minor("spain"))),
         ("Cape Juby", 27.95, -12.92, Some(minor("spain"))),
         ("the Spanish Sahara", 26.74, -11.67, Some(minor("spain"))),
+        ("Fuerteventura", 28.40, -14.00, Some(minor("spain"))),
         ("Madeira", 32.75, -17.00, Some(minor("portugal"))),
         ("Palestine", 31.77, 35.21, Some(major("uk"))),
         ("Transjordan", 31.95, 35.93, Some(major("uk"))),
@@ -208,13 +225,21 @@ fn land_belongs_to_its_owner_of_september_1939() {
         ("Arabia", 30.97, 41.00, None),
     ];
     for (region, latitude, longitude, owner) in expected_owners {
-        let nearby = hexes_near(&pack, project(latitude, longitude), 1);
-        assert!(
-            nearby
-                .iter()
-                .any(|(_, hex)| hex.terrain.is_land() && hex.initial_owner == owner),
-            "{region} must belong to {owner:?}"
-        );
+        assert_land_owner(&pack, region, project(latitude, longitude), &owner);
+    }
+}
+
+/// Checks land inside the American coast block on both sides of the border.
+#[test]
+fn land_in_the_american_coast_block_belongs_to_the_uk_or_the_usa() {
+    let pack = released_pack();
+    let expected_owners = [
+        ("New Brunswick", 46.50, -66.30, Some(major("uk"))),
+        ("New England", 43.50, -71.80, Some(major("usa"))),
+    ];
+    for (region, latitude, longitude, owner) in expected_owners {
+        let position = american_block_position(latitude, longitude);
+        assert_land_owner(&pack, region, position, &owner);
     }
 }
 
@@ -250,7 +275,7 @@ fn land_at_the_american_ports_belongs_to_the_uk_or_the_usa() {
 #[test]
 fn sea_lies_north_of_the_north_cape() {
     let pack = released_pack();
-    let cape_column = on_map(project(71.17, 25.78)).x;
+    let cape_column = hex_coord_of(project(71.17, 25.78)).x;
     let northern_edge = pack.bundle.map.hex_at(HexCoord::new(cape_column, 0));
     assert!(
         northern_edge
@@ -278,17 +303,21 @@ fn closed_waters_touch_no_open_water() {
     }
 }
 
-/// Checks that the sea beside Baku and the gulf beside Suez are marked as closed.
+/// Checks that the sea beside Baku and the gulf south of Suez are closed, and no other water is.
 #[test]
-fn caspian_sea_and_gulf_of_suez_are_closed_waters() {
+fn only_the_caspian_sea_and_the_gulf_of_suez_are_closed_waters() {
     let pack = released_pack();
-    let closed_waters = released_source().closed_waters;
-    for (water, latitude, longitude) in [("Caspian Sea", 40.3, 50.5), ("Gulf of Suez", 29.5, 32.6)]
-    {
-        let touches_closed_water = hexes_near(&pack, project(latitude, longitude), 1)
-            .into_iter()
-            .filter_map(|(_, hex)| hex.sea_zone_id)
-            .any(|zone| closed_waters.contains(&zone));
-        assert!(touches_closed_water, "{water}");
-    }
+    let named_waters: Vec<SeaZoneId> = [("Caspian Sea", 40.3, 50.5), ("Gulf of Suez", 29.5, 32.6)]
+        .into_iter()
+        .map(|(water, latitude, longitude)| {
+            hexes_near(&pack, project(latitude, longitude), 1)
+                .into_iter()
+                .find_map(|(_, hex)| hex.sea_zone_id)
+                .unwrap_or_else(|| panic!("the {water} is on the map"))
+        })
+        .collect();
+    assert_eq!(
+        released_source().closed_waters,
+        named_waters.into_iter().collect()
+    );
 }

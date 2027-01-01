@@ -11,14 +11,20 @@ pub mod small_source;
 use std::sync::LazyLock;
 
 use europe_atlantic_harness::{
-    AuthoringCheck, AuthoringFailure, GridPosition, HarnessLists, LoadedPack, pack_directory,
-    run_authoring_check,
+    AuthoringCheck, AuthoringFailure, GridPosition, HarnessLists, LoadedPack, MapSource,
+    MapSourceText, pack_directory, run_authoring_check,
 };
 use scenario_schema::{
     CanonicalHexOverride, HexCoord, HexDef, MajorPowerId, MinorNationId, NationId, ScenarioError,
-    TerrainType, odd_q_neighbors,
+    SeaZoneId, TerrainType, odd_q_neighbors,
 };
 use sim_core::hex_distance;
+
+/// Last column of the American coast block.
+pub const LAST_AMERICAN_COLUMN: u16 = 35;
+
+/// First column of the Europe window; open ocean lies between it and the coast block.
+pub const FIRST_EUROPEAN_COLUMN: u16 = 40;
 
 /// The released pack, loaded once per test binary.
 static RELEASED_PACK: LazyLock<Result<LoadedPack, String>> = LazyLock::new(|| {
@@ -72,14 +78,14 @@ pub fn hexes_near(
     position: GridPosition,
     radius: u32,
 ) -> Vec<(HexCoord, HexDef)> {
-    let center = on_map(position);
+    let center = hex_coord_of(position);
     let mut nearby = hexes(pack);
     nearby.retain(|(coord, _)| hex_distance(*coord, center) <= radius);
     nearby
 }
 
 /// Converts a grid position with non-negative parts to a hex coordinate.
-pub fn on_map(position: GridPosition) -> HexCoord {
+pub fn hex_coord_of(position: GridPosition) -> HexCoord {
     let part = |number: i32| u16::try_from(number).expect("the position lies on the map");
     HexCoord::new(part(position.column), part(position.row))
 }
@@ -114,6 +120,42 @@ pub fn edit_hex(
     edit(hex);
     if hex.is_noop() {
         map.hex_overrides.remove(&hex_id);
+    }
+}
+
+/// Parses the map source that the harness embeds.
+pub fn released_source() -> MapSource {
+    MapSource::parse(&MapSourceText::embedded()).expect("the embedded map source is well formed")
+}
+
+/// Returns the sea zone whose identifier sorts first.
+pub fn first_sea_zone(pack: &LoadedPack) -> SeaZoneId {
+    let mut zones = pack.bundle.map.sea_zones.keys();
+    zones.next().expect("the map has a sea zone").clone()
+}
+
+/// Declares a sea zone adjacent to one that it does not touch, on both sides, and returns it.
+pub fn declare_false_neighbour(pack: &mut LoadedPack, zone: &SeaZoneId) -> SeaZoneId {
+    let sea_zones = &mut pack.bundle.map.sea_zones;
+    let stranger = sea_zones
+        .keys()
+        .find(|other| *other != zone && !sea_zones[zone].adjacent_sea_zones.contains(*other))
+        .expect("some zone is not adjacent to the given one")
+        .clone();
+    for (side, neighbour) in [(zone, &stranger), (&stranger, zone)] {
+        let definition = sea_zones.get_mut(side).expect("the zone exists");
+        definition.adjacent_sea_zones.insert(neighbour.clone());
+    }
+    stranger
+}
+
+/// Takes all morale from the Axis powers, which are then at war and capitulate in round 1.
+pub fn collapse_axis(pack: &mut LoadedPack) {
+    for power in ["germany", "italy"] {
+        let axis_power = pack.bundle.factions.major_powers.get_mut(power);
+        let axis_power = axis_power.expect("the Axis power exists");
+        axis_power.initial_belligerent = true;
+        axis_power.initial_morale_bps = 0;
     }
 }
 

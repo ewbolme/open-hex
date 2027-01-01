@@ -7,6 +7,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use common::named_places::american_places;
 use common::small_source::{parsed, small_source_text};
 use common::{major, minor, slug};
 use europe_atlantic_harness::{MapDerivationError, MapSourceText, derive_map_json};
@@ -284,6 +285,9 @@ fn place_outside_the_europe_window_fails_the_derivation() {
         ("Khartoum", 15.60, 32.53),
         ("Boston", 42.36, -71.06),
         ("Ponta Delgada", 37.74, -25.67),
+        ("Column 39", 41.05, -22.69),
+        ("Column 192", 41.55, 52.04),
+        ("Row 108", 29.07, 16.36),
     ];
     for (place, latitude, longitude) in outside_places {
         assert_eq!(
@@ -295,16 +299,25 @@ fn place_outside_the_europe_window_fails_the_derivation() {
     }
 }
 
+/// Checks that the outermost columns and the last row still belong to the Europe window.
+#[test]
+fn place_at_the_edge_of_the_europe_window_is_accepted() {
+    let edge_places = [
+        ("Column 40", 41.39, -22.41),
+        ("Column 191", 41.54, 51.49),
+        ("Row 107", 29.46, 16.36),
+    ];
+    for (place, latitude, longitude) in edge_places {
+        let map = derived_map(&source_with_place(place, latitude, longitude));
+        let hex = record(&map, HexCoord::new(3, 1));
+        assert_eq!(hex.city_name.as_deref(), Some(place));
+    }
+}
+
 /// Checks that the four ports of the American coast block, which project off the map, are accepted.
 #[test]
 fn american_ports_are_exempt_from_the_europe_window() {
-    let american_ports = [
-        ("Halifax", 44.65, -63.57),
-        ("New York", 40.71, -74.01),
-        ("Washington", 38.91, -77.04),
-        ("Norfolk", 36.85, -76.29),
-    ];
-    for (port, latitude, longitude) in american_ports {
+    for (port, _, _, latitude, longitude) in american_places() {
         let map = derived_map(&source_with_place(port, latitude, longitude));
         let hex = record(&map, HexCoord::new(3, 1));
         assert_eq!(hex.city_name.as_deref(), Some(port));

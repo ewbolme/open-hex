@@ -13,7 +13,7 @@ use europe_atlantic_harness::{MapSource, MapSourceText, ReferencePlace, SourceTa
 type SourceFault = (&'static str, fn(&mut MapSourceText), SourceTable, usize);
 
 /// Faults in the legend and the grids.
-const GRID_FAULTS: [SourceFault; 7] = [
+const GRID_FAULTS: [SourceFault; 9] = [
     (
         "unknown terrain type in the legend",
         |text| text.legend = text.legend.replace("ocean", "lava"),
@@ -39,6 +39,25 @@ const GRID_FAULTS: [SourceFault; 7] = [
         3,
     ),
     (
+        "one terrain row too few",
+        |text| {
+            text.terrain = text
+                .terrain
+                .lines()
+                .take(5)
+                .map(|row| format!("{row}\n"))
+                .collect()
+        },
+        SourceTable::Terrain,
+        6,
+    ),
+    (
+        "one terrain row too many",
+        |text| text.terrain.push_str("~~~~~~\n"),
+        SourceTable::Terrain,
+        7,
+    ),
+    (
         "owner character missing from the legend",
         |text| text.owners = text.owners.replace("---B-N", "---Z-N"),
         SourceTable::Owners,
@@ -59,7 +78,7 @@ const GRID_FAULTS: [SourceFault; 7] = [
 ];
 
 /// Faults in the tables that place things on the grid.
-const TABLE_FAULTS: [SourceFault; 9] = [
+const TABLE_FAULTS: [SourceFault; 11] = [
     (
         "site row with a missing field",
         |text| {
@@ -102,6 +121,18 @@ const TABLE_FAULTS: [SourceFault; 9] = [
         "waypoint that names no site",
         |text| text.lines = text.lines.replace("London", "Atlantis"),
         SourceTable::Lines,
+        1,
+    ),
+    (
+        "waypoint off the map",
+        |text| text.lines = text.lines.replace("5,1", "6,1"),
+        SourceTable::Lines,
+        2,
+    ),
+    (
+        "river off the map",
+        |text| text.rivers = text.rivers.replace("2 | 1", "6 | 1"),
+        SourceTable::Rivers,
         1,
     ),
     (

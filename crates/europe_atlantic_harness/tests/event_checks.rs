@@ -147,6 +147,14 @@ fn assert_added_event_is_named(faults: &[EventFault]) {
     }
 }
 
+/// Adds a conditional event that may fire more than once.
+fn add_repeating_event(pack: &mut LoadedPack, lists: &mut HarnessLists) {
+    add_event(pack, "added_event", has_fallen("france"));
+    lists.conditional_events.insert(slug("added_event"));
+    let added_event = pack.bundle.events.events.get_mut("added_event");
+    added_event.expect("the event was added").one_shot = false;
+}
+
 /// Checks events that the harness's lists do not account for.
 #[test]
 fn events_check_names_an_event_that_contradicts_the_lists() {
@@ -154,12 +162,18 @@ fn events_check_names_an_event_that_contradicts_the_lists() {
         ("on neither list", |pack, _| {
             add_event(pack, "added_event", has_fallen("france"));
         }),
-        ("fires repeatedly and is not listed so", |pack, lists| {
-            add_event(pack, "added_event", has_fallen("france"));
+        ("on both lists", |pack, lists| {
+            add_event(pack, "added_event", from_date(JUNE_1941));
+            list_as_history(lists, JUNE_1941);
             lists.conditional_events.insert(slug("added_event"));
-            let added_event = pack.bundle.events.events.get_mut("added_event");
-            added_event.expect("the event was added").one_shot = false;
         }),
+        (
+            "listed as conditional but missing from the pack",
+            |_, lists| {
+                lists.conditional_events.insert(slug("added_event"));
+            },
+        ),
+        ("fires repeatedly and is not listed so", add_repeating_event),
         (
             "follows from a decision and is not listed as lapsing",
             |pack, lists| {
@@ -188,6 +202,14 @@ fn events_check_names_a_history_event_with_a_wrong_date() {
                 ..JUNE_1941
             };
             add_event(pack, "added_event", from_date(next_day));
+            list_as_history(lists, JUNE_1941);
+        }),
+        ("one day early", |pack, lists| {
+            let day_before = CalendarDate {
+                day: JUNE_1941.day - 1,
+                ..JUNE_1941
+            };
+            add_event(pack, "added_event", from_date(day_before));
             list_as_history(lists, JUNE_1941);
         }),
         ("dated on the first day of the game", |pack, lists| {
@@ -307,6 +329,16 @@ fn events_check_accepts_a_flag_set_by_another_event() {
         for event in ["flag_setter", "added_event"] {
             lists.conditional_events.insert(slug(event));
         }
+    });
+    assert_eq!(failures, []);
+}
+
+/// Checks that an event may fire repeatedly when the harness lists it so.
+#[test]
+fn events_check_accepts_a_repeating_event_that_is_listed_as_repeatable() {
+    let failures = failures_after(|pack, lists| {
+        add_repeating_event(pack, lists);
+        lists.repeatable_events.insert(slug("added_event"));
     });
     assert_eq!(failures, []);
 }

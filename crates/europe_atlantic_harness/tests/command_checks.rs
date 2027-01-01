@@ -77,10 +77,16 @@ fn command_check_names_the_theatre_or_force_at_fault() {
         }),
         ("a Task Force under another power", |pack| {
             let oob = &mut pack.bundle.oob;
-            let fleets = oob.task_forces.iter_mut();
+            let task_forces = oob.task_forces.iter_mut();
             misplace_force(
                 &oob.command_nodes,
-                fleets.map(|(id, fleet)| (id, &fleet.owner_nation, &mut fleet.command_node_id)),
+                task_forces.map(|(id, task_force)| {
+                    (
+                        id,
+                        &task_force.owner_nation,
+                        &mut task_force.command_node_id,
+                    )
+                }),
             )
         }),
         ("an air wing under another power", |pack| {

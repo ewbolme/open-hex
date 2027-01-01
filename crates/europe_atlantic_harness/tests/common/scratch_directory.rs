@@ -14,7 +14,11 @@ impl ScratchDirectory {
             "europe_atlantic_harness_{}_{label}",
             std::process::id()
         ));
-        std::fs::create_dir_all(&path).expect("create the scratch directory");
+        // A killed run with the same process id may have left its directory behind.
+        if path.exists() {
+            std::fs::remove_dir_all(&path).expect("remove the old scratch directory");
+        }
+        std::fs::create_dir(&path).expect("create the scratch directory");
         Self { path }
     }
 

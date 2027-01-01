@@ -69,10 +69,32 @@ fn json_holds_float(value: &serde_json::Value) -> bool {
     }
 }
 
+/// Lists the path of every file of the released pack relative to its root, sorted.
+fn files_on_disk() -> Vec<String> {
+    let root = pack_directory();
+    let mut files: Vec<String> = entries_below(&root)
+        .iter()
+        .filter(|path| !path.is_dir())
+        .map(|path| {
+            path.strip_prefix(&root)
+                .expect("the entry is below the root")
+        })
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    files.sort();
+    files
+}
+
 /// INV-1: checks that the pack holds the two root documents and the declarative files, no more.
 #[test]
 fn pack_holds_exactly_the_files_of_the_design() {
-    assert_eq!(released_pack().files, PACK_FILES);
+    assert_eq!(files_on_disk(), PACK_FILES);
+}
+
+/// Checks that the harness's file list is the list of files on disk.
+#[test]
+fn harness_lists_the_files_on_disk() {
+    assert_eq!(released_pack().files, files_on_disk());
 }
 
 /// INV-1: checks that no entry of the pack is a symbolic link.
@@ -145,8 +167,10 @@ fn manifest_declares_version_1_0_of_each_format() {
 #[test]
 fn manifest_attribution_states_original_work() {
     let attribution = released_pack().metadata.attribution.unwrap_or_default();
-    assert!(attribution.contains("original"), "{attribution}");
-    assert!(attribution.contains("Open-Hex"), "{attribution}");
+    let words = attribution.to_lowercase().replace('-', " ");
+    for statement in ["original", "open hex"] {
+        assert!(words.contains(statement), "{statement}: {attribution}");
+    }
 }
 
 /// G-2: checks the calendar.

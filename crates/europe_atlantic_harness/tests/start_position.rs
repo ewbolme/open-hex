@@ -5,15 +5,18 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use common::named_places::MAJOR_POWERS;
-use common::{major, minor, released_pack, try_released_pack};
+use common::{collapse_axis, hexes, major, minor, released_pack, try_released_pack};
 use europe_atlantic_harness::{
-    LoadedPack, StartPositionReport, SupplyReport, UnitsInSupply, check_start_position,
+    LoadedPack, StartPositionReport, SupplyReport, check_start_position,
 };
-use scenario_schema::{MajorPowerId, NationId, PlayableSide};
+use scenario_schema::{
+    CanonicalHexOverride, CommandNodeKind, HexCoord, HexDef, MajorPowerId, NationId, PlayableSide,
+};
+use sim_core::hex_distance;
 
 /// Report on the released pack, built once for all tests of this file.
 static RELEASED_REPORT: LazyLock<Result<StartPositionReport, String>> =
@@ -121,26 +124,98 @@ fn six_in_ten_ground_units_of_each_major_power_are_in_supply_in_snow() {
     assert_share_in_supply(&released_report().snow_supply, 60);
 }
 
+/// Counts the ground units in supply of all major powers together.
+fn units_in_supply(supply: &SupplyReport) -> u32 {
+    let counts = supply.ground_units.values();
+    counts.map(|units| units.in_supply).sum()
+}
+
+/// Returns the report on a pack after an edit of every hex that differs from the map's defaults.
+fn report_with_hexes(edit: fn(&mut CanonicalHexOverride)) -> StartPositionReport {
+    let mut pack = released_pack();
+    let hex_overrides = &mut pack.bundle.map.hex_overrides;
+    hex_overrides.values_mut().for_each(edit);
+    hex_overrides.retain(|_, hex| !hex.is_noop());
+    report_on(&pack).expect("the schema accepts the edited map")
+}
+
 /// Checks that the report follows the pack: without depots and rail, fewer units are in supply.
 #[test]
 fn fewer_ground_units_are_in_supply_in_snow_without_depots_and_rail() {
-    let mut pack = released_pack();
-    for hex in pack.bundle.map.hex_overrides.values_mut() {
+    let stripped_report = report_with_hexes(|hex| {
         hex.depot_level = 0;
         hex.rail = false;
-    }
-    pack.bundle
-        .map
-        .hex_overrides
-        .retain(|_, hex| !hex.is_noop());
-    let stripped_report = report_on(&pack).expect("the schema accepts a map without rail");
-    let units_in_supply = |supply: &SupplyReport| -> u32 {
-        let counts = supply.ground_units.values();
-        counts.map(|units: &UnitsInSupply| units.in_supply).sum()
-    };
+    });
     assert!(
         units_in_supply(&stripped_report.snow_supply)
             < units_in_supply(&released_report().snow_supply)
+    );
+}
+
+/// Checks that snow is really applied. The depots are removed because they are spaced to hide its
+/// effect.
+#[test]
+fn fewer_ground_units_are_in_supply_in_snow_than_in_the_initial_weather() {
+    let report = report_with_hexes(|hex| hex.depot_level = 0);
+    assert!(units_in_supply(&report.snow_supply) < units_in_supply(&report.initial_supply));
+}
+
+/// Finds a free hex of the USSR more than three hexes from every supply source, field
+/// headquarters, rail and road. Each hex off the road costs at least 15 of at most 100 supply, so
+/// less than 50 is left there.
+fn remote_soviet_hex(pack: &LoadedPack) -> HexCoord {
+    let all_hexes = hexes(pack);
+    let served = all_hexes
+        .iter()
+        .filter(|(_, hex)| is_supply_source(hex) || hex.rail || hex.road)
+        .map(|(coord, _)| *coord);
+    let headquarters = pack.bundle.oob.command_nodes.values();
+    let headquarters = headquarters.filter_map(|node| match node.kind {
+        CommandNodeKind::FieldHq { hex } => Some(hex),
+        _ => None,
+    });
+    let served: Vec<HexCoord> = served.chain(headquarters).collect();
+    let units = pack.bundle.oob.ground_units.values();
+    let occupied: BTreeSet<HexCoord> = units.map(|unit| unit.hex).collect();
+    all_hexes
+        .iter()
+        .filter(|(coord, hex)| {
+            hex.initial_owner == Some(major("ussr")) && !occupied.contains(coord)
+        })
+        .find(|(coord, _)| {
+            served
+                .iter()
+                .all(|source| hex_distance(*coord, *source) > 3)
+        })
+        .expect("the USSR has a remote hex")
+        .0
+}
+
+/// Tells whether a hex is a supply source for its owner.
+fn is_supply_source(hex: &HexDef) -> bool {
+    hex.city_name.is_some() || hex.victory_points > 0 || hex.port_level > 0 || hex.depot_level > 0
+}
+
+/// Checks that the count follows each unit: one that leaves its source for the wilds is lost.
+#[test]
+fn moving_one_unit_out_of_supply_lowers_its_powers_count_by_one() {
+    let mut pack = released_pack();
+    let remote_hex = remote_soviet_hex(&pack);
+    let map = pack.bundle.map.clone();
+    let units = pack.bundle.oob.ground_units.values_mut();
+    let supplied_unit = units
+        .filter(|unit| unit.owner_nation == major("ussr"))
+        .find(|unit| {
+            map.hex_at(unit.hex)
+                .is_some_and(|hex| is_supply_source(&hex))
+        })
+        .expect("the USSR has a unit on a supply source");
+    supplied_unit.hex = remote_hex;
+    let report = report_on(&pack).expect("the schema accepts the unit's new hex");
+    let soviet_units = |report: &StartPositionReport| report.initial_supply.ground_units["ussr"];
+    assert_eq!(
+        soviet_units(&report).in_supply + 1,
+        soviet_units(released_report()).in_supply
     );
 }
 
@@ -174,12 +249,7 @@ fn no_side_has_won_in_round_one() {
 /// Returns the report on a pack whose Axis powers start at war without any morale.
 fn report_on_a_collapsed_axis() -> StartPositionReport {
     let mut pack = released_pack();
-    for power in ["germany", "italy"] {
-        let axis_power = pack.bundle.factions.major_powers.get_mut(power);
-        let axis_power = axis_power.expect("the Axis power exists");
-        axis_power.initial_belligerent = true;
-        axis_power.initial_morale_bps = 0;
-    }
+    collapse_axis(&mut pack);
     report_on(&pack).expect("the schema accepts powers without morale")
 }
 

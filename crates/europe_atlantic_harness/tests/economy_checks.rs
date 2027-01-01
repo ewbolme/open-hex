@@ -4,10 +4,10 @@
 
 mod common;
 
-use common::{PackFault, assert_faults_are_found, edit_hex, minor, slug};
+use common::{PackFault, assert_faults_are_found, declare_false_neighbour, edit_hex, minor, slug};
 use europe_atlantic_harness::{AuthoringCheck, LoadedPack};
 use scenario_schema::{
-    ConvoyRouteDef, ConvoyRouteId, DecisionOptionDef, EventEffect, MaterialMap, SeaZoneId,
+    ConvoyRouteDef, ConvoyRouteId, DecisionOptionDef, EventEffect, HexCoord, MaterialMap,
 };
 
 /// Returns the convoy route whose identifier sorts first.
@@ -17,18 +17,10 @@ fn first_route(pack: &mut LoadedPack) -> (ConvoyRouteId, &mut ConvoyRouteDef) {
     (route_id.clone(), route)
 }
 
-/// Gives the origin port of a route to a nation that takes no part in it.
-fn give_origin_port_away(pack: &mut LoadedPack) -> String {
+/// Gives one port of a route to a nation that takes no part in the route.
+fn give_port_away(pack: &mut LoadedPack, port: fn(&ConvoyRouteDef) -> HexCoord) -> String {
     let (route_id, route) = first_route(pack);
-    let port = route.origin_port;
-    edit_hex(pack, port, |hex| hex.initial_owner = Some(minor("sweden")));
-    route_id.to_string()
-}
-
-/// Gives the destination port of a route to a nation that takes no part in it.
-fn give_destination_port_away(pack: &mut LoadedPack) -> String {
-    let (route_id, route) = first_route(pack);
-    let port = route.dest_port;
+    let port = port(route);
     edit_hex(pack, port, |hex| hex.initial_owner = Some(minor("sweden")));
     route_id.to_string()
 }
@@ -43,19 +35,8 @@ fn swap_ports(pack: &mut LoadedPack) -> String {
 /// Leads a route through a zone that is declared adjacent to its first zone but does not touch it.
 fn add_false_step(pack: &mut LoadedPack) -> String {
     let (route_id, route) = first_route(pack);
-    let first_zone: SeaZoneId = route.sea_zone_path[0].clone();
-    let sea_zones = &mut pack.bundle.map.sea_zones;
-    let stranger = sea_zones
-        .keys()
-        .find(|zone| {
-            **zone != first_zone && !sea_zones[&first_zone].adjacent_sea_zones.contains(*zone)
-        })
-        .expect("some zone is not adjacent to the first")
-        .clone();
-    for (zone, neighbour) in [(&first_zone, &stranger), (&stranger, &first_zone)] {
-        let definition = sea_zones.get_mut(zone).expect("the zone exists");
-        definition.adjacent_sea_zones.insert(neighbour.clone());
-    }
+    let first_zone = route.sea_zone_path[0].clone();
+    let stranger = declare_false_neighbour(pack, &first_zone);
     let (_, route) = first_route(pack);
     route.sea_zone_path = vec![first_zone, stranger];
     route_id.to_string()
@@ -65,11 +46,12 @@ fn add_false_step(pack: &mut LoadedPack) -> String {
 #[test]
 fn convoys_check_names_the_route_at_fault() {
     let faults: [PackFault; 4] = [
-        ("an origin port of another nation", give_origin_port_away),
-        (
-            "a destination port of another nation",
-            give_destination_port_away,
-        ),
+        ("an origin port of another nation", |pack| {
+            give_port_away(pack, |route| route.origin_port)
+        }),
+        ("a destination port of another nation", |pack| {
+            give_port_away(pack, |route| route.dest_port)
+        }),
         ("the ports in the wrong order", swap_ports),
         ("a step between zones that do not touch", add_false_step),
     ];
