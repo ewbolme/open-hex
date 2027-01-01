@@ -5,10 +5,158 @@ review_dispatch: "batch; peak 4/4; eligible 4; no shortfall (grouped delivery)"
 test_audit_verdict: CHANGES_REQUESTED
 compacted_agents: []
 unknown_compaction_agents: []
-clean_full_audited_files: [crates/europe_atlantic_harness/tests/calendar_sweep.rs, crates/europe_atlantic_harness/tests/command_checks.rs, crates/europe_atlantic_harness/tests/common/mod.rs, crates/europe_atlantic_harness/tests/common/named_places.rs, crates/europe_atlantic_harness/tests/common/scratch_directory.rs, crates/europe_atlantic_harness/tests/common/small_source.rs, crates/europe_atlantic_harness/tests/economy_checks.rs, crates/europe_atlantic_harness/tests/event_checks.rs, crates/europe_atlantic_harness/tests/hash_parity.rs, crates/europe_atlantic_harness/tests/map_checks.rs, crates/europe_atlantic_harness/tests/map_derivation.rs, crates/europe_atlantic_harness/tests/map_source_parsing.rs, crates/europe_atlantic_harness/tests/pack_files.rs, crates/europe_atlantic_harness/tests/projection.rs, crates/europe_atlantic_harness/tests/regenerate_map.rs, crates/europe_atlantic_harness/tests/released_content.rs, crates/europe_atlantic_harness/tests/released_map.rs, crates/europe_atlantic_harness/tests/scope_checks.rs, crates/europe_atlantic_harness/tests/sound_pack_checks.rs, crates/europe_atlantic_harness/tests/start_position.rs, crates/europe_atlantic_harness/tests/text_and_licence_checks.rs, crates/europe_atlantic_harness/tests/victory_checks.rs]
+clean_full_audited_files: [crates/europe_atlantic_harness/tests/calendar_sweep.rs, crates/europe_atlantic_harness/tests/common/mod.rs, crates/europe_atlantic_harness/tests/common/scratch_directory.rs, crates/europe_atlantic_harness/tests/map_checks.rs, crates/europe_atlantic_harness/tests/regenerate_map.rs, crates/europe_atlantic_harness/tests/released_map.rs, crates/europe_atlantic_harness/tests/scope_checks.rs, crates/europe_atlantic_harness/tests/start_position.rs, crates/europe_atlantic_harness/tests/text_and_licence_checks.rs]
 ---
 
-# Test Audit Report: europe_atlantic_scenario (iteration 1)
+# Test Audit Report: europe_atlantic_scenario (iteration 2)
+
+## Audit Summary (iteration 2)
+
+**Verdict: CHANGES_REQUESTED.** 1 Blocker, 2 Majors, 4 Nits.
+
+* All seven findings are in code that the test repair changed. None is an `[EARLIER-ROUND MISS]`, and there are no pre-existing observations, because every test file is new in this cut.
+* Of the 31 iteration 1 findings, 27 are resolved, 2 are partly resolved (`TEST-004`, `TEST-016`) and 2 rejections are honored (`TEST-008`, `TEST-025`).
+* This is a Pre-Green audit. The production files are stubs (apart from `run_regenerate_map`) and the pack does not exist, so every test is expected to fail. The review was static.
+* Reviewers dispatched: `test-rigor`, `test-maintainability`, `test-fidelity`, `practical-verification`. All four completed and reported `compacted: false`.
+* `test-rigor` and `test-fidelity` were requested with model `opus`, effort `medium`. The host reported no substitution.
+* `practical-verification` ran again because the build plan changed, and it passed the plan. None of the planned real-environment trials has been run yet.
+* Bookkeeping note from `practical-verification`, not counted as a finding: the disposition of `TEST-008` says the supply threshold is printed in the practical log, but the build plan does not list that step.
+* `eval-rigor`: `🟢 FAST_PASS: No eval files to audit`.
+* `🟢 FAST_PASS (Carryover)`: the unchanged files `common/small_source.rs`, `hash_parity.rs`, `projection.rs` and `sound_pack_checks.rs` are carried forward from iteration 1.
+* No spec conflict is escalated. `TEST-038` is tagged `SPEC_AMBIGUITY` but is a Nit.
+
+## Summary Index (iteration 2)
+
+Paths in this table are relative to `crates/europe_atlantic_harness/tests/`.
+
+| ID | Severity | Auditor(s) | Location | One-Line Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| TEST-032 | 🔴 Blocker | test-fidelity | `map_checks.rs:184-191` | Lake-port fixture usually builds a port beside the open sea. |
+| TEST-033 | 🟡 Major | test-rigor | `map_checks.rs:193-207` | Closed-water bay case proves nothing without a closed-water port. |
+| TEST-034 | 🟡 Major | test-maintainability | `calendar_sweep.rs:102-171` and others | Event and decision fixtures are copied across sibling test files. |
+| TEST-035 | 🟢 Nit | test-maintainability | `regenerate_map.rs:1` | Module doc line exceeds the style limit. |
+| TEST-036 | 🟢 Nit | test-rigor | `scope_checks.rs:152-304` | Some Scope clauses have no rejecting case. |
+| TEST-037 | 🟢 Nit | test-rigor | `released_map.rs:212, 236-239` | Lanzarote and Newfoundland ownership is still not pinned. |
+| TEST-038 | 🟢 Nit | test-fidelity | `released_content.rs:412-418` | Swedish deposit test pins a material name the design leaves open. |
+
+## Blockers (iteration 2)
+
+### [🔴 Blocker] TEST-032: The "port on a lake" fixture usually builds its port beside the open sea
+
+* **Location**: `crates/europe_atlantic_harness/tests/map_checks.rs:184-191` (`dig_lake_with_port`, used at line 214)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-fidelity`
+* **Verbatim Evidence**:
+  ```rust
+  let lake = inland_hex(pack, |hex| hex.port_level == 0);
+  flood(pack, lake, "hidden_lake");
+  let (shore, _) = neighbours(pack, lake)[0];
+  edit_hex(pack, shore, |hex| hex.port_level = 1);
+  ```
+* **What's Wrong**:
+  1. The fixture guarantees that the lake's neighbours are land. It does not guarantee that the chosen shore hex is away from the sea.
+  2. `inland_hex` returns the first match in row order from the north, and the first neighbour is the northern one. That northern hex was searched earlier and is land without a port, yet it was not chosen. So one of its own neighbours is sea or holds a port.
+  3. In the usual case that neighbour is open sea, and the new port reaches it directly. A correct Coast check then does not report the port, so `coast_check_names_the_port_or_zone_that_is_cut_off` fails against a compliant implementation.
+  4. If the chosen lake lies in row 0, there is no northern neighbour and the outcome depends on the map.
+  5. This fixture is part of the repair of `TEST-004`. `test-rigor` read that finding as resolved.
+* **How to Fix**:
+  1. Choose a lake whose neighbours are themselves inland, so that every hex within two steps is land. Any shore hex then touches only the lake.
+  2. Walk the neighbours instead of calling `hexes_near` for each candidate, because `hexes_near` scans the whole map. The other three cases in this test can stay as they are.
+
+## Majors (iteration 2)
+
+### [🟡 Major] TEST-033: The closed-water bay case is vacuous unless the pack happens to have a closed-water port
+
+* **Location**: `crates/europe_atlantic_harness/tests/map_checks.rs:193-207` (`dig_bay_of_a_closed_water`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+* **Verbatim Evidence**:
+  ```rust
+  /// Floods a hex of a closed water's shore. The new bay is not a closed water itself, and only the
+  /// ports of the closed water reach it, which do not count as open-sea ports.
+  fn dig_bay_of_a_closed_water(pack: &mut LoadedPack) -> String {
+      let closed_waters = released_source().closed_waters;
+  ```
+* **Coverage Gap**:
+  1. The case exists to prove the §2.5 rule that a port on a closed water does not count as an open-sea port.
+  2. The fixture neither creates such a port nor asserts that one exists, and no other test requires one. Without it no port reaches the bay, and the case repeats `dig_lake_without_port`.
+  3. A Coast check that counts closed-water ports when deciding which zones are reached still names `hidden_bay`. The shore is the first match in row order, so a port on the other closed water does not help.
+  4. `test-fidelity` read this fixture as sound. The finding is kept, because it concerns a defective check that would pass.
+* **Recommended Tests**:
+  1. After choosing `shore`, pick another land hex that touches the same closed zone and no open water, and set its `port_level` to 1 with `edit_hex`.
+  2. Then flood `shore` and expect `hidden_bay` as now.
+
+### [🟡 Major] TEST-034: Event and decision fixtures are copied across sibling test files
+
+* **Location**: in `crates/europe_atlantic_harness/tests/`: `calendar_sweep.rs:102-110, 152-171` (`plain_event`, `follow_up_rounds`); `event_checks.rs:75-84, 90-108` (`add_event`, `add_decision`); `text_and_licence_checks.rs:40-60` (`set_decision_text`); `scope_checks.rs:308-314` (`take_choice_away`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-maintainability`
+* **Verbatim Evidence** (`calendar_sweep.rs:154`, same closure at `event_checks.rs:90`):
+  ```rust
+  let option = |label: &str, effects| DecisionOptionDef {
+      label_key: label.to_owned(),
+      effects,
+  };
+  ```
+* **What's Wrong**:
+  1. `plain_event` builds the same four-field `DeclarativeEventDef` literal as `add_event`.
+  2. The two-option accept-or-decline `DecisionSpec` is now built three times, in `follow_up_rounds`, `add_decision` and `set_decision_text`.
+  3. The lookup for the first decision of the pack is the same in `take_choice_away` and `set_decision_text`.
+  4. This breaks the `AGENTS.md` rule "Code used by more than one module lives in a shared module. Never copy a helper."
+* **How to Fix**:
+  1. Move `plain_event(condition)` into `common/mod.rs`, and let `add_event` insert its result.
+  2. Add a shared `accept_or_decline(target, prompt, default_option, accept_effects, decline_label)` that builds the `DecisionSpec` for all three callers.
+  3. Add a shared `first_decision(pack)` for the two lookups.
+
+### Minor / Nit Findings (iteration 2)
+
+Paths are relative to `crates/europe_atlantic_harness/tests/`.
+
+| ID | Location | What's Wrong | How to Fix |
+| :--- | :--- | :--- | :--- |
+| TEST-035 | `regenerate_map.rs:1` | The module doc line is about 117 characters, over the Rust style limit of 100. | Wrap it onto two `//!` lines. |
+| TEST-036 | `scope_checks.rs:152-304` | No case covers the `naval unit types` or `materials` items, a second surface ship type, more than 8 theatres, a missing high command, a theatre without its commander, or the `uk`-`france` and `usa`-`uk` routes; "no Polish ship" and "no decision" test 0 against minimums of 2 and 3. Nit because `released_content.rs` still tests these rules on the released pack. | Add one table row per clause, and lower the two cases to 1 Polish ship and 2 decisions. |
+| TEST-037 | `released_map.rs:212, 236-239` | Rest of `TEST-016`: Lanzarote and Newfoundland can be ownerless with every test green (`test-fidelity` read `TEST-016` as resolved). | Add Lanzarote (about 29.0, -13.6) for `spain`, and central Newfoundland (about 48.5, -56.0) for `uk` through `american_block_position`. |
+| TEST-038 | `released_content.rs:412-418` | `SPEC_AMBIGUITY`: the Swedish deposit must yield a material with the word `iron`, but design §2.3.4 pins no material identifier. | Pin the identifier in the design, or keep the test and treat `iron` as a naming rule for the pack; add no synonyms. |
+
+### Prior-Finding Closure
+
+| Prior ID | Status | Evidence |
+| :--- | :--- | :--- |
+| TEST-001 | RESOLVED | The follow-up event fires only when the default option sets its flag. |
+| TEST-002 | RESOLVED | With depots removed, the snow count must be below the initial-weather count. |
+| TEST-003 | RESOLVED | Real adjacency is re-declared, so only connectivity is broken. |
+| TEST-004 | PARTIAL | The lake-port fixture is unsound (`TEST-032`); the bay case can be vacuous (`TEST-033`). |
+| TEST-005 | RESOLVED | Each Scope case compares the failing item exactly. |
+| TEST-006 | RESOLVED (modified scope) | Exit statuses and message are tested at library level; the binary is a hand trial. |
+| TEST-007 | RESOLVED (modified scope) | One unit moved out of supply lowers the count by one. |
+| TEST-008 | HONORED (REJECTED) | Not re-raised. |
+| TEST-009 | RESOLVED | Both adjacency faults are now two-sided. |
+| TEST-010 | RESOLVED (modified scope) | Rows added for early date, list cases and an accepted repeatable event. |
+| TEST-011 | RESOLVED | Already-won case added. The equality boundary was not; it was conditional on being one table row. |
+| TEST-012 | RESOLVED | The closed-water set must equal exactly the two named waters. |
+| TEST-013 | RESOLVED (modified scope) | Whole-word matching with short synonym lists. |
+| TEST-014 | RESOLVED (modified scope) | The aligning power must be `germany` or `italy`. |
+| TEST-015 | RESOLVED | The file list is read from disk, independently of the harness. |
+| TEST-016 | PARTIAL | New ownership probes added; Lanzarote and Newfoundland remain (`TEST-037`). |
+| TEST-017 | RESOLVED | Row-count and off-map rows added. |
+| TEST-018 | RESOLVED (modified scope) | Rows added per uncovered clause, with 121-byte rejects. |
+| TEST-019 | RESOLVED | The 120-byte fixture is now a complete, sound decision. |
+| TEST-020 | RESOLVED | Letter case and hyphens are ignored. |
+| TEST-021 | RESOLVED | `keep_matching`, `keep` and `pad` replace the copies. |
+| TEST-022 | RESOLVED | Sea zone helpers live once in `common/mod.rs`. |
+| TEST-023 | RESOLVED | Window edges are tested on both sides. |
+| TEST-024 | RESOLVED | The deposit's material is checked (see `TEST-038`). |
+| TEST-025 | HONORED (REJECTED) | Not re-raised. |
+| TEST-026 | RESOLVED | The old scratch directory is removed before creation. |
+| TEST-027 | RESOLVED | Build plan item 5 runs every README command from a scratch copy. |
+| TEST-028 | RESOLVED | One `give_port_away` takes the port selector. |
+| TEST-029 | RESOLVED | American places and block columns come from shared definitions. |
+| TEST-030 | RESOLVED (modified scope) | The table is now the `CONTENT_RULES` constant. |
+| TEST-031 | RESOLVED | The cited names now say what they hold or check. |
+
+---
+
+# Iteration 1 Record
+
+The findings below are kept as written in iteration 1. Their current status is in the Prior-Finding Closure table above, and they are not counted again.
 
 ## Audit Summary
 
