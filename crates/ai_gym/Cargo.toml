@@ -1,0 +1,23 @@
+[package]
+name = "ai_gym"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autobins = false
+
+[[bin]]
+name = "ai-gym"
+path = "src/bin/ai-gym.rs"
+
+# The crate is native only: on `wasm32` the library is empty and needs nothing.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+fog_of_war = { path = "../fog_of_war" }
+scenario_schema = { path = "../scenario_schema" }
+sim_core = { path = "../sim_core" }
+standard_ai = { path = "../standard_ai" }
+turn_engine = { path = "../turn_engine" }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }

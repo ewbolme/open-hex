@@ -1,0 +1,77 @@
+//! Competence measures of a record and the checks on them (design §2.3.2).
+#![expect(clippy::unimplemented, reason = "stub of the red phase")]
+
+use serde::{Deserialize, Serialize};
+use sim_core::MajorPowerId;
+
+use crate::error::GymError;
+use crate::expectations::CompetenceThresholds;
+use crate::record::GameRecord;
+
+/// Measures of one major power over one game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PowerCompetence {
+    /// The power.
+    pub major_power_id: MajorPowerId,
+    /// Enemy ground strength destroyed per own ground strength lost, in its own turns.
+    pub exchange_percent: Option<i64>,
+    /// Worst share of its ground strength lost in its own turns within ten rounds.
+    pub worst_ten_round_own_turn_loss_percent: Option<i64>,
+    /// Share of its industrial capacity it left unspent at war.
+    pub unspent_capacity_percent: Option<i64>,
+    /// Share of its ground attacks that an air wing could support.
+    pub supported_attack_percent: Option<i64>,
+    /// Share of its ground units that were idle in the rear at war.
+    pub rear_idle_ground_percent: Option<i64>,
+    /// Victory hexes it lost undefended while it had idle units in the rear.
+    pub victory_hexes_lost_undefended_with_rear_idle_units: u32,
+    /// Ground attacks it made.
+    pub ground_attacks: u32,
+    /// Rounds in which it was at war.
+    pub rounds_at_war: u32,
+    /// Rounds in which it had land contact.
+    pub rounds_with_land_contact: u32,
+    /// First round at war without land contact.
+    pub first_round_at_war_without_land_contact: Option<u32>,
+    /// First round with land contact after that one.
+    pub first_round_with_land_contact_after_that: Option<u32>,
+}
+
+/// Outcome of one check for one power.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompetenceResult {
+    /// The power.
+    pub major_power_id: MajorPowerId,
+    /// Name of the check.
+    pub check: String,
+    /// Whether it passed; means nothing when it does not apply.
+    pub passed: bool,
+    /// The measured value.
+    pub value: Option<i64>,
+    /// The threshold it was compared with.
+    pub limit: Option<i64>,
+    /// Whether the check could be made.
+    pub applies: bool,
+}
+
+/// Measures every major power of `record`.
+pub fn measure_competence(record: &GameRecord) -> Vec<PowerCompetence> {
+    let _ = record;
+    unimplemented!()
+}
+
+/// Applies every check to every major power of `record`.
+///
+/// # Errors
+///
+/// Returns `BadArguments` when the record was played with another `land_contact_reach` or
+/// `support_wing_min_ground_attack` than `thresholds` asks for.
+pub fn check_competence(
+    record: &GameRecord,
+    thresholds: &CompetenceThresholds,
+) -> Result<Vec<CompetenceResult>, GymError> {
+    let _ = (record, thresholds);
+    unimplemented!()
+}
