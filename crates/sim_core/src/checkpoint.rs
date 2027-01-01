@@ -828,12 +828,12 @@ fn validate_minor_nations_invariants(
             ));
         }
         if minor_definition.controlling_major_power.is_some()
-            && (minor_state.controlling_major_power != minor_definition.controlling_major_power
+            && (minor_state.controlling_major_power.is_none()
                 || minor_state.side_id != minor_definition.side_id)
         {
             return Err(SimError::new(
                 SimErrorCode::ImmutableSideViolation,
-                "pre-aligned minor nation controller and side_id are immutable",
+                "pre-aligned minor nation must remain aligned on its immutable side_id",
             ));
         }
         if let Some(alignment) = minor_state.alignment

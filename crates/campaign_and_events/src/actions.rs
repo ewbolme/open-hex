@@ -32,6 +32,13 @@ const MAX_ALIGNMENT_SPAN_BPS: i128 = 20_000;
 /// exact deducted `ic_spent` for `InfluenceMinor`, and ground-truth `DomainEvent`s in canonical
 /// execution order.
 ///
+/// # After This Call
+///
+/// When `RespondDecision` emits `DomainEvent::HexCaptured` (via `EventEffect::TransferHexes`),
+/// reconcile captured ports/airfields inside the same `FowSession::execute_action` closure
+/// (reading each hex's live post-pass owner if multiple effects touched the same hex) and trigger
+/// a supply recomputation—`FowSession::mutate_world` is unavailable during `Stage2Strategic`.
+///
 /// # Errors
 ///
 /// Returns [`CampaignError`] with zero `WorldState` mutation if the match has ended, the active
@@ -127,13 +134,32 @@ fn execute_declare_war_action(
                     "active power side is not a playable side",
                 )
             })?;
-        let opposing_controller = select_opposing_controller(world, active_playable_side)
-            .ok_or_else(|| {
-                CampaignError::new(
+        let target_capital_coord = match target {
+            NationId::Minor { id } => scenario
+                .minor_nation_defs()
+                .get(id)
+                .map(|definition| definition.capital_hex)
+                .ok_or_else(|| {
+                    CampaignError::new(
+                        CampaignErrorCode::PreconditionFailed,
+                        "neutral war target minor definition missing",
+                    )
+                })?,
+            NationId::Major { .. } => {
+                return Err(CampaignError::new(
                     CampaignErrorCode::PreconditionFailed,
-                    "no surviving opposing major power exists for neutral war target",
-                )
-            })?;
+                    "neutral war target must be an unaligned minor nation",
+                ));
+            }
+        };
+        let opposing_controller =
+            select_opposing_controller(world, active_playable_side, target_capital_coord)?
+                .ok_or_else(|| {
+                    CampaignError::new(
+                        CampaignErrorCode::PreconditionFailed,
+                        "no surviving opposing major power exists for neutral war target",
+                    )
+                })?;
         select_minor_target_command_node(world, &opposing_controller)?;
         if let NationId::Minor { id } = target {
             validate_minor_mobilization_roster(scenario, id)?;

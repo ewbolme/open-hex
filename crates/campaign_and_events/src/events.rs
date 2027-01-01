@@ -38,6 +38,16 @@ struct QueuedMobilization {
 /// Evaluates all eligible declarative campaign events in ascending `EventId` order, applying
 /// effects and registering non-capitulated decision prompts (`PHASE_CAMPAIGN_EVENTS`).
 ///
+/// # Cadence & After This Call
+///
+/// Events with `one_shot == false` fire on every invocation while their condition holds, so
+/// callers (`turn_engine`) must invoke this at a single deterministic cadence strictly *before*
+/// the target power's `Stage2Strategic` decision phase (before
+/// [`resolve_expired_pending_decisions`] runs). When `events` contains `DomainEvent::HexCaptured`,
+/// reconcile each captured port/airfield in the same closure using the hex's live post-pass owner
+/// and recompute supply. Check `world.turn_meta().victor` before chaining subsequent phases
+/// (since `EventEffect::TriggerVictory` causes later mutators to return `MatchEnded`).
+///
 /// # Errors
 ///
 /// Returns [`CampaignError`] with zero `WorldState` mutation if the match has ended or any
@@ -112,6 +122,13 @@ pub fn evaluate_campaign_events(
 /// Returns [`CampaignEventsReport`] with `triggered_events` and `registered_decisions` always
 /// empty, `resolved_decisions` listing resolved prompts in ascending `EventId` order, and
 /// `events` containing all ground-truth `DomainEvent`s emitted by their default options.
+///
+/// # Cadence & After This Call
+///
+/// Resolves every pending decision owned by `power` without an age check, so callers must invoke
+/// this strictly *after* `power`'s `Stage2Strategic` phase. Reconcile any emitted
+/// `DomainEvent::HexCaptured` facilities in the same closure (reading live post-pass hex owners),
+/// recompute supply, and check `world.turn_meta().victor` before chaining subsequent phases.
 ///
 /// # Errors
 ///
@@ -383,7 +400,19 @@ fn apply_declare_war_effect(
     let Some(aggressor_side) = resolve_playable_side(scenario, &aggressor_status.side_id) else {
         return Ok(());
     };
-    let Some(opposing_controller) = select_opposing_controller(world, aggressor_side) else {
+    let NationId::Minor { id: neutral_minor } = target else {
+        return Ok(());
+    };
+    let Some(target_capital_coord) = scenario
+        .minor_nation_defs()
+        .get(neutral_minor)
+        .map(|definition| definition.capital_hex)
+    else {
+        return Ok(());
+    };
+    let Some(opposing_controller) =
+        select_opposing_controller(world, aggressor_side, target_capital_coord)?
+    else {
         return Ok(());
     };
     execute_declare_war_transition(world, aggressor, target, Some(&opposing_controller), events)

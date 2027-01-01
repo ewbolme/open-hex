@@ -439,6 +439,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "naval_and_air_ops"
+version = "0.1.0"
+dependencies = [
+ "fog_of_war",
+ "ground_and_supply",
+ "scenario_schema",
+ "sim_core",
+ "thiserror",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

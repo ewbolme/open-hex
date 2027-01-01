@@ -19,6 +19,15 @@ use crate::types::VictoryOutcome;
 /// `None` to `Some`. Idempotent once `world.turn_meta().victor` is already declared, returning
 /// current active VP totals and an empty `events` vector without mutating `WorldState`.
 ///
+/// # Caller Ordering
+///
+/// Run facility reconciliation (`HexCaptured`) and production pruning (`NationCapitulated`)
+/// before calling `evaluate_victory`, call `evaluate_victory(world, true)` while
+/// `world.turn_meta().turn` is still the round just completed (before `WorldState::advance_turn`),
+/// check `world.turn_meta().victor` between chained phases inside a closure, and skip
+/// `advance_turn` once a victor is set. For read-only scoreboard queries without mutating
+/// `WorldState`, call [`victory_points`].
+///
 /// # Errors
 ///
 /// Returns [`crate::CampaignErrorCode::SimCoreError`] if an underlying `sim_core` query or mutator fails.
@@ -26,7 +35,7 @@ pub fn evaluate_victory(
     world: &mut WorldState,
     is_end_of_round: bool,
 ) -> Result<VictoryOutcome, CampaignError> {
-    let (allies_vp, axis_vp) = compute_active_victory_points(world)?;
+    let (allies_vp, axis_vp) = victory_points(world)?;
 
     if let Some(existing_victor) = world.turn_meta().victor {
         return Ok(VictoryOutcome {
@@ -75,9 +84,17 @@ pub fn evaluate_victory(
     })
 }
 
-/// Sums controlled land-hex `victory_points` for active spawned Allies and Axis nations, clamped
-/// to `0..=MAX_JS_SAFE_INT` via checked `i128` arithmetic.
-fn compute_active_victory_points(world: &WorldState) -> Result<(i64, i64), CampaignError> {
+/// Computes read-only `(allies_vp, axis_vp)` victory-point totals controlled by active spawned
+/// Allies and Axis nations, clamped to `0..=MAX_JS_SAFE_INT` via checked `i128` arithmetic.
+///
+/// Safe to invoke mid-campaign or after a victor is declared without mutating `WorldState` or
+/// declaring a winner.
+///
+/// # Errors
+///
+/// Returns [`crate::CampaignErrorCode::SimCoreError`] if an underlying `sim_core` owner-slot
+/// lookup fails.
+pub fn victory_points(world: &WorldState) -> Result<(i64, i64), CampaignError> {
     let scenario = world.static_scenario();
     let static_hexes = scenario.static_hexes();
     let diplomacy = world.diplomacy_weather();
