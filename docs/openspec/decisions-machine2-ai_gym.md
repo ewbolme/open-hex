@@ -120,3 +120,11 @@ No third swarm is planned: the remediation defines terms and outcomes and adds o
 * **Cut-local design amendments** (structure check exit 0): §2.6 names the keys of the identity file (`baseline_commit`, `entry_commit`, `paths_not_applied`), which closes TEST-042 without a test change and gives a program entry with an identity file beside it a defined form; §2.2.5 says an invalid pairing is marked with the words `proves nothing`, which closes TEST-046.
 * **Accepted, test repairs:** TEST-043 (blocker: one scratch repository for the three runs), TEST-044, TEST-045 (one table-driven check of margin, seed counts, incomplete games and game lines in text and Markdown), and the nits TEST-047, TEST-048, TEST-050, TEST-051, TEST-052.
 * TEST-049 is for the code: the builder clears the git location variables for its own calls.
+
+## DEC-M2-136 — Tests approved and locked; Confirmation 1 (Elephant decisions)
+
+* Test audit iteration 3 on `88c6d47`: `APPROVED`, 0 blockers, 1 major, 5 nits (`ReviewDispatch: batch; peak 4/4; eligible 4; no shortfall`). All findings of iteration 2 are closed or deferred as decided.
+* The one major (TEST-053, self-play figures unchecked in text and Markdown) and the five nits (TEST-054 to TEST-058) were fixed by the Red worker before the lock. The Elephant checked the diff: no assertion was weakened (one exit-code assertion moved into a shared helper), and `cargo test -p ai_gym --no-fail-fast` gives 0 passed, 277 failed on the stubs. Checkpoint `1024121`. No further audit round, as the build procedure allows for a repair after an approval.
+* **Confirmation 1: proceed to implementation.** Elephant decision, never human approval.
+* Test lock snapshot: 49 files, `LOCK_DIGEST` `c7c5f6ddef663f8946c07c8ddc5ca7a2855c998987fb37d86771ec4f43382116`, lock file `.test_lock_ai_gym.json`.
+* The production code is written by one Opus worker under the Elephant's brief and is then reviewed, verified and tried on the real pack by the Elephant, who stays answerable for it.
