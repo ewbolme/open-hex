@@ -1,8 +1,9 @@
 //! Contract tests for `SaveContainer` validation steps 2–3 and 7–11: exact-match version matrix,
-//! streaming raw-JSON duplicate-key precedence, strict `deny_unknown_fields`, Step 8 unverified
-//! memory mirror preserving Step 9 `ScenarioMismatch`, Step 9 header-vs-body cross-checks, Step 10
-//! Turn-0 genesis anchor and checkpoint invariants, and Step 11 structural/cryptographic
-//! validation without `O(T)` `replay_steps` (`G-2`, `G-4`, `INV-1`, `INV-4`, `INV-5`).
+//! streaming raw-JSON duplicate-key precedence on headers and bodies, strict `deny_unknown_fields`
+//! across all wire structs, Step 8 unverified memory mirror preserving Step 9 `ScenarioMismatch`,
+//! Step 9 header-vs-body cross-checks, Step 10 Turn-0 genesis anchor and checkpoint invariants,
+//! and Step 11 structural/cryptographic validation without `O(T)` `replay_steps` (`G-2`, `G-4`,
+//! `INV-1`, `INV-3`, `INV-4`, `INV-5`).
 
 mod common;
 
@@ -10,8 +11,9 @@ use std::collections::BTreeSet;
 
 use common::{
     alternate_sandbox_bundle, build_synthetic_multi_turn_save, build_synthetic_turn_zero_save,
-    compute_expected_turn_chain_hash, make_raw_memory_envelope_json, mid_turn_victory_action,
-    mid_turn_victory_bundle, pack_raw_save_frame, repack_save_container, sandbox_bundle,
+    compress_raw_deflate_level_6, compute_expected_genesis_chain_hash,
+    make_raw_memory_envelope_json, mid_turn_victory_action, mid_turn_victory_bundle,
+    pack_raw_save_frame, recompute_save_chain_hashes, repack_save_container, sandbox_bundle,
     sha256_digest_hex, slug,
 };
 use match_protocol::{
@@ -21,47 +23,36 @@ use match_protocol::{
 use serde_json::{Value, json};
 use sim_core::{
     CombatSupportInput, DigestHex, GroundAction, HexCoord, HexId, MemoryBankKind, PlayableSide,
-    StaticScenario, TurnAction, WorldDynamicState, WorldState, WorldStateHash,
+    StaticScenario, TurnAction, WorldDynamicState, WorldState,
 };
 
-/// Verifies the exact v1 version matrix and raw-JSON streaming precedence across `SaveHeader`
-/// (duplicate-key shadowing without last-key-wins, malformed UTF-8/JSON fallthrough, future
-/// version + unknown field -> `IncompatibleVersion`, forbidden key + future version ->
-/// `CredentialRejected`) (`G-4`, `INV-4`).
+/// Verifies Step 3 exact-match version checks reject every incompatible header version field and
+/// conditional `memory_schema_version` with `IncompatibleVersion` (`G-4`, `INV-4`).
 #[test]
-fn save_header_version_matrix_and_streaming_precedence_enforce_exact_error_order() {
+fn save_header_version_matrix_rejects_incompatible_versions() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
     let (base_header, body_json, _) = build_synthetic_turn_zero_save(&scenario, "ver-matrix", 710);
 
     type HeaderMutation = fn(&mut Value);
-    let version_cases: [(&str, HeaderMutation, MatchProtocolErrorCode); 6] = [
-        (
-            "wrong_schema_version",
-            |header| header["schema_version"] = json!("2.0"),
-            MatchProtocolErrorCode::IncompatibleVersion,
-        ),
-        (
-            "wrong_protocol_version",
-            |header| header["protocol_version"] = json!("1.1"),
-            MatchProtocolErrorCode::IncompatibleVersion,
-        ),
-        (
-            "wrong_ruleset_version",
-            |header| header["ruleset_version"] = json!("0.9"),
-            MatchProtocolErrorCode::IncompatibleVersion,
-        ),
-        (
-            "wrong_canonical_hash_version",
-            |header| header["canonical_hash_version"] = json!("2.0"),
-            MatchProtocolErrorCode::IncompatibleVersion,
-        ),
+    let version_cases: [(&str, HeaderMutation); 6] = [
+        ("wrong_schema_version", |header| {
+            header["schema_version"] = json!("2.0");
+        }),
+        ("wrong_protocol_version", |header| {
+            header["protocol_version"] = json!("1.1");
+        }),
+        ("wrong_ruleset_version", |header| {
+            header["ruleset_version"] = json!("0.9");
+        }),
+        ("wrong_canonical_hash_version", |header| {
+            header["canonical_hash_version"] = json!("2.0");
+        }),
         (
             "missing_memory_schema_version_when_memories_present",
             |header| {
                 header["memory_envelope_count"] = json!(1);
                 header["memory_schema_version"] = Value::Null;
             },
-            MatchProtocolErrorCode::IncompatibleVersion,
         ),
         (
             "wrong_memory_schema_version_when_memories_present",
@@ -69,20 +60,31 @@ fn save_header_version_matrix_and_streaming_precedence_enforce_exact_error_order
                 header["memory_envelope_count"] = json!(1);
                 header["memory_schema_version"] = json!("2.0");
             },
-            MatchProtocolErrorCode::IncompatibleVersion,
         ),
     ];
 
-    for (case_label, mutate, expected_code) in version_cases {
+    for (case_label, mutate) in version_cases {
         let mut header_json = base_header.clone();
         mutate(&mut header_json);
         let framed = repack_save_container(&mut header_json, &body_json, false);
         let error = MatchSession::inspect_save_header(&framed)
             .expect_err("version mismatch must fail Step 3");
-        assert_eq!(error.code, expected_code, "{case_label}");
+        assert_eq!(
+            error.code,
+            MatchProtocolErrorCode::IncompatibleVersion,
+            "{case_label}"
+        );
     }
+}
 
-    // Future version paired with unknown field must return IncompatibleVersion (Step 3 < Step 4).
+/// Verifies Step 2–4 raw-JSON streaming precedence on `SaveHeader`: forbidden key beats future
+/// version, future version beats `deny_unknown_fields`, duplicate version keys are not shadowed,
+/// and malformed UTF-8/JSON falls through to `SerializationError` (`G-4`, `INV-3`, `INV-4`).
+#[test]
+fn save_header_streaming_precedence_handles_duplicate_keys_and_malformed_input() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (base_header, body_json, _) = build_synthetic_turn_zero_save(&scenario, "ver-prec", 710);
+
     let mut future_with_unknown = base_header.clone();
     future_with_unknown["protocol_version"] = json!("2.0");
     future_with_unknown["future_extension_flag"] = json!(true);
@@ -94,7 +96,6 @@ fn save_header_version_matrix_and_streaming_precedence_enforce_exact_error_order
         MatchProtocolErrorCode::IncompatibleVersion
     );
 
-    // Forbidden key paired with future version must return CredentialRejected (Step 2 < Step 3).
     let mut forbidden_and_future = base_header.clone();
     forbidden_and_future["protocol_version"] = json!("2.0");
     forbidden_and_future["apiKey"] = json!("redacted");
@@ -106,7 +107,6 @@ fn save_header_version_matrix_and_streaming_precedence_enforce_exact_error_order
         MatchProtocolErrorCode::CredentialRejected
     );
 
-    // Duplicate JSON key shadowing: first protocol_version is "2.0", second is "1.0".
     let valid_header_text = serde_json::to_string(&base_header).expect("valid header string");
     let shadowed_header = valid_header_text.replacen(
         r#""protocol_version":"1.0""#,
@@ -126,7 +126,6 @@ fn save_header_version_matrix_and_streaming_precedence_enforce_exact_error_order
         MatchProtocolErrorCode::IncompatibleVersion
     );
 
-    // Malformed UTF-8 and malformed JSON fall through raw scanners to SerializationError.
     let invalid_utf8_frame = pack_raw_save_frame(
         SAVE_CONTAINER_MAGIC,
         SAVE_FORMAT_VERSION,
@@ -153,10 +152,69 @@ fn save_header_version_matrix_and_streaming_precedence_enforce_exact_error_order
     );
 }
 
-/// Verifies strict `#[serde(deny_unknown_fields)]` rejects benign unknown keys across every wire
-/// struct (`SaveHeader`, `SaveBody`, `CommittedTurnRecord`, `RetainedCheckpoint`,
-/// `StaffDispatchRecord`, `DispatchProvenance`, `UnverifiedMemoryEnvelope`, `ProtocolReplayStep`)
-/// with `SerializationError` (`G-4`, `INV-4`).
+/// Verifies Step 7 streaming `SaveBody` key scanning catches nested and duplicate-key-shadowed
+/// forbidden keys as `CredentialRejected` ahead of Step 8 `deny_unknown_fields`, while malformed
+/// UTF-8 and truncated JSON `SaveBody` payloads fall through to `SerializationError` (`G-4`,
+/// `INV-3`, `INV-4`, `§2.4`).
+#[test]
+fn save_container_step_7_scans_body_keys_ahead_of_step_8_and_falls_through_on_malformed_json() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (base_header, base_body, _) = build_synthetic_turn_zero_save(&scenario, "step7-scan", 716);
+    let valid_body_text = serde_json::to_string(&base_body).expect("serialize base body");
+
+    let nested_forbidden_body = format!(
+        r#"{{"nested":[{{"x-api-key":"secret"}}],{}"#,
+        &valid_body_text[1..]
+    );
+    let duplicate_shadowed_body = format!(
+        r#"{{"shadow":{{"apiKey":"v"}},"shadow":{{"safe":"ok"}},{}"#,
+        &valid_body_text[1..]
+    );
+
+    let cases: [(&str, Vec<u8>, MatchProtocolErrorCode); 4] = [
+        (
+            "nested_forbidden_body_key",
+            nested_forbidden_body.into_bytes(),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+        (
+            "duplicate_shadowed_forbidden_body_key",
+            duplicate_shadowed_body.into_bytes(),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+        (
+            "malformed_utf8_body",
+            vec![0xFF, 0xFE, 0xFD],
+            MatchProtocolErrorCode::SerializationError,
+        ),
+        (
+            "truncated_json_body",
+            b"{\"turn_records\":[".to_vec(),
+            MatchProtocolErrorCode::SerializationError,
+        ),
+    ];
+
+    for (case_label, plain_body_bytes, expected_code) in cases {
+        let compressed = compress_raw_deflate_level_6(&plain_body_bytes);
+        let mut header_json = base_header.clone();
+        header_json["body_sha256"] = Value::String(sha256_digest_hex(&compressed).to_hex());
+        let header_bytes = serde_json::to_vec(&header_json).expect("header bytes");
+        let frame = pack_raw_save_frame(
+            SAVE_CONTAINER_MAGIC,
+            SAVE_FORMAT_VERSION,
+            &header_bytes,
+            &compressed,
+        );
+        let error = MatchSession::from_save_bytes(scenario.clone(), &frame)
+            .expect_err("Step 7/8 invalid SaveBody must fail");
+        assert_eq!(error.code, expected_code, "{case_label}");
+    }
+}
+
+/// Verifies strict `#[serde(deny_unknown_fields)]` rejects benign unknown keys across every save
+/// wire struct (`SaveHeader`, `SaveBody`, `CommittedTurnRecord`, `ProtocolReplayStep`,
+/// `RetainedCheckpoint`, outer `StaffDispatchRecord`, inner `DispatchProvenance`, and
+/// `UnverifiedMemoryEnvelope`) with `SerializationError` (`G-4`, `INV-4`).
 #[test]
 fn unknown_benign_fields_rejected_across_every_save_wire_struct() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
@@ -167,66 +225,92 @@ fn unknown_benign_fields_rejected_across_every_save_wire_struct() {
         &[("turn-1-key", vec![ProtocolReplayStep::EndTurn {}])],
     );
 
-    type SavePairMutation = fn(&mut Value, &mut Value);
-    let cases: [(&str, SavePairMutation); 7] = [
-        ("save_header", |header, _| header["benign_extra"] = json!(1)),
-        ("save_body", |_, body| body["benign_extra"] = json!(1)),
-        ("committed_turn_record", |_, body| {
-            body["turn_records"][0]["benign_extra"] = json!(1)
-        }),
-        ("protocol_replay_step", |_, body| {
-            body["turn_records"][0]["steps"][0]["benign_extra"] = json!(1)
-        }),
-        ("retained_checkpoint", |_, body| {
-            body["checkpoints"][0]["benign_extra"] = json!(1)
-        }),
-        ("staff_dispatch_and_provenance", |header, body| {
-            header["retained_dispatch_count"] = json!(1);
-            body["staff_dispatches"] = json!([{
-                "sequence": 1,
-                "turn_seq": 1,
-                "campaign_turn": 1,
-                "side_id": "allies",
-                "major_power_id": "uk",
-                "role_id": "uk_high_command",
-                "stage_id": "stage_strategic",
-                "summary_text": "Hold",
-                "provenance": {
-                    "provider_id": "local",
-                    "model_id": "v1",
-                    "prompt_static_hash": "11".repeat(32),
-                    "schema_hash": "22".repeat(32),
-                    "input_tokens": 1,
-                    "output_tokens": 1,
-                    "cached_input_tokens": 0,
-                    "attempts": 1,
-                    "fallback_used": false,
-                    "fallback_cause": null,
-                    "benign_extra": true
-                }
-            }]);
-        }),
-        ("unverified_memory_envelope", |header, body| {
-            header["memory_envelope_count"] = json!(1);
-            header["memory_schema_version"] = json!("1.0");
-            let mut raw_memory = make_raw_memory_envelope_json(
-                "1.0",
-                "allies",
-                "uk",
-                1,
-                MemoryBankKind::Intel,
-                "{}",
-                sha256_digest_hex(b"{}"),
-            );
-            raw_memory["benign_extra"] = json!(1);
-            body["memory_envelopes"] = json!([raw_memory]);
-        }),
-    ];
+    let make_dispatch_json = || {
+        json!({
+            "sequence": 1,
+            "turn_seq": 1,
+            "campaign_turn": 1,
+            "side_id": "allies",
+            "major_power_id": "uk",
+            "role_id": "uk_high_command",
+            "stage_id": "stage_strategic",
+            "summary_text": "Hold",
+            "provenance": {
+                "provider_id": "local",
+                "model_id": "v1",
+                "prompt_static_hash": "11".repeat(32),
+                "schema_hash": "22".repeat(32),
+                "input_tokens": 1,
+                "output_tokens": 1,
+                "cached_input_tokens": 0,
+                "attempts": 1,
+                "fallback_used": false,
+                "fallback_cause": null
+            }
+        })
+    };
 
-    for (case_label, mutate) in cases {
+    let mut outer_dispatch = make_dispatch_json();
+    outer_dispatch["benign_extra"] = json!(true);
+    let mut inner_provenance = make_dispatch_json();
+    inner_provenance["provenance"]["benign_extra"] = json!(true);
+
+    let mut raw_memory = make_raw_memory_envelope_json(
+        "1.0",
+        "allies",
+        "uk",
+        1,
+        MemoryBankKind::Intel,
+        "{}",
+        sha256_digest_hex(b"{}"),
+    );
+    raw_memory["benign_extra"] = json!(1);
+
+    let mut case_pairs: Vec<(&str, Value, Value)> = Vec::new();
+    let push_mutated = |list: &mut Vec<(&str, Value, Value)>,
+                        label: &'static str,
+                        edit: fn(&mut Value, &mut Value)| {
         let mut header_json = base_header.clone();
         let mut body_json = base_body.clone();
-        mutate(&mut header_json, &mut body_json);
+        edit(&mut header_json, &mut body_json);
+        list.push((label, header_json, body_json));
+    };
+
+    push_mutated(&mut case_pairs, "save_header", |header, _| {
+        header["benign_extra"] = json!(1);
+    });
+    push_mutated(&mut case_pairs, "save_body", |_, body| {
+        body["benign_extra"] = json!(1);
+    });
+    push_mutated(&mut case_pairs, "committed_turn_record", |_, body| {
+        body["turn_records"][0]["benign_extra"] = json!(1);
+    });
+    push_mutated(&mut case_pairs, "protocol_replay_step", |_, body| {
+        body["turn_records"][0]["steps"][0]["benign_extra"] = json!(1);
+    });
+    push_mutated(&mut case_pairs, "retained_checkpoint", |_, body| {
+        body["checkpoints"][0]["benign_extra"] = json!(1);
+    });
+
+    for (label, dispatch_value) in [
+        ("staff_dispatch_record", outer_dispatch),
+        ("dispatch_provenance", inner_provenance),
+    ] {
+        let mut header_json = base_header.clone();
+        let mut body_json = base_body.clone();
+        header_json["retained_dispatch_count"] = json!(1);
+        body_json["staff_dispatches"] = json!([dispatch_value]);
+        case_pairs.push((label, header_json, body_json));
+    }
+
+    let mut memory_header = base_header;
+    let mut memory_body = base_body;
+    memory_header["memory_envelope_count"] = json!(1);
+    memory_header["memory_schema_version"] = json!("1.0");
+    memory_body["memory_envelopes"] = json!([raw_memory]);
+    case_pairs.push(("unverified_memory_envelope", memory_header, memory_body));
+
+    for (case_label, mut header_json, body_json) in case_pairs {
         let framed = repack_save_container(&mut header_json, &body_json, true);
         let error = MatchSession::from_save_bytes(scenario.clone(), &framed)
             .expect_err("unknown benign field must fail strict deserialization");
@@ -268,7 +352,9 @@ fn step_8_unverified_memory_mirror_preserves_step_9_scenario_mismatch_precedence
 }
 
 /// Verifies Step 9 rejects every `SaveHeader`-vs-`SaveBody` cross-check mismatch with
-/// `InvalidFormat` (and wrong bundle hash with `ScenarioMismatch`) (`G-2`, `INV-4`).
+/// `InvalidFormat` (including unmasked interior non-ascending `[0, 1, 1, 3]`, memory count
+/// mismatch, and Turn-0 `latest_chain_hash` mismatch) and wrong bundle hash with
+/// `ScenarioMismatch` (`G-2`, `INV-4`).
 #[test]
 fn save_container_step_9_enforces_all_header_vs_body_cross_checks() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
@@ -276,11 +362,15 @@ fn save_container_step_9_enforces_all_header_vs_body_cross_checks() {
         &scenario,
         "step9-checks",
         713,
-        &[("turn-1-key", vec![ProtocolReplayStep::EndTurn {}])],
+        &[
+            ("turn-1-key", vec![ProtocolReplayStep::EndTurn {}]),
+            ("turn-2-key", vec![ProtocolReplayStep::EndTurn {}]),
+            ("turn-3-key", vec![ProtocolReplayStep::EndTurn {}]),
+        ],
     );
 
     type SavePairMutation = fn(&mut Value, &mut Value);
-    let cases: [(&str, SavePairMutation, MatchProtocolErrorCode); 9] = [
+    let cases: [(&str, SavePairMutation, MatchProtocolErrorCode); 10] = [
         (
             "wrong_scenario_bundle_hash",
             |header, _| header["scenario_bundle_hash"] = json!("9".repeat(64)),
@@ -302,10 +392,10 @@ fn save_container_step_9_enforces_all_header_vs_body_cross_checks() {
             MatchProtocolErrorCode::InvalidFormat,
         ),
         (
-            "checkpoints_not_strictly_ascending",
+            "checkpoints_not_strictly_ascending_with_valid_endpoints",
             |_, body| {
-                let first = body["checkpoints"][0].clone();
-                body["checkpoints"][1] = first;
+                let duplicate_turn_1 = body["checkpoints"][1].clone();
+                body["checkpoints"][2] = duplicate_turn_1;
             },
             MatchProtocolErrorCode::InvalidFormat,
         ),
@@ -317,6 +407,14 @@ fn save_container_step_9_enforces_all_header_vs_body_cross_checks() {
         (
             "staff_dispatches_len_mismatch",
             |header, _| header["retained_dispatch_count"] = json!(1),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "memory_envelopes_len_mismatch",
+            |header, _| {
+                header["memory_envelope_count"] = json!(1);
+                header["memory_schema_version"] = json!("1.0");
+            },
             MatchProtocolErrorCode::InvalidFormat,
         ),
         (
@@ -340,58 +438,186 @@ fn save_container_step_9_enforces_all_header_vs_body_cross_checks() {
             .expect_err("Step 9 mismatch must fail");
         assert_eq!(error.code, expected_code, "{case_label}");
     }
+
+    // Turn-0 latest_chain_hash disagreeing with computed genesis chain_hash fails Step 9.
+    let (mut turn_zero_header, turn_zero_body, _) =
+        build_synthetic_turn_zero_save(&scenario, "step9-t0-chain", 713);
+    turn_zero_header["latest_chain_hash"] = json!("f".repeat(64));
+    let framed_turn_zero = repack_save_container(&mut turn_zero_header, &turn_zero_body, true);
+    assert_eq!(
+        MatchSession::from_save_bytes(scenario, &framed_turn_zero)
+            .expect_err("Turn-0 latest_chain_hash mismatch must fail Step 9")
+            .code,
+        MatchProtocolErrorCode::InvalidFormat
+    );
 }
 
-/// Verifies Step 10 enforces Turn-0 genesis anchor, `WorldState::from_checkpoint` verification,
-/// bidirectional `header.victor` vs `latest_checkpoint_world.turn_meta().victor` matching (including
-/// forged `header.victor = Some(...)` omitting trailing `EndTurn`), and interior-checkpoint
-/// invariants (`combat_support.is_none()`, interior `victor.is_none()`, `!active_power.capitulated`,
-/// non-decreasing `campaign_turn` and `action_seq`) (`G-2`, `INV-1`, `INV-5`).
+/// Verifies Step 10 Turn-0 genesis anchor rejects a self-consistent forged Turn-0 checkpoint
+/// (passing Steps 1–9 and `WorldState::from_checkpoint`) with `StateHashMismatch` (`G-2`, `INV-1`,
+/// `§2.4`).
 #[test]
-fn save_container_step_10_validates_genesis_anchor_victor_and_checkpoint_invariants() {
+fn save_container_step_10_rejects_forged_turn_zero_genesis_anchor() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (mut forged_header, mut forged_body, _) =
+        build_synthetic_turn_zero_save(&scenario, "forged-genesis", 714);
+
+    let mut forged_dynamic: WorldDynamicState =
+        serde_json::from_value(forged_body["checkpoints"][0]["dynamic_state"].clone())
+            .expect("decode Turn-0 dynamic state");
+    forged_dynamic
+        .economy
+        .stockpiles
+        .get_mut("uk")
+        .expect("uk stockpile")
+        .fuel += 1;
+    let forged_world = WorldState::from_checkpoint(scenario.clone(), forged_dynamic.clone())
+        .expect("mutated Turn-0 checkpoint must still pass WorldState::from_checkpoint");
+    let forged_valid_hash = forged_world.compute_hash();
+    let forged_genesis_chain = compute_expected_genesis_chain_hash(
+        scenario.bundle_hash(),
+        "forged-genesis",
+        714,
+        forged_valid_hash,
+    );
+
+    forged_header["initial_state_hash"] = json!(forged_valid_hash);
+    forged_header["latest_state_hash"] = json!(forged_valid_hash);
+    forged_header["latest_chain_hash"] = json!(forged_genesis_chain);
+    forged_body["checkpoints"][0]["state_hash"] = json!(forged_valid_hash);
+    forged_body["checkpoints"][0]["dynamic_state"] =
+        serde_json::to_value(&forged_dynamic).expect("encode forged dynamic state");
+    let framed = repack_save_container(&mut forged_header, &forged_body, true);
+
+    let error = MatchSession::from_save_bytes(scenario, &framed)
+        .expect_err("self-consistent forged Turn-0 checkpoint must fail Step 10 genesis anchor");
+    assert_eq!(error.code, MatchProtocolErrorCode::StateHashMismatch);
+}
+
+/// Verifies Step 10 `WorldState::from_checkpoint` verification rejects tampered checkpoint state
+/// hashes (`StateHashMismatch`), checkpoint-vs-record `expected_hash` mismatches
+/// (`StateHashMismatch`), mismatched `match_seed` (`InvalidFormat`), and structurally invalid
+/// `WorldDynamicState` (`InvalidFormat`) (`G-2`, `INV-5`, `§2.4`).
+#[test]
+fn save_container_step_10_validates_checkpoint_hashes_seed_and_from_checkpoint_invariants() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
     let (base_header, base_body, _) = build_synthetic_multi_turn_save(
         &scenario,
-        "step10-checks",
-        714,
+        "step10-from-cp",
+        717,
         &[
             ("turn-1-key", vec![ProtocolReplayStep::EndTurn {}]),
             ("turn-2-key", vec![ProtocolReplayStep::EndTurn {}]),
         ],
     );
 
-    // 1. Forged Turn-0 genesis anchor (header.initial_state_hash disagrees with fresh TurnEngine).
-    let (mut forged_genesis_header, mut forged_genesis_body, _) =
-        build_synthetic_turn_zero_save(&scenario, "forged-genesis", 714);
-    let fake_hash = "ab".repeat(32);
-    forged_genesis_header["initial_state_hash"] = json!(fake_hash);
-    forged_genesis_header["latest_state_hash"] = json!(fake_hash);
-    forged_genesis_body["checkpoints"][0]["state_hash"] = json!(fake_hash);
-    let forged_genesis_frame =
-        repack_save_container(&mut forged_genesis_header, &forged_genesis_body, true);
+    // 1. Interior checkpoint dynamic_state tampered without updating cp.state_hash -> StateHashMismatch.
+    let mut tampered_dynamic_header = base_header.clone();
+    let mut tampered_dynamic_body = base_body.clone();
+    tampered_dynamic_body["checkpoints"][1]["dynamic_state"]["economy"]["stockpiles"]["uk"]["fuel"] =
+        json!(999);
+    let tampered_dynamic_frame =
+        repack_save_container(&mut tampered_dynamic_header, &tampered_dynamic_body, true);
     assert_eq!(
-        MatchSession::from_save_bytes(scenario.clone(), &forged_genesis_frame)
-            .expect_err("forged Turn-0 genesis hash must fail")
+        MatchSession::from_save_bytes(scenario.clone(), &tampered_dynamic_frame)
+            .expect_err("interior checkpoint compute_hash mismatch must fail")
             .code,
         MatchProtocolErrorCode::StateHashMismatch
     );
 
-    // 2. Forged header.victor = Some("allies") with non-terminal latest checkpoint AND omitted
-    // trailing EndTurn on final record must fail at Step 10 with InvalidFormat.
-    let mut forged_victor_header = base_header.clone();
-    let mut forged_victor_body = base_body.clone();
+    // 2. Interior checkpoint self-consistent, but cp.state_hash != turn_records[0].post_state_hash.
+    let mut mismatched_expected_header = base_header.clone();
+    let mut mismatched_expected_body = base_body.clone();
+    let mut interior_dynamic: WorldDynamicState =
+        serde_json::from_value(mismatched_expected_body["checkpoints"][1]["dynamic_state"].clone())
+            .expect("decode interior dynamic state");
+    interior_dynamic
+        .economy
+        .stockpiles
+        .get_mut("uk")
+        .expect("uk")
+        .fuel += 1;
+    let interior_world = WorldState::from_checkpoint(scenario.clone(), interior_dynamic.clone())
+        .expect("valid interior checkpoint");
+    mismatched_expected_body["checkpoints"][1]["state_hash"] = json!(interior_world.compute_hash());
+    mismatched_expected_body["checkpoints"][1]["dynamic_state"] =
+        serde_json::to_value(&interior_dynamic).expect("encode");
+    let mismatched_expected_frame = repack_save_container(
+        &mut mismatched_expected_header,
+        &mismatched_expected_body,
+        true,
+    );
+    assert_eq!(
+        MatchSession::from_save_bytes(scenario.clone(), &mismatched_expected_frame)
+            .expect_err("interior checkpoint state_hash != expected_hash must fail")
+            .code,
+        MatchProtocolErrorCode::StateHashMismatch
+    );
+
+    // 3. Altered dynamic_state.turn_meta.match_seed with recomputed hashes -> InvalidFormat.
+    let mut wrong_seed_header = base_header.clone();
+    let mut wrong_seed_body = base_body.clone();
+    let mut wrong_seed_dynamic: WorldDynamicState =
+        serde_json::from_value(wrong_seed_body["checkpoints"][1]["dynamic_state"].clone())
+            .expect("decode interior dynamic state");
+    wrong_seed_dynamic.turn_meta.match_seed = 9999;
+    let wrong_seed_world =
+        WorldState::from_checkpoint(scenario.clone(), wrong_seed_dynamic.clone())
+            .expect("checkpoint with altered match_seed still parses");
+    let wrong_seed_hash = wrong_seed_world.compute_hash();
+    wrong_seed_body["checkpoints"][1]["state_hash"] = json!(wrong_seed_hash);
+    wrong_seed_body["checkpoints"][1]["dynamic_state"] =
+        serde_json::to_value(&wrong_seed_dynamic).expect("encode");
+    wrong_seed_body["turn_records"][0]["post_state_hash"] = json!(wrong_seed_hash);
+    wrong_seed_body["turn_records"][1]["prev_state_hash"] = json!(wrong_seed_hash);
+    recompute_save_chain_hashes(&mut wrong_seed_header, &mut wrong_seed_body);
+    let wrong_seed_frame = repack_save_container(&mut wrong_seed_header, &wrong_seed_body, true);
+    assert_eq!(
+        MatchSession::from_save_bytes(scenario.clone(), &wrong_seed_frame)
+            .expect_err("checkpoint match_seed mismatch must fail InvalidFormat")
+            .code,
+        MatchProtocolErrorCode::InvalidFormat
+    );
+
+    // 4. Structurally invalid dynamic_state (empty hexes) rejected by WorldState::from_checkpoint.
+    let mut broken_dynamic_header = base_header;
+    let mut broken_dynamic_body = base_body;
+    broken_dynamic_body["checkpoints"][1]["dynamic_state"]["hexes"] = json!([]);
+    let broken_dynamic_frame =
+        repack_save_container(&mut broken_dynamic_header, &broken_dynamic_body, true);
+    assert_eq!(
+        MatchSession::from_save_bytes(scenario, &broken_dynamic_frame)
+            .expect_err("structurally invalid WorldDynamicState must fail")
+            .code,
+        MatchProtocolErrorCode::InvalidFormat
+    );
+}
+
+/// Verifies Step 10 enforces bidirectional equality between `header.victor` and
+/// `latest_checkpoint_world.turn_meta().victor` (`InvalidFormat`), including forged
+/// `header.victor = Some(...)` omitting trailing `EndTurn` (`G-2`, `INV-4`).
+#[test]
+fn save_container_step_10_rejects_bidirectional_header_victor_mismatch() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (mut forged_victor_header, mut forged_victor_body, _) = build_synthetic_multi_turn_save(
+        &scenario,
+        "forged-victor",
+        714,
+        &[
+            ("turn-1-key", vec![ProtocolReplayStep::EndTurn {}]),
+            ("turn-2-key", vec![ProtocolReplayStep::EndTurn {}]),
+        ],
+    );
     forged_victor_header["victor"] = json!("allies");
     forged_victor_body["turn_records"][1]["steps"] = json!([{"kind": "begin_stage2"}]);
     let forged_victor_frame =
         repack_save_container(&mut forged_victor_header, &forged_victor_body, true);
     assert_eq!(
-        MatchSession::from_save_bytes(scenario.clone(), &forged_victor_frame)
+        MatchSession::from_save_bytes(scenario, &forged_victor_frame)
             .expect_err("forged header.victor mismatch must fail Step 10")
             .code,
         MatchProtocolErrorCode::InvalidFormat
     );
 
-    // 3. Reverse direction: terminal checkpoint with header.victor = null must fail InvalidFormat.
     let victory_scenario =
         StaticScenario::from_bundle(mid_turn_victory_bundle()).expect("victory scenario");
     let (mut missing_victor_header, missing_victor_body, _) = build_synthetic_multi_turn_save(
@@ -414,32 +640,23 @@ fn save_container_step_10_validates_genesis_anchor_victor_and_checkpoint_invaria
             .code,
         MatchProtocolErrorCode::InvalidFormat
     );
+}
 
-    // 4. Table-driven Step 10 checkpoint boundary invariants (recomputing hashes so Step 10
-    // reaches the exact boundary check cleanly).
-    let mutate_checkpoint_at =
-        |body: &mut Value,
-         header: &mut Value,
-         checkpoint_index: usize,
-         edit: &dyn Fn(&mut WorldDynamicState)| {
-            let mut dynamic: WorldDynamicState = serde_json::from_value(
-                body["checkpoints"][checkpoint_index]["dynamic_state"].clone(),
-            )
-            .expect("decode checkpoint dynamic state");
-            edit(&mut dynamic);
-            let restored = WorldState::from_checkpoint(scenario.clone(), dynamic.clone())
-                .expect("mutated checkpoint must still pass WorldState::from_checkpoint");
-            let updated_hash = restored.compute_hash();
-            body["checkpoints"][checkpoint_index]["state_hash"] = json!(updated_hash);
-            body["checkpoints"][checkpoint_index]["dynamic_state"] =
-                serde_json::to_value(&dynamic).expect("encode dynamic state");
-            if checkpoint_index >= 1 {
-                body["turn_records"][checkpoint_index - 1]["post_state_hash"] = json!(updated_hash);
-            }
-            if checkpoint_index == 2 {
-                header["latest_state_hash"] = json!(updated_hash);
-            }
-        };
+/// Verifies Step 10 rejects stale `combat_support`, interior `victor.is_some()`, capitulated
+/// active power while `victor.is_none()`, and decreasing `campaign_turn` or `action_seq` across
+/// retained checkpoints with `InvalidBoundary` (`G-2`, `INV-5`, `§2.4`).
+#[test]
+fn save_container_step_10_enforces_checkpoint_boundary_invariants() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (base_header, base_body, _) = build_synthetic_multi_turn_save(
+        &scenario,
+        "step10-boundaries",
+        714,
+        &[
+            ("turn-1-key", vec![ProtocolReplayStep::EndTurn {}]),
+            ("turn-2-key", vec![ProtocolReplayStep::EndTurn {}]),
+        ],
+    );
 
     type DynamicMutation = fn(&mut WorldDynamicState);
     let boundary_cases: [(&str, usize, DynamicMutation); 5] = [
@@ -456,7 +673,7 @@ fn save_container_step_10_validates_genesis_anchor_victor_and_checkpoint_invaria
             });
         }),
         ("victor_some_on_interior_checkpoint", 1, |dynamic| {
-            dynamic.turn_meta.victor = Some(PlayableSide::Allies)
+            dynamic.turn_meta.victor = Some(PlayableSide::Allies);
         }),
         ("capitulated_active_power_while_victor_none", 2, |dynamic| {
             let active_power_key = dynamic.turn_meta.active_power.as_str().to_owned();
@@ -470,17 +687,36 @@ fn save_container_step_10_validates_genesis_anchor_victor_and_checkpoint_invaria
         (
             "decreasing_campaign_turn_across_checkpoints",
             1,
-            |dynamic| dynamic.turn_meta.turn = 5,
+            |dynamic| {
+                dynamic.turn_meta.turn = 5;
+            },
         ),
         ("decreasing_action_seq_across_checkpoints", 1, |dynamic| {
-            dynamic.turn_meta.action_seq = 9
+            dynamic.turn_meta.action_seq = 9;
         }),
     ];
 
     for (case_label, checkpoint_index, edit) in boundary_cases {
         let mut header_json = base_header.clone();
         let mut body_json = base_body.clone();
-        mutate_checkpoint_at(&mut body_json, &mut header_json, checkpoint_index, &edit);
+        let mut dynamic: WorldDynamicState = serde_json::from_value(
+            body_json["checkpoints"][checkpoint_index]["dynamic_state"].clone(),
+        )
+        .expect("decode checkpoint dynamic state");
+        edit(&mut dynamic);
+        let restored = WorldState::from_checkpoint(scenario.clone(), dynamic.clone())
+            .expect("mutated checkpoint must still pass WorldState::from_checkpoint");
+        let updated_hash = restored.compute_hash();
+        body_json["checkpoints"][checkpoint_index]["state_hash"] = json!(updated_hash);
+        body_json["checkpoints"][checkpoint_index]["dynamic_state"] =
+            serde_json::to_value(&dynamic).expect("encode dynamic state");
+        if checkpoint_index >= 1 {
+            body_json["turn_records"][checkpoint_index - 1]["post_state_hash"] =
+                json!(updated_hash);
+        }
+        if checkpoint_index == 2 {
+            header_json["latest_state_hash"] = json!(updated_hash);
+        }
         let framed = repack_save_container(&mut header_json, &body_json, true);
         let error = MatchSession::from_save_bytes(scenario.clone(), &framed)
             .expect_err("Step 10 checkpoint boundary invariant must fail");
@@ -492,16 +728,14 @@ fn save_container_step_10_validates_genesis_anchor_victor_and_checkpoint_invaria
     }
 }
 
-/// Verifies Step 11 validates structural/cryptographic `turn_records` invariants without running
-/// `O(T)` `replay_steps` (so an unplayable action with valid hashes loads cleanly), and rejects
-/// invalid steps, metadata mismatches, bad historical `idempotency_key`s, and hash-chain breaks
-/// (`G-2`, `G-4`, `INV-1`, `INV-3`, `INV-4`).
+/// Verifies Step 11 does NOT execute `O(T)` `replay_steps` on load by loading a save whose
+/// interior turn contains an unplayable action paired with valid recomputed hashes (`G-2`, `§2.4`).
 #[test]
-fn save_container_step_11_validates_records_without_replay_and_rejects_corrupt_history() {
+fn save_container_step_11_loads_valid_hash_chain_without_executing_replay_steps() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
-    let (base_header, base_body, _) = build_synthetic_multi_turn_save(
+    let (mut header_json, mut body_json, _) = build_synthetic_multi_turn_save(
         &scenario,
-        "step11-checks",
+        "step11-no-replay",
         715,
         &[
             ("turn-1-key", vec![ProtocolReplayStep::EndTurn {}]),
@@ -509,10 +743,6 @@ fn save_container_step_11_validates_records_without_replay_and_rejects_corrupt_h
         ],
     );
 
-    // Proof that Step 11 does NOT run O(T) replay_steps: inject an illegal move step into Turn 1
-    // while recomputing Turn 1 and Turn 2 chain_hash so hashes remain cryptographically valid.
-    let mut non_replayed_header = base_header.clone();
-    let mut non_replayed_body = base_body.clone();
     let unplayable_steps = vec![
         ProtocolReplayStep::ApplyAction {
             action: TurnAction::Ground {
@@ -524,73 +754,55 @@ fn save_container_step_11_validates_records_without_replay_and_rejects_corrupt_h
         },
         ProtocolReplayStep::EndTurn {},
     ];
-    let recompute_chain = |header: &mut Value, body: &mut Value| {
-        let mut prev_chain = DigestHex::from_hex(
-            body["turn_records"][0]["prev_chain_hash"]
-                .as_str()
-                .expect("genesis chain"),
-        )
-        .expect("hex");
-        for index in 0..2 {
-            let record = &mut body["turn_records"][index];
-            record["prev_chain_hash"] = json!(prev_chain);
-            let turn_seq = record["turn_seq"].as_u64().expect("turn_seq") as u32;
-            let campaign_turn = record["campaign_turn"].as_u64().expect("campaign_turn") as u32;
-            let active_side: PlayableSide =
-                serde_json::from_value(record["active_side"].clone()).expect("active_side");
-            let active_power = slug(record["active_power"].as_str().expect("active_power"));
-            let idempotency_key = record["idempotency_key"]
-                .as_str()
-                .expect("idempotency_key")
-                .to_owned();
-            let prev_state =
-                WorldStateHash::from_hex(record["prev_state_hash"].as_str().expect("prev_state"))
-                    .expect("hex");
-            let post_state =
-                WorldStateHash::from_hex(record["post_state_hash"].as_str().expect("post_state"))
-                    .expect("hex");
-            let steps: Vec<ProtocolReplayStep> =
-                serde_json::from_value(record["steps"].clone()).expect("steps");
-            let next_chain = compute_expected_turn_chain_hash(
-                prev_chain,
-                turn_seq,
-                campaign_turn,
-                active_side,
-                &active_power,
-                &idempotency_key,
-                prev_state,
-                post_state,
-                &steps,
-            );
-            record["chain_hash"] = json!(next_chain);
-            prev_chain = next_chain;
-        }
-        header["latest_chain_hash"] = json!(prev_chain);
-    };
-
-    non_replayed_body["turn_records"][0]["steps"] =
+    body_json["turn_records"][0]["steps"] =
         serde_json::to_value(&unplayable_steps).expect("encode steps");
-    recompute_chain(&mut non_replayed_header, &mut non_replayed_body);
-    let non_replayed_frame =
-        repack_save_container(&mut non_replayed_header, &non_replayed_body, true);
-    let loaded_without_replay =
-        MatchSession::from_save_bytes(scenario.clone(), &non_replayed_frame)
-            .expect("Step 11 must NOT execute O(T) replay_steps on load");
-    assert_eq!(loaded_without_replay.current_turn_seq(), 2);
+    recompute_save_chain_hashes(&mut header_json, &mut body_json);
+    let framed = repack_save_container(&mut header_json, &body_json, true);
 
-    // Table-driven Step 11 rejections across structural, historical key, and chain checks.
+    let loaded_without_replay = MatchSession::from_save_bytes(scenario, &framed)
+        .expect("Step 11 must NOT execute O(T) replay_steps on load");
+    assert_eq!(loaded_without_replay.current_turn_seq(), 2);
+}
+
+/// Verifies Step 11 rejects structural step violations, unmasked record metadata violations
+/// (with interior checkpoints stripped so checkpoint-alignment cannot mask them), historical
+/// `idempotency_key` grammar/`CINV-3` errors, non-contiguous `turn_seq`, and broken hash chains
+/// (`G-2`, `G-4`, `INV-1`, `INV-3`, `INV-4`).
+#[test]
+fn save_container_step_11_rejects_structural_metadata_idempotency_and_chain_errors() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (full_header, full_body, _) = build_synthetic_multi_turn_save(
+        &scenario,
+        "step11-checks",
+        715,
+        &[
+            ("turn-1-key", vec![ProtocolReplayStep::EndTurn {}]),
+            ("turn-2-key", vec![ProtocolReplayStep::EndTurn {}]),
+            ("turn-3-key", vec![ProtocolReplayStep::EndTurn {}]),
+        ],
+    );
+
+    // Strip interior checkpoints [1, 2] so Turn 2 and Turn 3 metadata checks are not masked by
+    // Step 11's checkpoint-aligned pre-turn metadata check.
+    let mut stripped_header = full_header.clone();
+    let mut stripped_body = full_body.clone();
+    let checkpoint_0 = stripped_body["checkpoints"][0].clone();
+    let checkpoint_3 = stripped_body["checkpoints"][3].clone();
+    stripped_body["checkpoints"] = json!([checkpoint_0, checkpoint_3]);
+    stripped_header["retained_checkpoint_count"] = json!(2);
+
     type SavePairMutation = fn(&mut Value, &mut Value);
-    let cases: [(&str, SavePairMutation, bool, MatchProtocolErrorCode); 11] = [
+    let stripped_cases: [(&str, SavePairMutation, bool, MatchProtocolErrorCode); 13] = [
         (
             "empty_steps",
-            |_, body| body["turn_records"][0]["steps"] = json!([]),
+            |_, body| body["turn_records"][1]["steps"] = json!([]),
             true,
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
             "interior_end_turn",
             |_, body| {
-                body["turn_records"][0]["steps"] =
+                body["turn_records"][1]["steps"] =
                     json!([{"kind": "end_turn"}, {"kind": "end_turn"}]);
             },
             true,
@@ -598,33 +810,48 @@ fn save_container_step_11_validates_records_without_replay_and_rejects_corrupt_h
         ),
         (
             "missing_trailing_end_turn_on_interior_record",
-            |_, body| body["turn_records"][0]["steps"] = json!([{"kind": "begin_stage2"}]),
-            true,
-            MatchProtocolErrorCode::InvalidBoundary,
-        ),
-        (
-            "missing_trailing_end_turn_on_non_terminal_final_record",
             |_, body| body["turn_records"][1]["steps"] = json!([{"kind": "begin_stage2"}]),
             true,
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
-            "campaign_turn_zero",
-            |_, body| body["turn_records"][0]["campaign_turn"] = json!(0),
+            "missing_trailing_end_turn_on_non_terminal_final_record",
+            |_, body| body["turn_records"][2]["steps"] = json!([{"kind": "begin_stage2"}]),
             true,
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
-            "active_power_side_mismatch",
-            |_, body| body["turn_records"][0]["active_side"] = json!("axis"),
+            "unmasked_campaign_turn_zero",
+            |_, body| body["turn_records"][1]["campaign_turn"] = json!(0),
             true,
             MatchProtocolErrorCode::InvalidBoundary,
         ),
         (
-            "checkpoint_pre_turn_metadata_mismatch",
-            |_, body| body["turn_records"][1]["active_power"] = json!("uk"),
+            "unmasked_decreasing_campaign_turn",
+            |_, body| {
+                body["turn_records"][1]["campaign_turn"] = json!(2);
+                body["turn_records"][2]["campaign_turn"] = json!(1);
+            },
             true,
             MatchProtocolErrorCode::InvalidBoundary,
+        ),
+        (
+            "unmasked_unknown_active_power",
+            |_, body| body["turn_records"][1]["active_power"] = json!("atlantis"),
+            true,
+            MatchProtocolErrorCode::InvalidBoundary,
+        ),
+        (
+            "unmasked_active_power_immutable_side_mismatch",
+            |_, body| body["turn_records"][1]["active_side"] = json!("axis"),
+            true,
+            MatchProtocolErrorCode::InvalidBoundary,
+        ),
+        (
+            "non_contiguous_turn_seq",
+            |_, body| body["turn_records"][1]["turn_seq"] = json!(9),
+            true,
+            MatchProtocolErrorCode::InvalidFormat,
         ),
         (
             "historical_turn_record_invalid_idempotency_key_grammar",
@@ -652,16 +879,29 @@ fn save_container_step_11_validates_records_without_replay_and_rejects_corrupt_h
         ),
     ];
 
-    for (case_label, mutate, should_recompute_chain, expected_code) in cases {
-        let mut header_json = base_header.clone();
-        let mut body_json = base_body.clone();
+    for (case_label, mutate, should_recompute_chain, expected_code) in stripped_cases {
+        let mut header_json = stripped_header.clone();
+        let mut body_json = stripped_body.clone();
         mutate(&mut header_json, &mut body_json);
         if should_recompute_chain {
-            recompute_chain(&mut header_json, &mut body_json);
+            recompute_save_chain_hashes(&mut header_json, &mut body_json);
         }
         let framed = repack_save_container(&mut header_json, &body_json, true);
         let error = MatchSession::from_save_bytes(scenario.clone(), &framed)
             .expect_err("Step 11 violation must fail");
         assert_eq!(error.code, expected_code, "{case_label}");
     }
+
+    // Explicitly verify checkpoint-aligned pre-turn metadata check against retained checkpoint 1.
+    let mut aligned_header = full_header;
+    let mut aligned_body = full_body;
+    aligned_body["turn_records"][1]["active_power"] = json!("uk");
+    recompute_save_chain_hashes(&mut aligned_header, &mut aligned_body);
+    let aligned_frame = repack_save_container(&mut aligned_header, &aligned_body, true);
+    assert_eq!(
+        MatchSession::from_save_bytes(scenario, &aligned_frame)
+            .expect_err("checkpoint-aligned pre-turn metadata mismatch must fail")
+            .code,
+        MatchProtocolErrorCode::InvalidBoundary
+    );
 }

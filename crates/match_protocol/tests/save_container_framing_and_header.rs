@@ -1,7 +1,7 @@
 //! Contract tests for `OHSV` `SaveContainer` binary framing, `O(1)` uncompressed `SaveHeader`
 //! inspection, Step 1–6 error precedence, raw RFC 1951 DEFLATE (`Compression::new(6)`), trailing
 //! byte detection, decompression byte ceiling, and `Option<T>` explicit-`null` / absent decoding
-//! (`G-2`, `G-4`, `INV-4`).
+//! (`G-2`, `G-4`, `INV-3`, `INV-4`).
 
 mod common;
 
@@ -15,8 +15,8 @@ use common::{
 use flate2::Compression;
 use flate2::write::{GzEncoder, ZlibEncoder};
 use match_protocol::{
-    MAX_SAVE_HEADER_BYTES, MatchProtocolErrorCode, MatchSession, PROTOCOL_VERSION,
-    ProtocolReplayStep, SAVE_CONTAINER_MAGIC, SAVE_FORMAT_VERSION,
+    MAX_IDEMPOTENCY_KEY_BYTES, MAX_MATCH_ID_BYTES, MAX_SAVE_HEADER_BYTES, MatchProtocolErrorCode,
+    MatchSession, PROTOCOL_VERSION, ProtocolReplayStep, SAVE_CONTAINER_MAGIC, SAVE_FORMAT_VERSION,
 };
 use serde_json::{Value, json};
 use sim_core::{CANONICAL_HASH_VERSION, RULESET_VERSION, SCHEMA_VERSION, StaticScenario};
@@ -289,6 +289,63 @@ fn save_header_step_4_distinguishes_invalid_format_from_typed_digest_serializati
     }
 }
 
+/// Verifies Step 4 `inspect_save_header` enforces `match_id`/`idempotency_key` grammar and byte
+/// caps (`InvalidFormat`) as well as `CINV-3` secret/URL scanning (`CredentialRejected`) (`G-4`,
+/// `INV-3`, `§2.4`).
+#[test]
+fn save_header_step_4_rejects_bad_identifier_grammar_caps_and_cinv3_secrets() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (base_turn_one_header, base_turn_one_body, _) = build_synthetic_multi_turn_save(
+        &scenario,
+        "header-id-scan",
+        706,
+        &[("turn-1-key", vec![ProtocolReplayStep::EndTurn {}])],
+    );
+
+    type HeaderMutation = fn(&mut Value);
+    let cases: [(&str, HeaderMutation, MatchProtocolErrorCode); 6] = [
+        (
+            "match_id_with_space",
+            |header| header["match_id"] = json!("bad match id"),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "match_id_over_128_bytes",
+            |header| header["match_id"] = json!("m".repeat(MAX_MATCH_ID_BYTES + 1)),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "idempotency_key_with_space",
+            |header| header["idempotency_key"] = json!("bad key space"),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "idempotency_key_over_128_bytes",
+            |header| header["idempotency_key"] = json!("k".repeat(MAX_IDEMPOTENCY_KEY_BYTES + 1)),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "match_id_cinv3_secret_prefix",
+            |header| header["match_id"] = json!("sk-headerscan1"),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+        (
+            "idempotency_key_cinv3_url_scheme",
+            |header| header["idempotency_key"] = json!("https://relay.example/key"),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+    ];
+
+    for (case_label, mutate, expected_code) in cases {
+        let mut header_json = base_turn_one_header.clone();
+        mutate(&mut header_json);
+        let framed = repack_save_container(&mut header_json, &base_turn_one_body, false);
+        let error = MatchSession::inspect_save_header(&framed)
+            .expect_err("Step 4 header identifier or CINV-3 violation must fail");
+        assert_eq!(error.code, expected_code, "{case_label}");
+    }
+}
+
 /// Verifies Step 5 `body_sha256` runs before Step 6 decompression, and Step 6 rejects gzip/zlib
 /// wrappers and trailing post-DEFLATE bytes via `decoder.total_in()` with `CompressionError`
 /// (`G-2`, `INV-4`).
@@ -300,9 +357,7 @@ fn save_container_steps_5_and_6_verify_body_sha256_raw_deflate_and_trailing_byte
     let plain_body = serde_json::to_vec(&body_json).expect("plain body bytes");
     let valid_deflate = compress_raw_deflate_level_6(&plain_body);
 
-    // Step 5 precedes Step 6: corrupted non-DEFLATE body with mismatched body_sha256 returns
-    // HashChainCorrupted, not CompressionError.
-    let mut wrong_sha_header = base_header.clone();
+    let mut wrong_sha_header = base_header;
     let wrong_sha_header_bytes = serde_json::to_vec(&wrong_sha_header).expect("header bytes");
     let wrong_sha_frame = pack_raw_save_frame(
         SAVE_CONTAINER_MAGIC,
@@ -374,7 +429,6 @@ fn save_container_step_6_rejects_deflate_stream_exceeding_256_mib_ceiling() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
     let (mut header_json, _, _) = build_synthetic_turn_zero_save(&scenario, "deflate-bomb", 705);
 
-    // Stream 256 MiB + 1 byte of ASCII spaces through raw DEFLATE (compresses to ~260 KiB).
     let chunk = vec![b' '; 1_048_576];
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::new(6));
     let full_chunks = MAX_SAVE_BODY_UNCOMPRESSED_BYTES / chunk.len();

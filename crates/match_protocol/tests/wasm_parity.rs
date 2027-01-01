@@ -13,8 +13,8 @@ use common::{
     repack_save_container, sandbox_bundle, sha256_digest_hex,
 };
 use match_protocol::{
-    CommittedTurnRecord, ImportBundleOutcome, MatchSession, ProtocolReplayStep, ReplaySession,
-    StaffDispatchRecord,
+    CommittedTurnRecord, DEFAULT_REPLAY_CACHE_BYTES, ImportBundleOutcome, MatchSession,
+    ProtocolReplayStep, ReplaySession, StaffDispatchRecord,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -65,6 +65,20 @@ const EXPECTED_MULTI_DOMAIN_FINAL_CHAIN_HASH_HEX: &str =
 const EXPECTED_MULTI_DOMAIN_BODY_SHA256_HEX: &str =
     "76129ce3ed301c65275c8a91e0ef3227c6cbc4c6d4b562e4be039da150a8c0f9";
 
+/// Pinned canonical UTF-8 JSON snapshot byte sizes (`turn_seq = 0..=4`) for the `sandbox_bundle()`
+/// `match_seed = 603` LRU parity fixture across native and `wasm32-unknown-unknown`.
+const EXPECTED_LRU_SNAPSHOT_BYTES: [u64; 5] = [18_433, 18_439, 18_446, 18_458, 18_459];
+
+/// Pinned canonical `WorldStateHash` hex digests (`turn_seq = 0..=4`) for the `sandbox_bundle()`
+/// `match_seed = 603` LRU parity fixture across native and `wasm32-unknown-unknown`.
+const EXPECTED_LRU_STATE_HASHES: [&str; 5] = [
+    "9975386a02407698f7e140613c73e4b3109a599630eed6eef4c559aba5da26df",
+    "5d3131fe26d8fa3b140de97425fabae8f3abf247ed2ceeb9be8f9356fcf0c7d7",
+    "8038838634e359b4ea7466b2a32e35ca2282220884f6a5060a7ea8e0e8ced90c",
+    "b39f0cb0d54485d198b52402e0960852c51ec05d8634bf8f06d89557dec45964",
+    "f403d9732479a36319ce607f9bb27c920e88390642a6c879cee06e0d93a39131",
+];
+
 /// Verifies bit-identical `SaveContainer` round-trip, `PbemTurnBundle` export/import,
 /// domain-tagged `chain_hash`, and `WorldStateHash` against pinned cross-architecture digests on
 /// native and `wasm32-unknown-unknown` (`G-1`, `INV-1`, `§4.3.1` #2).
@@ -79,7 +93,6 @@ fn wasm_save_container_pbem_and_hash_chain_match_pinned_native_digests() {
         ("turn-3", turns[2].clone()),
     ];
 
-    // Cross-check the independent TurnEngine reference oracle against pinned native literals.
     let (oracle_header, oracle_body_json, _) =
         build_synthetic_multi_turn_save(&scenario, "wasm-parity-602", 602, &keyed_turns);
     let typed_records: Vec<CommittedTurnRecord> =
@@ -128,13 +141,13 @@ fn wasm_save_container_pbem_and_hash_chain_match_pinned_native_digests() {
     let mut receiver =
         MatchSession::new(scenario.clone(), "wasm-parity-602", 602).expect("receiver session");
 
-    let mut expected_prev_chain = compute_expected_genesis_chain_hash(
+    let mut expected_previous_chain = compute_expected_genesis_chain_hash(
         scenario.bundle_hash(),
         "wasm-parity-602",
         602,
         sender.initial_state_hash(),
     );
-    let mut expected_prev_state = sender.initial_state_hash();
+    let mut expected_previous_state = sender.initial_state_hash();
 
     for (turn_index, (idempotency_key, steps)) in keyed_turns.iter().enumerate() {
         let turn_seq = (turn_index + 1) as u32;
@@ -145,13 +158,13 @@ fn wasm_save_container_pbem_and_hash_chain_match_pinned_native_digests() {
         apply_protocol_steps_on_session(&mut sender, steps);
         let (_, bundle) = sender.end_turn(*idempotency_key).expect("sender end_turn");
         let expected_chain = compute_expected_turn_chain_hash(
-            expected_prev_chain,
+            expected_previous_chain,
             turn_seq,
             campaign_turn,
             active_side,
             &active_power,
             idempotency_key,
-            expected_prev_state,
+            expected_previous_state,
             sender.state_hash(),
             steps,
         );
@@ -164,8 +177,8 @@ fn wasm_save_container_pbem_and_hash_chain_match_pinned_native_digests() {
                 .expect("import PBEM JSON"),
             ImportBundleOutcome::Applied
         );
-        expected_prev_chain = expected_chain;
-        expected_prev_state = sender.state_hash();
+        expected_previous_chain = expected_chain;
+        expected_previous_state = sender.state_hash();
     }
 
     assert_eq!(
@@ -199,9 +212,10 @@ fn wasm_save_container_pbem_and_hash_chain_match_pinned_native_digests() {
     );
 }
 
-/// Verifies bit-identical constrained-budget non-evicting endpoint-first seeding and target-only
-/// unified LRU eviction parity on native and `wasm32-unknown-unknown` (`G-1`, `G-6`, `INV-1`,
-/// `§4.3.1` #2).
+/// Verifies bit-identical constrained-budget non-evicting endpoint-first seeding, reverse-priority
+/// initial recency (`4 > 0 > 2`), and target-only unified LRU eviction parity against pinned
+/// native byte sizes and `WorldStateHash` digests on native and `wasm32-unknown-unknown` (`G-1`,
+/// `G-6`, `INV-1`, `§4.3.1` #2).
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn wasm_replay_session_constrained_lru_eviction_matches_native_parity() {
@@ -212,61 +226,131 @@ fn wasm_replay_session_constrained_lru_eviction_matches_native_parity() {
         ("p3", vec![ProtocolReplayStep::EndTurn {}]),
         ("p4", vec![ProtocolReplayStep::EndTurn {}]),
     ];
-    let (mut header_json, mut body_json, _) =
+    let (mut header_json, mut body_json, full_save) =
         build_synthetic_multi_turn_save(&scenario, "wasm-lru-parity", 603, &turns);
 
-    // Keep checkpoints [0, 2, 4] and pin exact snapshot JSON byte lengths for cross-target parity.
-    let cp0 = body_json["checkpoints"][0].clone();
-    let cp2 = body_json["checkpoints"][2].clone();
-    let cp4 = body_json["checkpoints"][4].clone();
-    let turn0_bytes = measure_dynamic_state_json_bytes(&cp0["dynamic_state"]);
-    let turn2_bytes = measure_dynamic_state_json_bytes(&cp2["dynamic_state"]);
-    let turn4_bytes = measure_dynamic_state_json_bytes(&cp4["dynamic_state"]);
-    let turn3_bytes =
-        measure_dynamic_state_json_bytes(&body_json["checkpoints"][3]["dynamic_state"]);
-    let expected_turn3_hash = body_json["checkpoints"][3]["state_hash"]
-        .as_str()
-        .expect("turn 3 hash")
-        .to_owned();
-    let expected_turn4_hash = cp4["state_hash"].as_str().expect("turn 4 hash").to_owned();
+    // Cross-check runtime oracle byte counts and state hashes against pinned native constants.
+    let actual_sizes: [u64; 5] = std::array::from_fn(|index| {
+        measure_dynamic_state_json_bytes(&body_json["checkpoints"][index]["dynamic_state"])
+    });
+    let actual_hashes: Vec<&str> = (0..5)
+        .map(|index| {
+            body_json["checkpoints"][index]["state_hash"]
+                .as_str()
+                .expect("state_hash")
+        })
+        .collect();
+    assert_eq!(actual_sizes, EXPECTED_LRU_SNAPSHOT_BYTES);
+    assert_eq!(actual_hashes.as_slice(), &EXPECTED_LRU_STATE_HASHES);
 
-    body_json["checkpoints"] = json!([cp0, cp2, cp4]);
-    header_json["retained_checkpoint_count"] = json!(3);
-    let save_bytes = repack_save_container(&mut header_json, &body_json, true);
+    let [
+        turn0_bytes,
+        turn1_bytes,
+        turn2_bytes,
+        turn3_bytes,
+        turn4_bytes,
+    ] = EXPECTED_LRU_SNAPSHOT_BYTES;
 
-    // Budget admits 0, 4, 2 (exact sum + 64 bytes) -> initial recency 4 > 0 > 2.
-    let constrained_budget = turn0_bytes + turn2_bytes + turn4_bytes + 64;
-    let mut replay = ReplaySession::from_save_bytes(scenario, &save_bytes, constrained_budget)
-        .expect("open constrained replay");
-
-    let initial_stats = replay.cache_stats();
-    assert_eq!(initial_stats.entries, 3);
+    // 1. Endpoint-first constrained seeding on 5-checkpoint save [0, 1, 2, 3, 4] with 2-entry cap.
+    let two_entry_budget = turn0_bytes + turn4_bytes;
+    assert!(two_entry_budget < turn0_bytes + turn1_bytes + turn4_bytes);
+    let mut endpoint_replay =
+        ReplaySession::from_save_bytes(scenario.clone(), &full_save, two_entry_budget)
+            .expect("open 2-entry endpoint replay");
+    assert_eq!(endpoint_replay.cache_stats().entries, 2);
+    assert_eq!(endpoint_replay.cache_stats().cached_bytes, two_entry_budget);
+    endpoint_replay.jump_to_turn(4).expect("4 must hit");
     assert_eq!(
-        initial_stats.cached_bytes,
-        turn0_bytes + turn2_bytes + turn4_bytes
+        endpoint_replay.state_hash().to_hex(),
+        EXPECTED_LRU_STATE_HASHES[4]
     );
-    assert_eq!(initial_stats.hits, 0);
-    assert_eq!(initial_stats.misses, 0);
-
-    // Jump to 3 (miss using 2 -> touches 2 -> evicts 0 -> caches only target 3).
-    replay.jump_to_turn(3).expect("jump to 3");
-    assert_eq!(replay.state_hash().to_hex(), expected_turn3_hash);
-    let after_jump_3 = replay.cache_stats();
-    assert_eq!(after_jump_3.entries, 3);
+    assert_eq!(endpoint_replay.cache_stats().hits, 1);
+    assert_eq!(endpoint_replay.cache_stats().misses, 0);
+    endpoint_replay.jump_to_turn(1).expect("1 must miss");
     assert_eq!(
-        after_jump_3.cached_bytes,
+        endpoint_replay.state_hash().to_hex(),
+        EXPECTED_LRU_STATE_HASHES[1]
+    );
+    assert_eq!(endpoint_replay.cache_stats().misses, 1);
+
+    // 2. Reverse-priority initial recency (4 > 0 > 2) on sparse save [0, 2, 4] with exact budget.
+    let checkpoint_0 = body_json["checkpoints"][0].clone();
+    let checkpoint_2 = body_json["checkpoints"][2].clone();
+    let checkpoint_4 = body_json["checkpoints"][4].clone();
+    body_json["checkpoints"] = json!([checkpoint_0.clone(), checkpoint_2, checkpoint_4.clone()]);
+    header_json["retained_checkpoint_count"] = json!(3);
+    let sparse_save = repack_save_container(&mut header_json, &body_json, true);
+
+    let exact_three_budget = (turn0_bytes + turn2_bytes + turn4_bytes)
+        .max(turn0_bytes + turn1_bytes + turn4_bytes)
+        .max(turn2_bytes + turn3_bytes + turn4_bytes);
+    assert!(exact_three_budget < turn0_bytes + turn1_bytes + turn2_bytes + turn4_bytes);
+    assert!(exact_three_budget < turn0_bytes + turn2_bytes + turn3_bytes + turn4_bytes);
+
+    let mut recency_probe_a =
+        ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, exact_three_budget)
+            .expect("open reverse-recency probe A");
+    recency_probe_a
+        .jump_to_turn(1)
+        .expect("jump 0 -> 1 touches 0 and evicts 2");
+    assert_eq!(
+        recency_probe_a.state_hash().to_hex(),
+        EXPECTED_LRU_STATE_HASHES[1]
+    );
+    assert_eq!(
+        recency_probe_a.cache_stats().cached_bytes,
+        turn0_bytes + turn1_bytes + turn4_bytes
+    );
+    recency_probe_a.jump_to_turn(4).expect("4 must hit");
+    assert_eq!(recency_probe_a.cache_stats().hits, 1);
+    assert_eq!(recency_probe_a.cache_stats().misses, 1);
+    recency_probe_a
+        .jump_to_turn(2)
+        .expect("evicted 2 must miss");
+    assert_eq!(recency_probe_a.cache_stats().misses, 2);
+
+    let mut recency_probe_b =
+        ReplaySession::from_save_bytes(scenario.clone(), &sparse_save, exact_three_budget)
+            .expect("open reverse-recency probe B");
+    recency_probe_b
+        .jump_to_turn(3)
+        .expect("jump 0 -> 3 touches 2 and evicts 0");
+    assert_eq!(
+        recency_probe_b.state_hash().to_hex(),
+        EXPECTED_LRU_STATE_HASHES[3]
+    );
+    assert_eq!(
+        recency_probe_b.cache_stats().cached_bytes,
         turn2_bytes + turn3_bytes + turn4_bytes
     );
-    assert_eq!(after_jump_3.hits, 0);
-    assert_eq!(after_jump_3.misses, 1);
+    recency_probe_b.jump_to_turn(4).expect("4 must hit");
+    assert_eq!(recency_probe_b.cache_stats().hits, 1);
+    assert_eq!(recency_probe_b.cache_stats().misses, 1);
+    recency_probe_b
+        .jump_to_turn(0)
+        .expect("evicted 0 must regenerate");
+    assert_eq!(
+        recency_probe_b.state_hash().to_hex(),
+        EXPECTED_LRU_STATE_HASHES[0]
+    );
+    assert_eq!(recency_probe_b.cache_stats().misses, 2);
 
-    // Jump to 4 MUST hit; jump to 0 MUST miss and regenerate Turn 0.
-    replay.jump_to_turn(4).expect("jump to 4");
-    assert_eq!(replay.state_hash().to_hex(), expected_turn4_hash);
-    assert_eq!(replay.cache_stats().hits, 1);
-    assert_eq!(replay.cache_stats().misses, 1);
-
-    replay.jump_to_turn(0).expect("jump to 0 regenerates");
-    assert_eq!(replay.cache_stats().hits, 1);
-    assert_eq!(replay.cache_stats().misses, 2);
+    // 3. Target-only admission on [0, 4]: jumping 0 -> 3 caches only 3, leaving 1 a miss.
+    body_json["checkpoints"] = json!([checkpoint_0, checkpoint_4]);
+    header_json["retained_checkpoint_count"] = json!(2);
+    let endpoints_only_save = repack_save_container(&mut header_json, &body_json, true);
+    let mut target_only =
+        ReplaySession::from_save_bytes(scenario, &endpoints_only_save, DEFAULT_REPLAY_CACHE_BYTES)
+            .expect("open target-only replay");
+    target_only.jump_to_turn(3).expect("replay 0 -> 3");
+    assert_eq!(target_only.cache_stats().entries, 3);
+    assert_eq!(
+        target_only.cache_stats().cached_bytes,
+        turn0_bytes + turn3_bytes + turn4_bytes
+    );
+    target_only
+        .jump_to_turn(1)
+        .expect("uncached intermediate 1 must miss");
+    assert_eq!(target_only.cache_stats().hits, 0);
+    assert_eq!(target_only.cache_stats().misses, 2);
 }

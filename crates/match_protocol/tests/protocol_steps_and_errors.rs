@@ -1,12 +1,11 @@
-//! Contract tests for [`ProtocolReplayStep`] JSON round-tripping and lossless `turn_engine::ReplayStep`
-//! conversions, plus closed 17-variant [`MatchProtocolErrorCode`] `SCREAMING_SNAKE_CASE` wire
-//! encoding and non-reflecting static error templates (`G-4`, `G-5`, `G-7`, `INV-3`).
+//! Contract tests for [`ProtocolReplayStep`] JSON round-tripping and lossless
+//! `turn_engine::ReplayStep` conversions, plus closed 17-variant [`MatchProtocolErrorCode`]
+//! `SCREAMING_SNAKE_CASE` serialization and non-reflecting static error templates (`G-4`, `G-5`,
+//! `G-7`, `INV-3`).
 
 mod common;
 
-use common::{
-    build_synthetic_turn_zero_save, major_nation, make_dispatch, safe_i64, sandbox_bundle, slug,
-};
+use common::{major_nation, make_dispatch, safe_i64, sandbox_bundle, slug};
 use match_protocol::{MatchProtocolErrorCode, MatchSession, ProtocolReplayStep};
 use sim_core::{
     CampaignAction, EconomyAction, GroundAction, HexCoord, NavalAirAction, StaticScenario,
@@ -125,22 +124,17 @@ fn protocol_replay_step_round_trips_json_and_turn_engine_replay_step() {
         assert_eq!(decoded_wire_step, expected_wire_step, "{case_label}");
 
         let converted_to_wire = ProtocolReplayStep::from(engine_step.clone());
-        assert_eq!(
-            converted_to_wire, expected_wire_step,
-            "{case_label}: ReplayStep -> ProtocolReplayStep"
-        );
+        assert_eq!(converted_to_wire, expected_wire_step, "{case_label}");
         let converted_to_engine: ReplayStep = converted_to_wire.into();
-        assert_eq!(
-            converted_to_engine, engine_step,
-            "{case_label}: ProtocolReplayStep -> ReplayStep"
-        );
+        assert_eq!(converted_to_engine, engine_step, "{case_label}");
     }
 }
 
 /// Verifies all 17 `MatchProtocolErrorCode` variants serialize in `SCREAMING_SNAKE_CASE` and that
-/// errors emitted across untrusted inputs never reflect canary tokens (`G-7`, `INV-3`).
+/// a real `MatchProtocolError` returned by `inspect_save_header` encodes its expected wire code
+/// (`G-7`).
 #[test]
-fn error_codes_serialize_screaming_snake_case_and_errors_never_reflect_canaries() {
+fn error_codes_serialize_screaming_snake_case() {
     let expected_wire_codes = [
         (MatchProtocolErrorCode::InvalidFormat, "\"INVALID_FORMAT\""),
         (
@@ -208,65 +202,61 @@ fn error_codes_serialize_screaming_snake_case_and_errors_never_reflect_canaries(
         assert_eq!(round_tripped, error_code);
     }
 
+    let returned_error =
+        MatchSession::inspect_save_header(&[]).expect_err("empty save slice must fail");
+    let serialized_error = serde_json::to_value(&returned_error).expect("serialize error");
+    assert_eq!(serialized_error["code"], "INVALID_FORMAT");
+}
+
+/// Verifies errors emitted across untrusted `match_id`, `PBEM` JSON, and dispatch inputs never
+/// reflect caller canary tokens in `message` or `Display` (`G-7`, `INV-3`).
+#[test]
+fn error_messages_never_reflect_untrusted_canary_tokens() {
     let canary = "CANARY_SECRET_TOKEN_98765";
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut live_session =
+        MatchSession::new(scenario.clone(), "clean-live", 3).expect("new session");
 
-    let bad_match_id_error = MatchSession::new(scenario.clone(), format!("bad match {canary}"), 1)
-        .expect_err("space in match_id must fail");
-    assert_eq!(
-        bad_match_id_error.code,
-        MatchProtocolErrorCode::InvalidFormat
-    );
-    assert!(!bad_match_id_error.message.contains(canary));
-    assert!(!bad_match_id_error.to_string().contains(canary));
+    let cases = [
+        (
+            "bad_match_id",
+            MatchSession::new(scenario.clone(), format!("bad match {canary}"), 1)
+                .expect_err("space in match_id must fail"),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "secret_match_id",
+            MatchSession::new(scenario, format!("sk-{canary}"), 1)
+                .expect_err("secret prefix in match_id must fail"),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+        (
+            "forbidden_pbem_key",
+            MatchSession::decode_turn_bundle_json(&format!("{{\"apiKey\":\"{canary}\"}}"))
+                .expect_err("forbidden key in PBEM JSON must fail"),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+        (
+            "dispatch_auth_header",
+            live_session
+                .record_staff_dispatch(make_dispatch(
+                    1,
+                    1,
+                    1,
+                    "allies",
+                    "uk",
+                    "uk_high_command",
+                    "stage_strategic",
+                    &format!("Authorization: Bearer {canary}"),
+                ))
+                .expect_err("auth header in dispatch summary must fail"),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+    ];
 
-    let secret_match_id_error = MatchSession::new(scenario.clone(), format!("sk-{canary}"), 1)
-        .expect_err("secret prefix in match_id must fail");
-    assert_eq!(
-        secret_match_id_error.code,
-        MatchProtocolErrorCode::CredentialRejected
-    );
-    assert!(!secret_match_id_error.message.contains(canary));
-    assert!(!secret_match_id_error.to_string().contains(canary));
-
-    let bad_json_error =
-        MatchSession::decode_turn_bundle_json(&format!("{{\"apiKey\":\"{canary}\"}}"))
-            .expect_err("forbidden key in PBEM JSON must fail");
-    assert_eq!(
-        bad_json_error.code,
-        MatchProtocolErrorCode::CredentialRejected
-    );
-    assert!(!bad_json_error.message.contains(canary));
-    assert!(!bad_json_error.to_string().contains(canary));
-
-    let (_, _, save_bytes) = build_synthetic_turn_zero_save(&scenario, "clean-match", 2);
-    let mut tampered_save = save_bytes;
-    let last_index = tampered_save.len() - 1;
-    tampered_save[last_index] ^= 0xFF;
-    let tampered_error = MatchSession::from_save_bytes(scenario.clone(), &tampered_save)
-        .expect_err("flipped body byte must fail body_sha256");
-    assert_eq!(
-        tampered_error.code,
-        MatchProtocolErrorCode::HashChainCorrupted
-    );
-
-    let mut live_session = MatchSession::new(scenario, "clean-live", 3).expect("new session");
-    let dispatch_error = live_session
-        .record_staff_dispatch(make_dispatch(
-            1,
-            1,
-            1,
-            "allies",
-            "uk",
-            "uk_high_command",
-            "stage_strategic",
-            &format!("Authorization: Bearer {canary}"),
-        ))
-        .expect_err("auth header in dispatch summary must fail");
-    assert_eq!(
-        dispatch_error.code,
-        MatchProtocolErrorCode::CredentialRejected
-    );
-    assert!(!dispatch_error.message.contains(canary));
-    assert!(!dispatch_error.to_string().contains(canary));
+    for (case_label, error, expected_code) in cases {
+        assert_eq!(error.code, expected_code, "{case_label}");
+        assert!(!error.message.contains(canary), "{case_label}: message");
+        assert!(!error.to_string().contains(canary), "{case_label}: display");
+    }
 }

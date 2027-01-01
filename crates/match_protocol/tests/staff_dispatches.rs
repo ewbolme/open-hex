@@ -1,7 +1,8 @@
 //! Contract tests for sliding-window [`StaffDispatchRecord`] retention (`<= 256`, FIFO eviction),
 //! slug-only `RoleId`/`StageId` validation, Cut 7 `DispatchProvenance` round-tripping, turn-owner
-//! and `turn_seq`/`campaign_turn` boundaries on write and load, side filtering, and
-//! sealed-victory-gated `all_staff_dispatches` (`G-2`, `G-5`, `INV-2`, `INV-5`).
+//! and `turn_seq`/`campaign_turn` boundaries on write and load, Step 13 byte-cap and `CINV-3`
+//! load checks, side filtering, and sealed-victory-gated `all_staff_dispatches` (`G-2`, `G-5`,
+//! `INV-2`, `INV-3`, `INV-5`).
 
 mod common;
 
@@ -11,7 +12,9 @@ use common::{
     repack_save_container, sandbox_bundle, turn_zero_victory_bundle,
 };
 use match_protocol::{
+    MAX_DISPATCH_TEXT_BYTES, MAX_FALLBACK_CAUSE_BYTES, MAX_PROVIDER_OR_MODEL_ID_BYTES,
     MAX_RETAINED_STAFF_DISPATCHES, MatchProtocolErrorCode, MatchSession, ProtocolReplayStep,
+    StaffDispatchRecord,
 };
 use serde_json::{Value, json};
 use sim_core::StaticScenario;
@@ -90,7 +93,6 @@ fn staff_dispatches_evict_oldest_fifo_accept_custom_slugs_and_round_trip_provena
 fn record_staff_dispatch_rejects_sequence_turn_campaign_side_and_owner_mismatches() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
     let mut session = MatchSession::new(scenario, "dispatch-guards", 731).expect("new session");
-    // Turn 1 = UK (Allies, campaign_turn 1). After end_turn, open Turn 2 = USA (Allies, turn 1).
     let _ = session.end_turn("turn-1").expect("seal turn 1 UK");
     session
         .record_staff_dispatch(make_dispatch(
@@ -220,7 +222,7 @@ fn record_staff_dispatch_rejects_sequence_turn_campaign_side_and_owner_mismatche
                 "usa",
                 "usa_high_command",
                 "stage_strategic",
-                "SealedOwner",
+                "Owner",
             ),
         ),
         (
@@ -233,7 +235,7 @@ fn record_staff_dispatch_rejects_sequence_turn_campaign_side_and_owner_mismatche
                 "uk",
                 "uk_high_command",
                 "stage_strategic",
-                "OpenOwner",
+                "Open",
             ),
         ),
     ];
@@ -248,17 +250,12 @@ fn record_staff_dispatch_rejects_sequence_turn_campaign_side_and_owner_mismatche
             "{case_label}"
         );
     }
-
-    assert_eq!(
-        session.staff_dispatches_for_side(&allies_side()).len(),
-        1,
-        "failed dispatch writes must leave retained dispatches untouched"
-    );
+    assert_eq!(session.staff_dispatches_for_side(&allies_side()).len(), 1);
 }
 
 /// Verifies `SaveContainer` Step 13 rejects out-of-range `turn_seq`, non-monotonic `sequence`,
-/// `campaign_turn` mismatch, and turn-owner attribution mismatch on load with `InvalidBoundary`
-/// (`G-2`, `INV-4`, `§2.4`).
+/// `campaign_turn` mismatch, turn-owner mismatch, unknown `major_power_id`, and immutable `side_id`
+/// mismatch on load with `InvalidBoundary` (`G-2`, `INV-4`, `§2.4`).
 #[test]
 fn save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_bounds() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
@@ -269,7 +266,7 @@ fn save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_boun
         &[("turn-1-key", vec![ProtocolReplayStep::EndTurn {}])],
     );
 
-    let cases: [(&str, Value); 5] = [
+    let cases: [(&str, Value); 7] = [
         (
             "turn_seq_zero_on_load",
             json!([make_dispatch(
@@ -323,6 +320,32 @@ fn save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_boun
             )]),
         ),
         (
+            "unknown_major_power_on_load",
+            json!([make_dispatch(
+                1,
+                1,
+                1,
+                "allies",
+                "atlantis",
+                "uk_high_command",
+                "stage_strategic",
+                "Unknown"
+            )]),
+        ),
+        (
+            "immutable_side_mismatch_on_load",
+            json!([make_dispatch(
+                1,
+                1,
+                1,
+                "axis",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "BadSide"
+            )]),
+        ),
+        (
             "non_monotonic_sequence_on_load",
             json!([
                 make_dispatch(
@@ -367,12 +390,94 @@ fn save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_boun
     }
 }
 
-/// Verifies sealed-victory dispatch write restriction (including Turn-0 instant victory rejecting
-/// `turn_seq == 1`), poison rejection, side filtering, and sealed-victory gating on
-/// `all_staff_dispatches` (`G-5`, `INV-2`, `§2.2.5`).
+/// Verifies `SaveContainer` Step 13 enforces metadata byte caps (`InvalidFormat`) and `CINV-3`
+/// scanning (`CredentialRejected`) across loaded `summary_text` and `DispatchProvenance` fields
+/// (`G-2`, `INV-3`, `§2.4`).
 #[test]
-fn dispatch_write_and_cross_side_read_obey_poison_and_sealed_victory_gates() {
-    // 1. Poisoned session rejects record_staff_dispatch and all_staff_dispatches with SessionPoisoned.
+fn save_container_step_13_rejects_over_cap_and_cinv3_secret_dispatches() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (base_header, base_body, _) = build_synthetic_multi_turn_save(
+        &scenario,
+        "dispatch-load-caps",
+        736,
+        &[("turn-1-key", vec![ProtocolReplayStep::EndTurn {}])],
+    );
+    let base_dispatch = make_dispatch(
+        1,
+        1,
+        1,
+        "allies",
+        "uk",
+        "uk_high_command",
+        "stage_strategic",
+        "Valid text",
+    );
+
+    type DispatchMutation = fn(&mut StaffDispatchRecord);
+    let cases: [(&str, DispatchMutation, MatchProtocolErrorCode); 8] = [
+        (
+            "summary_over_cap",
+            |record| record.summary_text = "x".repeat(MAX_DISPATCH_TEXT_BYTES + 1),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "provider_over_cap",
+            |record| record.provenance.provider_id = "p".repeat(MAX_PROVIDER_OR_MODEL_ID_BYTES + 1),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "model_over_cap",
+            |record| record.provenance.model_id = "q".repeat(MAX_PROVIDER_OR_MODEL_ID_BYTES + 1),
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "fallback_over_cap",
+            |record| {
+                record.provenance.fallback_cause = Some("f".repeat(MAX_FALLBACK_CAUSE_BYTES + 1))
+            },
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "summary_url_secret",
+            |record| record.summary_text = "Fetch https://relay.example/turn".to_owned(),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+        (
+            "provider_url_secret",
+            |record| record.provenance.provider_id = "http://internal.endpoint".to_owned(),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+        (
+            "model_api_key_secret",
+            |record| record.provenance.model_id = "AIzaSyLeakedModelKey".to_owned(),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+        (
+            "fallback_api_key_secret",
+            |record| record.provenance.fallback_cause = Some("sk-leakedfallback".to_owned()),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+    ];
+
+    for (case_label, mutate, expected_code) in cases {
+        let mut candidate = base_dispatch.clone();
+        mutate(&mut candidate);
+        let mut header_json = base_header.clone();
+        let mut body_json = base_body.clone();
+        header_json["retained_dispatch_count"] = json!(1);
+        body_json["staff_dispatches"] = json!([candidate]);
+        let framed = repack_save_container(&mut header_json, &body_json, true);
+
+        let error = MatchSession::from_save_bytes(scenario.clone(), &framed)
+            .expect_err("Step 13 cap or CINV-3 dispatch violation must fail");
+        assert_eq!(error.code, expected_code, "{case_label}");
+    }
+}
+
+/// Verifies poisoned sessions reject both `record_staff_dispatch` and `all_staff_dispatches` with
+/// `SessionPoisoned` (`G-5`, `G-7`).
+#[test]
+fn poisoned_session_rejects_dispatch_write_and_cross_side_read() {
     let (_, mut poisoned_session, _) =
         build_genuinely_poisoned_session("dispatch-poison", 733, false, false);
     assert_eq!(
@@ -385,7 +490,7 @@ fn dispatch_write_and_cross_side_read_obey_poison_and_sealed_victory_gates() {
                 "uk",
                 "uk_high_command",
                 "stage_strategic",
-                "Poison write"
+                "Poison write",
             ))
             .expect_err("poisoned dispatch write")
             .code,
@@ -398,8 +503,12 @@ fn dispatch_write_and_cross_side_read_obey_poison_and_sealed_victory_gates() {
             .code,
         MatchProtocolErrorCode::SessionPoisoned
     );
+}
 
-    // 2. Turn-0 instant victory has sealed victory at current_turn_seq == 0, so turn_seq == 1 fails.
+/// Verifies Turn-0 instant victory rejects open-turn `turn_seq == 1` dispatches with
+/// `InvalidBoundary` while unlocking `all_staff_dispatches` (`G-5`, `INV-2`, `§2.2.5`).
+#[test]
+fn turn_zero_victory_rejects_open_turn_dispatch_and_unlocks_cross_side_read() {
     let turn_zero_scenario =
         StaticScenario::from_bundle(turn_zero_victory_bundle()).expect("turn-0 victory scenario");
     let mut turn_zero_session =
@@ -414,7 +523,7 @@ fn dispatch_write_and_cross_side_read_obey_poison_and_sealed_victory_gates() {
                 "uk",
                 "uk_high_command",
                 "stage_strategic",
-                "Post turn-0 victory write"
+                "Post turn-0 victory write",
             ))
             .expect_err("Turn-0 instant victory must reject open-turn dispatch")
             .code,
@@ -426,9 +535,13 @@ fn dispatch_write_and_cross_side_read_obey_poison_and_sealed_victory_gates() {
             .expect("sealed Turn-0 victory unlocks all_staff_dispatches")
             .is_empty()
     );
+}
 
-    // 3. Unsealed mid-turn victory blocks all_staff_dispatches until seal_terminal_turn, and
-    // sealed victory then rejects turn_seq > current_turn_seq while returning cross-side dispatches.
+/// Verifies `all_staff_dispatches` stays blocked while non-terminal or unsealed mid-turn victory,
+/// unlocks after `seal_terminal_turn`, and rejects `turn_seq > current_turn_seq` post-seal (`G-5`,
+/// `INV-2`, `§2.2.5`).
+#[test]
+fn mid_turn_victory_gates_cross_side_dispatches_until_sealed() {
     let victory_scenario =
         StaticScenario::from_bundle(mid_turn_victory_bundle()).expect("mid-turn victory scenario");
     let mut session =
@@ -477,7 +590,7 @@ fn dispatch_write_and_cross_side_read_obey_poison_and_sealed_victory_gates() {
                 "uk",
                 "uk_high_command",
                 "stage_strategic",
-                "Past sealed victory"
+                "Past sealed victory",
             ))
             .expect_err("sealed victory must reject turn_seq > current_turn_seq")
             .code,

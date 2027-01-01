@@ -56,10 +56,7 @@ fn checkpoint_retention_caps_at_16_over_750_turns_with_bounded_gap_and_determini
 
     let first_save = first_session.to_save_bytes().expect("first save");
     let second_save = second_session.to_save_bytes().expect("second save");
-    assert_eq!(
-        first_save, second_save,
-        "750-turn saves must be bit-identical across runs"
-    );
+    assert_eq!(first_save, second_save);
 
     let header = MatchSession::inspect_save_header(&first_save).expect("inspect 750-turn header");
     assert_eq!(header.turn_seq, 750);
@@ -75,20 +72,14 @@ fn checkpoint_retention_caps_at_16_over_750_turns_with_bounded_gap_and_determini
         .iter()
         .map(|entry| entry["turn_seq"].as_u64().expect("turn_seq") as u32)
         .collect();
-    let expected = expected_retained_turn_seqs(750);
-    assert_eq!(actual_turn_seqs, expected);
-    assert_eq!(actual_turn_seqs.first().copied(), Some(0));
-    assert_eq!(actual_turn_seqs.last().copied(), Some(750));
+    assert_eq!(actual_turn_seqs, expected_retained_turn_seqs(750));
 
     let worst_gap = actual_turn_seqs
         .windows(2)
         .map(|pair| pair[1] - pair[0])
         .max()
         .expect("non-empty windows");
-    assert!(
-        worst_gap <= 128,
-        "750-turn checkpoint coverage must stay sparse without collapsing to tail (gap={worst_gap})"
-    );
+    assert!(worst_gap <= 128);
 
     let restored =
         MatchSession::from_save_bytes(scenario, &first_save).expect("reload 750-turn save");
@@ -96,26 +87,16 @@ fn checkpoint_retention_caps_at_16_over_750_turns_with_bounded_gap_and_determini
     assert_eq!(restored.state_hash(), first_session.state_hash());
 }
 
-/// Verifies `to_save_bytes` enforces `TurnStart`/sealed-terminal boundaries by rejecting pending
-/// steps, `Stage2Strategic`, unsealed dispatches, and poisoned sessions, while permitting sealed
-/// victorious matches (`G-2`, `INV-5`).
+/// Verifies `to_save_bytes` rejects `Stage2Strategic`, pending live actions, unsealed open-turn
+/// dispatches (`InvalidBoundary`), and poisoned sessions (`SessionPoisoned`) (`G-2`, `INV-5`).
 #[test]
-fn to_save_bytes_enforces_turn_start_unsealed_dispatch_poison_and_sealed_victory_boundaries() {
+fn to_save_bytes_rejects_mid_turn_unsealed_dispatch_and_poisoned_boundaries() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
 
-    // Pending step in Stage 2 rejected with InvalidBoundary.
     let mut stage2_session =
         MatchSession::new(scenario.clone(), "save-stage2", 720).expect("new session");
     stage2_session.begin_stage2().expect("enter stage 2");
-    assert_eq!(
-        stage2_session
-            .to_save_bytes()
-            .expect_err("Stage2Strategic must block save")
-            .code,
-        MatchProtocolErrorCode::InvalidBoundary
-    );
 
-    // Pending step in LiveExecution rejected with InvalidBoundary.
     let mut live_pending_session =
         MatchSession::new(scenario.clone(), "save-pending", 721).expect("new session");
     let _ = live_pending_session
@@ -125,15 +106,7 @@ fn to_save_bytes_enforces_turn_start_unsealed_dispatch_poison_and_sealed_victory
             },
         })
         .expect("entrench unit");
-    assert_eq!(
-        live_pending_session
-            .to_save_bytes()
-            .expect_err("pending live steps must block save")
-            .code,
-        MatchProtocolErrorCode::InvalidBoundary
-    );
 
-    // Unsealed open-turn dispatch at TurnStart rejected with InvalidBoundary.
     let mut unsealed_dispatch_session =
         MatchSession::new(scenario, "save-unsealed-dispatch", 722).expect("new session");
     unsealed_dispatch_session
@@ -148,26 +121,45 @@ fn to_save_bytes_enforces_turn_start_unsealed_dispatch_poison_and_sealed_victory
             "Open turn dispatch",
         ))
         .expect("record open turn dispatch");
-    assert_eq!(
-        unsealed_dispatch_session
-            .to_save_bytes()
-            .expect_err("unsealed dispatch must block save")
-            .code,
-        MatchProtocolErrorCode::InvalidBoundary
-    );
 
-    // Poisoned session rejected with SessionPoisoned.
     let (_, poisoned_session, _) =
         build_genuinely_poisoned_session("save-poisoned", 723, false, false);
-    assert_eq!(
-        poisoned_session
-            .to_save_bytes()
-            .expect_err("poisoned session must block save")
-            .code,
-        MatchProtocolErrorCode::SessionPoisoned
-    );
 
-    // Sealed mid-turn victory is permitted and round-trips cleanly.
+    let cases = [
+        (
+            "stage2_strategic",
+            &stage2_session,
+            MatchProtocolErrorCode::InvalidBoundary,
+        ),
+        (
+            "pending_live_step",
+            &live_pending_session,
+            MatchProtocolErrorCode::InvalidBoundary,
+        ),
+        (
+            "unsealed_open_turn_dispatch",
+            &unsealed_dispatch_session,
+            MatchProtocolErrorCode::InvalidBoundary,
+        ),
+        (
+            "poisoned_session",
+            &poisoned_session,
+            MatchProtocolErrorCode::SessionPoisoned,
+        ),
+    ];
+
+    for (case_label, session, expected_code) in cases {
+        let error = session
+            .to_save_bytes()
+            .expect_err("dirty or poisoned session must reject to_save_bytes");
+        assert_eq!(error.code, expected_code, "{case_label}");
+    }
+}
+
+/// Verifies `to_save_bytes` rejects an unsealed mid-turn victory (`InvalidBoundary`) and permits
+/// lossless save round-tripping once `seal_terminal_turn` completes (`G-2`, `INV-5`).
+#[test]
+fn to_save_bytes_blocks_unsealed_victory_and_round_trips_sealed_victory() {
     let victory_scenario =
         StaticScenario::from_bundle(mid_turn_victory_bundle()).expect("victory scenario");
     let mut victory_session =
@@ -182,6 +174,7 @@ fn to_save_bytes_enforces_turn_start_unsealed_dispatch_poison_and_sealed_victory
             .code,
         MatchProtocolErrorCode::InvalidBoundary
     );
+
     let _ = victory_session
         .seal_terminal_turn("seal-win-1")
         .expect("seal terminal victory");
@@ -225,11 +218,7 @@ fn recover_last_clean_turn_rejects_unpoisoned_turn_start_and_mid_turn_without_mu
         .recover_last_clean_turn()
         .expect_err("unpoisoned mid-turn recovery must fail");
     assert_eq!(mid_turn_error.code, MatchProtocolErrorCode::InvalidBoundary);
-    assert_eq!(
-        session.state_hash(),
-        mid_turn_hash,
-        "mid-turn state must remain untouched"
-    );
+    assert_eq!(session.state_hash(), mid_turn_hash);
 }
 
 /// Verifies `MatchSession::recover_last_clean_turn` restores a poisoned session to the latest
@@ -251,23 +240,23 @@ fn recover_last_clean_turn_restores_poisoned_session_and_resets_fow_state_revisi
     assert_eq!(session.current_turn_seq(), 3);
     assert_eq!(session.stage(), fog_of_war::TurnExecutionStage::TurnStart);
 
-    // Unsealed Turn-4 dispatch was discarded while sealed Turn-1 dispatch survived.
     let allies_dispatches = session.staff_dispatches_for_side(&allies_side());
     assert_eq!(allies_dispatches.len(), 1);
     assert_eq!(allies_dispatches[0].sequence, 1);
     assert_eq!(allies_dispatches[0].turn_seq, 1);
 
-    // Verified memory envelope survived recovery.
     let stored_memory = session
         .memory_envelope(&allies_side(), &slug("uk"), MemoryBankKind::Intel)
         .expect("own-side memory lookup");
     assert!(stored_memory.is_some());
 
-    // Committed turn history survived recovery and pending steps were cleared (save succeeds).
     assert!(session.export_turn_bundle(3).is_ok());
     assert!(session.to_save_bytes().is_ok());
-
-    // FowTracker state_revision reset back to 1 after engine rebuild.
-    let fresh_view = session.fow_view(&allies_side()).expect("allies fow_view");
-    assert_eq!(fresh_view.state_revision, 1);
+    assert_eq!(
+        session
+            .fow_view(&allies_side())
+            .expect("allies fow_view")
+            .state_revision,
+        1
+    );
 }

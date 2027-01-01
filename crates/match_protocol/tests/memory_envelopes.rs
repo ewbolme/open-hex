@@ -48,7 +48,6 @@ fn memory_envelopes_persist_flat_in_canonical_order_and_round_trip_through_saves
         r#"{"radar":"dover"}"#,
     );
 
-    // Insert out of canonical order; both save and set_memory_envelope_json must normalize.
     session
         .set_memory_envelope(&allies_side(), uk_strategic.clone())
         .expect("store uk strategic");
@@ -75,7 +74,6 @@ fn memory_envelopes_persist_flat_in_canonical_order_and_round_trip_through_saves
         .as_array()
         .expect("flat memory_envelopes array");
     assert_eq!(stored_array.len(), 3);
-    // Flat 7-field sim_core::MemoryEnvelope directly (no outer wrapper key).
     assert_eq!(stored_array[0]["major_power_id"], "germany");
     assert_eq!(stored_array[0]["bank_kind"], "intel");
     assert_eq!(stored_array[1]["major_power_id"], "uk");
@@ -141,7 +139,6 @@ fn save_container_step_12_enforces_ordering_uniqueness_and_verify_for_world_erro
         r#"{{"pad":"{}"}}"#,
         "a".repeat(MAX_MEMORY_PAYLOAD_BYTES as usize)
     );
-    assert!(oversized_payload.len() > MAX_MEMORY_PAYLOAD_BYTES as usize);
     let oversized_digest = sha256_digest_hex(oversized_payload.as_bytes());
 
     let cases: [(&str, Value, MatchProtocolErrorCode); 8] = [
@@ -250,14 +247,12 @@ fn save_container_step_12_enforces_ordering_uniqueness_and_verify_for_world_erro
     }
 }
 
-/// Verifies `set_memory_envelope`, `set_memory_envelope_json`, and live `memory_envelope` enforce
-/// caller-bound `SideId` isolation, single-pass `verify_for_world` error mappings, and zero
-/// mutation on failure (`G-5`, `INV-2`, `INV-5`).
+/// Verifies live `set_memory_envelope` and `memory_envelope` enforce caller-bound `SideId`
+/// ownership and unknown-power rejection with `InvalidBoundary` (`G-5`, `INV-2`, `§2.2.5`).
 #[test]
-fn live_memory_envelope_write_and_read_enforce_side_ownership_and_verify_for_world_mappings() {
+fn live_memory_envelope_enforces_caller_side_ownership() {
     let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
-    let mut session = MatchSession::new(scenario, "mem-live", 742).expect("new session");
-
+    let mut session = MatchSession::new(scenario, "mem-owner", 742).expect("new session");
     let valid_uk = make_memory_envelope(
         "allies",
         "uk",
@@ -266,10 +261,9 @@ fn live_memory_envelope_write_and_read_enforce_side_ownership_and_verify_for_wor
         r#"{"sector":"north_sea"}"#,
     );
 
-    // Cross-side caller mismatch on write and read returns InvalidBoundary.
     assert_eq!(
         session
-            .set_memory_envelope(&axis_side(), valid_uk.clone())
+            .set_memory_envelope(&axis_side(), valid_uk)
             .expect_err("cross-side write must fail")
             .code,
         MatchProtocolErrorCode::InvalidBoundary
@@ -288,21 +282,37 @@ fn live_memory_envelope_write_and_read_enforce_side_ownership_and_verify_for_wor
             .code,
         MatchProtocolErrorCode::InvalidBoundary
     );
+    assert_eq!(
+        session
+            .memory_envelope(&allies_side(), &slug("uk"), MemoryBankKind::Intel)
+            .expect("own-side slot remains empty"),
+        None
+    );
+}
 
-    // Table-driven verify_for_world mappings on set_memory_envelope.
+/// Verifies `set_memory_envelope` maps every `verify_for_world` failure to its exact
+/// `MatchProtocolErrorCode` without mutating session state (`G-5`, `INV-5`).
+#[test]
+fn set_memory_envelope_maps_verify_for_world_errors() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session = MatchSession::new(scenario, "mem-verify", 745).expect("new session");
+    let valid_uk = make_memory_envelope(
+        "allies",
+        "uk",
+        1,
+        MemoryBankKind::Intel,
+        r#"{"sector":"north_sea"}"#,
+    );
+
     let mut bad_digest = valid_uk.clone();
     bad_digest.payload_digest = DigestHex([0xBB; 32]);
-
     let mut bad_version = valid_uk.clone();
     bad_version.memory_schema_version = "2.0".to_owned();
-
     let mut wrong_envelope_side = valid_uk.clone();
     wrong_envelope_side.side_id = axis_side();
-
     let mut future_turn = valid_uk.clone();
     future_turn.turn_updated = 5;
-
-    let mut unknown_power = valid_uk.clone();
+    let mut unknown_power = valid_uk;
     unknown_power.major_power_id = slug("atlantis");
 
     let oversized_payload = format!(
@@ -319,7 +329,7 @@ fn live_memory_envelope_write_and_read_enforce_side_ownership_and_verify_for_wor
         payload_utf8: oversized_payload,
     };
 
-    let write_cases = [
+    let cases = [
         (
             "bad_digest",
             bad_digest,
@@ -352,43 +362,112 @@ fn live_memory_envelope_write_and_read_enforce_side_ownership_and_verify_for_wor
         ),
     ];
 
-    for (case_label, bad_envelope, expected_code) in write_cases {
+    for (case_label, bad_envelope, expected_code) in cases {
         let error = session
             .set_memory_envelope(&allies_side(), bad_envelope)
             .expect_err("invalid memory write must fail");
         assert_eq!(error.code, expected_code, "{case_label}");
     }
-
-    // set_memory_envelope_json preserves forbidden-key, unknown-field, and digest errors.
-    assert_eq!(
-        session
-            .set_memory_envelope_json(&allies_side(), r#"{"apiKey":"x"}"#)
-            .expect_err("forbidden key in envelope JSON")
-            .code,
-        MatchProtocolErrorCode::CredentialRejected
-    );
-    let mut extra_field_json = serde_json::to_value(&valid_uk).expect("encode valid_uk");
-    extra_field_json["extra"] = json!(1);
-    assert_eq!(
-        session
-            .set_memory_envelope_json(&allies_side(), &extra_field_json.to_string())
-            .expect_err("unknown field in envelope JSON")
-            .code,
-        MatchProtocolErrorCode::SerializationError
-    );
-
     assert_eq!(
         session
             .memory_envelope(&allies_side(), &slug("uk"), MemoryBankKind::Intel)
-            .expect("slot remains empty after rejected writes"),
+            .expect("slot remains empty"),
         None
     );
 }
 
-/// Verifies poison write guards on `set_memory_envelope` / `set_memory_envelope_json` and
-/// sealed-victory gating on `all_memory_envelopes` (`G-5`, `INV-2`, `§2.2.5`).
+/// Verifies `set_memory_envelope_json` rejects forbidden keys, unknown fields, cross-side
+/// `caller_side`, tampered `payload_digest`, and incompatible `memory_schema_version` (`G-4`,
+/// `G-5`, `INV-3`, `INV-4`).
 #[test]
-fn memory_envelope_writes_and_all_memory_envelopes_obey_poison_and_sealed_victory_gates() {
+fn set_memory_envelope_json_validates_keys_unknown_fields_side_digest_and_version() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session = MatchSession::new(scenario, "mem-json", 746).expect("new session");
+
+    let valid_uk = make_memory_envelope(
+        "allies",
+        "uk",
+        1,
+        MemoryBankKind::Intel,
+        r#"{"sector":"north_sea"}"#,
+    );
+    let valid_json = serde_json::to_string(&valid_uk).expect("serialize valid_uk");
+
+    let mut extra_field_json = serde_json::to_value(&valid_uk).expect("value");
+    extra_field_json["extra"] = json!(1);
+
+    let bad_digest_json = make_raw_memory_envelope_json(
+        MEMORY_SCHEMA_VERSION,
+        "allies",
+        "uk",
+        1,
+        MemoryBankKind::Intel,
+        r#"{"sector":"north_sea"}"#,
+        DigestHex([0xEE; 32]),
+    )
+    .to_string();
+    let bad_version_json = make_raw_memory_envelope_json(
+        "2.0",
+        "allies",
+        "uk",
+        1,
+        MemoryBankKind::Intel,
+        r#"{"sector":"north_sea"}"#,
+        sha256_digest_hex(br#"{"sector":"north_sea"}"#),
+    )
+    .to_string();
+
+    let cases = [
+        (
+            "forbidden_key",
+            allies_side(),
+            r#"{"apiKey":"x"}"#.to_owned(),
+            MatchProtocolErrorCode::CredentialRejected,
+        ),
+        (
+            "unknown_field",
+            allies_side(),
+            extra_field_json.to_string(),
+            MatchProtocolErrorCode::SerializationError,
+        ),
+        (
+            "cross_side_caller",
+            axis_side(),
+            valid_json,
+            MatchProtocolErrorCode::InvalidBoundary,
+        ),
+        (
+            "tampered_payload_digest",
+            allies_side(),
+            bad_digest_json,
+            MatchProtocolErrorCode::MemoryDigestMismatch,
+        ),
+        (
+            "incompatible_memory_schema_version",
+            allies_side(),
+            bad_version_json,
+            MatchProtocolErrorCode::IncompatibleVersion,
+        ),
+    ];
+
+    for (case_label, caller_side, raw_json, expected_code) in cases {
+        let error = session
+            .set_memory_envelope_json(&caller_side, &raw_json)
+            .expect_err("invalid JSON memory write must fail");
+        assert_eq!(error.code, expected_code, "{case_label}");
+    }
+    assert_eq!(
+        session
+            .memory_envelope(&allies_side(), &slug("uk"), MemoryBankKind::Intel)
+            .expect("slot remains empty"),
+        None
+    );
+}
+
+/// Verifies poisoned sessions reject `set_memory_envelope`, `set_memory_envelope_json`, and
+/// `all_memory_envelopes` with `SessionPoisoned` (`G-5`, `G-7`).
+#[test]
+fn poisoned_session_rejects_memory_writes_and_all_memory_envelopes() {
     let (_, mut poisoned_session, _) =
         build_genuinely_poisoned_session("mem-poison", 743, false, false);
     let uk_intel = make_memory_envelope("allies", "uk", 1, MemoryBankKind::Intel, r#"{"ok":1}"#);
@@ -417,16 +496,23 @@ fn memory_envelope_writes_and_all_memory_envelopes_obey_poison_and_sealed_victor
             .code,
         MatchProtocolErrorCode::SessionPoisoned
     );
+}
 
+/// Verifies `all_memory_envelopes` stays gated behind sealed victory and returns all sides'
+/// verified envelopes in canonical `(major_power_id, bank_kind)` order after `seal_terminal_turn`
+/// (`G-5`, `INV-2`, `§2.2.5`).
+#[test]
+fn sealed_victory_gate_controls_all_memory_envelopes() {
     let victory_scenario =
         StaticScenario::from_bundle(mid_turn_victory_bundle()).expect("victory scenario");
     let mut session =
         MatchSession::new(victory_scenario, "mem-sealed-win", 744).expect("victory session");
+    let uk_intel = make_memory_envelope("allies", "uk", 1, MemoryBankKind::Intel, r#"{"ok":1}"#);
+    let germany_intel =
+        make_memory_envelope("axis", "germany", 1, MemoryBankKind::Intel, r#"{"ok":2}"#);
     session
         .set_memory_envelope(&allies_side(), uk_intel.clone())
         .expect("store uk intel");
-    let germany_intel =
-        make_memory_envelope("axis", "germany", 1, MemoryBankKind::Intel, r#"{"ok":2}"#);
     session
         .set_memory_envelope(&axis_side(), germany_intel.clone())
         .expect("store germany intel");
