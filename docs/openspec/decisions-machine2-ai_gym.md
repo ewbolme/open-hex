@@ -113,3 +113,10 @@ No third swarm is planned: the remediation defines terms and outcomes and adds o
 * **Accepted for the plan, no test:** TEST-025, TEST-040, TEST-041. The live checks follow the table of design §4.3.3 including the single-game cost comparison of G-8, and the lint, workspace and INV-7 gates are a separate step of the build.
 * TEST-030: games are ordered by entry name, then seed, as §2.2.4 reads.
 * TEST-020 also binds the production seat builder: it must not inherit `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE`.
+
+## DEC-M2-135 — Test audit iteration 2: triage and two one-line design amendments (Elephant decisions)
+
+* Iteration 2 on the repaired tests `ebc39e2`: `CHANGES_REQUESTED`, 2 blockers, 3 majors, 6 nits; 37 of 41 earlier findings resolved, 2 honoured as decided, 2 partial (now TEST-044, TEST-045). `ReviewDispatch: batch; peak 4/4; eligible 4; no shortfall`.
+* **Cut-local design amendments** (structure check exit 0): §2.6 names the keys of the identity file (`baseline_commit`, `entry_commit`, `paths_not_applied`), which closes TEST-042 without a test change and gives a program entry with an identity file beside it a defined form; §2.2.5 says an invalid pairing is marked with the words `proves nothing`, which closes TEST-046.
+* **Accepted, test repairs:** TEST-043 (blocker: one scratch repository for the three runs), TEST-044, TEST-045 (one table-driven check of margin, seed counts, incomplete games and game lines in text and Markdown), and the nits TEST-047, TEST-048, TEST-050, TEST-051, TEST-052.
+* TEST-049 is for the code: the builder clears the git location variables for its own calls.
