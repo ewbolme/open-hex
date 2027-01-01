@@ -279,7 +279,7 @@ fn save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_boun
         &[("turn-1-key", vec![ProtocolReplayStep::EndTurn {}])],
     );
 
-    let cases: [(&str, Value); 8] = [
+    let cases: [(&str, Value); 9] = [
         (
             "turn_seq_zero_on_load",
             json!([make_dispatch(
@@ -393,6 +393,31 @@ fn save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_boun
                     "uk_high_command",
                     "stage_strategic",
                     "Dup"
+                ),
+            ]),
+        ),
+        (
+            "decreasing_sequence_on_load",
+            json!([
+                make_dispatch(
+                    2,
+                    1,
+                    1,
+                    "allies",
+                    "uk",
+                    "uk_high_command",
+                    "stage_strategic",
+                    "Two"
+                ),
+                make_dispatch(
+                    1,
+                    1,
+                    1,
+                    "allies",
+                    "uk",
+                    "uk_high_command",
+                    "stage_strategic",
+                    "One"
                 ),
             ]),
         ),
