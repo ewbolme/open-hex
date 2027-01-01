@@ -72,3 +72,26 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Skeleton choices not fixed by the design:** `MatchOutcome::Victory.side` is `sim_core::PlayableSide` (what `victor()` returns); `StandardAiErrorCode` serializes in `SCREAMING_SNAKE_CASE` like the sibling crates' error codes; `MatchOutcome` serializes with a `kind` tag; `MatchSummary::failed_before_start` is a public constructor shared by the runner and the harness; `TimedMatch` and `MatchTimings` are native only.
 - **Verification command changed:** design §4.3.1 names `cargo clippy --workspace --all-targets --all-features -- -D warnings`. That command fails at `HEAD` before this cut on `clippy::needless_bool` in `crates/scenario_schema/src/bin/open_hex_scenario.rs:307`, an earlier crate that INV-10 forbids this cut to change. This cut runs `cargo clippy --workspace --all-targets -- -D warnings` and `cargo clippy -p standard_ai -p europe_atlantic_harness --all-targets --all-features -- -D warnings` instead, and reports the fault to the owner of `scenario_schema`.
 - **How to Revisit:** `crates/standard_ai/src/lib.rs`; this file.
+
+### DEC-M2-118 — Test audit iteration 1: triage and a design amendment (`standard_ai`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `standard_ai`
+- **Impact:** Medium
+- **Audit:** `CHANGES_REQUESTED`: 1 blocker, 19 majors, 13 nits on revision `c5cba1e`. ReviewDispatch: `batch; peak 4/4; eligible 4`.
+- **Design amendment (cut-local, §2.3.2 and §2.2.5), raised by TEST-004, TEST-003 and TEST-007:**
+  1. A task force is free for a duty only if it holds at least one ship suitable for that duty. The text before allowed a lone submarine to take an escort duty.
+  2. `power_activity` holds one entry per major power, in identifier order.
+  3. A job whose engine cannot be created fails with `EngineFault`.
+  Options considered for (1): amend the text (chosen); keep the literal text and change the tests, which would send unsuitable ships on duties; drop the class rule for task forces at sea, which contradicts the assembly rule.
+- **Accepted as written:** TEST-001 (blocker), TEST-002, TEST-005, TEST-010, TEST-011, TEST-012, TEST-014, TEST-016, TEST-017, TEST-020, TEST-021 to TEST-031.
+- **Accepted in a smaller form:**
+  - TEST-006: victory points compared with a replay; last digest against the final totals; a game at peace and a war out of reach; one hand-played short game for the summed counters.
+  - TEST-007: the code of a failed start is asserted; `GameDidNotEnd`, `WorkerFailed`, `IntegerOverflow`, `ReplayMismatch` and a fault in mid-game need an engine seam that the public interface does not have, so the test file records them as not reachable and the code review reads those paths.
+  - TEST-008: one table: both thresholds at and just below, reach at and one past its limit, a cut-off own unit, an enemy outside the counting distance, unequal combat values.
+  - TEST-009: without the repeat of the minor and allied cases for ports and airfields.
+  - TEST-013: all listed cases, similar ones in one table.
+  - TEST-015: control without outdated units; a port ship only if the engine refits ships.
+  - TEST-018: items 1 to 4; the mismatch line needs the seam refused under TEST-007.
+  - TEST-019: the victory during a theatre's orders only if a small scenario can produce it.
+- **Build plan notes taken:** TEST-032 (a throwaway `wasm32` shim for the timing and the summary check), TEST-033 (cost is read before tuning and recorded in the hand-off notes).
+- **How to Revisit:** `docs/openspec/specs/standard_ai/test_audit_report.md`.
