@@ -28,3 +28,11 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Evidence (scratch stress test, native release build, crates on `goal-mode`):** on synthetic maps of 10,752, 24,192 and 100,000 hexes with 500, 1,182 and 5,000 ground units: scenario load 8, 19 and 90 ms; `recompute_supply` 3, 7 and 29 ms; one side's fog-of-war view 1.3, 3 and 11 ms; viewport query 0.3 to 0.4 ms at every size; validating or executing one ground order under 0.01 ms. Not measured: `wasm32`, combat, ships, aircraft, the AI.
 - **Gap noted:** no design from Cut 4 on, Cut 10 included, states or tests per-turn speed on a large map.
 - **How to Revisit:** `design.md` §2.3.1.
+
+### DEC-M2-103 — The map leaves out the Arctic (amends the frame in `DEC-M2-102`)
+- **Authority:** User decision on 2026-12-31 ("we can not include the arctic circle"); the exact edge is an Elephant decision
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Medium
+- **Decision:** The north edge moves down from beyond the North Cape to about the Arctic Circle. A straight map edge cannot follow a curved parallel, so the edge sits two to three hexes north of Arkhangelsk: it reaches about 67.3° N in mid-Scandinavia and lies south of the circle over Russia and the Atlantic. Frame: `160 × 92` hexes (14,720), twelve rows fewer than before.
+- **Consequences:** Murmansk, Narvik, Kiruna, Petsamo and the North Cape are off the map. Arkhangelsk replaces Murmansk as the northern Soviet port and convoy end. The Gällivare ore field and Luleå stay on the map, so Swedish ore ships through the Baltic only; the Narvik ore route is not modelled.
+- **How to Revisit:** `design.md` §2.3.1.
