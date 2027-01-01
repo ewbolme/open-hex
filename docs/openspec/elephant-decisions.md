@@ -1360,6 +1360,17 @@
 - **Affected Contracts / Cuts:** `turn_engine` (starting `/sdd-egm-build turn_engine` now).
 - **How to Revisit:** Any real edge case surfaced during Red, Test Audit, Green, Practical Verification, or Code Critic uses SDD-EGM's Mid-Build Design Amendment protocol.
 
+### DEC-094 — Cut 11 (`turn_engine`) Confirmation 1 Approval, Iter 4 Major-Only Polish & SHA-256 Test Lock
+- **Authority:** Elephant decision (delegated upfront by user — `/sdd-egm-build` Step 3 Confirmation 1 gate)
+- **Cut:** `turn_engine` (`crates/turn_engine/tests/**` and `crates/turn_engine/src/unit_tests/**` — 16 test/helper files, `72` True-Red behavioral tests across 11 binaries)
+- **Impact:** Medium (closes Test Audit Iteration 4 `APPROVED` [`0` Blockers, `2` Majors, `2` carried-forward deferred Nits], applies both Majors strictly inside `write_fence.rs` without a 5th Test Audit swarm per `procedural.md` Step 3.2, locks all 16 test files under `.test_lock.json`, and enters Step 4 Elephant Green implementation)
+- **Related Findings:** `turn_engine` `test_audit_report.md` Iteration 4 (`APPROVED`, committed `1dfccb2`: `TEST-001` [`radius_hexes: 2` covering `(1, 0)` on `build_fresh_supported_attack_world`], `TEST-002` [4-domain table-driven executor poison-latch test including `NavalAirAction::RebaseAirWing`]; carried-forward untouched-sibling Nits `TEST-003`/`TEST-004` deferred per Step 3.2; repaired commit `6777100`)
+- **Decision:** Approved Confirmation 1 (`1. Proceed to Implementation & Practical Verification (Recommended)`), verified Red's `write_fence.rs` diff directly (`0` weakened assertions, `72/72` True Red, `TOTAL_PANICS=72 / NOT_IMPL_PANICS=72`, zero fmt/clippy warnings), committed `6777100`, snapshotted `.test_lock.json` covering all 16 Cut 11 test files, and proceeded directly to Step 4 Elephant Green implementation (`crates/turn_engine/src/`).
+- **Rationale:** All 4 Test Audit iterations converged cleanly (`8 -> 4 -> 1 -> 0` Blockers; `CompactedAgents: []`), `write_fence.rs` was cleanly full-audited before its tiny surgical polish, and the Elephant inspected the exact diff and verified `72/72` True Red directly.
+- **Main Alternative & Trade-off:** Dispatch a 5th Test Audit swarm over `write_fence.rs`. Declined per `procedural.md` Step 3.2 ("Major-only approval") to conserve quota and move directly to Green implementation and Step 5 7-lens Code Critic review.
+- **Affected Contracts / Cuts:** `turn_engine` (Step 4 Elephant implementation starting now).
+- **How to Revisit:** Any real test or design mismatch discovered during Step 4/4c goes through Step 4.5 or Mid-Build Design Amendment; production code will be independently audited by Step 5 7-lens Code Critic Swarm.
+
 
 
 
