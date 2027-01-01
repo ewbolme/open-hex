@@ -302,7 +302,9 @@ fn finish_voyage(
     })
 }
 
-/// Attacks the hostile Task Forces in the target hex, or searches it when there are none.
+/// Attacks the hostile Task Forces in the target hex, or searches it when there are none. A search
+/// and a long-range strike show the target hex to the attacking side; an attack at close range
+/// shows the attacker's hex to the defending side.
 ///
 /// # Errors
 ///
@@ -339,6 +341,8 @@ pub(crate) fn naval_attack(
     };
     if is_close_range {
         reveal(world, &sides.opposing, &[attacker_hex])?;
+    } else {
+        reveal(world, &sides.own, &[target])?;
     }
     fight(world, battle)
 }

@@ -256,7 +256,7 @@ A move without hostile contact leaves `has_acted == false`, so a Task Force can 
 * At distance `0` or `1` every ship fires. At longer range only carriers on both sides fire.
 * Each fleet has two target groups. Non-submarines are hit by the sum of enemy `surface_attack`. Submarines are hit by the sum of enemy `asw`. Each group uses its own durability total.
 
-After losses are committed, ships at `0` are sunk through `sink_ships_in_task_force`, which also removes embarked units that no longer fit. Surviving ships on both sides gain `ENGAGEMENT_XP_GAIN`. At distance `0` or `1` the attacker's hex is revealed to the defending side, so it can see who fired on it. Defenders keep their readiness and no Task Force retreats.
+After losses are committed, ships at `0` are sunk through `sink_ships_in_task_force`, which also removes embarked units that no longer fit. Surviving ships on both sides gain `ENGAGEMENT_XP_GAIN`. At distance `0` or `1` the attacker's hex is revealed to the defending side, so it can see who fired on it; at longer range the target hex is revealed to the attacking side instead, and the attacker's hex stays hidden. Defenders keep their readiness and no Task Force retreats.
 
 ### 2.6 Amphibious Operations
 

@@ -279,16 +279,18 @@ pub(crate) fn set_air_directive(
 }
 
 /// Returns the acting side and the side that defends against `mission`: the owner's side when a
-/// hex is bombed, otherwise the other playable side.
+/// mission damages a hex, otherwise the other playable side.
 fn mission_sides(
     world: &WorldState,
     mission: ActiveAirDirectiveKind,
     target: HexId,
 ) -> Result<(SideId, SideId), NavalAirError> {
+    let damages_hex = matches!(
+        mission,
+        ActiveAirDirectiveKind::Interdiction | ActiveAirDirectiveKind::StrategicBombing
+    );
     let defender_side = match hex_owner(world, target) {
-        Some(owner) if mission == ActiveAirDirectiveKind::StrategicBombing => {
-            side_id_of_nation(world, &owner)?
-        }
+        Some(owner) if damages_hex => side_id_of_nation(world, &owner)?,
         Some(_) | None => opposing_side_id(world)?,
     };
     Ok((active_side_id(world)?, defender_side))

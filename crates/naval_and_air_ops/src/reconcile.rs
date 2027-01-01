@@ -2,11 +2,12 @@
 //! (design section 2.9).
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use fog_of_war::{AnnotatedDomainEvent, EventAttribution};
 use sim_core::{
-    AirWingId, DiplomaticStatusView, DomainEvent, HexCoord, HexId, NationId, ShipId, SideId,
-    VeterancyXp, WorldState, can_share_friendly_access,
+    AirWingId, DiplomaticStatusView, DomainEvent, HexCoord, HexId, MajorPowerId, NationId, ShipId,
+    SideId, VeterancyXp, WorldState, can_share_friendly_access,
 };
 
 use crate::FACILITY_EVACUATION_LOSS_BPS;
@@ -36,12 +37,25 @@ struct Resident<'world> {
     strength_bps: u16,
 }
 
+/// Returns the refuge found earlier for `key`, or runs `search` and keeps its result. Planning never
+/// changes the world and a refuge has no capacity, so an equal key always finds the same refuge.
+fn refuge_for<Key: Ord>(
+    known_refuges: &mut BTreeMap<Key, Option<HexId>>,
+    key: Key,
+    search: impl FnOnce() -> Result<Option<HexId>, NavalAirError>,
+) -> Result<Option<HexId>, NavalAirError> {
+    match known_refuges.entry(key) {
+        Entry::Occupied(known) => Ok(*known.get()),
+        Entry::Vacant(unknown) => Ok(*unknown.insert(search()?)),
+    }
+}
+
 /// Decides the fate of one resident; `find_refuge` looks for its destination.
 fn fate_of(
     world: &WorldState,
     new_owner: &NationId,
     resident: &Resident<'_>,
-    find_refuge: impl FnOnce(&sim_core::MajorPowerId) -> Result<Option<HexId>, NavalAirError>,
+    find_refuge: impl FnOnce(&MajorPowerId) -> Result<Option<HexId>, NavalAirError>,
 ) -> Result<Fate, NavalAirError> {
     let has_capitulated = world
         .nation_diplomatic_status(resident.owner_nation)
@@ -123,6 +137,7 @@ impl Evacuation {
         hex: HexId,
         new_owner: &NationId,
     ) -> Result<(), NavalAirError> {
+        let mut port_by_power = BTreeMap::new();
         for (ship_id, ship) in &world.entities().port_ships {
             if ship.port_hex != hex {
                 continue;
@@ -132,7 +147,9 @@ impl Evacuation {
                 strength_bps: ship.hp_bps,
             };
             let fate = fate_of(world, new_owner, &resident, |power| {
-                nearest_port_by_sea(world, power, hex)
+                refuge_for(&mut port_by_power, power.clone(), || {
+                    nearest_port_by_sea(world, power, hex)
+                })
             })?;
             if fate != Fate::Stays {
                 self.ships.push((ship_id.clone(), fate, ship.veterancy));
@@ -151,6 +168,7 @@ impl Evacuation {
         hex: HexId,
         new_owner: &NationId,
     ) -> Result<(), NavalAirError> {
+        let mut airfield_by_power_and_range = BTreeMap::new();
         for (air_wing_id, wing) in &world.entities().air_wings {
             if wing.airfield_hex != hex {
                 continue;
@@ -165,7 +183,10 @@ impl Evacuation {
                 .map_err(map_sim_error)?
                 .range_hexes;
             let fate = fate_of(world, new_owner, &resident, |power| {
-                nearest_airfield(world, power, hex, range_hexes)
+                let key = (power.clone(), range_hexes);
+                refuge_for(&mut airfield_by_power_and_range, key, || {
+                    nearest_airfield(world, power, hex, range_hexes)
+                })
             })?;
             if fate != Fate::Stays {
                 self.wings

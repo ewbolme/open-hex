@@ -18,6 +18,27 @@
 //! The validator and a direct engine call share one rule set (`rules`), fed by what the active
 //! side may know (`facts`). Every engagement uses one loss formula (`exchange`), and every entry
 //! point draws and checks everything before its first write.
+//!
+//! # Turn-boundary call order
+//!
+//! Besides [`execute_naval_air_action`], the caller owes these calls (design section 2.2.3).
+//!
+//! Between turns, in this order:
+//!
+//! 1. [`resolve_convoy_operations`]: once per round, after the last power's turn and before
+//!    `economy_and_production` resolves the convoy routes.
+//! 2. [`expire_air_interdiction`]: at the start of each side's half, before
+//!    `ground_and_supply::run_land_turn_transition` recomputes supply.
+//! 3. [`expire_power_missions`]: at the start of each power's turn, after that transition.
+//!
+//! Within a turn, inside the session closure of the step that causes them:
+//!
+//! * [`expire_power_missions`]: also right after a major power's `NationCapitulated` event.
+//! * [`resolve_ground_attack_support`]: before every `GroundAction::AttackHex`, once the attack has
+//!   validated, and [`clear_ground_attack_support`] after it, whether it succeeded or failed.
+//!   `AmphibiousAssault` sets up and clears its own support, and a surprise encounter gets none.
+//! * [`reconcile_captured_facility`]: for every `HexCaptured` event, including one from an
+//!   `AmphibiousAssault`, after all ownership changes of that step.
 
 mod air_actions;
 mod air_wings;

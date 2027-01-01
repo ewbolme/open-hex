@@ -21,6 +21,8 @@ use sim_core::{HexCoord, WorldState};
 const UK_POSITION: HexCoord = at(10, 2);
 /// Where the German fleet starts, next to the UK fleet.
 const GERMAN_POSITION: HexCoord = at(11, 2);
+/// Where a UK carrier launches a strike on the German fleet from distance `3`.
+const LONG_RANGE_POSITION: HexCoord = at(8, 2);
 
 /// Starts the UK turn with a UK fleet `home_fleet` next to a German fleet `high_seas_fleet`.
 fn world_with_fleets(uk_ships: &[(&str, &str)], german_ships: &[(&str, &str)]) -> WorldState {
@@ -233,6 +235,33 @@ fn only_carriers_fire_at_long_range() {
     assert_eq!(german_hp(&after, "bismarck"), 10_000 - german_loss);
     assert_eq!(uk_hp(&after, "frigate"), 10_000 - uk_loss);
     assert_eq!(revealed_hexes(&after, "axis"), []);
+}
+
+/// Returns the world after a UK carrier at `LONG_RANGE_POSITION` strikes the German fleet.
+fn world_after_long_range_strike() -> WorldState {
+    let mut world = uk_turn();
+    for (fleet, owner, position, ship) in [
+        ("home_fleet", "uk", LONG_RANGE_POSITION, "ark"),
+        ("high_seas_fleet", "germany", GERMAN_POSITION, "graf"),
+    ] {
+        place_task_force(&mut world, fleet, owner, position, &[(ship, "carrier")]);
+    }
+    execute(&world, &naval_attack("home_fleet", GERMAN_POSITION)).0
+}
+
+/// Checks that a carrier strike that finds a fleet shows the target hex to the attacking side.
+#[test]
+fn long_range_strike_on_a_fleet_reveals_the_target_to_the_attacker() {
+    let after = world_after_long_range_strike();
+    assert_eq!(revealed_hexes(&after, "allies"), [hex(GERMAN_POSITION)]);
+}
+
+/// Checks that a carrier strike does not show its launch hex to the defending side.
+#[test]
+fn long_range_strike_keeps_the_launch_hex_hidden_from_the_defender() {
+    let after = world_after_long_range_strike();
+    let launch_hex = hex(LONG_RANGE_POSITION);
+    assert!(!revealed_hexes(&after, "axis").contains(&launch_hex));
 }
 
 /// Checks that every ship fires at a fleet in the attacker's own hex.
