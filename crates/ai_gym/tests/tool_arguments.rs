@@ -94,7 +94,6 @@ fn unusable_value_is_refused() {
         ("no number", "--seeds", "first"),
         ("descending range", "--seeds", "3..1"),
         ("repeated seed", "--seeds", "1,1"),
-        ("no worker", "--workers", "0"),
         ("unknown format", "--format", "xml"),
         ("missing milestones", "--milestones", path_text(&missing)),
         (
@@ -110,6 +109,15 @@ fn unusable_value_is_refused() {
         }
         assert_refused_with(&bench.tournament(&arguments), case, &[flag, value]);
     }
+}
+
+/// A run without a worker is refused, and the message names the workers: a `0` alone would not tell
+/// what is wrong.
+#[test]
+fn zero_workers_are_refused_by_name() {
+    let arguments = ["--entry", "self", "--seeds", "1", "--workers", "0"];
+    let run = ToolBench::new().tournament(&arguments);
+    assert_refused_with(&run, "no worker", &["workers"]);
 }
 
 /// A milestone file with an unknown key is refused by that key.

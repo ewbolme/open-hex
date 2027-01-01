@@ -6,7 +6,7 @@ mod common;
 
 use ai_gym::{GameRecord, HexSide, MilestoneCondition};
 use common::milestones::{
-    axis_peaks, capitulates, judge, side_holds, side_never_holds, side_regains,
+    axis_peaks, capitulates, judge, never_capitulates, side_holds, side_never_holds, side_regains,
 };
 use common::records::{
     add_capitulation, add_control_change, broken_off, forfeited, quiet_record,
@@ -29,7 +29,6 @@ fn six_rounds() -> GameRecord {
 /// Every kind against a game of six rounds: whether it is met when the game stopped at the round
 /// limit, and when it broke off in a forfeit or an engine failure.
 fn cases() -> Vec<(&'static str, MilestoneCondition, bool, bool)> {
-    let never_capitulates = |nation| MilestoneCondition::NeverCapitulates { nation };
     let belgium_falls = |from, to| capitulates(&[minor(BELGIUM)], from, to);
     let ostend_regained = |from, to| side_regains(Allies, OSTEND, from, to);
     let peak = |from, to| axis_peaks(from, to, 110);
@@ -121,7 +120,7 @@ fn broken_game_meets_only_what_was_decided() {
 fn notes_at_the_round_limit_name_the_last_round_played() {
     let record = stopped_at_round_limit(six_rounds());
     let conditions = [
-        MilestoneCondition::NeverCapitulates { nation: major(UK) },
+        never_capitulates(major(UK)),
         side_never_holds(Axis, &[LONDON]),
     ];
     for condition in conditions {
@@ -141,9 +140,7 @@ fn note_of_the_victor_tells_how_the_game_ended() {
 /// A condition that was broken before the game broke off keeps its round.
 #[test]
 fn condition_broken_before_a_forfeit_keeps_its_round() {
-    let condition = MilestoneCondition::NeverCapitulates {
-        nation: minor(BELGIUM),
-    };
+    let condition = never_capitulates(minor(BELGIUM));
     assert_eq!(judge(&forfeited(six_rounds()), condition).round, Some(2));
 }
 

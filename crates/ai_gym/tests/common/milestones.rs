@@ -50,6 +50,11 @@ pub fn capitulates(nations: &[NationId], from_round: u32, to_round: u32) -> Mile
     }
 }
 
+/// Builds the condition that `nation` never falls.
+pub fn never_capitulates(nation: NationId) -> MilestoneCondition {
+    MilestoneCondition::NeverCapitulates { nation }
+}
+
 /// Builds the holding of `hexes` at a round.
 pub fn side_holds(side: PlayableSide, hexes: &[HexCoord], at_round: u32) -> MilestoneCondition {
     MilestoneCondition::SideHolds {

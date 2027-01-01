@@ -8,7 +8,9 @@ mod common;
 use std::path::Path;
 
 use ai_gym::{Expectations, MilestoneCondition, load_expectations};
-use common::milestones::{axis_peaks, capitulates, side_holds, side_never_holds, side_regains};
+use common::milestones::{
+    axis_peaks, capitulates, never_capitulates, side_holds, side_never_holds, side_regains,
+};
 use common::scenario::{at, major, minor};
 use sim_core::PlayableSide::{Allies, Axis};
 use sim_core::{HexCoord, StaticScenario};
@@ -46,9 +48,6 @@ const MOSCOW: HexCoord = at(152, 37);
 /// Lists the conditions of H-1 to H-12 from the table in §2.2.7 of the Standard AI's design, each
 /// milestone's nations, hexes and conditions in the order of its sentence.
 fn history() -> [Vec<MilestoneCondition>; 12] {
-    let never_capitulates = |power| MilestoneCondition::NeverCapitulates {
-        nation: major(power),
-    };
     [
         vec![capitulates(&[minor("poland")], 2, 5)],
         vec![capitulates(
@@ -57,9 +56,15 @@ fn history() -> [Vec<MilestoneCondition>; 12] {
             26,
         )],
         vec![capitulates(&[major("france")], 20, 30)],
-        vec![never_capitulates("uk"), side_never_holds(Axis, &[LONDON])],
+        vec![
+            never_capitulates(major("uk")),
+            side_never_holds(Axis, &[LONDON]),
+        ],
         vec![side_holds(Axis, &[MINSK, KIEV], 65)],
-        vec![never_capitulates("ussr"), side_never_holds(Axis, &[MOSCOW])],
+        vec![
+            never_capitulates(major("ussr")),
+            side_never_holds(Axis, &[MOSCOW]),
+        ],
         vec![axis_peaks(40, 90, 150)],
         vec![side_regains(Allies, KIEV, 85, 125)],
         vec![capitulates(&[major("italy")], 95, 125)],

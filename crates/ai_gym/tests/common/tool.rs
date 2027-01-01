@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use ai_gym::ProcessSeat;
+use ai_gym::{GameOutcome, ProcessSeat};
 use serde::de::DeserializeOwned;
 
 use super::git::forget_repository;
@@ -123,4 +123,42 @@ pub fn assert_tells(text: &str, tokens: &[&str]) {
     for token in tokens {
         assert!(text.contains(token), "`{token}` is missing in:\n{text}");
     }
+}
+
+/// Asserts that one of `lines` holds every one of `words`, which stand between other characters
+/// than letters and digits. A word that is listed twice has to be there twice, such as the name of
+/// an entry that plays itself.
+pub fn assert_line_with_words(lines: &[&str], words: &[String]) {
+    let holds_all_words = |line: &&str| {
+        let found: Vec<_> = line
+            .split(|character: char| !character.is_alphanumeric())
+            .collect();
+        words.iter().all(|word| {
+            let asked_times = words.iter().filter(|other| *other == word).count();
+            found.iter().filter(|other| *other == word).count() >= asked_times
+        })
+    };
+    assert!(
+        lines.iter().any(holds_all_words),
+        "no line with {words:?} in:\n{}",
+        lines.join("\n")
+    );
+}
+
+/// Lists what the line of a game must tell: the seats of the Allies and the Axis, the seed, a
+/// victory with its side, the last round and the totals that the game has.
+pub fn words_about_game(
+    seats: [&str; 2],
+    seed: u64,
+    outcome: &GameOutcome,
+    final_round: u32,
+    totals: [Option<i64>; 2],
+) -> Vec<String> {
+    let mut words = seats.map(str::to_owned).to_vec();
+    words.extend([seed.to_string(), final_round.to_string()]);
+    words.extend(totals.iter().flatten().map(i64::to_string));
+    if let GameOutcome::Victory { side } = outcome {
+        words.extend([format!("{side:?}"), "win".to_owned()]);
+    }
+    words
 }

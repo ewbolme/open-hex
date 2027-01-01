@@ -71,6 +71,11 @@ pub fn write_stuck_seat(directory: &ScratchDirectory, job: &GameJob) -> PathBuf 
     write_reacting_seat(directory, "stuck", job, &print_command(answer))
 }
 
+/// Builds the shell commands that read the `hello` and answer it with `ready_line`.
+pub fn greeting_commands(ready_line: &str) -> String {
+    format!("IFS= read -r request\n{}", print_command(ready_line))
+}
+
 /// Writes a seat of `job` that completes the `hello` exchange, reads one request more and then runs
 /// the shell commands `reaction`.
 pub fn write_reacting_seat(
@@ -79,8 +84,8 @@ pub fn write_reacting_seat(
     job: &GameJob,
     reaction: &str,
 ) -> PathBuf {
-    let greeting = print_command(&ready_line(job));
-    let script = format!("IFS= read -r request\n{greeting}\nIFS= read -r request\n{reaction}");
+    let greeting = greeting_commands(&ready_line(job));
+    let script = format!("{greeting}\nIFS= read -r request\n{reaction}");
     write_program(directory, name, &script)
 }
 
@@ -91,7 +96,7 @@ pub fn write_idle_seat(directory: &ScratchDirectory) -> PathBuf {
 
 /// Writes an idle seat that ends when it is asked for its second turn in a game with the seed
 /// `seed`, so that such a game has one whole round.
-pub fn write_idle_seat_without_seed(directory: &ScratchDirectory, seed: u64) -> PathBuf {
+pub fn write_idle_seat_that_quits_on_seed(directory: &ScratchDirectory, seed: u64) -> PathBuf {
     let reflex = format!(
         r#"case "$* $request" in *--seed?{seed}*'"play"'*)
     turns=$((turns + 1))
@@ -101,12 +106,20 @@ pub fn write_idle_seat_without_seed(directory: &ScratchDirectory, seed: u64) -> 
     write_idle_seat_with(directory, "seedless-seat", &reflex)
 }
 
-/// Writes an idle seat that ends as soon as it learns that it plays the Axis: its first request
-/// after the greeting is then not to play but to observe.
-pub fn write_idle_seat_without_axis(directory: &ScratchDirectory) -> PathBuf {
-    let reflex = r#"requests=$((requests + 1))
-  case "$requests $request" in "2 "*'"observe"'*) exit 3 ;; esac"#;
-    write_idle_seat_with(directory, "one-sided-seat", reflex)
+/// Writes an idle seat that ends as soon as it learns that it plays the Axis in a game with one of
+/// `seeds`: its first request after the greeting is then not to play but to observe.
+pub fn write_idle_seat_that_quits_as_axis(directory: &ScratchDirectory, seeds: &[u64]) -> PathBuf {
+    let first_requests = seeds
+        .iter()
+        .map(|seed| format!(r#"*--seed?{seed}*" request 2 "*'"observe"'*"#));
+    let reflex = format!(
+        r#"requests=$((requests + 1))
+  case "$* request $requests $request" in
+    {patterns}) exit 3 ;;
+  esac"#,
+        patterns = first_requests.collect::<Vec<_>>().join("|")
+    );
+    write_idle_seat_with(directory, "one-sided-seat", &reflex)
 }
 
 /// Writes an idle seat that runs the shell commands `reflex` on every request, before it acts on

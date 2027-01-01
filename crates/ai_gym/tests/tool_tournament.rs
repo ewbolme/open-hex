@@ -4,13 +4,15 @@
 
 mod common;
 
-use ai_gym::TournamentTable;
+use ai_gym::{GameLine, TournamentTable};
 use common::milestones::BORDER_MILESTONES;
 use common::scenario::{SCENARIO_ID, small_war, static_scenario};
 use common::scratch::path_text;
 use common::scratch_repository::{RULES_SOURCE, ScratchRepository, rules_source};
-use common::seat_programs::{write_dead_seat, write_idle_seat};
-use common::tool::{ToolBench, ToolRun, assert_tells, parse_output};
+use common::seat_programs::{write_dead_seat, write_idle_seat, write_idle_seat_that_quits_as_axis};
+use common::tool::{
+    ToolBench, ToolRun, assert_line_with_words, assert_tells, parse_output, words_about_game,
+};
 
 /// Two seats of this build and a seed.
 const TWO_ENTRIES: [&str; 6] = [
@@ -85,6 +87,96 @@ fn text_and_markdown_tell_the_header_and_the_pairing() {
         );
         let is_table = run.output.lines().any(|line| line.starts_with('|'));
         assert_eq!(is_table, format == "markdown", "{format}");
+    }
+}
+
+/// Plays one seed between an idle entry and one that quits as the Axis, in the output form
+/// `format`. The second entry wins the only complete game of the pairing by two points.
+fn run_with_an_incomplete_game(bench: &ToolBench, format: &str) -> ToolRun {
+    let idle_seat = write_idle_seat(&bench.directory);
+    let quitting_seat = write_idle_seat_that_quits_as_axis(&bench.directory, &[1938]);
+    let idler = format!("idler={}", path_text(&idle_seat));
+    let quitter = format!("quitter={}", path_text(&quitting_seat));
+    let run = bench.tournament(&[
+        "--entry", &idler, "--entry", &quitter, "--seeds", "1938", "--format", format,
+    ]);
+    assert_eq!(run.exit_code, Some(1), "{}", run.diagnostics);
+    run
+}
+
+/// Text and Markdown tell the margin of a pairing with its sign and the seeds that each entry won,
+/// the first entry first.
+#[test]
+fn text_and_markdown_tell_the_figures_of_a_pairing() {
+    let bench = ToolBench::new();
+    for format in ["text", "markdown"] {
+        let run = run_with_an_incomplete_game(&bench, format);
+        let is_part_of_a_figure =
+            |character: char| character.is_alphanumeric() || ['-', '–'].contains(&character);
+        let figures: Vec<_> = run
+            .output
+            .split(|character: char| !is_part_of_a_figure(character))
+            .collect();
+        for (figure, spellings) in [
+            ("pairing margin", &["-2"][..]),
+            ("seeds won", &["0–1", "0-1"]),
+        ] {
+            let is_told = spellings.iter().any(|value| figures.contains(value));
+            assert!(is_told, "{format}, {figure}:\n{}", run.output);
+        }
+    }
+}
+
+/// Tells whether `line` is about a game itself: its game line has both totals, 15 to 13 in every
+/// game between two seats without orders, and its forfeit cannot be repeated.
+fn is_line_of_a_game(line: &str) -> bool {
+    let has_totals = ["15", "13"].iter().all(|total| line.contains(total));
+    has_totals || line.contains("may not recur")
+}
+
+/// Text and Markdown name the incomplete game of a pairing by its seats and seed, besides the lines
+/// of the game itself.
+#[test]
+fn text_and_markdown_name_the_incomplete_game_of_a_pairing() {
+    let bench = ToolBench::new();
+    let game_words = ["idler", "quitter", "1938"].map(str::to_owned);
+    for format in ["text", "markdown"] {
+        let run = run_with_an_incomplete_game(&bench, format);
+        let other_lines: Vec<_> = run
+            .output
+            .lines()
+            .filter(|line| !is_line_of_a_game(line))
+            .collect();
+        assert_line_with_words(&other_lines, &game_words);
+    }
+}
+
+/// Lists what the line of `game` in a tournament must tell.
+fn words_about_line(game: &GameLine) -> Vec<String> {
+    words_about_game(
+        [&game.allies, &game.axis],
+        game.seed,
+        &game.outcome,
+        game.final_round,
+        [
+            game.allies_final_victory_points,
+            game.axis_final_victory_points,
+        ],
+    )
+}
+
+/// Text and Markdown tell each game of a tournament on a line of its own with its values.
+#[test]
+fn text_and_markdown_tell_each_game_with_its_values() {
+    let bench = ToolBench::new();
+    let table: TournamentTable = parse_output(&run_with_an_incomplete_game(&bench, "json"));
+    assert_eq!(table.games.len(), 4);
+    for format in ["text", "markdown"] {
+        let run = run_with_an_incomplete_game(&bench, format);
+        let lines: Vec<_> = run.output.lines().collect();
+        for game in &table.games {
+            assert_line_with_words(&lines, &words_about_line(game));
+        }
     }
 }
 
@@ -181,10 +273,14 @@ fn unwritten_record_is_told() {
     }
 }
 
-/// Runs a tournament in the output form `format` with an entry whose revision does not resolve.
-fn run_with_unknown_revision(format: &str) -> ToolRun {
-    let repository = ScratchRepository::new();
-    let run = ToolBench::new().tournament(&[
+/// Runs a tournament in the output form `format` with an entry whose revision does not resolve in
+/// `repository`.
+fn run_with_unknown_revision(
+    bench: &ToolBench,
+    repository: &ScratchRepository,
+    format: &str,
+) -> ToolRun {
+    let run = bench.tournament(&[
         "--entry",
         "self",
         "--entry",
@@ -204,7 +300,9 @@ fn run_with_unknown_revision(format: &str) -> ToolRun {
 /// was written when its revision does not resolve.
 #[test]
 fn excluded_entry_gives_exit_code_one() {
-    let table: TournamentTable = parse_output(&run_with_unknown_revision("json"));
+    let (bench, repository) = (ToolBench::new(), ScratchRepository::new());
+    let run = run_with_unknown_revision(&bench, &repository, "json");
+    let table: TournamentTable = parse_output(&run);
     assert_eq!(table.games.len(), 1);
     assert_eq!(table.excluded.len(), 1);
     assert!(
@@ -214,13 +312,16 @@ fn excluded_entry_gives_exit_code_one() {
     );
 }
 
-/// Text and Markdown tell an entry that was left out with the reason.
+/// Text and Markdown tell an entry that was left out with the reason. All runs use one repository,
+/// since the reason may name its path.
 #[test]
 fn excluded_entry_is_told_with_its_reason() {
-    let table: TournamentTable = parse_output(&run_with_unknown_revision("json"));
+    let (bench, repository) = (ToolBench::new(), ScratchRepository::new());
+    let json_run = run_with_unknown_revision(&bench, &repository, "json");
+    let table: TournamentTable = parse_output(&json_run);
     let excluded = &table.excluded[0];
     for format in ["text", "markdown"] {
-        let run = run_with_unknown_revision(format);
+        let run = run_with_unknown_revision(&bench, &repository, format);
         assert_tells(&run.output, &[&excluded.entry, &excluded.reason]);
     }
 }

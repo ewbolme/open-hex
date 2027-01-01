@@ -15,7 +15,7 @@ use common::games::{ALLIED_ENTRY, forfeit, idle_seats, job, plain_options};
 use common::scenario::{MATCH_SEED, small_war};
 use common::scratch::{ScratchDirectory, path_text};
 use common::seat_programs::{
-    ends_soon, print_command, ready_line, write_program, write_reacting_seat,
+    ends_soon, greeting_commands, print_command, ready_line, write_program, write_reacting_seat,
 };
 use turn_engine::ReplayStep;
 
@@ -205,10 +205,7 @@ fn orphan_that_holds_the_pipes_does_not_delay_the_fault() {
 #[test]
 fn seat_that_does_not_read_is_given_up_at_the_time_limit() {
     let bench = Bench::new();
-    let script = format!(
-        "IFS= read -r request\n{}\nsleep 300",
-        print_command(&ready_line(&bench.job))
-    );
+    let script = format!("{}\nsleep 300", greeting_commands(&ready_line(&bench.job)));
     let program = write_program(&bench.directory, "deaf-seat", &script);
     let mut seat = bench.spawn(&program, SHORT).expect("the seat greets");
     let more_than_a_pipe_holds = vec![ReplayStep::EndTurn; 100_000];
@@ -338,10 +335,7 @@ fn missing_program_cannot_be_started() {
 fn seat_of_another_protocol_is_described_with_its_number() {
     let bench = Bench::new();
     let ready = ready_line(&bench.job).replace(r#""protocol":1"#, r#""protocol":2"#);
-    let script = format!(
-        "read -r request\n{}\nread -r request",
-        print_command(&ready)
-    );
+    let script = format!("{}\nread -r request", greeting_commands(&ready));
     let program = write_program(&bench.directory, "seat", &script);
     let seat = bench.spawn(&program, AMPLE).expect("the seat greets");
     assert_eq!(seat.describe().protocol, 2);
@@ -353,9 +347,9 @@ fn stopped_seat_is_told_and_ends() {
     let bench = Bench::new();
     let (process_file, request_file) = (bench.file("process"), bench.file("request"));
     let script = format!(
-        "echo $$ > '{}'\nread -r request\n{}\nIFS= read -r request\nprintf '%s' \"$request\" > '{}'",
+        "echo $$ > '{}'\n{}\nIFS= read -r request\nprintf '%s' \"$request\" > '{}'",
         path_text(&process_file),
-        print_command(&ready_line(&bench.job)),
+        greeting_commands(&ready_line(&bench.job)),
         path_text(&request_file)
     );
     let program = write_program(&bench.directory, "seat", &script);
@@ -373,10 +367,10 @@ fn dropped_seat_is_ended_with_its_children() {
     let bench = Bench::new();
     let (process_file, child_file) = (bench.file("process"), bench.file("child"));
     let script = format!(
-        "echo $$ > '{}'\nsleep 300 &\necho $! > '{}'\nread -r request\n{}\nwait",
+        "echo $$ > '{}'\nsleep 300 &\necho $! > '{}'\n{}\nwait",
         path_text(&process_file),
         path_text(&child_file),
-        print_command(&ready_line(&bench.job))
+        greeting_commands(&ready_line(&bench.job))
     );
     let program = write_program(&bench.directory, "seat", &script);
     let seat = bench.spawn(&program, AMPLE).expect("the seat greets");

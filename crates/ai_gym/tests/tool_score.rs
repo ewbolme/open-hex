@@ -12,7 +12,10 @@ use common::milestones::BORDER_MILESTONES;
 use common::records::{quiet_record, save_record};
 use common::scenario::{MATCH_SEED, small_war, static_scenario};
 use common::scratch::path_text;
-use common::tool::{ToolBench, ToolRun, assert_refused, assert_tells, parse_output};
+use common::tool::{
+    ToolBench, ToolRun, assert_line_with_words, assert_refused, assert_tells, parse_output,
+    words_about_game,
+};
 
 /// The milestones of [`BORDER_MILESTONES`] without its thresholds.
 fn milestones_only() -> &'static str {
@@ -81,7 +84,31 @@ fn records_are_scored_in_the_given_order() {
     assert_eq!(seeds, [7, MATCH_SEED]);
 }
 
-/// Text and Markdown tell each milestone with its note and each failed check.
+/// Text and Markdown tell the scored game on one line with its values.
+#[test]
+fn text_and_markdown_tell_the_game_with_its_values() {
+    let bench = ToolBench::new();
+    let record = save_idle_game(&bench);
+    let json_run = score(&bench, BORDER_MILESTONES, &record, "json");
+    let game = parse_output::<Vec<ScoreResult>>(&json_run).remove(0);
+    let words = words_about_game(
+        [&game.allies, &game.axis],
+        game.seed,
+        &game.outcome,
+        game.final_round,
+        [
+            game.allies_final_victory_points,
+            game.axis_final_victory_points,
+        ],
+    );
+    for format in ["text", "markdown"] {
+        let run = score(&bench, BORDER_MILESTONES, &record, format);
+        let lines: Vec<_> = run.output.lines().collect();
+        assert_line_with_words(&lines, &words);
+    }
+}
+
+/// Text and Markdown tell each milestone with its text and note, and each failed check.
 #[test]
 fn text_and_markdown_tell_milestones_and_failed_checks() {
     let bench = ToolBench::new();
@@ -95,7 +122,14 @@ fn text_and_markdown_tell_milestones_and_failed_checks() {
         assert_eq!(run.exit_code, Some(0), "{}", run.diagnostics);
         assert_tells(
             &run.output,
-            &[ALLIED_ENTRY, AXIS_ENTRY, "rear_idle_units", "33"],
+            &[
+                ALLIED_ENTRY,
+                AXIS_ENTRY,
+                "The Allies hold London after the first round",
+                "Germany capitulates at once",
+                "rear_idle_units",
+                "33",
+            ],
         );
         for milestone in &history.milestones {
             assert_tells(&run.output, &[&milestone.id, &milestone.note]);

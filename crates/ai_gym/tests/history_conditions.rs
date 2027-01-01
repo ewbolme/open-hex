@@ -6,7 +6,7 @@ mod common;
 
 use ai_gym::{GameRecord, HexSide, MilestoneCondition};
 use common::milestones::{
-    axis_peaks, capitulates, judge, side_holds, side_never_holds, side_regains,
+    axis_peaks, capitulates, judge, never_capitulates, side_holds, side_never_holds, side_regains,
 };
 use common::records::{
     add_capitulation, add_control_change, quiet_record, set_axis_victory_points,
@@ -19,7 +19,7 @@ type Case = (&'static str, MilestoneCondition, bool, Option<u32>);
 
 /// Builds a war of ten rounds that the Allies win. Belgium falls in round 3 and Britain's Ostend
 /// is lost in round 4 and retaken in round 7. Brussels goes over to the Axis in round 3. The Axis
-/// has its highest score, 96 after 80 at the start, in the rounds 5 and 6.
+/// has its highest score, 96, in the rounds 5 and 6, after 80 at the start and 90 in round 1.
 fn eventful_record() -> GameRecord {
     let mut record = quiet_record(10);
     add_capitulation(&mut record, minor(BELGIUM), 3);
@@ -27,6 +27,7 @@ fn eventful_record() -> GameRecord {
     add_control_change(&mut record, BRUSSELS, 3, HexSide::Neutral, HexSide::Axis);
     add_control_change(&mut record, OSTEND, 4, HexSide::Allies, HexSide::Axis);
     add_control_change(&mut record, OSTEND, 7, HexSide::Axis, HexSide::Allies);
+    set_axis_victory_points(&mut record, 1, 90);
     set_axis_victory_points(&mut record, 5, 96);
     set_axis_victory_points(&mut record, 6, 96);
     record
@@ -68,10 +69,14 @@ fn capitulation_of_a_nation_that_stands_has_no_round() {
 /// A nation that must never capitulate breaks the condition in the round of its fall.
 #[test]
 fn nation_that_never_capitulates_meets_its_condition() {
-    let never = |nation| MilestoneCondition::NeverCapitulates { nation };
     assert_judged([
-        ("Britain stands", never(major(UK)), true, None),
-        ("Belgium falls", never(minor(BELGIUM)), false, Some(3)),
+        ("Britain stands", never_capitulates(major(UK)), true, None),
+        (
+            "Belgium falls",
+            never_capitulates(minor(BELGIUM)),
+            false,
+            Some(3),
+        ),
     ]);
 }
 

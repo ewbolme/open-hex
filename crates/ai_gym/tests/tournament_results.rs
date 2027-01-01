@@ -12,8 +12,8 @@ use common::games::job;
 use common::scenario::{OSTEND, border_bundle, hex_mut, small_war};
 use common::scratch::ScratchDirectory;
 use common::seat_programs::{
-    write_dead_seat, write_idle_seat, write_idle_seat_without_axis, write_idle_seat_without_seed,
-    write_stuck_seat,
+    write_dead_seat, write_idle_seat, write_idle_seat_that_quits_as_axis,
+    write_idle_seat_that_quits_on_seed, write_stuck_seat,
 };
 use common::tournaments::{plan, program, run, standard, with_border_milestones};
 use sim_core::PlayableSide::{Allies, Axis};
@@ -112,7 +112,10 @@ fn wins_and_margins_go_to_the_entry_that_earned_them() {
     let directory = ScratchDirectory::new();
     let entries = vec![
         program("idler", write_idle_seat(&directory)),
-        program("one-sided", write_idle_seat_without_axis(&directory)),
+        program(
+            "one-sided",
+            write_idle_seat_that_quits_as_axis(&directory, &[1939, 1940]),
+        ),
     ];
     let table = run(&plan(&directory, &small_war(), entries), 4);
     let pairing = &table.pairings[0];
@@ -122,6 +125,22 @@ fn wins_and_margins_go_to_the_entry_that_earned_them() {
     let lost = |seed| SeedMargin { seed, margin: -2 };
     assert_eq!(pairing.seed_margins, [lost(1939), lost(1940)]);
     assert_eq!((pairing.seeds_won_first, pairing.seeds_won_second), (0, 2));
+}
+
+/// The smallest and the largest seed margin are told apart: the seed 1939 is level, and on 1940 the
+/// second entry wins as the Allies by two points and forfeits as the Axis.
+#[test]
+fn smallest_and_largest_seed_margin_are_told_apart() {
+    let directory = ScratchDirectory::new();
+    let one_sided_seat = write_idle_seat_that_quits_as_axis(&directory, &[1940]);
+    let entries = vec![
+        program("idler", write_idle_seat(&directory)),
+        program("one-sided", one_sided_seat),
+    ];
+    let table = run(&plan(&directory, &small_war(), entries), 4);
+    let pairing = &table.pairings[0];
+    let extremes = (pairing.seed_margin_min, pairing.seed_margin_max);
+    assert_eq!(extremes, (Some(-2), Some(0)));
 }
 
 /// A game that the Axis wins counts as a win of the Axis.
@@ -335,7 +354,10 @@ fn run_without_thresholds_tallies_no_checks() {
 fn plan_with_a_lost_seed(directory: &ScratchDirectory) -> TournamentPlan {
     let entries = vec![
         program("idler", write_idle_seat(directory)),
-        program("seedless", write_idle_seat_without_seed(directory, 1940)),
+        program(
+            "seedless",
+            write_idle_seat_that_quits_on_seed(directory, 1940),
+        ),
     ];
     let mut plan = plan(directory, &small_war(), entries);
     with_border_milestones(&mut plan, directory);

@@ -12,7 +12,9 @@ use common::scratch::path_text;
 use common::seat_programs::{
     write_dead_seat, write_forwarding_seat, write_reacting_seat, write_stuck_seat,
 };
-use common::tool::{ToolBench, ToolRun, assert_tells, parse_output};
+use common::tool::{
+    ToolBench, ToolRun, assert_line_with_words, assert_tells, parse_output, words_about_game,
+};
 use sim_core::PlayableSide;
 
 /// Arguments of a game between two seats of this build.
@@ -60,43 +62,26 @@ fn play_with_milestones(bench: &ToolBench, format: &str) -> ToolRun {
     run
 }
 
-/// Asserts that one of `lines` holds every one of `words`, which stand between other characters
-/// than letters and digits.
-fn assert_line_with_words(lines: &[&str], words: &[String]) {
-    let holds_all_words = |line: &&str| {
-        let found: Vec<_> = line
-            .split(|character: char| !character.is_alphanumeric())
-            .collect();
-        words.iter().all(|word| found.contains(&word.as_str()))
-    };
-    assert!(
-        lines.iter().any(holds_all_words),
-        "no line with {words:?} in:\n{}",
-        lines.join("\n")
-    );
-}
-
-/// Lists what the line of a won game must tell: seats, seed, outcome, last round, both totals and
-/// the milestones met out of those in the file.
+/// Lists what the line of a won game must tell, with the milestones met out of those in the file.
 fn words_about(result: &PlayResult) -> Vec<String> {
     let record = &result.record;
-    let GameOutcome::Victory { side } = &record.outcome else {
-        panic!("fixture: a won game: {:?}", record.outcome);
-    };
-    let total = |points: Option<i64>| points.expect("a finished game has totals").to_string();
+    let is_won = matches!(record.outcome, GameOutcome::Victory { .. });
+    assert!(is_won, "fixture: a won game: {:?}", record.outcome);
+    let totals = [
+        record.allies_final_victory_points,
+        record.axis_final_victory_points,
+    ];
+    assert!(!totals.contains(&None), "a finished game has totals");
     let history = result.history.as_ref().expect("the milestones were judged");
-    vec![
-        "red".to_owned(),
-        "blue".to_owned(),
-        record.seed.to_string(),
-        format!("{side:?}"),
-        "win".to_owned(),
-        record.final_round.to_string(),
-        total(record.allies_final_victory_points),
-        total(record.axis_final_victory_points),
-        history.met.to_string(),
-        history.total.to_string(),
-    ]
+    let mut words = words_about_game(
+        ["red", "blue"],
+        record.seed,
+        &record.outcome,
+        record.final_round,
+        totals,
+    );
+    words.extend([history.met.to_string(), history.total.to_string()]);
+    words
 }
 
 /// Text and Markdown tell each game on a line of its own, which is a row of a table in Markdown.
