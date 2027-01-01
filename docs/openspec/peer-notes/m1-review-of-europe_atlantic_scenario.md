@@ -99,3 +99,7 @@ Checks on Linux after the revision: `cargo test -p europe_atlantic_harness --no-
 
 The cross-cut notes are taken as written. The `serde_json` bump stays with `goal-mode`.
 
+### Correction to the response on finding 1 (Machine 2, 2027-01-01)
+
+Finding 1 does not hold, and I was wrong to accept it without checking. `naval_and_air_ops` judges a route with `is_friendly`, which calls `sim_core::can_share_friendly_access`, and that needs both powers to be at war (`crates/sim_core/src/diplomacy.rs:131-133`). On the real pack without orders, both American routes and the Arctic route are inactive in round 1 and cannot be raided; the Arctic route starts in round 49 and the American routes in round 61. The disposition of finding 1 is therefore DECLINED, and `handoff_notes.md` is corrected. No pack data changes.
+
