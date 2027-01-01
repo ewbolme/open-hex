@@ -653,3 +653,103 @@ fn mid_turn_victory_gates_cross_side_dispatches_until_sealed() {
     assert_eq!(all_dispatches.len(), 1);
     assert_eq!(all_dispatches[0].summary_text, "UK pre-victory dispatch");
 }
+
+/// Verifies `role_id` and `stage_id` slugs carrying lowercase forbidden API-key prefixes reject
+/// with `CredentialRejected` on both `record_staff_dispatch` and `from_save_bytes` Step 13,
+/// while benign custom slugs pass cleanly (`G-4`, `INV-3`, `CODE-007`).
+#[test]
+fn dispatch_role_id_and_stage_id_reject_lowercase_forbidden_token_prefixes_on_write_and_load() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session =
+        MatchSession::new(scenario.clone(), "dispatch-slug-cinv3", 737).expect("new session");
+    let _ = session.end_turn("turn-1").expect("seal turn 1");
+
+    let (base_header, base_body, _) = build_synthetic_multi_turn_save(
+        &scenario,
+        "dispatch-slug-cinv3-load",
+        737,
+        &[("turn-1-key", vec![ProtocolReplayStep::EndTurn {}])],
+    );
+
+    let forbidden_slug_cases = [
+        (
+            "role_id_sk_prefix",
+            "sk-live1234567890abcdef",
+            "stage_strategic",
+        ),
+        (
+            "role_id_ghp_prefix",
+            "ghp_1234567890abcdefghij",
+            "stage_strategic",
+        ),
+        ("role_id_aiza_prefix", "aizasy1234567890", "stage_strategic"),
+        (
+            "stage_id_sk_prefix",
+            "uk_high_command",
+            "sk-live1234567890abcdef",
+        ),
+        (
+            "stage_id_ghp_prefix",
+            "uk_high_command",
+            "ghp_1234567890abcdefghij",
+        ),
+        (
+            "stage_id_aiza_prefix",
+            "uk_high_command",
+            "aizasy1234567890",
+        ),
+    ];
+
+    for (case_label, role_slug, stage_slug) in forbidden_slug_cases {
+        let forbidden_dispatch = make_dispatch(
+            1,
+            1,
+            1,
+            "allies",
+            "uk",
+            role_slug,
+            stage_slug,
+            "Hold the line",
+        );
+        let write_error = session
+            .record_staff_dispatch(forbidden_dispatch.clone())
+            .expect_err("forbidden prefix in role_id or stage_id must reject on write");
+        assert_eq!(
+            write_error.code,
+            MatchProtocolErrorCode::CredentialRejected,
+            "write:{case_label}"
+        );
+
+        let mut header_json = base_header.clone();
+        let mut body_json = base_body.clone();
+        header_json["retained_dispatch_count"] = json!(1);
+        body_json["staff_dispatches"] = json!([forbidden_dispatch]);
+        let framed = repack_save_container(&mut header_json, &body_json, true);
+        let load_error = MatchSession::from_save_bytes(scenario.clone(), &framed)
+            .expect_err("forbidden prefix in role_id or stage_id must reject on load");
+        assert_eq!(
+            load_error.code,
+            MatchProtocolErrorCode::CredentialRejected,
+            "load:{case_label}"
+        );
+    }
+
+    let benign_dispatch = make_dispatch(
+        1,
+        1,
+        1,
+        "allies",
+        "uk",
+        "task-force_commander",
+        "stage_operational_alpha",
+        "Hold the coastal road",
+    );
+    session
+        .record_staff_dispatch(benign_dispatch)
+        .expect("benign role_id and stage_id slugs must pass on write");
+    let save_bytes = session
+        .to_save_bytes()
+        .expect("save benign custom dispatch slugs");
+    MatchSession::from_save_bytes(scenario, &save_bytes)
+        .expect("benign role_id and stage_id slugs must pass on load");
+}

@@ -544,3 +544,60 @@ fn sealed_victory_gate_controls_all_memory_envelopes() {
         .expect("sealed victory unlocks all_memory_envelopes");
     assert_eq!(all_memories, vec![&germany_intel, &uk_intel]);
 }
+
+/// Verifies `set_memory_envelope_json` rejects oversized `raw_json` inputs exceeding
+/// `MAX_PBEM_BUNDLE_BYTES` with `InvalidFormat` without mutating session state, while a normal
+/// valid JSON memory envelope succeeds (`G-4`, `G-5`, `CODE-008`).
+#[test]
+fn set_memory_envelope_json_rejects_oversized_raw_json_and_accepts_valid_neighbor() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session = MatchSession::new(scenario, "memory-json-cap", 747).expect("new session");
+
+    let valid_envelope = make_memory_envelope(
+        "allies",
+        "uk",
+        1,
+        MemoryBankKind::Intel,
+        r#"{"sector":"dover"}"#,
+    );
+    let valid_json = serde_json::to_string(&valid_envelope).expect("serialize valid envelope");
+
+    let oversized_limit = match_protocol::MAX_PBEM_BUNDLE_BYTES + 1;
+    let oversized_padded_valid = format!(
+        "{}{}",
+        " ".repeat(oversized_limit - valid_json.len()),
+        valid_json
+    );
+    assert_eq!(oversized_padded_valid.len(), oversized_limit);
+    let oversized_spaces_only = " ".repeat(oversized_limit);
+
+    for (case_label, oversized_input) in [
+        ("oversized_padded_valid_json", oversized_padded_valid),
+        ("oversized_whitespace_json", oversized_spaces_only),
+    ] {
+        let error = session
+            .set_memory_envelope_json(&allies_side(), &oversized_input)
+            .expect_err("oversized raw_json must reject with InvalidFormat");
+        assert_eq!(
+            error.code,
+            MatchProtocolErrorCode::InvalidFormat,
+            "{case_label}"
+        );
+    }
+    assert_eq!(
+        session
+            .memory_envelope(&allies_side(), &slug("uk"), MemoryBankKind::Intel)
+            .expect("slot remains empty after oversized rejections"),
+        None
+    );
+
+    session
+        .set_memory_envelope_json(&allies_side(), &valid_json)
+        .expect("normal-sized valid memory envelope JSON must pass");
+    assert_eq!(
+        session
+            .memory_envelope(&allies_side(), &slug("uk"), MemoryBankKind::Intel)
+            .expect("stored memory envelope"),
+        Some(&valid_envelope)
+    );
+}

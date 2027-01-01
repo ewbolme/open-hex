@@ -447,3 +447,128 @@ fn pbem_codec_rejects_secret_match_id_and_idempotency_key() {
         );
     }
 }
+
+/// Verifies `MemoryEnvelope::payload_utf8` rejects forbidden URLs, `userinfo@`, query secrets,
+/// auth headers, and API-key prefixes placed as JSON object keys on both `set_memory_envelope`
+/// and `from_save_bytes` Step 12, while benign WWII object keys pass cleanly (`G-4`, `INV-3`,
+/// `CODE-002`).
+#[test]
+fn memory_payload_json_object_keys_reject_secrets_and_urls_on_write_and_load() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session =
+        MatchSession::new(scenario.clone(), "cinv3-memory-keys", 756).expect("new session");
+    let (base_header, base_body, _) =
+        build_synthetic_turn_zero_save(&scenario, "cinv3-memory-keys-load", 756);
+
+    let rejected_key_payloads = [
+        (
+            "url_with_query_secret_key",
+            r#"{"https://api.openai.com/v1?api_key=sk-proj-SECRET123":true}"#,
+        ),
+        ("query_secret_key", r#"{"relay/path?api_key=secret123":1}"#),
+        ("sk_prefix_key", r#"{"sk-proj-SECRET123":1}"#),
+        ("aiza_prefix_key", r#"{"AIzaSyD-SECRET-KEY":1}"#),
+        ("ghp_prefix_key", r#"{"ghp_1234567890abcdef":1}"#),
+        ("auth_header_key", r#"{"Authorization: Bearer eyJ":1}"#),
+        (
+            "userinfo_authority_key",
+            r#"{"//user:pass@relay.internal":1}"#,
+        ),
+    ];
+
+    for (case_label, payload_utf8) in rejected_key_payloads {
+        let envelope = make_memory_envelope("allies", "uk", 1, MemoryBankKind::Intel, payload_utf8);
+        let write_error = session
+            .set_memory_envelope(&allies_side(), envelope)
+            .expect_err("secret JSON object key in payload_utf8 must reject on write");
+        assert_eq!(
+            write_error.code,
+            MatchProtocolErrorCode::CredentialRejected,
+            "write:{case_label}"
+        );
+
+        let mut header_json = base_header.clone();
+        let mut body_json = base_body.clone();
+        header_json["memory_envelope_count"] = json!(1);
+        header_json["memory_schema_version"] = json!(MEMORY_SCHEMA_VERSION);
+        body_json["memory_envelopes"] = json!([make_raw_memory_envelope_json(
+            MEMORY_SCHEMA_VERSION,
+            "allies",
+            "uk",
+            1,
+            MemoryBankKind::Intel,
+            payload_utf8,
+            sha256_digest_hex(payload_utf8.as_bytes()),
+        )]);
+        let framed_save = repack_save_container(&mut header_json, &body_json, true);
+        let load_error = MatchSession::from_save_bytes(scenario.clone(), &framed_save)
+            .expect_err("secret JSON object key in payload_utf8 must reject on load");
+        assert_eq!(
+            load_error.code,
+            MatchProtocolErrorCode::CredentialRejected,
+            "load:{case_label}"
+        );
+    }
+
+    let benign_payload =
+        r#"{"task-force":1,"Kursk-Orel":2,"secret_orders":"hold","token_resistance":true}"#;
+    let benign_envelope =
+        make_memory_envelope("allies", "uk", 1, MemoryBankKind::Intel, benign_payload);
+    session
+        .set_memory_envelope(&allies_side(), benign_envelope)
+        .expect("benign WWII JSON object keys must pass on write");
+    let save_bytes = session.to_save_bytes().expect("save benign memory keys");
+    MatchSession::from_save_bytes(scenario, &save_bytes)
+        .expect("benign WWII JSON object keys must pass on load");
+}
+
+/// Verifies URL-authority `userinfo@` scanning catches 2, 3, 4, and 5 leading slashes while
+/// accepting benign non-authority `//path/dir@tag` (`G-4`, `INV-3`, `CODE-006`).
+#[test]
+fn url_userinfo_scanner_rejects_two_through_five_leading_slashes_and_allows_path_at_tag() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session = MatchSession::new(scenario, "cinv3-slashes", 757).expect("new session");
+
+    let rejected_userinfo_cases = [
+        ("two_slashes", "//user:pass@host"),
+        ("three_slashes", "///admin:s3cr3t@proxy.internal"),
+        ("three_slashes_with_scheme", "ftp:///user:pass@host"),
+        ("four_slashes", "////user:pass@host"),
+        ("five_slashes", "/////user:pass@host"),
+    ];
+
+    for (index, (case_label, candidate_text)) in rejected_userinfo_cases.iter().enumerate() {
+        let dispatch = make_dispatch(
+            (index + 1) as u32,
+            1,
+            1,
+            "allies",
+            "uk",
+            "uk_high_command",
+            "stage_strategic",
+            candidate_text,
+        );
+        let error = session
+            .record_staff_dispatch(dispatch)
+            .expect_err("multi-slash userinfo@ pattern must reject");
+        assert_eq!(
+            error.code,
+            MatchProtocolErrorCode::CredentialRejected,
+            "{case_label}"
+        );
+    }
+
+    let benign_dispatch = make_dispatch(
+        1,
+        1,
+        1,
+        "allies",
+        "uk",
+        "uk_high_command",
+        "stage_strategic",
+        "//path/dir@tag",
+    );
+    session
+        .record_staff_dispatch(benign_dispatch)
+        .expect("benign //path/dir@tag must pass");
+}

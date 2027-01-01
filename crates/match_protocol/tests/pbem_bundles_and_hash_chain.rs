@@ -904,3 +904,51 @@ fn import_turn_bundle_handles_terminal_victory_duplicates_and_post_victory_trail
         MatchProtocolErrorCode::InvalidBoundary
     );
 }
+
+/// Verifies `decode_turn_bundle_json` returns `SerializationError` (not `IncompatibleVersion`) on
+/// mismatched `header.protocol_version` followed by a syntax error or trailing tokens, while
+/// complete version-mismatched bundle JSON still returns `IncompatibleVersion` (`G-4`, `INV-4`,
+/// `CODE-004`).
+#[test]
+fn decode_turn_bundle_json_malformed_or_trailing_tokens_return_serialization_error() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut mismatched_bundle = build_synthetic_turn_one_bundle(
+        &scenario,
+        "pbem-malformed",
+        777,
+        "turn-1-key",
+        vec![ProtocolReplayStep::EndTurn {}],
+    );
+    mismatched_bundle.header.protocol_version = "2.0".to_owned();
+    let mismatched_valid_json =
+        serde_json::to_string(&mismatched_bundle).expect("serialize mismatched bundle");
+    let mismatched_with_trailing = format!("{mismatched_valid_json} trailing");
+
+    let malformed_cases = [
+        (
+            "mismatched_protocol_version_followed_by_syntax_error",
+            r#"{"header":{"protocol_version":"2.0","#,
+        ),
+        (
+            "valid_version_mismatched_bundle_with_trailing_tokens",
+            mismatched_with_trailing.as_str(),
+        ),
+    ];
+
+    for (case_label, raw_bundle_json) in malformed_cases {
+        let error = MatchSession::decode_turn_bundle_json(raw_bundle_json)
+            .expect_err("malformed or trailing-token PBEM JSON must fail");
+        assert_eq!(
+            error.code,
+            MatchProtocolErrorCode::SerializationError,
+            "{case_label}"
+        );
+    }
+
+    assert_eq!(
+        MatchSession::decode_turn_bundle_json(&mismatched_valid_json)
+            .expect_err("complete version-mismatched PBEM JSON must return IncompatibleVersion")
+            .code,
+        MatchProtocolErrorCode::IncompatibleVersion
+    );
+}

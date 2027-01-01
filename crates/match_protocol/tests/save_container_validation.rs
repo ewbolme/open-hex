@@ -962,3 +962,142 @@ fn save_container_step_11_rejects_structural_metadata_idempotency_and_chain_erro
         );
     }
 }
+
+/// Verifies `inspect_save_header` returns `SerializationError` (not `IncompatibleVersion`) on
+/// truncated JSON, version-mismatch followed by a syntax error, and version-mismatch followed by
+/// trailing tokens, while complete version-mismatched JSON still returns `IncompatibleVersion`
+/// (`G-4`, `INV-4`, `CODE-004`).
+#[test]
+fn save_header_malformed_or_trailing_tokens_return_serialization_error_over_incompatible_version() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (base_header, _, _) = build_synthetic_turn_zero_save(&scenario, "header-malformed", 718);
+
+    let mut mismatched_header = base_header;
+    mismatched_header["schema_version"] = json!("2.0");
+    let mismatched_valid_json =
+        serde_json::to_string(&mismatched_header).expect("serialize mismatched header");
+    let mismatched_with_trailing = format!("{mismatched_valid_json} trailing");
+
+    let malformed_cases: [(&str, &[u8]); 3] = [
+        (
+            "truncated_header_with_positive_memory_count",
+            br#"{"memory_envelope_count":1,"schema_version":"1.0""#,
+        ),
+        (
+            "mismatched_version_followed_by_syntax_error",
+            br#"{"schema_version":"2.0","#,
+        ),
+        (
+            "valid_version_mismatched_header_with_trailing_tokens",
+            mismatched_with_trailing.as_bytes(),
+        ),
+    ];
+
+    for (case_label, raw_header_bytes) in malformed_cases {
+        let frame = pack_raw_save_frame(
+            SAVE_CONTAINER_MAGIC,
+            SAVE_FORMAT_VERSION,
+            raw_header_bytes,
+            b"",
+        );
+        let error = MatchSession::inspect_save_header(&frame)
+            .expect_err("malformed or trailing-token SaveHeader must fail");
+        assert_eq!(
+            error.code,
+            MatchProtocolErrorCode::SerializationError,
+            "{case_label}"
+        );
+    }
+
+    let valid_mismatched_frame = pack_raw_save_frame(
+        SAVE_CONTAINER_MAGIC,
+        SAVE_FORMAT_VERSION,
+        mismatched_valid_json.as_bytes(),
+        b"",
+    );
+    assert_eq!(
+        MatchSession::inspect_save_header(&valid_mismatched_frame)
+            .expect_err("complete version-mismatched SaveHeader must return IncompatibleVersion")
+            .code,
+        MatchProtocolErrorCode::IncompatibleVersion
+    );
+}
+
+/// Verifies `SaveContainer` Step 10 (`header.victor` mismatch and later checkpoint `state_hash`
+/// mismatch) and Step 11 non-contiguous `turn_seq` each take precedence over an earlier
+/// checkpoint's Step 11 `turn_records` metadata mismatch (`G-2`, `INV-4`, `§2.4`, `CODE-005`).
+#[test]
+fn save_container_step_10_and_contiguous_turn_seq_precede_step_11_checkpoint_alignment() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (base_header, base_body, base_frame) = build_synthetic_multi_turn_save(
+        &scenario,
+        "step10-step11-precedence",
+        719,
+        &[
+            ("turn-1-key", vec![ProtocolReplayStep::EndTurn {}]),
+            ("turn-2-key", vec![ProtocolReplayStep::EndTurn {}]),
+            ("turn-3-key", vec![ProtocolReplayStep::EndTurn {}]),
+        ],
+    );
+
+    assert_eq!(
+        MatchSession::from_save_bytes(scenario.clone(), &base_frame)
+            .expect("unmodified multi-turn save must load")
+            .current_turn_seq(),
+        3
+    );
+
+    type PrecedenceMutation = fn(&mut Value, &mut Value);
+    let cases: [(&str, PrecedenceMutation, MatchProtocolErrorCode); 4] = [
+        (
+            "step10_header_victor_mismatch_beats_earlier_checkpoint_record_metadata",
+            |header, body| {
+                body["turn_records"][1]["campaign_turn"] = json!(2);
+                body["turn_records"][2]["campaign_turn"] = json!(2);
+                recompute_save_chain_hashes(header, body);
+                header["victor"] = json!("allies");
+            },
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "step10_later_checkpoint_state_hash_beats_earlier_checkpoint_record_metadata",
+            |header, body| {
+                body["turn_records"][1]["campaign_turn"] = json!(2);
+                body["turn_records"][2]["campaign_turn"] = json!(2);
+                recompute_save_chain_hashes(header, body);
+                body["checkpoints"][2]["dynamic_state"]["economy"]["stockpiles"]["uk"]["fuel"] =
+                    json!(999);
+            },
+            MatchProtocolErrorCode::StateHashMismatch,
+        ),
+        (
+            "step11_non_contiguous_turn_seq_beats_checkpoint_aligned_campaign_turn",
+            |header, body| {
+                body["turn_records"][1]["turn_seq"] = json!(9);
+                body["turn_records"][1]["campaign_turn"] = json!(2);
+                body["turn_records"][2]["campaign_turn"] = json!(2);
+                recompute_save_chain_hashes(header, body);
+            },
+            MatchProtocolErrorCode::InvalidFormat,
+        ),
+        (
+            "isolated_checkpoint_aligned_campaign_turn_mismatch_reports_invalid_boundary",
+            |header, body| {
+                body["turn_records"][1]["campaign_turn"] = json!(2);
+                body["turn_records"][2]["campaign_turn"] = json!(2);
+                recompute_save_chain_hashes(header, body);
+            },
+            MatchProtocolErrorCode::InvalidBoundary,
+        ),
+    ];
+
+    for (case_label, mutate, expected_code) in cases {
+        let mut header_json = base_header.clone();
+        let mut body_json = base_body.clone();
+        mutate(&mut header_json, &mut body_json);
+        let framed = repack_save_container(&mut header_json, &body_json, true);
+        let error = MatchSession::from_save_bytes(scenario.clone(), &framed)
+            .expect_err("tampered save must fail with ordered precedence code");
+        assert_eq!(error.code, expected_code, "{case_label}");
+    }
+}

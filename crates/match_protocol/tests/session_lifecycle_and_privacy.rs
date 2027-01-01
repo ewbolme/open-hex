@@ -875,3 +875,145 @@ fn fow_state_revision_resets_to_1_on_load_and_applied_import_but_not_on_duplicat
         mid_turn_revision
     );
 }
+
+/// Advances `turn_count` power turns via `end_turn`, verifying the final turn seals victory with
+/// trailing `EndTurn`, imports cleanly on a peer, round-trips through `SaveContainer`, and
+/// replays cleanly to `latest_turn_seq()`.
+fn assert_end_of_turn_victory_round_trip(
+    scenario: std::sync::Arc<StaticScenario>,
+    match_id: &str,
+    match_seed: u64,
+    turn_count: u32,
+) {
+    let mut session =
+        MatchSession::new(scenario.clone(), match_id, match_seed).expect("new session");
+    let mut peer = MatchSession::new(scenario.clone(), match_id, match_seed).expect("peer session");
+    let mut final_bundle = None;
+
+    for turn_index in 1..=turn_count {
+        let (_, bundle) = session
+            .end_turn(format!("{match_id}-turn-{turn_index}"))
+            .expect("end_turn must succeed including end-of-turn victory");
+        assert_eq!(
+            bundle.steps.last(),
+            Some(&ProtocolReplayStep::EndTurn {}),
+            "end_turn bundle must end with ProtocolReplayStep::EndTurn"
+        );
+        if turn_index < turn_count {
+            assert_eq!(session.victor(), None, "non-final turn must remain active");
+            assert_eq!(
+                peer.import_turn_bundle(&bundle)
+                    .expect("peer imports non-final turn"),
+                ImportBundleOutcome::Applied
+            );
+        } else {
+            final_bundle = Some(bundle);
+        }
+    }
+
+    let terminal_bundle = final_bundle.expect("final terminal turn bundle");
+    assert!(
+        session.victor().is_some(),
+        "final end_turn must set session.victor()"
+    );
+    assert!(
+        session.all_staff_dispatches().is_ok(),
+        "sealed end-of-turn victory must unlock all_staff_dispatches"
+    );
+    assert_eq!(
+        session
+            .observer_view()
+            .expect("sealed end-of-turn victory must unlock observer_view")
+            .victor,
+        session.victor()
+    );
+
+    assert_eq!(
+        peer.import_turn_bundle(&terminal_bundle)
+            .expect("peer imports end-of-turn victory bundle"),
+        ImportBundleOutcome::Applied
+    );
+    assert_eq!(peer.state_hash(), session.state_hash());
+    assert_eq!(peer.latest_chain_hash(), session.latest_chain_hash());
+    assert_eq!(peer.victor(), session.victor());
+
+    let save_bytes = session
+        .to_save_bytes()
+        .expect("end-of-turn victory session must encode to save bytes");
+    let reloaded = MatchSession::from_save_bytes(scenario.clone(), &save_bytes)
+        .expect("end-of-turn victory save must reload cleanly");
+    assert_eq!(reloaded.state_hash(), session.state_hash());
+    assert_eq!(reloaded.latest_chain_hash(), session.latest_chain_hash());
+    assert_eq!(reloaded.victor(), session.victor());
+
+    let mut replay =
+        ReplaySession::from_save_bytes(scenario, &save_bytes, DEFAULT_REPLAY_CACHE_BYTES)
+            .expect("end-of-turn victory save must open in ReplaySession");
+    replay
+        .jump_to_turn(replay.latest_turn_seq())
+        .expect("replay must jump cleanly to end-of-turn victory turn");
+    assert_eq!(replay.state_hash(), session.state_hash());
+    assert_eq!(replay.victor(), session.victor());
+}
+
+/// Verifies `MatchSession::end_turn()` triggering end-of-turn victory via `max_rounds` tiebreak
+/// seals with trailing `EndTurn`, imports on a peer, reloads, and replays cleanly (`G-5`, `INV-5`,
+/// `CODE-001`).
+#[test]
+fn end_turn_max_rounds_victory_seals_imports_reloads_and_replays_cleanly() {
+    let mut max_rounds_bundle = sandbox_bundle();
+    max_rounds_bundle.meta.calendar.max_rounds = 1;
+    let scenario = StaticScenario::from_bundle(max_rounds_bundle).expect("max-rounds scenario");
+    assert_end_of_turn_victory_round_trip(scenario, "max-rounds-end-victory", 768, 3);
+}
+
+/// Verifies `MatchSession::end_turn()` triggering end-of-turn victory via an expired pending
+/// `DecisionSpec` default option seals with trailing `EndTurn`, imports on a peer, reloads, and
+/// replays cleanly (`G-5`, `INV-5`, `CODE-001`).
+#[test]
+fn end_turn_expired_pending_decision_victory_seals_imports_reloads_and_replays_cleanly() {
+    let scenario =
+        StaticScenario::from_bundle(mid_turn_victory_bundle()).expect("expired decision scenario");
+    assert_end_of_turn_victory_round_trip(scenario, "expired-decision-end-victory", 769, 1);
+}
+
+/// Verifies a genuinely poisoned `MatchSession` returns `ValidationErrorCode::RuleViolation` from
+/// both `MatchSession::validate_action` and `RecordingSimulationEngine::validate_action`, while
+/// recovering restores normal `Ok(())` validation (`G-5`, `G-7`, `CODE-018`).
+#[test]
+fn poisoned_session_validate_action_returns_rule_violation_on_session_and_recording_adapter() {
+    let (_, mut session, _) =
+        build_genuinely_poisoned_session("poison-validate-action", 769, false, false);
+    let valid_uk_entrench = TurnAction::Ground {
+        action: GroundAction::EntrenchUnit {
+            unit_id: slug("uk_infantry_1"),
+        },
+    };
+
+    assert_eq!(
+        session
+            .validate_action(&valid_uk_entrench)
+            .expect_err("poisoned MatchSession::validate_action must fail")
+            .code(),
+        ValidationErrorCode::RuleViolation
+    );
+    assert_eq!(
+        session
+            .recording_engine_mut()
+            .validate_action(&valid_uk_entrench)
+            .expect_err("poisoned RecordingSimulationEngine::validate_action must fail")
+            .code(),
+        ValidationErrorCode::RuleViolation
+    );
+
+    session
+        .recover_last_clean_turn()
+        .expect("recovering poisoned session restores clean turn");
+    assert!(session.validate_action(&valid_uk_entrench).is_ok());
+    assert!(
+        session
+            .recording_engine_mut()
+            .validate_action(&valid_uk_entrench)
+            .is_ok()
+    );
+}
