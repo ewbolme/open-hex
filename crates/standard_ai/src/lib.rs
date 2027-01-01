@@ -47,6 +47,13 @@ pub use match_summary::{
     CapitulationRecord, MatchOutcome, MatchSummary, PowerActivity, RoundDigest,
 };
 pub use planner_input::PlannerInput;
+
+/// Number of this version of the AI's rules.
+///
+/// Every commit that changes how the AI decides raises it by one, so that the gym can tell two
+/// versions apart. Version 1 is the first implementation.
+pub const AI_VERSION: u32 = 1;
+
 pub use standing_orders::{StandingOrderEntry, StandingOrderSource, StandingOrderSummary};
 pub use strategic::{StrategicTurnPlan, plan_strategic_turn};
 pub use theater::{TheaterOrders, plan_theater};
