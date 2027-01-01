@@ -734,3 +734,337 @@ fn id_allocators_and_action_seq_skip_collisions_and_guard_u64_max_overflow() {
     assert_eq!(max_state.turn_meta().next_entity_seq, u64::MAX);
     assert_eq!(max_state.compute_hash(), before_overflow_hash);
 }
+
+/// Verifies `transfer_minor_control` reparents all four entity kinds (including a `FieldHq`-linked
+/// unit and an embarked unit), probes `_2` on `minor_theater_<slug>` collision, accepts explicit
+/// command nodes, updates `role_topology`, preserves `verify_cinv6()`, and rejects invalid
+/// transitions atomically (`INV-2`, `INV-4`).
+#[test]
+fn transfer_minor_control_reparents_all_entities_and_rejects_invalid_transitions() {
+    let mut state = fresh_world_state(105);
+    let baseline_hash = state.compute_hash();
+
+    let invalid_cases: &[(&str, &str, &str, SimErrorCode)] = &[
+        (
+            "unaligned neutral minor",
+            "norway",
+            "uk",
+            SimErrorCode::InvalidStateTransition,
+        ),
+        (
+            "same current controller",
+            "canada",
+            "uk",
+            SimErrorCode::InvalidStateTransition,
+        ),
+        (
+            "cross-side target controller",
+            "canada",
+            "germany",
+            SimErrorCode::ImmutableSideViolation,
+        ),
+        (
+            "belligerency mismatch (pre-war USA)",
+            "canada",
+            "usa",
+            SimErrorCode::BelligerentRequired,
+        ),
+        (
+            "unspawned midgame minor",
+            "poland",
+            "uk",
+            SimErrorCode::InvalidStateTransition,
+        ),
+    ];
+    for &(case_label, minor_slug, target_power_slug, expected_code) in invalid_cases {
+        let error = state
+            .transfer_minor_control(&slug(minor_slug), &slug(target_power_slug), None)
+            .expect_err(case_label);
+        assert_eq!(error.code, expected_code, "wrong code for `{case_label}`");
+    }
+    assert_eq!(state.compute_hash(), baseline_hash);
+
+    // Prepare Canada with all four entity kinds: land unit under uk_hq_london, embarked unit on a
+    // Canadian task force, docked port ship, and air wing.
+    state
+        .set_nation_belligerent_true(&major_nation("usa"))
+        .expect("usa enters war to match belligerent canada");
+    state
+        .reassign_command(
+            sim_core::CommandableEntityRef::GroundUnit {
+                id: slug("uk_infantry_1"),
+            },
+            slug("uk_theater_west"),
+        )
+        .expect("detach uk_infantry_1 so uk_hq_london holds only Canadian subordinates");
+    state
+        .reassign_command(
+            sim_core::CommandableEntityRef::GroundUnit {
+                id: slug("canada_infantry_1"),
+            },
+            slug("uk_hq_london"),
+        )
+        .expect("attach canada_infantry_1 to uk_hq_london");
+    state
+        .add_port_ship(
+            slug("canada_transport_1"),
+            sim_core::PortShipState {
+                unit_type_id: slug("transport"),
+                owner_nation: minor_nation("canada"),
+                command_node_id: slug("uk_theater_west"),
+                port_hex: hex_id_6x4(1, 2),
+                hp_bps: BPS_SCALE,
+                veterancy: sim_core::VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add canada transport");
+    state
+        .assemble_task_force(
+            slug("canada_task_force_1"),
+            minor_nation("canada"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("canada_transport_1")],
+        )
+        .expect("assemble canada task force");
+    state
+        .spawn_ground_unit(
+            slug("canada_marine_1"),
+            sim_core::GroundUnitState {
+                unit_type_id: slug("infantry_div"),
+                owner_nation: minor_nation("canada"),
+                command_node_id: slug("uk_hq_london"),
+                location: sim_core::GroundUnitLocation::LandHex {
+                    hex: hex_id_6x4(1, 2),
+                },
+                strength_bps: BPS_SCALE,
+                veterancy: sim_core::VeterancyXp::ZERO,
+                entrenchment: 0,
+                movement_points_remaining: 3,
+                has_acted: false,
+                refit_tier: 0,
+            },
+        )
+        .expect("spawn canada_marine_1 at port");
+    state
+        .embark_ground_unit(&slug("canada_marine_1"), &slug("canada_task_force_1"))
+        .expect("embark canada_marine_1");
+    state
+        .add_air_wing(
+            slug("canada_fighter_1"),
+            sim_core::AirWingState {
+                unit_type_id: slug("fighter_wing"),
+                owner_nation: minor_nation("canada"),
+                command_node_id: slug("uk_theater_west"),
+                airfield_hex: hex_id_6x4(0, 1),
+                strength_bps: BPS_SCALE,
+                veterancy: sim_core::VeterancyXp::ZERO,
+                refit_tier: 0,
+                directive: None,
+                has_acted: false,
+            },
+        )
+        .expect("add canada air wing");
+
+    // Pre-create minor_theater_canada under UK so automatic allocation on USA must probe `_2`.
+    let mut existing_node_state = state.clone();
+    existing_node_state
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("uk"), None)
+        .expect("align norway under uk creating minor_theater_norway");
+    let norway_transferred_node = existing_node_state
+        .transfer_minor_control(&slug("norway"), &slug("usa"), None)
+        .expect("transfer norway to usa probing minor_theater_norway_2");
+    assert_eq!(norway_transferred_node, slug("minor_theater_norway_2"));
+    assert!(
+        existing_node_state.role_topology().major_powers["usa"]
+            .command_tree
+            .contains_key("minor_theater_norway_2")
+    );
+    existing_node_state
+        .verify_cinv6()
+        .expect("CINV-6 holds after probed transfer");
+
+    // Reject mixed-nation task force ship custody atomically without mutation.
+    let mut mixed_tf_state = state.clone();
+    mixed_tf_state
+        .add_port_ship(
+            slug("uk_mixed_destroyer_1"),
+            sim_core::PortShipState {
+                unit_type_id: slug("destroyer"),
+                owner_nation: major_nation("uk"),
+                command_node_id: slug("uk_theater_west"),
+                port_hex: hex_id_6x4(1, 2),
+                hp_bps: BPS_SCALE,
+                veterancy: sim_core::VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add uk destroyer for mixed task force");
+    mixed_tf_state
+        .assemble_task_force(
+            slug("mixed_uk_canada_tf"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("uk_mixed_destroyer_1"), slug("canada_destroyer_1")],
+        )
+        .expect("assemble mixed uk+canada task force");
+    let mixed_tf_hash = mixed_tf_state.compute_hash();
+    assert_eq!(
+        mixed_tf_state
+            .transfer_minor_control(&slug("canada"), &slug("usa"), None)
+            .expect_err("mixed-nation task force rejected")
+            .code,
+        SimErrorCode::ShipConservationViolation
+    );
+    assert_eq!(mixed_tf_state.compute_hash(), mixed_tf_hash);
+
+    // Reject non-belligerent cross-nation embarkation atomically without mutation.
+    let mut non_belligerent_bundle = minimal_canonical_bundle();
+    non_belligerent_bundle
+        .factions
+        .major_powers
+        .get_mut("uk")
+        .expect("uk def")
+        .initial_belligerent = false;
+    non_belligerent_bundle
+        .factions
+        .minor_nations
+        .get_mut("canada")
+        .expect("canada def")
+        .initial_belligerent = false;
+    let mut non_belligerent_state = WorldState::from_scenario(non_belligerent_bundle, 102)
+        .expect("build non-belligerent state");
+    non_belligerent_state
+        .add_port_ship(
+            slug("uk_peace_transport"),
+            sim_core::PortShipState {
+                unit_type_id: slug("transport"),
+                owner_nation: major_nation("uk"),
+                command_node_id: slug("uk_theater_west"),
+                port_hex: hex_id_6x4(1, 2),
+                hp_bps: BPS_SCALE,
+                veterancy: sim_core::VeterancyXp::ZERO,
+                refit_tier: 0,
+            },
+        )
+        .expect("add non-belligerent uk transport");
+    non_belligerent_state
+        .assemble_task_force(
+            slug("uk_peace_tf"),
+            major_nation("uk"),
+            slug("uk_theater_west"),
+            hex_id_6x4(2, 2),
+            &[slug("uk_peace_transport")],
+        )
+        .expect("assemble non-belligerent uk task force");
+    non_belligerent_state
+        .embark_ground_unit(&slug("canada_infantry_1"), &slug("uk_peace_tf"))
+        .expect("embark non-belligerent canada unit on uk task force");
+    let non_belligerent_hash = non_belligerent_state.compute_hash();
+    assert_eq!(
+        non_belligerent_state
+            .transfer_minor_control(&slug("canada"), &slug("usa"), None)
+            .expect_err("non-belligerent cross-nation embark rejected")
+            .code,
+        SimErrorCode::BelligerentRequired
+    );
+    assert_eq!(non_belligerent_state.compute_hash(), non_belligerent_hash);
+
+    // Queue a Canadian production order under UK alongside a UK order so transfer migrates only
+    // Canada's order and reparents its command_node_id.
+    state
+        .set_production_queue(
+            &slug("uk"),
+            vec![
+                sim_core::ProductionQueueItem {
+                    unit_type_id: slug("infantry_div"),
+                    target_hex: hex_id_6x4(0, 1),
+                    command_node_id: slug("uk_theater_west"),
+                    owner_nation: major_nation("uk"),
+                    remaining_ic: 10,
+                    total_ic: 10,
+                },
+                sim_core::ProductionQueueItem {
+                    unit_type_id: slug("infantry_div"),
+                    target_hex: hex_id_6x4(1, 2),
+                    command_node_id: slug("uk_hq_london"),
+                    owner_nation: minor_nation("canada"),
+                    remaining_ic: 8,
+                    total_ic: 12,
+                },
+            ],
+        )
+        .expect("seed uk and canada production queue items");
+
+    // Transfer Canada from UK to USA with explicit operational command node.
+    let canada_node = state
+        .transfer_minor_control(
+            &slug("canada"),
+            &slug("usa"),
+            Some(slug("usa_theater_atlantic")),
+        )
+        .expect("transfer canada to usa");
+    assert_eq!(canada_node, slug("usa_theater_atlantic"));
+    let canada_status = &state.diplomacy_weather().minor_nations["canada"];
+    assert_eq!(canada_status.controlling_major_power, Some(slug("usa")));
+    assert_eq!(
+        canada_status.default_command_node_id,
+        Some(slug("usa_theater_atlantic"))
+    );
+    assert_eq!(
+        state.entities().ground_units["canada_infantry_1"].command_node_id,
+        canada_node
+    );
+    assert_eq!(
+        state.entities().ground_units["canada_marine_1"].command_node_id,
+        canada_node
+    );
+    assert_eq!(
+        state.entities().port_ships["canada_destroyer_1"].command_node_id,
+        canada_node
+    );
+    assert_eq!(
+        state.entities().task_forces["canada_task_force_1"].command_node_id,
+        canada_node
+    );
+    assert_eq!(
+        state.entities().air_wings["canada_fighter_1"].command_node_id,
+        canada_node
+    );
+    assert_eq!(state.economy().production_queue["uk"].len(), 1);
+    assert_eq!(
+        state.economy().production_queue["uk"][0].owner_nation,
+        major_nation("uk")
+    );
+    assert_eq!(state.economy().production_queue["usa"].len(), 1);
+    assert_eq!(
+        state.economy().production_queue["usa"][0].owner_nation,
+        minor_nation("canada")
+    );
+    assert_eq!(
+        state.economy().production_queue["usa"][0].command_node_id,
+        canada_node
+    );
+    state
+        .remove_field_hq(&slug("uk_hq_london"))
+        .expect("uk_hq_london must have no remaining Canadian subordinates");
+    state
+        .verify_cinv6()
+        .expect("CINV-6 holds after full minor transfer");
+
+    // Reject capitulated minor and capitulated target controller atomically.
+    state
+        .capitulate_nation(&minor_nation("canada"))
+        .expect("capitulate canada");
+    let capitulated_hash = state.compute_hash();
+    assert_eq!(
+        state
+            .transfer_minor_control(&slug("canada"), &slug("uk"), None)
+            .expect_err("capitulated minor rejected")
+            .code,
+        SimErrorCode::InvalidStateTransition
+    );
+    assert_eq!(state.compute_hash(), capitulated_hash);
+}

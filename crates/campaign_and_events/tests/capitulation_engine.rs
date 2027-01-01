@@ -859,6 +859,9 @@ fn evaluate_capitulations_minor_major_cascade_evacuates_in_global_unit_id_order(
     );
 
     world
+        .set_nation_morale_bps(&minor_nation("belgium"), 0)
+        .expect("make Belgium directly eligible alongside UK while USA survives");
+    world
         .set_nation_morale_bps(&major_nation("uk"), 0)
         .expect("collapse UK");
     evaluate_capitulations(&mut world).expect("UK + minor cascade");
@@ -945,6 +948,12 @@ fn evaluate_capitulations_destroys_multi_nation_cross_power_embarked_units_witho
     world
         .set_nation_morale_bps(&major_nation("france"), 0)
         .expect("collapse France");
+    world
+        .set_nation_morale_bps(&minor_nation("belgium"), 0)
+        .expect("make Belgium directly eligible alongside UK while USA survives");
+    world
+        .set_nation_morale_bps(&minor_nation("canada"), 0)
+        .expect("make Canada directly eligible alongside UK while USA survives");
     world
         .set_nation_morale_bps(&major_nation("uk"), 0)
         .expect("collapse UK");
@@ -1317,4 +1326,151 @@ fn evaluate_capitulations_skips_neutral_minor_transfer_under_rule_iv_with_other_
     world
         .verify_cinv6()
         .expect("CINV-6 holds after neutral Rule (iv) skip");
+}
+
+/// Verifies that when `france` capitulates while belligerent `uk` survives, France-controlled
+/// `norway` (not directly eligible) transfers to `uk` with its ground unit, port ship, and hexes
+/// intact before France's `FieldHq` is removed, emitting `MinorAligned` (`G-5`, `INV-4`).
+#[test]
+fn evaluate_capitulations_transfers_surviving_minor_to_allied_major_before_hq_removal() {
+    let mut bundle = campaign_sandbox_bundle();
+    add_allied_france(&mut bundle);
+    let mut world = world_with_uk_active(bundle, 520);
+    world
+        .add_field_hq(
+            slug("france_hq_west"),
+            slug("france"),
+            slug("france_theater_home"),
+            sandbox_hex_id(4, 3),
+        )
+        .expect("add France FieldHq");
+    world
+        .align_or_spawn_minor_nation(
+            &slug("norway"),
+            &slug("france"),
+            Some(slug("france_hq_west")),
+        )
+        .expect("align Norway under France FieldHq");
+    spawn_land_unit(
+        &mut world,
+        LandUnitSpawnParameters {
+            unit_slug: "norway_guard_1",
+            unit_type_slug: "infantry_div",
+            owner_nation: minor_nation("norway"),
+            command_node_slug: "france_hq_west",
+            coordinate: HexCoord::new(0, 4),
+        },
+    );
+    spawn_port_ship(
+        &mut world,
+        "norway_destroyer_1",
+        "destroyer",
+        minor_nation("norway"),
+        "france_hq_west",
+        HexCoord::new(4, 4),
+    );
+    world
+        .set_nation_morale_bps(&major_nation("france"), 0)
+        .expect("collapse France while UK fights on");
+
+    let report = evaluate_capitulations(&mut world).expect("France capitulation transfers Norway");
+    assert_eq!(report.capitulated_nations, vec![major_nation("france")]);
+    assert!(world.diplomacy_weather().major_powers["france"].capitulated);
+    assert!(!world.diplomacy_weather().minor_nations["norway"].capitulated);
+    assert_eq!(
+        world.diplomacy_weather().minor_nations["norway"].controlling_major_power,
+        Some(slug("uk"))
+    );
+    assert_eq!(
+        owner_at_coord(&world, HexCoord::new(0, 4)),
+        minor_nation("norway")
+    );
+    assert!(world.entities().ground_units.contains_key("norway_guard_1"));
+    assert!(
+        world
+            .entities()
+            .port_ships
+            .contains_key("norway_destroyer_1")
+    );
+    assert!(
+        !world
+            .entities()
+            .command_nodes
+            .contains_key("france_hq_west")
+    );
+    assert!(report.events.iter().any(|event| matches!(
+        event,
+        DomainEvent::MinorAligned {
+            minor_nation_id,
+            controlling_major_power,
+            ..
+        } if minor_nation_id == &slug("norway") && controlling_major_power == &slug("uk")
+    )));
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after surviving minor transfer");
+}
+
+/// Verifies that a directly eligible minor still capitulates alongside its controller even while a
+/// surviving allied major receives another non-eligible minor (`G-5`, `INV-4`).
+#[test]
+fn evaluate_capitulations_cascades_minor_only_when_no_matching_belligerent_ally_survives() {
+    let mut bundle = campaign_sandbox_bundle();
+    bundle.factions.major_powers.remove("uk");
+    bundle
+        .oob
+        .command_nodes
+        .retain(|_, node| node.major_power_id != slug("uk"));
+    bundle.roles.power_roles.remove("uk");
+    bundle.economy.initial_stockpiles.remove("uk");
+    bundle
+        .oob
+        .ground_units
+        .retain(|_, unit| unit.owner_nation != major_nation("uk"));
+    bundle
+        .oob
+        .port_ships
+        .retain(|_, ship| ship.owner_nation != major_nation("uk"));
+    bundle
+        .oob
+        .air_wings
+        .retain(|_, wing| wing.owner_nation != major_nation("uk"));
+    bundle.oob.ground_units.retain(|_, unit| {
+        unit.owner_nation != minor_nation("canada") && unit.owner_nation != minor_nation("belgium")
+    });
+    bundle.oob.port_ships.retain(|_, ship| {
+        ship.owner_nation != minor_nation("canada") && ship.owner_nation != minor_nation("belgium")
+    });
+    bundle.factions.minor_nations.remove("canada");
+    bundle.factions.minor_nations.remove("belgium");
+    for hex_override in bundle.map.hex_overrides.values_mut() {
+        if matches!(
+            hex_override.initial_owner.as_ref(),
+            Some(owner) if owner == &major_nation("uk")
+                || owner == &minor_nation("canada")
+                || owner == &minor_nation("belgium")
+        ) {
+            hex_override.initial_owner = Some(major_nation("usa"));
+        }
+    }
+    add_allied_france(&mut bundle);
+    let mut world = common::world_with_active_power(bundle, 521, PlayableSide::Allies, "france");
+    world
+        .align_or_spawn_minor_nation(&slug("norway"), &slug("france"), None)
+        .expect("align belligerent Norway under France while USA is pre-war");
+    world
+        .set_nation_morale_bps(&major_nation("france"), 0)
+        .expect("collapse France with only non-belligerent USA remaining");
+
+    let report = evaluate_capitulations(&mut world)
+        .expect("France + Norway cascade with no belligerent ally");
+    assert_eq!(
+        report.capitulated_nations,
+        vec![minor_nation("norway"), major_nation("france")]
+    );
+    assert!(world.diplomacy_weather().minor_nations["norway"].capitulated);
+    assert!(!world.diplomacy_weather().major_powers["usa"].capitulated);
+    world
+        .verify_cinv6()
+        .expect("CINV-6 holds after last-belligerent-major cascade");
 }
