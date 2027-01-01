@@ -1,0 +1,491 @@
+//! Contract tests for sliding-window [`StaffDispatchRecord`] retention (`<= 256`, FIFO eviction),
+//! slug-only `RoleId`/`StageId` validation, Cut 7 `DispatchProvenance` round-tripping, turn-owner
+//! and `turn_seq`/`campaign_turn` boundaries on write and load, side filtering, and
+//! sealed-victory-gated `all_staff_dispatches` (`G-2`, `G-5`, `INV-2`, `INV-5`).
+
+mod common;
+
+use common::{
+    allies_side, axis_side, build_genuinely_poisoned_session, build_synthetic_multi_turn_save,
+    make_dispatch, make_provenance, mid_turn_victory_action, mid_turn_victory_bundle,
+    repack_save_container, sandbox_bundle, turn_zero_victory_bundle,
+};
+use match_protocol::{
+    MAX_RETAINED_STAFF_DISPATCHES, MatchProtocolErrorCode, MatchSession, ProtocolReplayStep,
+};
+use serde_json::{Value, json};
+use sim_core::StaticScenario;
+
+/// Verifies FIFO sliding-window eviction caps retained dispatches at 256, accepts slug-only
+/// `RoleId`/`StageId` values absent from `role_topology()`, and round-trips Cut 7
+/// `DispatchProvenance` through `SaveContainer` (`G-2`, `INV-5`).
+#[test]
+fn staff_dispatches_evict_oldest_fifo_accept_custom_slugs_and_round_trip_provenance() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session =
+        MatchSession::new(scenario.clone(), "dispatch-fifo", 730).expect("new session");
+    let _ = session.end_turn("turn-1").expect("seal turn 1");
+
+    for sequence in 1..=260_u32 {
+        let mut dispatch = make_dispatch(
+            sequence,
+            1,
+            1,
+            "allies",
+            "uk",
+            "custom_non_topology_role",
+            "custom_non_topology_stage",
+            &format!("Dispatch number {sequence}"),
+        );
+        if sequence == 260 {
+            dispatch.provenance =
+                make_provenance("openai-local", "gpt-staff-v1", Some("timeout_fallback"));
+        }
+        session
+            .record_staff_dispatch(dispatch)
+            .expect("custom slug dispatch must succeed");
+    }
+
+    let allies_dispatches = session.staff_dispatches_for_side(&allies_side());
+    assert_eq!(allies_dispatches.len(), MAX_RETAINED_STAFF_DISPATCHES);
+    assert_eq!(allies_dispatches.first().expect("first").sequence, 5);
+    assert_eq!(allies_dispatches.last().expect("last").sequence, 260);
+    assert_eq!(
+        allies_dispatches
+            .last()
+            .expect("last")
+            .provenance
+            .fallback_cause
+            .as_deref(),
+        Some("timeout_fallback")
+    );
+    assert!(
+        allies_dispatches
+            .last()
+            .expect("last")
+            .provenance
+            .fallback_used
+    );
+    assert!(session.staff_dispatches_for_side(&axis_side()).is_empty());
+
+    let save_bytes = session.to_save_bytes().expect("save 256 dispatches");
+    let header = MatchSession::inspect_save_header(&save_bytes).expect("inspect header");
+    assert_eq!(header.retained_dispatch_count, 256);
+
+    let reloaded = MatchSession::from_save_bytes(scenario, &save_bytes).expect("reload save");
+    let reloaded_allies = reloaded.staff_dispatches_for_side(&allies_side());
+    assert_eq!(reloaded_allies.len(), 256);
+    assert_eq!(reloaded_allies[0].sequence, 5);
+    assert_eq!(reloaded_allies[255].sequence, 260);
+    assert_eq!(
+        reloaded_allies[255].provenance.fallback_cause.as_deref(),
+        Some("timeout_fallback")
+    );
+}
+
+/// Verifies `record_staff_dispatch` rejects non-monotonic sequence, `turn_seq == 0`, out-of-range
+/// `turn_seq`, `campaign_turn` mismatches, unknown power / side mismatches, and sealed/open
+/// turn-owner attribution mismatches with `InvalidBoundary` (`G-5`, `INV-2`, `INV-5`).
+#[test]
+fn record_staff_dispatch_rejects_sequence_turn_campaign_side_and_owner_mismatches() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let mut session = MatchSession::new(scenario, "dispatch-guards", 731).expect("new session");
+    // Turn 1 = UK (Allies, campaign_turn 1). After end_turn, open Turn 2 = USA (Allies, turn 1).
+    let _ = session.end_turn("turn-1").expect("seal turn 1 UK");
+    session
+        .record_staff_dispatch(make_dispatch(
+            10,
+            1,
+            1,
+            "allies",
+            "uk",
+            "uk_high_command",
+            "stage_strategic",
+            "Valid baseline sealed UK dispatch",
+        ))
+        .expect("baseline dispatch");
+
+    let cases = [
+        (
+            "duplicate_sequence",
+            make_dispatch(
+                10,
+                1,
+                1,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "Dup",
+            ),
+        ),
+        (
+            "decreasing_sequence",
+            make_dispatch(
+                9,
+                1,
+                1,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "Dec",
+            ),
+        ),
+        (
+            "turn_seq_zero",
+            make_dispatch(
+                11,
+                0,
+                1,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "Zero",
+            ),
+        ),
+        (
+            "turn_seq_beyond_open_turn",
+            make_dispatch(
+                11,
+                3,
+                1,
+                "allies",
+                "usa",
+                "usa_high_command",
+                "stage_strategic",
+                "Skip",
+            ),
+        ),
+        (
+            "campaign_turn_zero",
+            make_dispatch(
+                11,
+                1,
+                0,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "CT0",
+            ),
+        ),
+        (
+            "campaign_turn_mismatch",
+            make_dispatch(
+                11,
+                1,
+                2,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "CT2",
+            ),
+        ),
+        (
+            "unknown_major_power",
+            make_dispatch(
+                11,
+                1,
+                1,
+                "allies",
+                "atlantis",
+                "uk_high_command",
+                "stage_strategic",
+                "Unk",
+            ),
+        ),
+        (
+            "immutable_side_mismatch",
+            make_dispatch(
+                11,
+                1,
+                1,
+                "axis",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "Side",
+            ),
+        ),
+        (
+            "sealed_turn_owner_mismatch",
+            make_dispatch(
+                11,
+                1,
+                1,
+                "allies",
+                "usa",
+                "usa_high_command",
+                "stage_strategic",
+                "SealedOwner",
+            ),
+        ),
+        (
+            "open_turn_owner_mismatch",
+            make_dispatch(
+                11,
+                2,
+                1,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "OpenOwner",
+            ),
+        ),
+    ];
+
+    for (case_label, bad_dispatch) in cases {
+        let error = session
+            .record_staff_dispatch(bad_dispatch)
+            .expect_err("invalid dispatch must fail");
+        assert_eq!(
+            error.code,
+            MatchProtocolErrorCode::InvalidBoundary,
+            "{case_label}"
+        );
+    }
+
+    assert_eq!(
+        session.staff_dispatches_for_side(&allies_side()).len(),
+        1,
+        "failed dispatch writes must leave retained dispatches untouched"
+    );
+}
+
+/// Verifies `SaveContainer` Step 13 rejects out-of-range `turn_seq`, non-monotonic `sequence`,
+/// `campaign_turn` mismatch, and turn-owner attribution mismatch on load with `InvalidBoundary`
+/// (`G-2`, `INV-4`, `§2.4`).
+#[test]
+fn save_container_step_13_rejects_corrupt_dispatch_attribution_sequence_and_bounds() {
+    let scenario = StaticScenario::from_bundle(sandbox_bundle()).expect("sandbox scenario");
+    let (base_header, base_body, _) = build_synthetic_multi_turn_save(
+        &scenario,
+        "dispatch-load-step13",
+        732,
+        &[("turn-1-key", vec![ProtocolReplayStep::EndTurn {}])],
+    );
+
+    let cases: [(&str, Value); 5] = [
+        (
+            "turn_seq_zero_on_load",
+            json!([make_dispatch(
+                1,
+                0,
+                1,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "Zero"
+            )]),
+        ),
+        (
+            "turn_seq_beyond_header_on_load",
+            json!([make_dispatch(
+                1,
+                2,
+                1,
+                "allies",
+                "usa",
+                "usa_high_command",
+                "stage_strategic",
+                "Future"
+            )]),
+        ),
+        (
+            "campaign_turn_mismatch_on_load",
+            json!([make_dispatch(
+                1,
+                1,
+                2,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "CT"
+            )]),
+        ),
+        (
+            "turn_owner_mismatch_on_load",
+            json!([make_dispatch(
+                1,
+                1,
+                1,
+                "axis",
+                "germany",
+                "germany_high_command",
+                "stage_strategic",
+                "WrongOwner"
+            )]),
+        ),
+        (
+            "non_monotonic_sequence_on_load",
+            json!([
+                make_dispatch(
+                    2,
+                    1,
+                    1,
+                    "allies",
+                    "uk",
+                    "uk_high_command",
+                    "stage_strategic",
+                    "Two"
+                ),
+                make_dispatch(
+                    2,
+                    1,
+                    1,
+                    "allies",
+                    "uk",
+                    "uk_high_command",
+                    "stage_strategic",
+                    "Dup"
+                ),
+            ]),
+        ),
+    ];
+
+    for (case_label, dispatches_json) in cases {
+        let mut header_json = base_header.clone();
+        let mut body_json = base_body.clone();
+        let dispatch_count = dispatches_json.as_array().expect("array").len() as u32;
+        header_json["retained_dispatch_count"] = json!(dispatch_count);
+        body_json["staff_dispatches"] = dispatches_json;
+        let framed = repack_save_container(&mut header_json, &body_json, true);
+
+        let error = MatchSession::from_save_bytes(scenario.clone(), &framed)
+            .expect_err("Step 13 invalid dispatch must fail");
+        assert_eq!(
+            error.code,
+            MatchProtocolErrorCode::InvalidBoundary,
+            "{case_label}"
+        );
+    }
+}
+
+/// Verifies sealed-victory dispatch write restriction (including Turn-0 instant victory rejecting
+/// `turn_seq == 1`), poison rejection, side filtering, and sealed-victory gating on
+/// `all_staff_dispatches` (`G-5`, `INV-2`, `§2.2.5`).
+#[test]
+fn dispatch_write_and_cross_side_read_obey_poison_and_sealed_victory_gates() {
+    // 1. Poisoned session rejects record_staff_dispatch and all_staff_dispatches with SessionPoisoned.
+    let (_, mut poisoned_session, _) =
+        build_genuinely_poisoned_session("dispatch-poison", 733, false, false);
+    assert_eq!(
+        poisoned_session
+            .record_staff_dispatch(make_dispatch(
+                5,
+                1,
+                1,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "Poison write"
+            ))
+            .expect_err("poisoned dispatch write")
+            .code,
+        MatchProtocolErrorCode::SessionPoisoned
+    );
+    assert_eq!(
+        poisoned_session
+            .all_staff_dispatches()
+            .expect_err("poisoned all_staff_dispatches")
+            .code,
+        MatchProtocolErrorCode::SessionPoisoned
+    );
+
+    // 2. Turn-0 instant victory has sealed victory at current_turn_seq == 0, so turn_seq == 1 fails.
+    let turn_zero_scenario =
+        StaticScenario::from_bundle(turn_zero_victory_bundle()).expect("turn-0 victory scenario");
+    let mut turn_zero_session =
+        MatchSession::new(turn_zero_scenario, "dispatch-t0-win", 734).expect("t0 win session");
+    assert_eq!(
+        turn_zero_session
+            .record_staff_dispatch(make_dispatch(
+                1,
+                1,
+                1,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "Post turn-0 victory write"
+            ))
+            .expect_err("Turn-0 instant victory must reject open-turn dispatch")
+            .code,
+        MatchProtocolErrorCode::InvalidBoundary
+    );
+    assert!(
+        turn_zero_session
+            .all_staff_dispatches()
+            .expect("sealed Turn-0 victory unlocks all_staff_dispatches")
+            .is_empty()
+    );
+
+    // 3. Unsealed mid-turn victory blocks all_staff_dispatches until seal_terminal_turn, and
+    // sealed victory then rejects turn_seq > current_turn_seq while returning cross-side dispatches.
+    let victory_scenario =
+        StaticScenario::from_bundle(mid_turn_victory_bundle()).expect("mid-turn victory scenario");
+    let mut session =
+        MatchSession::new(victory_scenario, "dispatch-mid-win", 735).expect("mid-win session");
+    assert_eq!(
+        session
+            .all_staff_dispatches()
+            .expect_err("non-terminal all_staff_dispatches")
+            .code,
+        MatchProtocolErrorCode::InvalidBoundary
+    );
+
+    session
+        .record_staff_dispatch(make_dispatch(
+            1,
+            1,
+            1,
+            "allies",
+            "uk",
+            "uk_high_command",
+            "stage_strategic",
+            "UK pre-victory dispatch",
+        ))
+        .expect("record open UK dispatch");
+    let _ = session
+        .apply_action(&mid_turn_victory_action())
+        .expect("trigger mid-turn victory");
+    assert_eq!(
+        session
+            .all_staff_dispatches()
+            .expect_err("unsealed mid-turn victory must block all_staff_dispatches")
+            .code,
+        MatchProtocolErrorCode::InvalidBoundary
+    );
+
+    let _ = session
+        .seal_terminal_turn("seal-mid-win")
+        .expect("seal terminal turn");
+    assert_eq!(
+        session
+            .record_staff_dispatch(make_dispatch(
+                2,
+                2,
+                1,
+                "allies",
+                "uk",
+                "uk_high_command",
+                "stage_strategic",
+                "Past sealed victory"
+            ))
+            .expect_err("sealed victory must reject turn_seq > current_turn_seq")
+            .code,
+        MatchProtocolErrorCode::InvalidBoundary
+    );
+    let all_dispatches = session
+        .all_staff_dispatches()
+        .expect("sealed victory unlocks all_staff_dispatches");
+    assert_eq!(all_dispatches.len(), 1);
+    assert_eq!(all_dispatches[0].summary_text, "UK pre-victory dispatch");
+}
