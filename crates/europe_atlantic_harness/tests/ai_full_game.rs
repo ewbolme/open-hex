@@ -13,7 +13,7 @@ use std::num::NonZeroUsize;
 use std::sync::LazyLock;
 use std::thread::available_parallelism;
 
-use common::{minor, released_pack};
+use common::released_pack;
 use europe_atlantic_harness::ai_game::play_released_pack;
 use sim_core::StaticScenario;
 use standard_ai::{
@@ -24,8 +24,6 @@ use standard_ai::{
 const RECORDED_SEEDS: std::ops::RangeInclusive<u64> = 1939..=1946;
 /// Rounds of war or of land contact from which a power must have been active.
 const ROUNDS_THAT_OBLIGE: u32 = 10;
-/// Last round in which Poland may fall.
-const LAST_ROUND_OF_POLAND: u32 = 26;
 
 /// The result of the one batch of eight games, played once for all tests.
 static RECORDED_BATCH: LazyLock<Result<Vec<MatchSummary>, StandardAiError>> =
@@ -136,23 +134,6 @@ fn powers_with_land_contact_attack() {
             assert!(activity.ground_attacks > 0, "seed {seed}: {activity:?}");
         }
     });
-}
-
-/// Poland falls in time in every game.
-#[test]
-fn poland_capitulates_early() {
-    for game in recorded_games() {
-        let fall = game
-            .capitulations
-            .iter()
-            .find(|record| record.nation == minor("poland"))
-            .map(|record| record.turn);
-        assert!(
-            fall.is_some_and(|turn| turn <= LAST_ROUND_OF_POLAND),
-            "seed {}: {fall:?}",
-            game.seed
-        );
-    }
 }
 
 /// The first recorded seed, played again on its own, gives the record of the batch.

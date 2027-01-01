@@ -92,6 +92,23 @@ fn assert_shows_numbers(line: &str, numbers: &[String]) {
     numbers_besides(line, numbers);
 }
 
+/// Checks that the figures directly behind the name of each side in `line` are those of the side, in
+/// any order. The name of the winner has no figure behind it and does not count.
+fn assert_labels_figures(line: &str, allied_figures: &[String], axis_figures: &[String]) {
+    for (side, figures) in [("allies ", allied_figures), ("axis ", axis_figures)] {
+        let mut labelled: Vec<String> = line
+            .split(side)
+            .skip(1)
+            .map(|rest| rest.chars().take_while(char::is_ascii_digit).collect())
+            .filter(|figure: &String| !figure.is_empty())
+            .collect();
+        let mut expected = figures.to_vec();
+        labelled.sort();
+        expected.sort();
+        assert_eq!(labelled, expected, "figures labelled `{side}` in: {line}");
+    }
+}
+
 /// Checks that the closing line counts exactly `counts`; a count of zero may be shown or left out.
 fn assert_closing_counts(closing_line: &str, counts: &[usize]) {
     let counts: Vec<String> = counts.iter().map(usize::to_string).collect();
@@ -106,7 +123,8 @@ fn final_scores(record: &MatchSummary) -> [String; 2] {
 }
 
 /// Each game has one line with its scenario, seed, winner, final round, scores, hash and replay
-/// result. Seeds of seven digits and a line without the hash keep the numbers apart.
+/// result, each score behind the name of its side. Seeds of seven digits and a line without the hash
+/// keep the numbers apart.
 #[test]
 fn text_output_has_one_line_per_finished_game() {
     let pack = write_pack("text_output", &small_war());
@@ -127,8 +145,14 @@ fn text_output_has_one_line_per_finished_game() {
         let final_round = record.final_turn.expect("a final round").to_string();
         let [allied_points, axis_points] = final_scores(&record);
         let seed = record.seed.to_string();
-        let numbers = [seed, final_round, allied_points, axis_points];
+        let numbers = [
+            seed,
+            final_round,
+            allied_points.clone(),
+            axis_points.clone(),
+        ];
         assert_shows_numbers(&line.replace(hash, ""), &numbers);
+        assert_labels_figures(line, &[allied_points], &[axis_points]);
     }
 }
 
@@ -190,7 +214,8 @@ fn a_game_stopped_at_the_limit_is_no_failure() {
     assert!(!game_lines[0].contains("replay"), "no replay was requested");
 }
 
-/// Checks that `line` shows the round, both scores, both attack counts and the fallen nations.
+/// Checks that `line` shows the round, both scores, both attack counts and the fallen nations, and
+/// that each score and attack count stands behind the name of its side.
 fn assert_shows_digest(line: &str, digest: &RoundDigest) {
     let numbers = [
         digest.turn.to_string(),
@@ -207,6 +232,12 @@ fn assert_shows_digest(line: &str, digest: &RoundDigest) {
         };
         assert!(line.contains(name), "{name} is missing in: {line}");
     }
+    let [_, allied_points, axis_points, allied_attacks, axis_attacks] = numbers;
+    assert_labels_figures(
+        line,
+        &[allied_points, allied_attacks],
+        &[axis_points, axis_attacks],
+    );
 }
 
 /// The digests of a game are indented lines under it, one per round, each with the values of its
