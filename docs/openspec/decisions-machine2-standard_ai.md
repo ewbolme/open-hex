@@ -95,3 +95,13 @@ Every entry is an Elephant decision made under the user's delegation, never huma
   - TEST-019: the victory during a theatre's orders only if a small scenario can produce it.
 - **Build plan notes taken:** TEST-032 (a throwaway `wasm32` shim for the timing and the summary check), TEST-033 (cost is read before tuning and recorded in the hand-off notes).
 - **How to Revisit:** `docs/openspec/specs/standard_ai/test_audit_report.md`.
+
+### DEC-M2-119 — Test audit iteration 2: triage and a second small amendment (`standard_ai`)
+- **Authority:** Elephant decision, never human approval (delegated by the user)
+- **Cut:** `standard_ai`
+- **Impact:** Low
+- **Audit:** `CHANGES_REQUESTED`: 1 blocker, 4 majors, 4 new nits on revision `221d8f9`; 27 of the 31 earlier test findings closed. ReviewDispatch: `batch; peak 4/4; eligible 4`.
+- **Design amendment (cut-local, §2.3.1 rule 3), raised by TEST-035:** the queue length counts only items that can get the engine's full per-item spending for a turn. Options: add the clause (chosen, it is the reading the test and a sensible planner share); accept both rounded lengths in the test (weaker).
+- **Accepted as written:** TEST-034 (blocker: the live-view fault case enters in `LiveExecution`), TEST-036, TEST-037, TEST-038, TEST-039 to TEST-042.
+- **Build plan:** TEST-032 and TEST-033 are now in the plan text (a throwaway `wasm32` shim for timing and the summary check; cost read with full heuristics before tuning, figures kept in this ledger and in the hand-off notes).
+- **How to Revisit:** `docs/openspec/specs/standard_ai/test_audit_report.md`.

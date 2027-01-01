@@ -296,7 +296,7 @@ The rules below are the contract. Numbers marked *(tuning)* are starting values 
 
 Rule 3, production:
 
-* The queue is filled to the length the power's available industrial capacity can work on in one turn (at war, the capacity left by the capacity rule), plus one item, and never beyond the engine's queue cap.
+* The queue is filled to the length the power's available industrial capacity can work on in one turn (at war, the capacity left by the capacity rule), counting only items that can get the engine's full per-item spending for a turn, plus one item, and never beyond the engine's queue cap.
 * Each new item is of the force class (ground, air, naval) that is furthest below its target share of the power's current forces, counted as the ground units, air wings and ships the power owns in the view together with the items already in its production queue; items proposed earlier in the same plan count as queued when the next item's class is chosen. The target shares are ground 60%, air 20% and naval 20% *(tuning)*.
 * A class is skipped when the power has no type of that class it can pay for, no supplied port (naval) or airfield (air) of its own, or no theatre that commands fewer than 128 units of the class.
 * The item is of the costliest unit type of that class whose requirements the view shows as met (technology tier, manpower, materials), ties by unit-type identifier.
