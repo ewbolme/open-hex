@@ -6,94 +6,87 @@ test_audit_verdict: APPROVED
 compacted_agents: []
 unknown_compaction_agents: []
 clean_full_audited_files:
-  - crates/standard_ai/tests/match_report_totals.rs
+  - crates/europe_atlantic_harness/tests/ai_hash_parity.rs
 ---
 
-# Test Audit Report: `standard_ai`, iteration 3 (Red phase, re-audit after repairs)
+# Test Audit Report: `standard_ai`, iteration 4 (delta audit after a design amendment)
 
 ## Audit Summary
 
-**Verdict: APPROVED.** 0 Blocker, 1 Major, 1 Nit.
+**Verdict: APPROVED.** 0 Blocker, 1 Major, 2 Nit.
 
-* **Open Major:** TEST-043. The tests would pass a planner that breaks the amended queue-length rule. The fix is one added case. The verdict does not depend on it.
-* **Prior findings:** TEST-032 to TEST-042 are all resolved. The three partial findings of iteration 1 (TEST-006, TEST-008, TEST-019) are closed with them.
-* **Where the active findings are:** TEST-044 is in code that is new or changed in this round. TEST-043 is in two test files that did not change. It is in scope because the design rule they cover was amended. None is tagged `[EARLIER-ROUND MISS]`.
-* **Audit integrity:** compacted agents: none. Unknown compaction status: none. One file was cleanly audited in full mode this round (listed in the front matter). The other nine changed files were audited in delta mode.
-* **Basis:** static reading only. Nothing was compiled or run. The production files are failing stubs, so "passes" means that a finished implementation would pass.
+* **Open Major:** TEST-045. The closing-line test would pass a tool that credits the victories to the wrong side. The fix is one added assertion. The verdict does not depend on it.
+* **Prior findings:** TEST-043 and TEST-044 are resolved. No earlier finding was reopened.
+* **Where the active findings are:** TEST-045 is tagged `[EARLIER-ROUND MISS]`: its test did not change, and the amended §2.2.6 bears on it. TEST-046 and TEST-047 are in code that is new or changed in this round. No Major is in changed code.
+* **Audit integrity:** compacted agents: none. Unknown compaction status: none. `ai_hash_parity.rs` was cleanly audited in full mode this round. The other two changed files were audited in delta mode.
+* **Basis:** static reading only. Nothing was compiled or run.
 
 Tier notes:
 
-* `sdd-egm-code-auditor-eval-rigor`: 🟢 FAST_PASS: No eval files to audit.
-* `sdd-egm-code-auditor-test-fidelity`: 🟢 PASS, no findings.
+* `sdd-egm-code-auditor-test-rigor`: 1 Major, 1 Nit.
+* `sdd-egm-code-auditor-test-fidelity`: 1 Nit.
+* `sdd-egm-code-auditor-test-maintainability`: 🟢 PASS, no findings.
 * `sdd-egm-code-auditor-practical-verification`: 🟢 PASS, no findings. Run again because the design was amended.
-* 🟢 FAST_PASS (Carryover): the other 28 test files are unchanged and are carried forward. The one iteration 2 finding in them (TEST-035, `wartime_economy.rs`) was checked again.
+* `sdd-egm-code-auditor-eval-rigor`: 🟢 FAST_PASS: No eval files to audit.
+* 🟢 FAST_PASS (Carryover): the other 35 test files are unchanged and are carried forward.
+
+## Design Amendment Coverage
+
+| Design place | Test change | Result |
+|---|---|---|
+| §1.3, goal G-4 | The Poland test and its constant are removed from `ai_full_game.rs`. | Matches. The two remaining G-4 clauses are still asserted per power and recorded seed. |
+| §2.2.6 | `tool_output.rs` checks the side name in front of each figure. | Covers game lines and digest lines. The closing line is open (TEST-045). |
+| §2.2.7 | `ai_hash_parity.rs` asserts the recorded AI version. | Matches. |
+
+The auditors report that the new version check and the new label checks fail against the current production code, as intended in the Red phase.
 
 ## Summary Index
 
 | ID | Severity | Auditor(s) | Location | One-Line Summary |
 |---|---|---|---|---|
-| TEST-043 | 🟡 Major | test-rigor | `wartime_economy.rs:61-81`, `strategic_production.rs:113-117` | Amended queue rule tested only where both roundings agree |
-| TEST-044 | 🟢 Nit | test-maintainability | `match_report_totals.rs:41-47` | Step-log counting loop is written in two files |
+| TEST-045 | 🟡 Major | test-rigor | `tool_output.rs:112-117,167-183` | [EARLIER-ROUND MISS] Closing line's victory counts not checked by side |
+| TEST-046 | 🟢 Nit | test-rigor | `tool_output.rs:235-240` | Digest check passes when scores and attack counts are swapped |
+| TEST-047 | 🟢 Nit | test-fidelity | `tool_output.rs:95-110` | Label check accepts only the example lines' exact token spelling |
 
 ## Major: coverage gap
 
-### [🟡 Major] TEST-043: The amended queue-length rule is tested only where rounding down and rounding up agree
-* **Location**: `crates/standard_ai/tests/wartime_economy.rs:61-81` (`the_wartime_queue_is_sized_from_the_capacity_that_is_left`); `crates/standard_ai/tests/strategic_production.rs:25,113-117` (`FULL_QUEUE`, `an_empty_queue_is_filled_to_one_turn_of_work_plus_one`)
-* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor`
+### [🟡 Major] TEST-045: [EARLIER-ROUND MISS] The closing line may credit victories to the wrong side
+* **Location**: `crates/standard_ai/tests/tool_output.rs:112-117,167-183` (`assert_closing_counts`, `the_closing_line_counts_the_victories`)
+* **Auditor(s)**: `sdd-egm-code-auditor-test-rigor` (`sdd-egm-code-auditor-practical-verification` noted the same gap outside its lens)
 * **Verbatim Evidence**:
   ```rust
-  let remaining = available_capacity(&engine);
-  assert!(items_for(remaining) < items_for(whole_capacity));
-  assert_eq!(
-      proposed_items(&candidates).len(),
-      items_for(remaining),
+  let mut counts = vec![5, allied_victories, 5 - allied_victories];
+  counts.retain(|count| *count > 0);
+
+  let closing_line = closing_line_of_five_games(&pack, &[]);
+
+  assert_closing_counts(&closing_line, &counts);
   ```
 * **Coverage Gap**:
-  1. §2.3.1 rule 3 now counts "only items that can get the engine's full per-item spending for a turn", plus one item. A planner that also counts a partly funded item (rounding up) breaks this rule and passes every test.
-  2. In the wartime fixture the per-item maximum is 50 and 50 factories give 500 capacity. By the auditor's calculation the other rules take 200: six reinforcements 90, research 50, one conversion 20 and two wing refits 40. That leaves 300, a multiple of 50, so both readings give 7 items.
-  3. The exact-length tests in `strategic_production.rs` use 100 capacity, also a multiple of 50. The 5,000-capacity tests stop at a cap.
-  4. The figure of 200 assumes that the planner proposes the full set of candidates, which was not run. Either way, no premise asserts that the remainder is not a multiple of 50.
+  1. The test compares the numbers as an unordered set. If `closing_line` in `cli/text_report.rs` swapped the allied and the axis victories, the line would hold the same numbers and the test would pass.
+  2. §2.2.6 requires victories per side, and the amended text says that every pair of figures in a `text` line is labelled with its side. This round added side checks to the game lines and the digest lines only.
 * **Recommended Tests**:
-  1. Add one case to `strategic_production.rs`, where nothing but production spends capacity: `producing_britain()` with `set_british_factories(&mut bundle, 13)`, which gives 130 capacity.
-  2. Assert as a premise that `130 % MAX_PRODUCTION_IC_PER_ITEM_PER_TURN != 0`.
-  3. Expect `130 / MAX_PRODUCTION_IC_PER_ITEM_PER_TURN + 1` items.
-
-     | Input | Expected Result |
-     |---|---|
-     | 13 factories (130 capacity), empty queue | 3 items; a planner that rounds up proposes 4 |
-
-  4. The wartime test can stay as it is. It still proves that the queue is sized from the remaining capacity.
+  1. Add one assertion to the existing test, with no new fixture. Split the closing line at its commas. The part that contains `allie` must show `allied_victories`, and the part that contains `axis` must show `5 - allied_victories`.
+  2. Accept a missing part when its count is zero. Five games cannot split evenly, so a swap always fails. `allie` matches both "allies" and "allied", so the wording stays free.
 
 ### Minor / Nit Findings
 
 | ID | Location | What's Wrong | How to Fix |
 |---|---|---|---|
-| TEST-044 | `crates/standard_ai/tests/match_report_totals.rs:41-47` (`count_steps`); `crates/standard_ai/tests/match_records.rs:39-55` (`kept_actions`, `count_actions`) | The same filter-and-count over a step log is written twice (`AGENTS.md`: do not repeat a block of logic). Borderline. | Put one documented `count_actions(steps, is_counted)` in `common/planning.rs`, call it from both files and remove `kept_actions`. |
+| TEST-046 | `crates/standard_ai/tests/tool_output.rs:235-240` (`assert_shows_digest`) | The helper sorts each side's two figures. A digest line with attack counts behind "VP" and scores behind "ground attacks" would pass. `SPEC_AMBIGUITY`: §2.2.6 requires the side label and gives the wording only as an example. | Optional. If the order in the example is binding, compare in line order (drop the two `sort()` calls). Otherwise leave it. |
+| TEST-047 | `crates/standard_ai/tests/tool_output.rs:95-110` (`assert_labels_figures`) | The helper needs `allies ` or `axis ` directly before the digits. `VP allies: 640` labels the figure but would fail. `SPEC_AMBIGUITY`: §2.2.6 gives the line format only as an example. | No test change. Leave it, or add one clause to §2.2.6: the side name stands directly before its figure, separated by one space. |
 
 ## Prior-Finding Closure
 
 | Prior ID | Status | Evidence |
 |---|---|---|
-| TEST-006, TEST-008, TEST-019 | RESOLVED | Partial in iteration 2; closed through TEST-037, TEST-038 and TEST-034. |
+| TEST-043 | RESOLVED | `strategic_production.rs:119-138` (`capacity_for_a_part_of_an_item_adds_no_item`): 130 capacity gives 3 items, and rounding up would give 4. The non-zero remainder is asserted. |
+| TEST-044 | RESOLVED | `count_actions` is defined once at `common/planning.rs:133-140` and used in `match_report_totals.rs:55-57` and `match_records.rs:68,72,117,121`. |
 | TEST-007 | HONORED (REJECTED/DEFERRED) | No seam for the unreachable codes, as decided. Not raised again. |
-| TEST-032 | RESOLVED | Build plan item 4 names the throwaway `wasm32` shim through which Node reaches Rust. |
-| TEST-033 | RESOLVED | Item 2a places the full-heuristics cost reading before tuning and says where the figures are kept. |
-| TEST-034 | RESOLVED | `turn_player_faults.rs:187-202` enters in `LiveExecution`, as does the related row at `:218`; `engine_in_stage` is shared. |
-| TEST-035 | RESOLVED | Design amended. `wartime_economy.rs:71-80` states the new rule exactly. See TEST-043 on what the fixture can detect. |
-| TEST-036 | RESOLVED | `naval_orders.rs:433-442,446-466` cover the transport-only fleet and the mixed fleet. |
-| TEST-037 | RESOLVED | `match_report_totals.rs:132-150` asserts that Britain leads in all three counts, then compares per power. |
-| TEST-038 | RESOLVED | `posture_boundaries.rs:52-63,122`: straight distance 5, land route 9, both asserted. |
-| TEST-039 | RESOLVED | `tool_output.rs:164-174` requires the two closing lines to differ. Their wording stays unpinned. |
-| TEST-040 | RESOLVED | `naval_orders.rs:392-415` tests exactly 24 and 25 hexes, at sea and in port. |
-| TEST-041 | RESOLVED | `tool_output.rs:89-93` adds `assert_shows_numbers`, used at `:131` and `:202`. |
-| TEST-042 | RESOLVED | `directives.rs:201-210` has one helper, used at `:217` and `:241`. |
 
-The other findings from TEST-001 to TEST-031 were closed or honored in iteration 2 and were not reopened.
+The other findings from TEST-001 to TEST-042 were closed or honored in iterations 2 and 3 and were not reopened. The amendment does not affect the Germany premise of TEST-005.
 
-## Unverified Points (Not Counted)
+## Notes (Not Counted)
 
-A failure in the Red run or the first Green run should settle these.
-
-1. `match_report_totals.rs:121-127,135` expects an entry for Germany on the hand-played side. If Germany never played a turn, the test would fail loudly. That is a fixture failure, not a false pass.
-2. `match_report_totals.rs:132-147` needs the British units to attack at least once within two rounds under the executor's own rules. Otherwise the premise assertion fails.
-3. The unverified points of the iteration 2 report were not reported on again. They are in the committed iteration 2 report.
+1. For G-8, §4.3.3 asks for the wall time of the eight-seed batch with 1 and with 4 workers, and for equal output. `--timings` reports per-game times only, so time the whole command.
+2. Carried from iteration 3, not re-examined: `match_report_totals.rs` expects an entry for Germany on the hand-played side, and needs the British units to attack at least once within two rounds. Either failure would show as a loud test failure in the Red or first Green run, not as a false pass.
