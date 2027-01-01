@@ -201,3 +201,20 @@ The economy worker has reported (condensed report `cut13/onceover/economy_report
 3. Before adoption of the rest: count fuel upkeep when choosing wings and ships (Germany's fuel falls below 500 by rounds 26 to 33 with the patch) and cap airborne corps.
 
 **Locked tests the economy patch breaks:** 8, all pinning version 1's tables; reworked with the others when version 2 is made.
+
+## DEC-M2-145 — The owner splits the AI work: `standard_ai` is finished as the functional AI, play quality becomes the cut `ai_play_quality`
+
+**The owner's decision of 2027-01-01 (human direction, recorded here):** the owner agreed to the proposal to finish Cut 13 as "interface and legal play" with AI version 1, so that the browser cuts (14 to 16) can start, and to make "playable as opposed to functional AI" a cut of its own. The owner approved the name `ai_play_quality` and the order "steps 1 to 5": split the design, record the three-round hash, run the full games, measure the cost goals, close the build and push. The owner was told beforehand that the test "Poland capitulates early" would move to the new cut if version 1 failed it.
+
+**Evidence before the amendment (release build, the eight recorded seeds, 403 s as one batch with replay verification):** six of the seven full-game tests pass: every game ends with a victor, every game replays to the same hash, a repeated game is equal, powers at war produce and do research, powers with land contact attack. `poland_capitulates_early` fails: on seed 1939 Poland never capitulates, because version 1 does not take Warsaw.
+
+**Fourth mid-build amendment of the `standard_ai` design (Elephant decisions, never human approval, within the owner's decision above):**
+1. Goals G-9 to G-12, the history milestones H-1 to H-12, the competence checks C-1 to C-5, the version log, the doctrine document, the candidate rule, movement of armies by sea, pack changes for the sake of play and corrections of simulation faults leave the design. They are kept unchanged in `docs/openspec/specs/ai_play_quality/scope_from_standard_ai.md` as input for that cut's design.
+2. G-4 loses the clause "Poland capitulates by round 26". It is a measure of play, version 1 does not meet it, and milestone H-1 of the new cut (rounds 2 to 5) is stricter. This narrows a goal of this cut; it is done on the owner's decision and is reported to the owner as such. The locked test that checks the clause is removed by the test author under the amendment procedure.
+3. The design now says in its purpose, its goals and its non-goals that a verified `standard_ai` means an AI that functions and not an opponent worth playing, and that every report on the product must say so. Movement of armies by sea is listed as a fault of play owned by `ai_play_quality`, not as an accepted limit (the lesson of DEC-M2-122).
+4. §2.2.9 keeps three promises (version number, stable entry point, a version stands alone), now names the report and error items the gym reads, and adds that a change to a public signature or serialized type of §2.2 is an amendment for every consuming cut, which protects `wasm_bridge` from later AI versions.
+5. INV-10 returns to its narrow form; §3.1 names the two pieces of work that ride on this branch without being part of the cut (`ai_gym`, and the capitulation correction of DEC-M2-143).
+6. The tests of this crate pin the rules of version 1; reworking them for a later version is work of `ai_play_quality`.
+7. `ai_play_quality` is registered in `docs/openspec/architecture_brief.md` (Section 3 graph and Section 5, status Proposed, depends on `standard_ai` and `ai_gym`) under the owner's permission of 2027-01-01 to edit the brief. The cross-references of the `ai_gym` design that pointed at the moved goals now point at the new cut.
+
+**Checks:** structure and link checks of both designs exit 0. The amendment changes no behaviour that a remaining test covers except the removed clause of G-4. As a material change it goes to one Goldfish review.

@@ -19,7 +19,7 @@ In a game in the gym a **referee** holds the one authoritative game and two **se
 
 ### 1.2 Problem Statement
 
-1. The Standard AI's purpose is believable, competent play (`docs/openspec/specs/standard_ai/design.md`, G-9 to G-12). Its own runner plays one version against itself and reports a victor, scores and a few counts. That cannot say whether a rule change made the AI stronger, and it records nothing about where the front was or how armies were spent.
+1. The Standard AI is meant to play a believable, competent war; the cut `ai_play_quality` owns that goal. The AI's own runner plays one version against itself and reports a victor, scores and a few counts. That cannot say whether a rule change made the AI stronger, and it records nothing about where the front was or how armies were spent.
 2. The rules of the AI will change many times, one numbered version per commit. Comparing two versions needs both in one game, but two versions of one crate can be linked into a program only by renaming one of them per build, which needs a source rewrite for every revision.
 3. A second machine is to propose versions without touching the first machine's working tree. A version therefore has to be something a tool can fetch and build by itself.
 4. A comparison is only meaningful when both versions run on the same rule crates and scenario pack. Nothing detects today that they do not. The gym has to catch a difference in the rule crates at the first turn at which it changes a game; it does not have to prove beforehand that there is none.
@@ -346,7 +346,7 @@ A check whose precondition does not hold, one of whose threshold keys is absent 
 
 ### 2.4 Milestone File
 
-A TOML file owned by whoever owns the pack's history. For the real pack it is `crates/europe_atlantic_harness/history/milestones.toml`, and its content is set by the Standard AI's design. This cut delivers a draft of it, which the `standard_ai` cut moves to that place (§3.1).
+A TOML file owned by whoever owns the pack's history. For the real pack it is `crates/europe_atlantic_harness/history/milestones.toml`, and its content is set by the design of `ai_play_quality`. This cut delivers a draft of it, which the `ai_play_quality` cut moves to that place (§3.1).
 
 | Table | Keys |
 | :--- | :--- |
@@ -434,16 +434,17 @@ A seat passes `prior_standing_orders: None`. One small adapter is the only gym c
 
 `docs/openspec/specs/standard_ai/design.md` §2.2.9 promises `AI_VERSION`, stable signatures and meaning for `play_power_turn` and `TurnOptions`, that a version is complete under `crates/standard_ai/src`, and that it reads no file or environment at run time. For the gym a version is the content of `crates/standard_ai/src`: a seat takes nothing else from a candidate (§2.6).
 
-This design needs amendments of that one:
+Its stable entry point (§2.2.9 there) also covers the items the gym's adapter reads: `steps`, `dropped_candidates`, `degraded_objectives`, `units_without_orders` and `land_contact` of `PowerTurnReport`, and the code, message and applied steps of its error. Each keeps its name, type and meaning; new fields stay free.
 
-* Its stable entry point (§2.2.9 there) also covers the items the gym's adapter reads: `steps`, `dropped_candidates`, `degraded_objectives`, `units_without_orders` and `land_contact` of `PowerTurnReport`, and the code, message and applied steps of its error. Each keeps its name, type and meaning; new fields stay free.
+The goals and checks of play left the `standard_ai` design for the cut `ai_play_quality` (`docs/openspec/specs/ai_play_quality/scope_from_standard_ai.md` holds them until that cut has a design). This design needs them reworded there:
+
 * Goal G-11 is reworded to need both a positive pairing margin and more seeds won than lost.
 * Goal G-12 and check C-4 are reworded to the referee's land contact and rear-idle figures (§2.3).
 * Check C-1 is reworded into the gym's two checks: `exchange`, with its precondition of attacks, and `ten_round_loss`, which applies to every power (§2.3.2).
 * Check C-3 is reworded to the referee's supported-attack figure: close air support only, over the power turns with at least one air wing counted in `ground_attack_air_wings` and at least one ground attack (§2.3.2).
 * Check C-5 is reworded to `victory_hexes_lost_undefended_with_rear_idle_units`.
 
-What the `standard_ai` cut adds for the gym is in §3.1.
+What the `ai_play_quality` cut adds for the gym is in §3.1.
 
 ### 2.8 Error Taxonomy
 
@@ -489,10 +490,10 @@ These are the only paths the cut changes:
 * `crates/ai_gym`: library and the `ai-gym` tool.
 * Its member lines in the root `Cargo.toml`, and `Cargo.lock`.
 * The cut's documents: `docs/openspec/specs/ai_gym/`, the decision ledger `docs/openspec/decisions-machine2-ai_gym.md`, and the cut's registration and notes in `docs/openspec/architecture_brief.md`.
-* Among those documents, `docs/openspec/specs/ai_gym/milestones_draft.toml` holds the milestones H-1 to H-12 of the Standard AI's design in the format of §2.4, without a `[competence]` table. The `standard_ai` cut moves it to its place in the harness (§2.4) and owns it from then on.
+* Among those documents, `docs/openspec/specs/ai_gym/milestones_draft.toml` holds the milestones H-1 to H-12 in the format of §2.4, without a `[competence]` table. The `ai_play_quality` cut moves it to its place in the harness (§2.4) and owns it from then on.
 * Among those documents, `docs/openspec/specs/ai_gym/handoff_notes.md` says how another machine proposes a candidate, what the build measured and what was unclear in the output (§4.3.3). It names two limits of §2.5: on targets other than Unix a child of a killed seat may outlive it, and a seat that no longer reads can outlive an interrupted run. It also reports two changes that the `turn_engine` design needs: that design must name `ai_gym` as a match host (its referee and seats create engines, and the referee reads `victory_points()`), and it must name the gym's referee as a native-only reader of `TurnEngine::world()`. That design belongs to another machine, so this cut reports the needs and does not edit it.
 
-This cut changes nothing in `crates/europe_atlantic_harness`. The `standard_ai` cut adds the gym there as a development dependency for native targets only, together with the milestone file, moved from the draft above, and the history test. `standard_ai` never depends on `ai_gym`. The gym in turn uses nothing of `standard_ai` beyond the items of §2.7, because it is also compiled against older revisions of that crate; for that reason it reads seed lists and scenario paths with code of its own that follows the rules of the Standard AI's tool. Order of work: the gym is built on AI version 1, and the `standard_ai` cut is finalized after it.
+This cut changes nothing in `crates/europe_atlantic_harness`. The `ai_play_quality` cut adds the gym there as a development dependency for native targets only, together with the milestone file, moved from the draft above, and the history test. `standard_ai` never depends on `ai_gym`. The gym in turn uses nothing of `standard_ai` beyond the items of §2.7, because it is also compiled against older revisions of that crate; for that reason it reads seed lists and scenario paths with code of its own that follows the rules of the Standard AI's tool. Order of work: the gym is built on AI version 1, the `standard_ai` cut is finalized after it, and `ai_play_quality` follows both.
 
 ### 3.2 Explicit Non-Goals
 

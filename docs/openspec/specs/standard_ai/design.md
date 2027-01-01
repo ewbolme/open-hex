@@ -14,7 +14,7 @@ sdd_impl_status: NOT_STARTED
 
 `crates/standard_ai` is the rule-based computer player of Open-Hex. It plays one major power for one turn: it answers decisions, spends the economy, gives every theatre a plan and lets `tactical_executor` carry the plans out. It uses no language model.
 
-**Purpose.** The Standard AI exists so that a person has an opponent worth playing on the real pack, and so that a game between two Standard AIs reads as an approximate replay of the Second World War in Europe. Believable, competent play (G-9 to G-12) is the first goal of this cut and outranks every other goal: a version that plays legal, fast, deterministic turns and a bad war has failed. The rules by which the AI plays are therefore expected to change many times, one numbered AI version per commit. Each version is judged by the gym, which is a cut of its own (`ai_gym`, `docs/openspec/specs/ai_gym/design.md`): it lets one version play another on the same simulation, scores games against history milestones and runs tournaments. §2.2.9 says what this crate owes the gym.
+**Purpose and limit.** This cut delivers a computer player that works: every turn is legal, every game ends, the same seed gives the same game, the AI sees only what its side sees, and a turn costs little enough for a browser (G-1 to G-8). `wasm_bridge` and the browser client build on it. It does not deliver an opponent worth playing. The first implementation, AI version 1, plays a bad war (§1.2, item 5). Believable, competent play is the goal of a cut of its own, `ai_play_quality`, which changes the rules of §2.3 one numbered AI version per commit and has each version judged by the gym (`ai_gym`, `docs/openspec/specs/ai_gym/design.md`). Until that cut delivers, the product has a computer opponent that functions and is not worth playing against, and every report on the state of the product must say so. §2.2.9 says what this crate promises the gym and later versions.
 
 The crate has three layers:
 
@@ -22,7 +22,7 @@ The crate has three layers:
 2. **Turn player.** One function that plays the active power's turn through any `SimulationEngine`.
 3. **Match runner.** Plays whole AI-versus-AI games on `turn_engine`, on native targets and `wasm32`. The parallel batch and the command-line tool that prints one summary per game are native only.
 
-The cut also adds full AI-versus-AI games on the released pack `scenarios/europe_atlantic` to `crates/europe_atlantic_harness`, and changes the pack where believable play needs it (§3.1).
+The cut also adds full AI-versus-AI games on the released pack `scenarios/europe_atlantic` to `crates/europe_atlantic_harness`.
 
 Three callers use the crate: the match runner itself, `wasm_bridge` (computer opponents in the browser) and, through `wasm_bridge`, `llm_orchestrator`, whose fallback seam calls the planners when its language-model stages fail (§2.2.8). The first two play whole turns through the turn player.
 
@@ -32,8 +32,8 @@ Three callers use the crate: the match runner itself, `wasm_bridge` (computer op
 2. `tactical_executor` moves the units of one theatre toward given objectives, but nothing chooses objectives, spends the economy or answers decisions.
 3. `llm_orchestrator` has a `FallbackPolicy` seam with no full-turn implementation behind it. A fallback turn must also leave a standing-order summary, or the next turn's theatre prompts have no orders to read.
 4. The released pack has 20,736 hexes and 426 ground units. No test has shown that a whole game on it ends, is deterministic, or stays legal.
-5. The first full game of the first implementation of this cut (match seed 1939) was legal, deterministic and fast, and a bad war: Germany destroyed its own army in attacks at poor odds and never took Warsaw, France took Munich by December 1939, Germany had no ground unit left by early 1943, and the USA never left America because the AI moved nothing by sea. The goals of the first design could all be met by such a game. Nothing measured whether the war was believable or whether the AI was hard to beat.
-6. No tool compares two sets of AI rules. Without one, a rule change can only be judged by eye on one game. The `ai_gym` cut supplies the tool; this cut supplies the versions it judges.
+5. The first full game of the first implementation of this cut (match seed 1939) was legal, deterministic and fast, and a bad war: Germany destroyed its own army in attacks at poor odds and never took Warsaw, France took Munich by December 1939, Germany had no ground unit left by early 1943, and the USA never left America because the AI moved nothing by sea. The goals of this cut can all be met by such a game. Measuring whether the war is believable and whether the AI is hard to beat, and changing the rules until it is, is the work of `ai_play_quality`.
+6. No tool compares two sets of AI rules. Without one, a rule change can only be judged by eye on one game. The `ai_gym` cut supplies the tool; this cut supplies version 1 and the promises that let later versions be judged (§2.2.9).
 
 ### 1.3 Measurable Goals
 
@@ -44,21 +44,13 @@ Three callers use the crate: the match runner itself, `wasm_bridge` (computer op
 | G-1 | Legal turns | Over every game in verification, `apply_action` never returns a validation error for an AI action and no session is poisoned. |
 | G-2 | Games end | For each recorded seed, a game on the real pack ends with a victor and no error. |
 | G-3 | Determinism | The same scenario and seed give the same step log and final state hash on every run, with 1 worker and with several. Replaying a game's step log without the AI gives the same hash. A 3-round game on the real pack gives the same hash on native Rust and on `wasm32`. |
-| G-4 | The AI fights a war | In each recorded-seed game: every major power that is at war for 10 rounds or more commits at least one production order and one research investment; every major power that has land contact (§1.4) in 10 rounds or more commits at least one ground attack; Poland capitulates by round 26. |
+| G-4 | The AI fights a war | In each recorded-seed game: every major power that is at war for 10 rounds or more commits at least one production order and one research investment; every major power that has land contact (§1.4) in 10 rounds or more commits at least one ground attack. |
 | G-5 | Fog of war | No planner or turn-player signature takes `WorldState`. Planning twice from equal inputs gives equal output. |
 | G-6 | Standing orders | Every AI power turn returns a standing-order summary in the shape of §2.4, within its caps. |
 | G-7 | Cost on the real pack | Native release build: median AI power turn at most 500 ms and worst at most 3 s; a 150-round game at most 10 minutes on one thread. `wasm32` under Node: median AI power turn at most 2 s. |
 | G-8 | Parallel batch | A batch of the eight recorded seeds with four workers takes at most half the time of the same batch with one worker, and returns the same summaries in the same order. |
-| G-9 | A believable war | The release version, playing every power of both sides on the real pack, meets each history milestone of the real pack (§2.2.7) in at least 6 of the 8 recorded-seed games, as scored by the gym. |
-| G-10 | Competent play | In each recorded-seed game of the release version, every major power passes the competence checks of §2.3.3 (it does not throw its army away, it replaces losses, it spends its capacity, its attacks have support where support exists). |
-| G-11 | Each version is stronger | In a gym tournament on the real pack the release version has a positive pairing margin against every earlier version that is still kept (§2.2.9). |
-| G-12 | Armies cross the sea | In at least 6 of the 8 recorded-seed games, every major power that is at war for 30 rounds or more has land contact (§1.4) within 30 rounds of the first round in which it is at war with no land contact. |
 
-**Order of the goals.** G-9 to G-12 are the purpose of the cut. G-1 to G-8 are conditions that every version must keep while it pursues them. History is steered by the scenario and strength by the AI: when a stronger AI makes the war less historical, the pack is adjusted (§3.1) and the AI is not weakened.
-
-**No silent narrowing.** A goal from G-9 to G-12 that the release version does not meet is reported to the project's owner with its figures and stays in this table as written. The build does not reword such a goal, exempt a power from it, or move a milestone's window on its own decision.
-
-G-4 is the floor under G-9 and G-10: it is what the first design asked for and stays as a check that every power acts at all.
+**What these goals do not say.** G-1 to G-8 say that the AI works. They say nothing about how well it plays, and version 1 meets them with a bad war (§1.2, item 5). G-4 is only a floor: it checks that every power acts at all. Marking this cut verified therefore means that the AI functions, not that it is an opponent worth playing; that is measured by the goals of `ai_play_quality`.
 
 The build measures G-7 early, on the largest power at war, before the heuristics are tuned. If a figure is missed, the build raises a design amendment that either caps the actions of a power turn by a fixed number or revises the goal. The crate never cuts a turn short by the clock.
 
@@ -71,12 +63,9 @@ The build measures G-7 early, on the largest power at war, before the heuristics
 * **Step log:** the ordered `turn_engine::ReplayStep` values that reproduce a game without the AI.
 * **Land contact:** a round in which the power is at war and at least one of its theatres has a hostile hex in reach by land (§2.3.2).
 * **AI version:** the rules of the AI at one commit, numbered by the crate's public constant `AI_VERSION`. A commit that changes how the AI decides raises the number; one commit holds one version.
-* **Doctrine:** the rules and tuning values of one AI version (§2.3), written out in `docs/openspec/specs/standard_ai/doctrine.md`.
+* **Doctrine:** the rules and tuning values of one AI version. §2.3 is the doctrine of version 1.
 * **Seat:** the gym's name for a process that plays the power turns of one side of a game for one AI version.
 * **Simulation baseline:** the rule crates and the scenario pack that a game runs on. Two versions can only be compared on the same baseline.
-* **History milestone:** a dated expectation about a game on a pack, for example that a nation capitulates within a window of rounds (§2.2.7).
-* **Pairing margin:** over all games of two versions A and B in a tournament, the sum of (victory points of A's side minus victory points of B's side), with every seed played twice so that each version plays each side.
-* **Release version:** the AI version at the commit that finalizes this cut.
 * **High Command:** the staff role that writes a power's standing orders in the orchestrator's strategic stage.
 * `CINV-` invariants and `RSK-` decisions are defined in `docs/openspec/architecture_brief.md`.
 * Upstream contracts: `docs/openspec/specs/turn_engine/design.md` (turn lifecycle, caller tiers), `docs/openspec/specs/tactical_executor/design.md` (plan DTOs, executor behaviour), `docs/openspec/specs/fog_of_war/design.md` (`FowView`, `SimulationEngine`), and `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md`.
@@ -281,24 +270,7 @@ A `text` line carries the scenario identifier, seed, outcome (the winning side, 
 
 The harness gains a native-only function that loads the real pack and plays it through `run_match`, and `recorded.rs` gains the final state hash of a 3-round AI game for match seed 1939. Native Rust and `wasm32` both produce that hash with `run_match` and `round_limit` 3; on `wasm32` the test loads the embedded `recorded::PACK_ARCHIVE` and calls `run_match` itself. The harness's `Cargo.toml` gains `standard_ai` and `turn_engine`. The crate's calendar sweep stays.
 
-**History milestones of the real pack.** The harness holds the milestones of `europe_atlantic` as a data file in the gym's milestone format, `crates/europe_atlantic_harness/history/milestones.toml`, and a release-build test that plays the eight recorded-seed games with the current version on every seat and has the gym's library score them (G-9, G-10, G-12). A round starts 14 days after the one before it; round 1 starts on 1 September 1939.
-
-| ID | Milestone | Rounds | In history |
-| :--- | :--- | :--- | :--- |
-| H-1 | Poland capitulates | 2 to 5 | Round 3, early October 1939 |
-| H-2 | The Netherlands and Belgium capitulate | 19 to 26 | Rounds 19 and 20, May 1940 |
-| H-3 | France capitulates | 20 to 30 | Round 22, June 1940 |
-| H-4 | The United Kingdom never capitulates and the Axis never holds London | whole game | |
-| H-5 | The Axis holds Minsk and Kiev | at round 65 | Both taken by round 51; held until 1943 to 1944 |
-| H-6 | The USSR never capitulates and the Axis never holds Moscow | whole game | |
-| H-7 | The Axis victory-point total peaks | between rounds 40 and 90, at 150% of its starting total or more | Late 1942 |
-| H-8 | The Allies hold Kiev again | from some round between 85 and 125 | Round 110, November 1943 |
-| H-9 | Italy capitulates | 95 to 125 | Round 106, September 1943 |
-| H-10 | The Axis holds Paris at round 100 and the Allies hold it at round 140 | | Liberated in round 131, August 1944 |
-| H-11 | Germany capitulates | 130 to 150 | Round 149, May 1945 |
-| H-12 | The Allies win | end of game | |
-
-The milestones are approximate on purpose: they ask for the shape of the war, not its dates. They belong to the pack, so a change to them is a change to this table and to the data file together, decided under the rule of §1.3 against silent narrowing.
+The history milestones of the real pack, and the test that scores games against them, belong to `ai_play_quality`.
 
 #### 2.2.8 Use through the orchestrator's fallback seam
 
@@ -315,18 +287,18 @@ The guarantee that directives are derived after the candidates are applied holds
 
 #### 2.2.9 What this crate owes the gym
 
-The gym (`ai_gym`) builds a seat for an AI version from the content of `crates/standard_ai/src` at a git revision, laid over the gym's own simulation baseline (the crate's manifest comes from the baseline), and plays versions against each other. For that to work across versions, this crate keeps four promises:
+The gym (`ai_gym`) builds a seat for an AI version from the content of `crates/standard_ai/src` at a git revision, laid over the gym's own simulation baseline (the crate's manifest comes from the baseline), and plays versions against each other. For that to work across versions, this crate keeps three promises:
 
 * **Version number.** The crate exports `AI_VERSION: u32`. Every commit that changes how the AI decides (a rule, a tuning value, an order of evaluation) raises it by one and is titled `ai(standard_ai): version N`, with one line per changed rule. A commit that changes no decision (a refactoring, a document, a test) leaves it alone. Version 1 is the first implementation, whose play §1.2 describes; it stays available to the gym as the weakest reference.
-* **Stable entry point.** A seat plays a power turn only through `play_power_turn` and `TurnOptions` (§2.2.4). Their signatures and the meaning of their fields do not change between versions; a change to them is a design amendment of this cut and of `ai_gym` together.
+* **Stable entry point.** A seat plays a power turn only through `play_power_turn` and `TurnOptions` (§2.2.4). Their signatures and the meaning of their fields do not change between versions. The same holds for what the gym reads of the result: `steps`, `dropped_candidates`, `degraded_objectives`, `units_without_orders` and `land_contact` of `PowerTurnReport`, and the code, message and applied steps of `StandardAiError`. Each keeps its name, type and meaning. A change to any of them is a design amendment of this cut and of `ai_gym` together.
 * **A version stands alone.** Everything that decides lives under `crates/standard_ai/src`. A version reads no file at run time and no environment, so the directory at a revision is the whole version (INV-1).
-* **A log of versions.** `docs/openspec/specs/standard_ai/versions.md` gets one entry per version: what changed in the doctrine, the simulation baseline it was judged on, its history milestones met out of 8 games, its pairing margin against the previous version, and its cost figures. `doctrine.md` beside it always describes the current version in full.
+**Other consumers.** `wasm_bridge` wraps the public functions and serialized types of §2.2. A later AI version changes how the AI decides, not these: a change to a public signature or to a serialized type of §2.2 is a design amendment of this cut and of every cut that consumes it.
 
-**Candidates.** Anyone may propose a version as a branch that changes only files under `crates/standard_ai/src` and the two documents above, leaves the signatures of §2.2 and every invariant of §2.6 intact, and passes `cargo test -p standard_ai`. The gym judges a candidate exactly as it judges a version of this branch. A candidate becomes the next version when it meets G-11 against the current version and does not meet fewer history milestones; the owner of this cut merges it and gives it the next number.
+The log of versions, the document that describes the current doctrine, and the rule by which a proposed version becomes the next one belong to `ai_play_quality`.
 
 ### 2.3 Behaviour of the Heuristics
 
-The rules below are the contract. Numbers marked *(tuning)* are starting values held as named constants in one module; the build may change a tuning value, and records each final value in that module's documentation. Ties are broken by a fixed order (identifier, then hex); a rule that names an AI random draw uses the draw in place of the fixed order.
+The rules below are the rules of AI version 1 and the contract of this cut; a later version is specified by `ai_play_quality`, not here. Numbers marked *(tuning)* are starting values held as named constants in one module; the build may change a tuning value, and records each final value in that module's documentation. Ties are broken by a fixed order (identifier, then hex); a rule that names an AI random draw uses the draw in place of the fixed order.
 
 "At war" means the power is belligerent and at least one other nation is one it may attack (`sim_core::can_attack_or_raid`). A "hostile hex" is a land hex owned by such a nation. An "own hex" is owned by the power or by a minor nation the power controls; a hex of another power of the same side is friendly, not own.
 
@@ -398,23 +370,9 @@ The target is the nearest capture target of the wing's own power. In a theatre w
 
 A hop is a rebase to an own supplied airfield within the wing's ferry range that is strictly closer to the target than its base, the closest to the target first. With no such airfield, or no target at all, no hop is available and the wing stays. A wing that rebases gets no other order that turn.
 
-**Sea.** A power not at war keeps its ships in port and its task forces where they are. At war: for each active convoy route it sends or receives, the power keeps one escort task force on an escort mission; for each active hostile route within reach, a power whose fleet has submarines or raiders keeps one task force on a raid mission. A hostile route is in reach when one of its sea zones has a hex within 24 hexes *(tuning)* of a port where the power holds ships or of the position of one of its task forces. These duties are handed out anew every turn, so the planner needs no memory of them. Routes are taken in identifier order, and each duty goes to the free task force of the power at sea that is nearest to the route, at any distance, ties by task-force identifier. A task force is free for a duty when it has no duty yet this turn, holds at least one ship suitable for that duty and has a sea route to the convoy route. Only when the power has no free task force at sea is one assembled from port ships, at the nearest port that holds suitable ships and has a sea route to the convoy route. Suitable ships are, for an escort duty, ships of the escort class and, for a raid, submarines or raiders. For a task force that is not in or next to a sea zone of its convoy route, the planner itself traces the sea route to the nearest such zone and each turn orders the task force to a sea hex on that sea route within the executor's guidance distance; the task force gets the convoy mission in the first turn in which it is in range. A task force assembled this turn gets its first order next turn. Missions are reissued each turn because they lapse. The sea rules ignore `national_focus`. The Standard AI carries no ground units by sea and makes no landings (§3.3).
+**Sea.** A power not at war keeps its ships in port and its task forces where they are. At war: for each active convoy route it sends or receives, the power keeps one escort task force on an escort mission; for each active hostile route within reach, a power whose fleet has submarines or raiders keeps one task force on a raid mission. A hostile route is in reach when one of its sea zones has a hex within 24 hexes *(tuning)* of a port where the power holds ships or of the position of one of its task forces. These duties are handed out anew every turn, so the planner needs no memory of them. Routes are taken in identifier order, and each duty goes to the free task force of the power at sea that is nearest to the route, at any distance, ties by task-force identifier. A task force is free for a duty when it has no duty yet this turn, holds at least one ship suitable for that duty and has a sea route to the convoy route. Only when the power has no free task force at sea is one assembled from port ships, at the nearest port that holds suitable ships and has a sea route to the convoy route. Suitable ships are, for an escort duty, ships of the escort class and, for a raid, submarines or raiders. For a task force that is not in or next to a sea zone of its convoy route, the planner itself traces the sea route to the nearest such zone and each turn orders the task force to a sea hex on that sea route within the executor's guidance distance; the task force gets the convoy mission in the first turn in which it is in range. A task force assembled this turn gets its first order next turn. Missions are reissued each turn because they lapse. The sea rules ignore `national_focus`. Version 1 carries no ground units by sea and makes no landings (§3.3).
 
 Classes of unit (fighter, tactical bomber, strategic bomber, naval patrol, submarine or raider, escort) are read from the unit catalogue's statistics, not from unit-type names, so the rules hold for any pack.
-
-#### 2.3.3 Competence checks
-
-G-10 is measured per major power and per game from the referee record of the gym, which sees the whole game. The thresholds are tuning values: they start from these figures and the versions log records every change with its reason.
-
-| ID | Check | Measure |
-| :--- | :--- | :--- |
-| C-1 | It does not throw its army away | For a power that makes 20 ground attacks or more: over the game, the enemy ground strength destroyed in its own turns is at least 75% of the ground strength it loses in its own turns; and in no 10 consecutive rounds does it lose more than 40% of its ground strength in its own turns. |
-| C-2 | It spends what it has | Over the power's rounds at war while it holds its capital, at most 20% of its available industrial capacity is left unspent. |
-| C-3 | Its attacks have support | For a power that owns a tactical bomber wing: at least 25% of its ground attacks are made with close air support, counted over the rounds in which one of its bombers may fly. |
-| C-4 | Its army has orders | Over the power's rounds at war, at most 5% of its ground units are left without orders (§2.2.4, `units_without_orders`). |
-| C-5 | It holds what matters | The power loses none of its own victory hexes to an enemy while a ground unit of its own stands unused (without orders, or holding a hex with no enemy within 8 hexes) within 4 hexes of that victory hex. |
-
-Version 1 fails C-1 (Germany) and is the reference for what these checks must catch.
 
 ### 2.4 Standing-Order Summary
 
@@ -475,7 +433,7 @@ The planner reads only `major_power_id`, `turn`, `source` and, per entry, `theat
 * **INV-7 (CINV-7) — Standing orders.** Every successful `plan_theater_directives` result and every power-turn report holds a summary within the caps of §2.4, scoped to one power, with theatre priorities from 1 to 5. A theatre's posture is re-planned from the situation every turn unless a High Command summary at most 3 rounds old binds it (a power not at war always holds), and no content of a prior summary can make an AI turn fail.
 * **INV-8 — Deterministic batch.** `run_batch` returns the same summaries in `(scenario_id, seed)` order for every worker count (RSK-025).
 * **INV-9 — `wasm32`.** The planners, the turn player and `run_match` compile and run on `wasm32-unknown-unknown`, so the game loop exists once. `run_batch`, `run_batch_timed`, their threads and the tool are compiled for native targets only, and the `wasm32` build starts no thread and reads no clock.
-* **INV-10 — Scope.** Outside `crates/standard_ai` the cut changes `crates/europe_atlantic_harness`, the pack `scenarios/europe_atlantic` (§3.1), and an earlier rule crate only to correct a simulation fault that a game has shown (§3.1); it adds only its own crate to the root `Cargo.toml` and changes nothing under `packages/`. Every change to an earlier crate or to the pack is listed in this cut's hand-off notes with the game that showed the fault and the test that now covers it in the owning crate.
+* **INV-10 — Scope.** Outside `crates/standard_ai` the cut changes only `crates/europe_atlantic_harness` (§2.2.7) and the documents of §3.1; it adds only its own crate to the root `Cargo.toml` and changes nothing under `packages/`, in the pack or in an earlier rule crate.
 
 ### 2.7 External Versions
 
@@ -500,28 +458,28 @@ The cut calls no external service and adds no third-party crate that the workspa
 * `crates/standard_ai`: planners, turn player, standing-order summary, match runner, batch, tool.
 * The AI game on the real pack in `crates/europe_atlantic_harness`, with its recorded hash.
 * A correction to `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md`, so that it names the owner of the mocked staff-cycle run given in §3.2.
-* This cut's hand-off notes, `docs/openspec/specs/standard_ai/handoff_notes.md`, which take the findings of §4.3.3 and the two limits of §2.2.8 for `wasm_bridge`.
+* This cut's hand-off notes, `docs/openspec/specs/standard_ai/handoff_notes.md`, which take the findings of §4.3.3, the two limits of §2.2.8 for `wasm_bridge`, and what `ai_play_quality` starts from: the account of one game and the faults of play seen in it.
 * The root `Cargo.toml` member lines for the new crate, and `Cargo.lock`.
-* `AI_VERSION`, `docs/openspec/specs/standard_ai/doctrine.md` and `docs/openspec/specs/standard_ai/versions.md` (§2.2.9).
-* The history milestones of the real pack and the release-build test that scores them (§2.2.7).
-* **Movement of armies by sea**, both to a friendly coast and as an opposed landing (§2.3.2). The first design deferred it and so left the USA and the United Kingdom unable to reach the continent.
-* **Changes to the pack `scenarios/europe_atlantic` that believable play needs:** corrections to the start position and to numbers that make the historical course impossible under competent play, and history aids in the form the scenario schema already allows (dated or conditional events that add forces, change morale or supply, or grant bonuses, such as reserves that appear near threatened cities). The scenario design's statement that balance is not a goal is withdrawn by an amendment to `docs/openspec/specs/europe_atlantic_scenario/design.md` in this cut. Each change names the milestone or check it serves and is judged by the gym on the eight recorded seeds before and after.
-* **Corrections of simulation faults.** When a game shows a rule crate doing something its own design does not say, or something no player could accept, the fault is corrected before any further AI version is judged, because every comparison of versions rests on the simulation. A fault in a crate of this machine's cuts (`naval_and_air_ops`, the pack, the harness) or in an earlier rule crate is corrected here with a test in the owning crate; a fault in a crate another machine is working on (`campaign_and_events`, `turn_engine`, `match_protocol`) is reported to its owner with the evidence and is not changed here. A change that adds a rule, rather than correcting one, is a feature and goes through its own design.
+* `AI_VERSION` and the promises of §2.2.9.
+
+The branch of this cut also carries two pieces of work that are not part of it and have their own documents: the `ai_gym` cut (`crates/ai_gym`, `docs/openspec/specs/ai_gym/`) and a correction of the pack's capitulation numbers, with its test in the harness, under the design of `europe_atlantic_scenario`.
 
 ### 3.2 Explicit Non-Goals
 
+* **No claim about the quality of play.** Believable and competent play, its measures (history milestones, competence checks, one version against another), the documents that describe the doctrine and log the versions, and changes to the pack or corrections of rule crates for the sake of play are the cut `ai_play_quality`. Version 1 is the reference it starts from.
 * **No language model, prompt or memory bank.** Memory banks and the staff cycle stay in `agent_prompts_and_memory` and `llm_orchestrator`. The mocked staff-cycle run on the real pack is TypeScript work and stays with `web_client`, as `docs/openspec/specs/europe_atlantic_scenario/design.md` §3.2 says.
 * **No TypeScript and no wire change.** Nothing under `packages/` changes and `PROTOCOL_ABI_VERSION` stays as it is. `wasm_bridge` exports this crate's types and connects the orchestrator's `FallbackPolicy` seam.
 * **No asynchronous interface.** `wasm_bridge` wraps the synchronous functions.
 * **No saved games.** Saving and resuming belong to `match_protocol`. The runner plays each game from its start.
 * **No human-facing difficulty levels** and no learning from earlier games.
-* **No new engine action.** The AI uses the actions the engine already accepts. Where a game shows that an action is missing, that is a feature for its owning crate with a design of its own (§3.1).
+* **No new engine action.** The AI uses the actions the engine already accepts. Where a game shows that an action is missing, that is a feature for its owning crate with a design of its own.
 * **No script of history in the AI.** The AI decides from the view it is given. It holds no dates, no nation names and no list of historical moves; history comes from the pack's events, start position and numbers.
 
 ### 3.3 Deferred Options
 
 | Option | Why deferred | Revisit when |
 | :--- | :--- | :--- |
+| Movement of armies by sea, to a friendly coast or as an opposed landing | Version 1 has none, so a power that water separates from its enemies never reaches them: the USA never leaves America, and the United Kingdom cannot return to the continent. This is a fault of play, not an accepted limit of the product. | It is the first work of `ai_play_quality`. |
 | Declaring war and influencing minors by AI order | The pack starts wars through dated events and decisions, and a war begun by order sets no decision flag, so later decisions would contradict it. | The rule crates link orders to decision flags. |
 | Choosing a non-default decision option | The default options follow history and keep all dated events reachable. | A pack wants varied campaigns, or difficulty levels arrive. |
 | Moving units between theatres (`ReassignCommand`) | Theatres follow the enemy by advancing (§2.3.2), which needs no reassignment. | Theatres are seen to starve or idle in play. |
@@ -552,13 +510,6 @@ The cut calls no external service and adds no third-party crate that the workspa
 | [ ] | `docs/openspec/specs/europe_atlantic_scenario/handoff_notes.md` correction | linter |
 | [ ] | `docs/openspec/specs/standard_ai/handoff_notes.md` | linter |
 | [ ] | `AI_VERSION` | unit |
-| [ ] | `docs/openspec/specs/standard_ai/doctrine.md` | linter |
-| [ ] | `docs/openspec/specs/standard_ai/versions.md` | linter, probe |
-| [ ] | `crates/europe_atlantic_harness/history/milestones.toml` | unit |
-| [ ] | History and competence test on the real pack in `crates/europe_atlantic_harness` | unit |
-| [ ] | Movement of armies by sea | unit, probe |
-| [ ] | Changes to `scenarios/europe_atlantic` | unit, probe |
-| [ ] | `docs/openspec/specs/europe_atlantic_scenario/design.md` amendment | linter |
 
 ### 4.2 Invariant & Requirement Coverage Table
 
@@ -572,10 +523,6 @@ The cut calls no external service and adds no third-party crate that the workspa
 | G-6 | unit | Deterministic Assertion |
 | G-7 | probe | Manual / Live Check |
 | G-8 | probe | Manual / Live Check |
-| G-9 | unit | Deterministic Assertion |
-| G-10 | unit | Deterministic Assertion |
-| G-11 | probe | Manual / Live Check |
-| G-12 | unit | Deterministic Assertion |
 | INV-1 | unit | Deterministic Assertion |
 | INV-2 | unit | Deterministic Assertion |
 | INV-3 | unit | Deterministic Assertion |
@@ -598,12 +545,13 @@ The cut calls no external service and adds no third-party crate that the workspa
   * Fog of war (INV-4): a wrapper engine that fails on a forbidden call (the executor's own `state_hash` call is allowed), and a canary in which two games that differ only in enemy units no unit of the side can see give equal plans and summaries.
 * `cargo test -p standard_ai --features cli --no-fail-fast` — the same, and the command-line tool.
 * `cargo test -p europe_atlantic_harness --no-fail-fast` — a game of the first rounds on the real pack in a debug build: legality, determinism, replay, command-tree check after every power turn, and the recorded 3-round hash.
-* `cargo test --release -p europe_atlantic_harness --test ai_full_game` — full 150-round games on the real pack. The test plays the eight recorded-seed games once, as one batch with replay verification and as many workers as the machine has processor threads, and checks every full-game goal (G-2, G-3, G-4) on that one result; seed 1939 is played a second time for the repeat-run check. These tests are marked to run only in a release build, because a debug build takes too long; this command is part of every verification run of the cut. A second release-build test in the same crate has the gym's library play the eight recorded-seed games with the current version on every seat and score them: each history milestone of §2.2.7 met in at least 6 games (G-9), every competence check of §2.3.3 passed by every major power in every game (G-10), and the land-contact rule of G-12. Its budget is 30 minutes on the build machine, and a run over budget is handled like a G-7 miss (§1.3).
+* `cargo test --release -p europe_atlantic_harness --test ai_full_game` — full 150-round games on the real pack. The test plays the eight recorded-seed games once, as one batch with replay verification and as many workers as the machine has processor threads, and checks every full-game goal (G-2, G-3, G-4) on that one result; seed 1939 is played a second time for the repeat-run check. These tests are marked to run only in a release build, because a debug build takes too long; this command is part of every verification run of the cut.
 * `cargo test --target wasm32-unknown-unknown -p standard_ai -p europe_atlantic_harness` — the 3-round hash on `wasm32` (G-3, INV-9).
 * `cargo build --target wasm32-unknown-unknown -p standard_ai` — the crate builds without the native-only parts (INV-9).
 * `cargo test --workspace --no-fail-fast`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo clippy --target wasm32-unknown-unknown -p standard_ai -- -D warnings`, `cargo run -p xtask -- check`. The workspace commands follow the repository's existing verification practice, in which `xtask` is part of the workspace and `cargo run -p xtask -- check` is its own gate.
-* Unit tests of this crate cover the interface, the invariants and the doctrine's principles (§2.3), on small scenarios. They do not pin the tables and tuning values of one AI version, so that a new version does not have to rewrite them; the rules of a version are judged by the gym (G-9 to G-12).
-* INV-10: `git diff --name-only` against the cut's base lists only the paths of §3.1 and the cut's documents, and every path outside `crates/standard_ai` and the harness appears in the hand-off notes.
+* The unit tests of this crate check the interface, the invariants and the rules of §2.3 as written, which are those of version 1. A later AI version changes those rules and the tests that pin them; that rework belongs to `ai_play_quality`.
+* `AI_VERSION` is checked where it is read: `cargo test -p ai_gym` asserts that a seat reports it.
+* INV-10: `git diff --name-only` against the cut's base, leaving out the two pieces of work that §3.1 names as not part of this cut, lists only the paths of §3.1 and the cut's documents.
 
 #### 4.3.2 Behavioral Evaluation Harness Architecture
 
@@ -616,7 +564,5 @@ Eval Scope: None (Purely Deterministic Cut — No Runtime LLM/Agent Behavior)
 | The tool works as an operator would use it | `standard-ai-batch` on the real pack with the recorded seeds, `--verify-replay`, in `text` and `json`; a bad seed list and a missing scenario path give exit code 2 with a message that says what to correct. | Agent, command line | Release build in the repository; output to a scratch directory that is deleted afterward. |
 | Cost (G-7) | Median and worst AI power-turn time and whole-game time on the real pack, native release, from `--timings` with `--workers 1`; median AI power-turn time on `wasm32` under Node for the first rounds, from a scratch Node program that is not added to the repository. | Agent, command line | Local machine; timings recorded in the build's verification log. |
 | Parallel batch (G-8) | Wall time of the eight-seed batch with 1 and with 4 workers, and equal output. | Agent, command line | Local machine with at least 4 processor threads. |
-| The game reads as a war | For each AI version: front-line pictures of one recorded-seed game at the dates of the milestones, drawn from the gym's referee record, and a short account of the campaign that names anything implausible. Each implausible thing is traced to the AI's rules, the pack or a rule crate and handled under §3.1. | Agent, reading gym output and pictures | Pictures and scratch output are deleted after the entry in `versions.md` is written. |
-| Each version is stronger (G-11) | A gym tournament on the real pack between the new version, its predecessor and version 1: eight recorded seeds, both seatings. The table of pairing margins and history milestones goes into `versions.md`. | Agent, command line | Local machine; seats built by the gym from committed revisions only. |
-| A thinking opponent | After the release version is fixed, a few rounds of the real pack are played against a side whose orders are written by a language model through the orchestrator's mock provider, to see how the AI answers moves it would not make itself. This belongs to the `web_client` playtest and is recorded here as its input. | Agent | Mock provider only; no paid call. |
+| One game is read | A short account of one recorded-seed game on the real pack, written from the tool's round digests: who held what and when, and everything in it that is implausible. The account goes into this cut's hand-off notes as the starting point of `ai_play_quality`. | Agent, command line | Release build; scratch output is deleted afterward. |
 | The standing orders fit their consumer | One standing-order summary emitted by the tool's library is passed through the validator of `packages/agent-prompts-and-memory` and accepted. | Agent, command line | A scratch Node program that is not added to the repository. |

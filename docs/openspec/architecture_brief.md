@@ -93,6 +93,7 @@ flowchart TD
     web_client["web_client (Browser UI, PBEM, Text-Only DOM & Mode-Gated Inspector)"]
     europe_atlantic_scenario["europe_atlantic_scenario (Static European/Atlantic v1 Scenario Pack)"]
     ai_gym["ai_gym (Referee, Seats, History Scoring & Tournaments for AI Versions)"]
+    ai_play_quality["ai_play_quality (AI Versions That Play a Believable, Competent War)"]
 
     scenario_schema --> sim_core
     sim_core --> fog_of_war
@@ -136,6 +137,8 @@ flowchart TD
     scenario_schema --> europe_atlantic_scenario
     turn_engine --> ai_gym
     standard_ai --> ai_gym
+    standard_ai --> ai_play_quality
+    ai_gym --> ai_play_quality
 ```
 
 ### Monorepo Workspace Layout, Language Ownership & Build Pipeline
@@ -590,6 +593,21 @@ The following shared `WorldState` fields span multiple Rust simulation cuts via 
   * Game record with per-round strength, losses in a power's own turn, spending, supported attacks, capitulations and control changes of victory hexes; history score against a milestone file; competence measures per power.
   * Tournaments: every pair of entries on every seed in both seatings, with pairing margins, forfeits and self-play history scores in one table.
 * **Verification Invariant:** The same seats, scenario, seed and seating give the same record on every run and for every worker count; a game between in-process seats equals the same game through process seats step for step; a faulty seat forfeits and never changes the authoritative game; building a seat never changes the caller's working tree, index or branches.
+* **Upholds:** CINV-1, CINV-2, CINV-4
+
+### Cut: `ai_play_quality`
+* **Target Design:** `docs/openspec/specs/ai_play_quality/design.md`
+* **Core Role:** Makes the Standard AI an opponent worth playing. It changes the rules by which the AI decides, one numbered AI version per commit, until games between Standard AIs on the real pack read as an approximate replay of the war in Europe and each version beats the one before it. It owns the measures of play (history milestones, competence checks), the documents that describe the current doctrine and log the versions, movement of armies by sea, and the changes to the pack that believable play needs.
+* **Archetype:** `module`
+* **Status:** Proposed
+* **Depends on:** `standard_ai`, `ai_gym`
+* **Data Boundaries:** Changes `crates/standard_ai/src` without changing the public signatures and serialized types that `wasm_bridge` and `ai_gym` consume. Changes the pack `scenarios/europe_atlantic`, and adds the milestone file and the history test to `crates/europe_atlantic_harness`. Reads the gym's records and tables. Corrects a fault in an earlier rule crate only together with a test in the owning crate.
+* **Key Capabilities:**
+  * AI versions with a raised `AI_VERSION`, each judged by a gym tournament against its predecessor and against version 1.
+  * History milestones of the real pack and competence checks per power, scored by the gym on the eight recorded seeds.
+  * Movement of armies by sea, to a friendly coast and as an opposed landing.
+  * Pack changes that make the historical course reachable under competent play.
+* **Verification Invariant:** The current version meets each history milestone in at least 6 of the 8 recorded-seed games, passes the competence checks, has a positive pairing margin against every earlier version that is kept, and keeps every goal and invariant of `standard_ai`.
 * **Upholds:** CINV-1, CINV-2, CINV-4
 
 ## 6. Notes from Machine 2's Cuts
