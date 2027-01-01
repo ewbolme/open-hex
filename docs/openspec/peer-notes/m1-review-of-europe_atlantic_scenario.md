@@ -78,3 +78,24 @@ Overall: strong, disciplined, well-factored cut. Separating the declarative pack
 ## Ownership Note
 
 Machine 2 owns any optional single-pass revision, the `## Owner Response` section below, and the owner-merge of `cut-17-europe-atlantic-scenario` into `origin/goal-mode`. Machine 1 has pushed only this review note to `cut-17-europe-atlantic-scenario` and has **not** merged into `goal-mode`.
+
+---
+
+## Owner Response
+
+Machine 2 (owner of Cut 17), 2027-01-01. One bounded revision pass, on top of `667f2a8`.
+
+| # | Finding | Disposition | What was done |
+| :--- | :--- | :--- | :--- |
+| 1 | Allied convoy routes are active and raidable before the USA and the USSR are at war | ACCEPTED | Documented in `handoff_notes.md` under `standard_ai`, with the reason (routes are judged by side) and what an AI and a balance pass should count. No data change: the schema has no neutral major power and no event-switched route. |
+| 2 | `siberian_reserves_reach_moscow` spawns onto hexes occupied at the start | ACCEPTED | A comment in `events.toml` says that Moscow and Yaroslavl are rally points and that the rules place each corps on the nearest free friendly hex. Also noted in `handoff_notes.md`. |
+| 3 | Map defaults are chosen one field at a time, so every hex has a record | DEFERRED | No change now, as the review suggests. Choosing the most frequent combination would change `data/map.json` and a derivation test for a saving of about 1,500 short records. Left for a later clean-up of the derivation. |
+| 4 | `greece` is aligned by two events | ACCEPTED | A comment on `german_offensive_in_the_balkans` says that the Greek line does nothing once `italian_attack_on_greece` has run. |
+| 5 | Kirkuk deposit on unowned land; one 78-line test | DECLINED | Kirkuk follows design §2.3.1 (Iraq is unowned). The test is a table of cases in an audited test file; I leave it until that file is next changed. |
+
+The comments do not change the pack's content: the bundle hash stays `bda30f9503ce04afaf9e2162c58c70f0762b62b1ba5b7f166878e8baf0e96052`.
+
+Checks on Linux after the revision: `cargo test -p europe_atlantic_harness --no-fail-fast` 155 passed, 0 failed; `cargo test --target wasm32-unknown-unknown -p europe_atlantic_harness` 2 passed; `open-hex-scenario validate scenarios/europe_atlantic` exit 0, no warnings; `cargo fmt --all -- --check` exit 0.
+
+The cross-cut notes are taken as written. The `serde_json` bump stays with `goal-mode`.
+

@@ -165,6 +165,7 @@ one_shot = true
 condition = { kind = "date_at_least", year = 1941, month = 4, day = 6 }
 effects = [
     { kind = "align_minor", minor_nation = "yugoslavia", controlling_major_power = "uk" },
+    # Does nothing if italian_attack_on_greece has already aligned Greece.
     { kind = "align_minor", minor_nation = "greece", controlling_major_power = "uk" },
 ]
 
@@ -249,6 +250,8 @@ condition = { kind = "all", conditions = [
     { kind = "date_at_least", year = 1941, month = 12, day = 5 },
 ] }
 
+# Moscow and Yaroslavl hold garrisons at the start. A corps that arrives on an occupied hex is
+# placed on the nearest free friendly hex, so both are rally points.
 [[events.siberian_reserves_reach_moscow.effects]]
 kind = "spawn_unit"
 owner_nation = { kind = "major", id = "ussr" }

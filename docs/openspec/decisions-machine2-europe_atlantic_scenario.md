@@ -151,3 +151,13 @@ Every entry is an Elephant decision made under the user's delegation, never huma
 - **Merge:** current `origin/goal-mode` (`376720d`: Cut 10 and DEC-088) merged into the cut branch before the push (`a519f19`); one conflict in the root `Cargo.toml` member lists, resolved by keeping both crates. The recorded hashes did not change.
 - **Confirmation 3:** option 1, proceed to finalization. `sdd_impl_status: VERIFIED`; all 19 rows of §4.1 checked. The browser game on this pack is outside §4.1 and belongs to `web_client` (§3.2).
 - **How to Revisit:** `code_critic_report.md`; commits `b69336f`, `a519f19`.
+
+### DEC-M2-113 — Owner response to Machine 1's review and owner-merge
+- **Authority:** Elephant decision, never human approval; the merge follows the user's standing owner-merge rule of 2026-12-31
+- **Cut:** `europe_atlantic_scenario`
+- **Impact:** Low
+- **Review:** `docs/openspec/peer-notes/m1-review-of-europe_atlantic_scenario.md` on `5ee3f06`: approved, 0 blockers, 0 majors, 5 notes.
+- **Dispositions:** 1 (convoys before war) ACCEPTED as a hand-off note; 2 (spawns on occupied hexes) ACCEPTED as a comment and note; 3 (map defaults) DEFERRED; 4 (Greece aligned twice) ACCEPTED as a comment; 5 (Kirkuk, one long test) DECLINED.
+- **Revision:** comments in `events.toml` and two lines in `handoff_notes.md`; the bundle hash is unchanged.
+- **Merge:** the cut is merged into `goal-mode` by its owner after the full checks on the merged result.
+- **How to Revisit:** the peer note's `## Owner Response`.
