@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StaffRecordsRequestDto",
+  "description": "`StaffRecordsRequestDto` of design §2.7.1.",
+  "type": "object",
+  "properties": {
+    "side_id": {
+      "description": "The side whose records are asked for.",
+      "$ref": "#/$defs/SideId"
+    },
+    "source": {
+      "description": "Which slot to read.",
+      "$ref": "#/$defs/ViewSourceDto"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "source",
+    "side_id"
+  ],
+  "$defs": {
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "ViewSourceDto": {
+      "description": "Which slot a read is about.",
+      "oneOf": [
+        {
+          "description": "The live match.",
+          "type": "string",
+          "const": "live"
+        },
+        {
+          "description": "The open replay.",
+          "type": "string",
+          "const": "replay"
+        }
+      ]
+    }
+  }
+}

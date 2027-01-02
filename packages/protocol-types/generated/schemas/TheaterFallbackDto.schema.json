@@ -1,0 +1,872 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TheaterFallbackDto",
+  "description": "`TheaterFallbackDto` of design §2.5.2.",
+  "type": "object",
+  "properties": {
+    "garrison_actions_applied": {
+      "description": "Garrison actions that were applied as steps of the match.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "garrison_actions_refused": {
+      "description": "Garrison actions the engine refused.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "match_ended": {
+      "description": "Whether a garrison action ended the match; always `false` in this release.",
+      "type": "boolean"
+    },
+    "plan": {
+      "description": "The plan for the executor; `null` when a planner failed.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TheaterPlanBundle"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "planner_error": {
+      "description": "The planner's error, when one failed.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AiErrorDto"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "prior_standing_orders_used": {
+      "description": "Whether the directive plan of this turn was made with prior orders.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "garrison_actions_applied",
+    "garrison_actions_refused",
+    "match_ended",
+    "prior_standing_orders_used"
+  ],
+  "$defs": {
+    "AiErrorDto": {
+      "description": "An error of the Standard AI that is part of a result.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The AI's code.",
+          "$ref": "#/$defs/StandardAiCode"
+        },
+        "message": {
+          "description": "The AI's text for a developer's log.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "AirDirectiveKind": {
+      "description": "Wire air wing directive command kind (includes `StandDown` to clear an active directive).",
+      "oneOf": [
+        {
+          "description": "Contest airspace around the target hex.",
+          "type": "string",
+          "const": "air_superiority"
+        },
+        {
+          "description": "Provide tactical close air support to ground combat.",
+          "type": "string",
+          "const": "close_air_support"
+        },
+        {
+          "description": "Interdict enemy supply and movement in the target sector.",
+          "type": "string",
+          "const": "interdiction"
+        },
+        {
+          "description": "Bomb enemy factories and infrastructure.",
+          "type": "string",
+          "const": "strategic_bombing"
+        },
+        {
+          "description": "Conduct aerial reconnaissance and maritime patrol.",
+          "type": "string",
+          "const": "recon_naval_patrol"
+        },
+        {
+          "description": "Clear the active directive and stand down.",
+          "type": "string",
+          "const": "stand_down"
+        }
+      ]
+    },
+    "AirDirectivePlan": {
+      "description": "Air theater directive plan submitted for a single theater command subtree.",
+      "type": "object",
+      "properties": {
+        "directives": {
+          "description": "Ordered list of air wing directives (`<= MAX_PLAN_OBJECTIVES`).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AirWingObjective"
+          }
+        },
+        "major_power_id": {
+          "description": "Active major power owning this theater plan.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "notes": {
+          "description": "Optional non-simulation planner notes (`<= MAX_PLAN_NOTES_BYTES` UTF-8 bytes).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role_id": {
+          "description": "Staff role identifier submitting this plan.",
+          "$ref": "#/$defs/RoleId"
+        },
+        "theater_command_id": {
+          "description": "Target `TheaterBranchCommand` root identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "turn": {
+          "description": "1-based campaign turn number for which this plan was authored.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "major_power_id",
+        "theater_command_id",
+        "role_id",
+        "turn",
+        "directives"
+      ]
+    },
+    "AirWingId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "AirWingObjective": {
+      "description": "Air wing directive entry within an [`AirDirectivePlan`].",
+      "type": "object",
+      "properties": {
+        "air_wing_id": {
+          "description": "Subtree air wing identifier.",
+          "$ref": "#/$defs/AirWingId"
+        },
+        "directive": {
+          "description": "Air operational directive kind.",
+          "$ref": "#/$defs/AirDirectiveKind"
+        },
+        "radius_hexes": {
+          "description": "Mission radius in hexes.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "rebase_to_airfield": {
+          "description": "Optional friendly airfield destination for rebasing prior to directive assignment.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HexCoord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_hex": {
+          "description": "Target sector center hex coordinate.",
+          "$ref": "#/$defs/HexCoord"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "air_wing_id",
+        "directive",
+        "target_hex",
+        "radius_hexes"
+      ]
+    },
+    "CommandNodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "ConvoyMissionKind": {
+      "description": "Wire convoy mission command kind (includes `Clear` to cancel an active mission).",
+      "oneOf": [
+        {
+          "description": "Assign task force to raid an enemy convoy route.",
+          "type": "string",
+          "const": "raid"
+        },
+        {
+          "description": "Assign task force to escort a friendly convoy route.",
+          "type": "string",
+          "const": "escort"
+        },
+        {
+          "description": "Clear the task force's active convoy mission.",
+          "type": "string",
+          "const": "clear"
+        }
+      ]
+    },
+    "ConvoyRouteId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "GroundObjective": {
+      "description": "Tagged ground operational objective within an [`OperationalPlan`].",
+      "oneOf": [
+        {
+          "description": "Advance to and seize a target land hex.",
+          "type": "object",
+          "properties": {
+            "assigned_units": {
+              "description": "Explicit assigned land unit identifiers (empty enables idle-unit assignment).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/UnitId"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "capture_hex"
+            },
+            "priority": {
+              "description": "Objective priority weight (higher takes precedence).",
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "target_hex": {
+              "description": "Target land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "target_hex",
+            "priority",
+            "assigned_units"
+          ]
+        },
+        {
+          "description": "Defend a target land hex with optional entrenchment.",
+          "type": "object",
+          "properties": {
+            "assigned_units": {
+              "description": "Explicit assigned land unit identifiers (empty enables idle-unit assignment).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/UnitId"
+              }
+            },
+            "entrench": {
+              "description": "Whether occupying units should entrench when eligible.",
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "hold_hex"
+            },
+            "priority": {
+              "description": "Objective priority weight (higher takes precedence).",
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "target_hex": {
+              "description": "Target land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "target_hex",
+            "priority",
+            "entrench",
+            "assigned_units"
+          ]
+        },
+        {
+          "description": "Advance sequentially along an ordered axis of land hex waypoints.",
+          "type": "object",
+          "properties": {
+            "assigned_units": {
+              "description": "Explicit assigned land unit identifiers (empty enables idle-unit assignment).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/UnitId"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "advance_axis"
+            },
+            "priority": {
+              "description": "Objective priority weight (higher takes precedence).",
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "waypoints": {
+              "description": "Ordered land hex waypoints (`1..=MAX_WAYPOINTS_PER_OBJECTIVE`).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HexCoord"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "waypoints",
+            "priority",
+            "assigned_units"
+          ]
+        },
+        {
+          "description": "Relocate a subtree `FieldHq` toward a target land hex.",
+          "type": "object",
+          "properties": {
+            "command_node_id": {
+              "description": "Subtree `FieldHq` command node identifier.",
+              "$ref": "#/$defs/CommandNodeId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "relocate_field_hq"
+            },
+            "target_hex": {
+              "description": "Desired land hex coordinate for the Field HQ.",
+              "$ref": "#/$defs/HexCoord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "command_node_id",
+            "target_hex"
+          ]
+        }
+      ]
+    },
+    "HexCoord": {
+      "description": "Authored 2D flat-top `odd-q` hex coordinate (`y = 0` North).",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "0-based column index (`0..width`).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "y": {
+          "description": "0-based row index (`0..height`, increasing southward).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MinorNationId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "NationId": {
+      "description": "Reference to either a `MajorPower` or a `MinorNation`.",
+      "oneOf": [
+        {
+          "description": "Reference to a playable major power.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::major_powers`.",
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "major"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Reference to a minor nation.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::minor_nations`.",
+              "$ref": "#/$defs/MinorNationId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "minor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "NavalMissionPlan": {
+      "description": "Naval theater mission plan submitted for a single theater command subtree.",
+      "type": "object",
+      "properties": {
+        "major_power_id": {
+          "description": "Active major power owning this theater plan.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "missions": {
+          "description": "Ordered list of naval mission objectives (`<= MAX_PLAN_OBJECTIVES`).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NavalObjective"
+          }
+        },
+        "notes": {
+          "description": "Optional non-simulation planner notes (`<= MAX_PLAN_NOTES_BYTES` UTF-8 bytes).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role_id": {
+          "description": "Staff role identifier submitting this plan.",
+          "$ref": "#/$defs/RoleId"
+        },
+        "theater_command_id": {
+          "description": "Target `TheaterBranchCommand` root identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "turn": {
+          "description": "1-based campaign turn number for which this plan was authored.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "major_power_id",
+        "theater_command_id",
+        "role_id",
+        "turn",
+        "missions"
+      ]
+    },
+    "NavalObjective": {
+      "description": "Tagged naval mission objective within a [`NavalMissionPlan`].",
+      "oneOf": [
+        {
+          "description": "Move or patrol a task force to a target sea hex.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "patrol_or_move"
+            },
+            "target_hex": {
+              "description": "Target sea hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Assign or clear a convoy escort/raid mission on a convoy route.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "convoy_mission"
+            },
+            "mission": {
+              "description": "Convoy mission assignment kind.",
+              "$ref": "#/$defs/ConvoyMissionKind"
+            },
+            "route_id": {
+              "description": "Target convoy route identifier.",
+              "$ref": "#/$defs/ConvoyRouteId"
+            },
+            "task_force_id": {
+              "description": "Subtree task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "route_id",
+            "mission"
+          ]
+        },
+        {
+          "description": "Approach and launch a naval strike against a target sea hex.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "naval_strike"
+            },
+            "target_hex": {
+              "description": "Target sea hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Move adjacent to a coastal ground unit and embark it aboard the task force.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "embark_unit"
+            },
+            "task_force_id": {
+              "description": "Subtree carrying task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "unit_id": {
+              "description": "Subtree non-embarked coastal ground unit identifier.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "unit_id"
+          ]
+        },
+        {
+          "description": "Move adjacent to a friendly coastal land hex and disembark an embarked unit.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disembark_unit"
+            },
+            "target_hex": {
+              "description": "Destination friendly coastal land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree carrying task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "unit_id": {
+              "description": "Embarked ground unit identifier aboard `task_force_id`.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "unit_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Move adjacent to a coastal land hex and launch an amphibious assault.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "amphibious_landing"
+            },
+            "target_hex": {
+              "description": "Target coastal land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree carrying task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            },
+            "unit_id": {
+              "description": "Embarked ground unit identifier aboard `task_force_id`.",
+              "$ref": "#/$defs/UnitId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "unit_id",
+            "target_hex"
+          ]
+        },
+        {
+          "description": "Assemble docked port ships into a new task force on an adjacent sea hex.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "assemble_fleet"
+            },
+            "owner_nation": {
+              "description": "Owning nation controlled by the active major power.",
+              "$ref": "#/$defs/NationId"
+            },
+            "port_hex": {
+              "description": "Friendly port land hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "sea_hex": {
+              "description": "Adjacent sea hex coordinate where the task force deploys.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "ship_ids": {
+              "description": "Docked port ship identifiers (`1..=MAX_SHIPS_PER_FLEET`).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ShipId"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "port_hex",
+            "ship_ids",
+            "sea_hex",
+            "owner_nation"
+          ]
+        },
+        {
+          "description": "Move adjacent to a friendly port and disband the task force into port.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "return_to_port"
+            },
+            "port_hex": {
+              "description": "Destination friendly port hex coordinate.",
+              "$ref": "#/$defs/HexCoord"
+            },
+            "task_force_id": {
+              "description": "Subtree task force identifier.",
+              "$ref": "#/$defs/TaskForceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task_force_id",
+            "port_hex"
+          ]
+        }
+      ]
+    },
+    "OperationalPlan": {
+      "description": "Ground theater operational plan submitted for a single theater command subtree.",
+      "type": "object",
+      "properties": {
+        "major_power_id": {
+          "description": "Active major power owning this theater plan.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "notes": {
+          "description": "Optional non-simulation planner notes (`<= MAX_PLAN_NOTES_BYTES` UTF-8 bytes).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objectives": {
+          "description": "Ordered list of ground objectives (`<= MAX_PLAN_OBJECTIVES`).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroundObjective"
+          }
+        },
+        "posture": {
+          "description": "Ground operational posture.",
+          "$ref": "#/$defs/OperationalPosture"
+        },
+        "role_id": {
+          "description": "Staff role identifier submitting this plan.",
+          "$ref": "#/$defs/RoleId"
+        },
+        "theater_command_id": {
+          "description": "Target `TheaterBranchCommand` root identifier.",
+          "$ref": "#/$defs/CommandNodeId"
+        },
+        "turn": {
+          "description": "1-based campaign turn number for which this plan was authored.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "major_power_id",
+        "theater_command_id",
+        "role_id",
+        "turn",
+        "posture",
+        "objectives"
+      ]
+    },
+    "OperationalPosture": {
+      "description": "High-level ground operational posture governing Phase C movement, attack, and entrenchment rules.",
+      "oneOf": [
+        {
+          "description": "Aggressively advances toward targets and attacks legal adjacent hostiles.",
+          "type": "string",
+          "const": "offensive"
+        },
+        {
+          "description": "Advances toward objectives while engaging advantageous adjacent hostiles.",
+          "type": "string",
+          "const": "balanced"
+        },
+        {
+          "description": "Holds and entrenches positions, attacking only enemies occupying or blocking targets.",
+          "type": "string",
+          "const": "defensive"
+        },
+        {
+          "description": "Remains stationary and entrenches eligible ready ground units.",
+          "type": "string",
+          "const": "hold"
+        }
+      ]
+    },
+    "RoleId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "ShipId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "StandardAiCode": {
+      "description": "The codes of `standard_ai::StandardAiErrorCode`.",
+      "type": "string",
+      "enum": [
+        "MATCH_ENDED",
+        "NOT_ACTIVE_POWER",
+        "UNKNOWN_THEATER",
+        "ENGINE_FAULT",
+        "TACTICAL_FAULT",
+        "INTEGER_OVERFLOW",
+        "DUPLICATE_JOB",
+        "GAME_DID_NOT_END",
+        "REPLAY_MISMATCH",
+        "SCENARIO_LOAD",
+        "WORKER_FAILED"
+      ]
+    },
+    "TaskForceId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "TheaterPlanBundle": {
+      "description": "Combined Stage 3 theater plan bundle spanning optional ground, air, and naval sub-plans.",
+      "type": "object",
+      "properties": {
+        "air": {
+          "description": "Optional air directive plan.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AirDirectivePlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "naval": {
+          "description": "Optional naval mission plan.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NavalMissionPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operational": {
+          "description": "Optional ground operational plan.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OperationalPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UnitId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

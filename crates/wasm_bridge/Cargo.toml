@@ -10,6 +10,16 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
+# The generators of the TypeScript types and JSON schemas; only `xtask` enables it, so that no
+# generator is in the `.wasm`.
+codegen = [
+    "fog_of_war/codegen",
+    "scenario_schema/codegen",
+    "sim_core/codegen",
+    "tactical_executor/codegen",
+    "dep:schemars",
+    "dep:ts-rs",
+]
 # The native program that serves the envelope over standard input and output.
 match-host = ["tactical_executor/stdio-host"]
 
@@ -26,10 +36,15 @@ sim_core = { path = "../sim_core" }
 standard_ai = { path = "../standard_ai" }
 tactical_executor = { path = "../tactical_executor" }
 turn_engine = { path = "../turn_engine" }
-js-sys = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+schemars = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
+
+# The export layer exists on `wasm32` only.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 
 [dev-dependencies]

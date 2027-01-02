@@ -2,14 +2,16 @@
 //! `crates/tactical_executor/src/protocol_abi.rs`.
 //!
 //! Exports JSON Schema Draft 2020-12 and ESM TypeScript DTOs strictly for the
-//! transitive closure of the twenty-one root wire DTOs (twelve Cut 1–3 DTOs plus
-//! nine Cut 5 `tactical_executor` DTOs), rejects disallowed `bigint` tokens,
+//! transitive closure of the forty-five root wire DTOs (twelve Cut 1–3 DTOs, nine
+//! Cut 5 `tactical_executor` DTOs and twenty-four Cut 14 `wasm_bridge` DTOs), rejects
+//! disallowed `bigint` tokens,
 //! computes the deterministic length-framed SHA-256 `PROTOCOL_ABI_VERSION`,
 //! syncs the Rust `PROTOCOL_ABI_VERSION` module without including it in
 //! `canonical_hash_inputs`, and verifies exact byte-for-byte and file-set parity
 //! on disk (`design.md` §2.3.5).
 
 mod filesystem;
+mod wasm_bridge_roots;
 
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +39,7 @@ use crate::filesystem::{
     is_symlink_or_reparse, join_relative_path, normalize_path_for_lstat, prune_stale_in_dir,
     validate_out_dir_for_write, validate_rust_abi_for_write,
 };
+use crate::wasm_bridge_roots::register_wasm_bridge_roots;
 
 /// Domain separation prefix for `PROTOCOL_ABI_VERSION` (`REV-036`, `REV-101`).
 pub const PROTOCOL_ABI_DOMAIN: &[u8] = b"open-hex:protocol-abi:v1\0";
@@ -571,7 +574,7 @@ fn register_root_wire_dto<T: schemars::JsonSchema + ts_rs::TS + 'static>(
 ///
 /// Uses programmatic `ts_rs::Config::default().with_import_extension(Some("js"))`
 /// (`ts-rs` 12.0.1 prepends the leading `.` automatically, yielding `./AssetVersion.js`;
-/// `REV-036`, `REV-058`), exports strictly the transitive closure of the twenty-one root wire DTOs,
+/// `REV-036`, `REV-058`), exports strictly the transitive closure of the forty-five root wire DTOs,
 /// enforces native `bigint`-token rejection, excludes `protocol_abi.ts`, `index.ts`, and
 /// `protocol_abi.rs` from `canonical_hash_inputs`, and performs zero filesystem I/O.
 ///
@@ -690,6 +693,9 @@ pub fn generate_in_memory() -> Result<GeneratedBundle, XtaskError> {
         &mut canonical_hash_inputs,
         &mut collector,
     )?;
+
+    // Cut 14 net-new wasm_bridge root wire DTOs (24)
+    register_wasm_bridge_roots(&mut canonical_hash_inputs, &mut collector)?;
 
     let exported_dtos = collector.finish()?;
     for (type_name, ts_bytes) in &exported_dtos {

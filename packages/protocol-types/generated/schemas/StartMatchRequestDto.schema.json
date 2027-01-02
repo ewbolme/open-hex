@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StartMatchRequestDto",
+  "description": "`StartMatchRequestDto` of design §2.7.1.",
+  "type": "object",
+  "properties": {
+    "local_sides": {
+      "description": "The sides played on this host: at least one, each playable, none twice.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SideId"
+      }
+    },
+    "match_id": {
+      "description": "Identifier of the match; required when not every playable side is local.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "match_seed": {
+      "description": "Seed of the match.",
+      "$ref": "#/$defs/MatchSeedHex"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "match_seed",
+    "local_sides"
+  ],
+  "$defs": {
+    "MatchSeedHex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

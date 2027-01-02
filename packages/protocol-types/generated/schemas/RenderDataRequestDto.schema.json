@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RenderDataRequestDto",
+  "description": "`RenderDataRequestDto` of design §2.4.2.",
+  "type": "object",
+  "properties": {
+    "held_chunks": {
+      "description": "The chunks the caller holds for this source and viewer, at most one entry per chunk.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/HeldChunkDto"
+      }
+    },
+    "held_epoch": {
+      "description": "The view epoch of the held chunks.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "default": null,
+      "minimum": 0
+    },
+    "source": {
+      "description": "Which slot to read.",
+      "$ref": "#/$defs/ViewSourceDto"
+    },
+    "viewer": {
+      "description": "Whose eyes to use.",
+      "$ref": "#/$defs/ViewerDto"
+    },
+    "viewport": {
+      "description": "The hexes asked for, cut to the map; absent for the whole map.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HexRect"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "source",
+    "viewer",
+    "held_chunks"
+  ],
+  "$defs": {
+    "HeldChunkDto": {
+      "description": "A chunk the caller holds.",
+      "type": "object",
+      "properties": {
+        "chunk_id": {
+          "description": "Identifier of the chunk.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "chunk_revision": {
+          "description": "The revision the caller holds.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "chunk_id",
+        "chunk_revision"
+      ]
+    },
+    "HexRect": {
+      "description": "Inclusive 2D hex bounding rectangle for viewport chunk queries (`min_x..=max_x`, `min_y..=max_y`).",
+      "type": "object",
+      "properties": {
+        "max_x": {
+          "description": "Inclusive maximum column index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "max_y": {
+          "description": "Inclusive maximum row index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "min_x": {
+          "description": "Inclusive minimum column index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "min_y": {
+          "description": "Inclusive minimum row index.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "ViewSourceDto": {
+      "description": "Which slot a read is about.",
+      "oneOf": [
+        {
+          "description": "The live match.",
+          "type": "string",
+          "const": "live"
+        },
+        {
+          "description": "The open replay.",
+          "type": "string",
+          "const": "replay"
+        }
+      ]
+    },
+    "ViewerDto": {
+      "description": "Whose eyes a read uses.",
+      "oneOf": [
+        {
+          "description": "One side, with its fog of war.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "side"
+            },
+            "side_id": {
+              "description": "The side.",
+              "$ref": "#/$defs/SideId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "side_id"
+          ]
+        },
+        {
+          "description": "The observer, who sees everything.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "observer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    }
+  }
+}

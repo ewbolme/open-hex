@@ -1,203 +1,151 @@
-//! The dispatch core: the scenario slot, the match slot and the replay slot with their rules.
+//! The dispatch core: the scenario slot, the match slot and the replay slot, and what all typed
+//! methods share. The methods of each area are in the module of that area.
+
+use tactical_executor::PROTOCOL_ABI_VERSION;
 
 use crate::BridgeError;
+use crate::dto::error::BridgeErrorCode;
+use crate::dto::live_match::MemoryStatisticsDto;
+use crate::match_slot::LiveMatch;
+use crate::replay_slot::OpenReplay;
+use crate::request_json::to_json;
+use crate::scenario_slot::ScenarioSlot;
+
+/// What the bridge did about a session that an engine fault left unusable (design §2.3.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recovery {
+    /// The session is sound; nothing was done.
+    Sound,
+    /// The last clean boundary was restored and the open turn is gone.
+    TurnDiscarded,
+    /// The boundary could not be restored and the match was closed.
+    MatchClosed,
+}
+
+impl Recovery {
+    /// Tells whether the session needed no recovery.
+    pub(crate) const fn left_the_match_sound(self) -> bool {
+        matches!(self, Self::Sound)
+    }
+
+    /// Marks `error` with what the recovery did to the match.
+    pub(crate) fn mark(self, error: BridgeError) -> BridgeError {
+        match self {
+            Self::Sound => error,
+            Self::TurnDiscarded => error.turn_discarded(),
+            Self::MatchClosed => error.match_closed(),
+        }
+    }
+}
 
 /// One bridge: at most one scenario, one live match and one replay (INV-8).
 ///
 /// Structured requests and results are JSON text; every failure is a [`BridgeError`].
-#[derive(Debug)]
-pub struct BridgeCore {}
-
-impl Default for BridgeCore {
-    fn default() -> Self {
-        Self::new()
-    }
+#[derive(Debug, Default)]
+pub struct BridgeCore {
+    /// The loaded scenario.
+    pub(crate) scenario: Option<ScenarioSlot>,
+    /// The live match.
+    pub(crate) live_match: Option<LiveMatch>,
+    /// The open replay.
+    pub(crate) replay: Option<OpenReplay>,
+    /// The view epoch given out last; the first one given out is 1.
+    last_view_epoch: u32,
+    /// Whether `init_match` may read a scenario from a directory; only the native program does.
+    pub(crate) accepts_directory_sources: bool,
+    /// How many open turns this bridge has discarded while restoring a clean boundary; the
+    /// native program tells its client of each one.
+    #[cfg(feature = "match-host")]
+    discarded_turn_count: u32,
 }
 
 impl BridgeCore {
     /// Creates a bridge with three empty slots.
     #[must_use]
     pub fn new() -> Self {
-        Self {}
+        Self::default()
     }
 
     /// Returns the `PROTOCOL_ABI_VERSION` that the crate was compiled with.
     #[must_use]
     pub fn abi_version(&self) -> &'static str {
-        todo!("wasm_bridge: BridgeCore::abi_version")
+        PROTOCOL_ABI_VERSION
     }
 
-    /// Answers one envelope request.
-    pub fn handle_request(&mut self, request_json: &str) -> String {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::handle_request")
-    }
-
-    /// Answers one envelope request of a borrowed transport, for which `shutdown` closes nothing.
-    pub fn handle_transport_request(&mut self, request_json: &str) -> String {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::handle_transport_request")
-    }
-
-    /// Returns the `MemoryStatisticsDto`.
+    /// Returns the `MemoryStatisticsDto` of this instance.
+    ///
+    /// # Errors
+    ///
+    /// `INTERNAL_ERROR` when the result cannot be written as JSON.
     pub fn get_memory_statistics(&mut self) -> Result<String, BridgeError> {
-        todo!("wasm_bridge: BridgeCore::get_memory_statistics")
+        to_json(&MemoryStatisticsDto {
+            linear_memory_pages: linear_memory_pages(),
+        })
     }
 
-    /// Fills the scenario slot from an `.openhex` archive and returns the `ScenarioSummaryDto`.
-    pub fn load_scenario(&mut self, archive: &[u8]) -> Result<String, BridgeError> {
-        let _ = archive;
-        todo!("wasm_bridge: BridgeCore::load_scenario")
+    /// Returns the loaded scenario, or `SCENARIO_NOT_LOADED`.
+    pub(crate) fn scenario(&self) -> Result<&ScenarioSlot, BridgeError> {
+        let scenario = self.scenario.as_ref();
+        scenario.ok_or_else(|| BridgeError::new(BridgeErrorCode::ScenarioNotLoaded))
     }
 
-    /// Returns the `ScenarioSummaryDto` of the loaded scenario.
-    pub fn get_scenario_summary(&mut self) -> Result<String, BridgeError> {
-        todo!("wasm_bridge: BridgeCore::get_scenario_summary")
+    /// Returns the live match, or `MATCH_NOT_OPEN`.
+    pub(crate) fn live_match(&self) -> Result<&LiveMatch, BridgeError> {
+        let live_match = self.live_match.as_ref();
+        live_match.ok_or_else(|| BridgeError::new(BridgeErrorCode::MatchNotOpen))
     }
 
-    /// Returns the `ScenarioReferenceDto` of the loaded scenario.
-    pub fn get_scenario_reference(&mut self) -> Result<String, BridgeError> {
-        todo!("wasm_bridge: BridgeCore::get_scenario_reference")
+    /// Returns the live match for a change, or `MATCH_NOT_OPEN`.
+    pub(crate) fn live_match_mut(&mut self) -> Result<&mut LiveMatch, BridgeError> {
+        let live_match = self.live_match.as_mut();
+        live_match.ok_or_else(|| BridgeError::new(BridgeErrorCode::MatchNotOpen))
     }
 
-    /// Returns the `AssetManifest` of the loaded pack, or the JSON text `null` for a pack without art.
-    pub fn get_asset_manifest(&mut self) -> Result<String, BridgeError> {
-        todo!("wasm_bridge: BridgeCore::get_asset_manifest")
+    /// Takes the next view epoch of this instance.
+    pub(crate) fn next_view_epoch(&mut self) -> u32 {
+        self.last_view_epoch = self.last_view_epoch.saturating_add(1);
+        self.last_view_epoch
     }
 
-    /// Returns the PNG file of one atlas of the loaded pack.
-    pub fn get_asset_png(&mut self, atlas_id: &str) -> Result<Vec<u8>, BridgeError> {
-        let _ = atlas_id;
-        todo!("wasm_bridge: BridgeCore::get_asset_png")
+    /// Returns how many open turns this bridge has discarded so far.
+    #[cfg(feature = "match-host")]
+    pub(crate) const fn discarded_turn_count(&self) -> u32 {
+        self.discarded_turn_count
     }
 
-    /// Starts a match from a `StartMatchRequestDto` and returns the `MatchStatusDto`.
-    pub fn start_match(&mut self, request_json: &str) -> Result<String, BridgeError> {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::start_match")
+    /// Restores the last clean boundary when an engine fault has left the session unusable, and
+    /// closes the match when that fails too, so that no later call meets such a session.
+    pub(crate) fn recover_if_poisoned(&mut self) -> Recovery {
+        let Some(live_match) = self.live_match.as_mut() else {
+            return Recovery::Sound;
+        };
+        if !live_match.session.is_poisoned() {
+            return Recovery::Sound;
+        }
+        if live_match.session.recover_last_clean_turn().is_err() {
+            self.live_match = None;
+            return Recovery::MatchClosed;
+        }
+        #[cfg(feature = "match-host")]
+        {
+            self.discarded_turn_count = self.discarded_turn_count.saturating_add(1);
+        }
+        let view_epoch = self.next_view_epoch();
+        if let Some(restored_match) = self.live_match.as_mut() {
+            restored_match.enter_new_state(view_epoch);
+        }
+        Recovery::TurnDiscarded
     }
+}
 
-    /// Returns the `MatchStatusDto` of the live match.
-    pub fn get_match_status(&mut self) -> Result<String, BridgeError> {
-        todo!("wasm_bridge: BridgeCore::get_match_status")
-    }
+/// Reads the size of the module's linear memory in pages.
+#[cfg(target_arch = "wasm32")]
+fn linear_memory_pages() -> u32 {
+    u32::try_from(core::arch::wasm32::memory_size(0)).unwrap_or(u32::MAX)
+}
 
-    /// Empties the match slot.
-    pub fn close_match(&mut self) -> Result<(), BridgeError> {
-        todo!("wasm_bridge: BridgeCore::close_match")
-    }
-
-    /// Answers a `RenderDataRequestDto` with the `RenderDataDto`.
-    pub fn get_render_data(&mut self, request_json: &str) -> Result<String, BridgeError> {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::get_render_data")
-    }
-
-    /// Returns the `ObserverView` of the slot `live` or `replay`.
-    pub fn get_observer_view(&mut self, source: &str) -> Result<String, BridgeError> {
-        let _ = source;
-        todo!("wasm_bridge: BridgeCore::get_observer_view")
-    }
-
-    /// Returns one side's `FowView` at the replay's position.
-    pub fn get_replay_fow_view(&mut self, side_id: &str) -> Result<String, BridgeError> {
-        let _ = side_id;
-        todo!("wasm_bridge: BridgeCore::get_replay_fow_view")
-    }
-
-    /// Plays and closes the active power's turn and returns the `StandardAiTurnDto`.
-    pub fn play_standard_ai_turn(&mut self, request_json: &str) -> Result<String, BridgeError> {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::play_standard_ai_turn")
-    }
-
-    /// Answers a `StrategicFallbackRequestDto` with the `StrategicFallbackDto`.
-    pub fn plan_strategic_fallback(&mut self, request_json: &str) -> Result<String, BridgeError> {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::plan_strategic_fallback")
-    }
-
-    /// Answers a `TheaterFallbackRequestDto` with the `TheaterFallbackDto`.
-    pub fn plan_theater_fallback(&mut self, request_json: &str) -> Result<String, BridgeError> {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::plan_theater_fallback")
-    }
-
-    /// Returns a save file of the live match.
-    pub fn save_match(&mut self) -> Result<Vec<u8>, BridgeError> {
-        todo!("wasm_bridge: BridgeCore::save_match")
-    }
-
-    /// Returns the `SaveSummaryDto` of a save file from its headers.
-    pub fn inspect_save(&mut self, save: &[u8]) -> Result<String, BridgeError> {
-        let _ = save;
-        todo!("wasm_bridge: BridgeCore::inspect_save")
-    }
-
-    /// Replaces the live match by a save file and returns the `LoadMatchReportDto`.
-    pub fn load_match(&mut self, save: &[u8], request_json: &str) -> Result<String, BridgeError> {
-        let _ = (save, request_json);
-        todo!("wasm_bridge: BridgeCore::load_match")
-    }
-
-    /// Returns the turn bundle of a closed turn.
-    pub fn export_turn_bundle(&mut self, turn_seq: u32) -> Result<String, BridgeError> {
-        let _ = turn_seq;
-        todo!("wasm_bridge: BridgeCore::export_turn_bundle")
-    }
-
-    /// Applies a turn bundle and returns the `ImportTurnBundleReportDto`.
-    pub fn import_turn_bundle(&mut self, bundle_json: &str) -> Result<String, BridgeError> {
-        let _ = bundle_json;
-        todo!("wasm_bridge: BridgeCore::import_turn_bundle")
-    }
-
-    /// Opens the replay of the finished live match and returns the `ReplayStatusDto`.
-    pub fn open_replay_from_match(&mut self) -> Result<String, BridgeError> {
-        todo!("wasm_bridge: BridgeCore::open_replay_from_match")
-    }
-
-    /// Opens the replay of a finished save file and returns the `ReplayStatusDto`.
-    pub fn open_replay_from_save(&mut self, save: &[u8]) -> Result<String, BridgeError> {
-        let _ = save;
-        todo!("wasm_bridge: BridgeCore::open_replay_from_save")
-    }
-
-    /// Moves the replay as a `ReplayMoveDto` says and returns the `ReplayStatusDto`.
-    pub fn move_replay(&mut self, request_json: &str) -> Result<String, BridgeError> {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::move_replay")
-    }
-
-    /// Returns the `ReplayStatusDto` of the open replay.
-    pub fn get_replay_status(&mut self) -> Result<String, BridgeError> {
-        todo!("wasm_bridge: BridgeCore::get_replay_status")
-    }
-
-    /// Empties the replay slot.
-    pub fn close_replay(&mut self) -> Result<(), BridgeError> {
-        todo!("wasm_bridge: BridgeCore::close_replay")
-    }
-
-    /// Stores one dispatch from a `StaffDispatchRequestDto`.
-    pub fn record_staff_dispatch(&mut self, request_json: &str) -> Result<(), BridgeError> {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::record_staff_dispatch")
-    }
-
-    /// Stores one memory bank of a local side.
-    pub fn set_memory_envelope(
-        &mut self,
-        side_id: &str,
-        memory_bank_json: &str,
-    ) -> Result<(), BridgeError> {
-        let _ = (side_id, memory_bank_json);
-        todo!("wasm_bridge: BridgeCore::set_memory_envelope")
-    }
-
-    /// Answers a `StaffRecordsRequestDto` with the `StaffRecordsDto`.
-    pub fn get_staff_records(&mut self, request_json: &str) -> Result<String, BridgeError> {
-        let _ = request_json;
-        todo!("wasm_bridge: BridgeCore::get_staff_records")
-    }
+/// Outside WebAssembly there is no linear memory to measure.
+#[cfg(not(target_arch = "wasm32"))]
+const fn linear_memory_pages() -> u32 {
+    0
 }

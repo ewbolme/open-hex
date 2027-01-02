@@ -1062,6 +1062,7 @@ dependencies = [
  "js-sys",
  "match_protocol",
  "scenario_schema",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -1069,6 +1070,7 @@ dependencies = [
  "standard_ai",
  "tactical_executor",
  "toml",
+ "ts-rs",
  "turn_engine",
  "wasm-bindgen",
  "wasm-bindgen-test",
@@ -1132,6 +1134,7 @@ dependencies = [
  "sim_core",
  "tactical_executor",
  "ts-rs",
+ "wasm_bridge",
 ]
 
 [[package]]

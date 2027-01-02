@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReplayStatusDto",
+  "description": "`ReplayStatusDto` of design §2.7.1.",
+  "type": "object",
+  "properties": {
+    "active_power": {
+      "description": "The power whose turn it is at this point.",
+      "$ref": "#/$defs/MajorPowerId"
+    },
+    "active_side": {
+      "description": "The playable side whose power is active at this point.",
+      "$ref": "#/$defs/PlayableSide"
+    },
+    "latest_turn_seq": {
+      "description": "Number of the last turn of the match.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "match_id": {
+      "description": "Identifier of the match.",
+      "type": "string"
+    },
+    "state_hash": {
+      "description": "Hash of the state at this point.",
+      "$ref": "#/$defs/DigestHex"
+    },
+    "turn": {
+      "description": "The round at this point.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "turn_seq": {
+      "description": "Number of the turn after which the replay stands.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "victor": {
+      "description": "The side that has won at this point.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlayableSide"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "view_epoch": {
+      "description": "The view epoch of the replay (design §2.4.1).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "match_id",
+    "turn_seq",
+    "latest_turn_seq",
+    "turn",
+    "active_side",
+    "active_power",
+    "state_hash",
+    "view_epoch"
+  ],
+  "$defs": {
+    "DigestHex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "PlayableSide": {
+      "description": "The two playable sides in v1 scenarios.",
+      "oneOf": [
+        {
+          "description": "Allied powers side.",
+          "type": "string",
+          "const": "allies"
+        },
+        {
+          "description": "Axis powers side.",
+          "type": "string",
+          "const": "axis"
+        }
+      ]
+    }
+  }
+}

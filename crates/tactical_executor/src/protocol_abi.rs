@@ -2,4 +2,4 @@
 
 /// Canonical 64-character lowercase hex SHA-256 ABI version synced with `packages/protocol-types`.
 pub const PROTOCOL_ABI_VERSION: &str =
-    "5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a";
+    "461980c49b543575e48e2a5c3ee77391f5dafa83325412c22892d929a27e8183";
