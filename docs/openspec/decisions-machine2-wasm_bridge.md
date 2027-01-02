@@ -308,3 +308,17 @@ These last repairs are small and the audit was `APPROVED`, so no third audit rou
 **Pre-existing item** (`xtask` `generate_in_memory` is long): not of this cut; left.
 
 **New tests** go to a fresh Red worker after the lock is opened: CODE-004, 005, 008, 009, 011, 023, 025. Because the round had Blockers, the code critic runs again on the repair delta.
+
+## DEC-M2-165: Triage of the code critic report, iteration 2 (Elephant decision, never human approval)
+
+**Report:** `specs/wasm_bridge/code_critic_report.md`, commit `16ddd19`: `APPROVED`, 0 Blockers, 1 Major, 4 Nits. Of the 29 findings of iteration 1 the reviewers found 24 resolved, CODE-013 partly resolved, and CODE-010, 022, 026 and 029 left as decided. No reviewer lost context; two lenses were pruned as before.
+
+| ID | Severity | Decision | What is done, or why not |
+| :--- | :--- | :--- | :--- |
+| CODE-013 | Major | ACCEPTED | The comment of `TransportHandle` named the wrong error for a replaced instance. It now says what the code and design §2.7.2 say: `InstanceDeadError` once the instance is dead or replaced, `INSTANCE_FREED` for a freed handle or a freed instance that is not yet replaced. Only the comment changes. |
+| CODE-030 | Nit | ACCEPTED | One more test through Red: with standard output and standard error both closed the match host still ends with code 1, and invalid arguments with a closed standard error end with code 2. Without it a return to `eprintln!` would pass. |
+| CODE-031 | Nit | ACCEPTED (MODIFIED) | The two time limits of the build tools are listed with the paths that are checked by reading only, in the hand-off notes, as the report allows. A test would need a fake program on the path. |
+| CODE-032 | Nit | ACCEPTED | `MATCH_PROTOCOL_ERROR` from the read of a memory bank is named in the Rust doc, the TypeScript comment and the design row of `getStaffRecords`. |
+| CODE-033 | Nit | ACCEPTED | The comment of `loadMatch` names the refusal of a save with a default-form match identifier when not every playable side is local. |
+
+The round had no Blocker, so no third review runs; the repairs get the adversarial check of the diff, the whole command table again and Confirmation 3.
