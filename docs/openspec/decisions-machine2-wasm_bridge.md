@@ -210,3 +210,22 @@ These last repairs are small and the audit was `APPROVED`, so no third audit rou
 | A memory bank or dispatch whose power does not belong to the side named | Refused by `match_protocol` (`MATCH_PROTOCOL_ERROR`); nothing is stored. |
 
 **Codes that the first amendment left to the implementation, now pinned by tests.** `startMatch` on a scenario that `match_protocol` cannot start gives `MATCH_PROTOCOL_ERROR`, with the code of `match_protocol` passed on unchanged (§2.7.2). The envelope's `init_match` gives `ENGINE_ERROR` for the same scenario, since the envelope has no code for `match_protocol`.
+
+## DEC-M2-161 — Build of `wasm_bridge`: Confirmation 1, the tests are locked (Elephant decision, never human approval)
+
+**Decision.** Proceed to the implementation and the practical checks. The tests of the Red phase are final and are locked before any production code is written into the workspace.
+
+**What the decision rests on.**
+
+* The second audit approved the tests with no Blocker. Its accepted findings (DEC-M2-160) were repaired by the two Red workers: the Node repairs in three files, the Rust repairs in eight. The Elephant read both diffs: no assertion was removed without a stronger one in its place, and the unknown-field check of the typed methods now accepts `INVALID_REQUEST` only.
+* True Red, run by the Elephant on the stubs after the last repairs: the native tests of `wasm_bridge` with the feature `match-host` give 199 failed and none passed; the Node tests of the two repaired files give 29 failed and none passed; the format check is clean.
+* Seven Node tests pass on the stubs, all in `package_manifest.test.js`. They check the package's export map and dependency lists, which the stub manifest already has to carry for the other tests to load; this is expected and not a false pass.
+
+**Open points that the implementation and the trials must settle.**
+
+| Point | Where it is settled |
+| :--- | :--- |
+| No test reaches an error of the planners themselves, or a restore that fails (no valid scenario or save leads there) | Read in the code review; stated in the hand-off notes. |
+| The error code for a turn bundle with an unknown field is not pinned (`INVALID_REQUEST` or the code of `match_protocol`) | The implementation passes on what `match_protocol` answers. |
+| The Rust tests for `wasm32` warn about a needless `drop` in one test file | Checked with the lint command of the design once the code exists; repaired by a Red worker only if that command fails. |
+| The generated protocol version changes with this cut, and one test of `@open-hex/agent-prompts-and-memory` pins the old value | The pinned line is a test file; a Red worker changes it once the new value is final. |
