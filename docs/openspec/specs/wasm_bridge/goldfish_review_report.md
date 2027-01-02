@@ -1,7 +1,7 @@
 ---
 sdd_spec_id: SPEC-wasm_bridge
 sdd_review_verdict: PASSED
-sdd_iteration: 1
+sdd_iteration: 2
 review_dispatch: "batch; peak 4/4; eligible 7; delivery"
 sdd_timestamp: '2027-01-01'
 responsive_agents:
@@ -484,3 +484,349 @@ dropped_agents: []
 * **Resilience (Hostile Critic):** Replay moves keep revisions monotonic, the earlier slow save is fixed, and the accepted limits on sender authentication and save secrecy are declared. Its pass on the garrison victory path conflicts with REV-019.
 * **Readiness (Implementation Readiness):** `sdd_impl_status` is present, §4.1 rows are unchecked and not duplicated, every G and INV identifier has a coverage row, `Eval Scope: None` is justified, and no walking skeleton is required.
 * **Text economy (Conciseness):** No sample code beyond the diagram, no legalese layering and no sprawling defensive matrix.
+
+## Iteration 2 Review Findings
+
+### Executive Summary
+
+* **Verdict:** PASSED. No reviewer raised a Blocker. There are 18 Major and 31 Nit rows, and the Major rows still need triage.
+* **Rows:** 49, REV-071 to REV-119 (Table 1: 34, Table 2: 4, Table 3: 0, Table 4: 11).
+* **Count:** 41 reviewer findings (14 Major, 27 Nit) became 49 rows, because bundled findings were split and repeated ones merged.
+* **Strongest signal:** Zoom-Out, Boundary and Hostile Critic each found on their own that two parties can recover the same trap (REV-071).
+* **Main clusters in Table 1:**
+  * One instance shared between the client and the orchestrator (REV-071 to REV-074, REV-090).
+  * Damaged or failing loads of the open-turn draft (REV-075, REV-076, REV-101).
+  * Memory limits (REV-077 to REV-080).
+  * Contracts a caller cannot read unambiguously (REV-081 to REV-083).
+  * What the player is told (REV-084, REV-085).
+  * Verification and effects on the workspace (REV-086, REV-087).
+* **Earlier decisions:** No finding asks to reverse one, so Table 3 is empty. For REV-072, REV-088, REV-089 and REV-117, the suggested fix of an accepted iteration 1 finding named the point, but its recorded resolution and the design do not state it.
+* **🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module)**
+* **Blindness note:** Implementation Readiness reports that one glob at the repository root, run without the exclusions, returned three file names from the restricted set, and that it opened none of them and received no contents. Codebase Details reports that one search of the spec folder returned a few lines of the iteration 1 report, which it did not rely on. Comprehension, Conciseness and Codebase Details say they opened no restricted file. Zoom-Out, Boundary and Hostile Critic make no statement.
+* **Not verified by the synthesizer:** Claims about existing code are as the reviewers reported them.
+* **Context:** The brief is too large to read in one pass, so it was read in the ranges that hold the invariants, non-goals and cut notes. No `architecture_triage_log.md` exists beside it.
+
+### Table 1: Macro Architecture Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-071 | 🟡 Major | Zoom-Out, Boundary, Hostile Critic | **Hazard**: After a client has restored a trapped match itself, the orchestrator's later recovery through its old handle replaces the healthy instance and reloads the last save (§2.2.1, §2.9.4). | State one owner of recovery, and test a trap in a typed method followed by a transport request. | | |
+| REV-072 | 🟡 Major | Hostile Critic | **Hazard**: A save is required only at the start of a person's turn, so a trap in a following AI or staff turn rewinds the person's finished turn (§2.9.4, §3.1). | Add a duty to keep an outside save after the person's turn closes and before AI or staff turns start. | | |
+| REV-073 | 🟡 Major | Hostile Critic | **Hazard**: A staff turn that is waiting for a model can send late orders, `end_turn` included, into a match the client has since loaded or replaced (§2.2.1, §2.3.1). | Bind a borrowed handle to its match and turn, or add a duty to stop the staff turn before any call that replaces the match or closes its turn. | | |
+| REV-074 | 🟡 Major | Hostile Critic | **Hazard**: A staff turn that fails or is aborted after `begin_stage2` has no stated way forward, so a model-played power can stall the match (§2.3.4, §2.5.3, §2.6.3). | State a recovery rule and matching client duties for a stopped staff turn, and test it. | | |
+| REV-075 | 🟡 Major | Boundary | **Hazard**: The open-turn draft has no integrity check, so a damaged draft can load as a different legal turn without notice (§2.6.2, §2.6.3, G-6). | Add a digest over the draft and the state hash at the save, and report after loading whether that hash was reached. | | |
+| REV-076 | 🟡 Major | Boundary | **Hazard**: Nothing says that a draft holding an `EndTurn` step is refused, although a draft must never close a turn (§2.6.3). | Refuse such a draft with `SAVE_FORMAT_INVALID` and test it. | | |
+| REV-077 | 🟡 Major | Hostile Critic, Zoom-Out | **Hazard**: `cache_budget_bytes` accepts almost 4 GiB, which can exhaust the module's memory, and no consumer sets it (§2.2.10, §2.7.1). | Trade-off: either refuse values over a stated maximum, or fix the budget at 64 MiB and drop the request type. | | |
+| REV-078 | 🟡 Major | Hostile Critic | **Hazard**: A save body of up to 256 MiB is accepted beside a live match, so opening a large file can trap and destroy that match (§2.2.8, §2.2.10, §2.9.1). | Set a bridge limit on save size from the measurements of §4.3.4. | | |
+| REV-079 | 🟡 Major | Hostile Critic | **Hazard**: No goal limits peak memory with a whole-game match, its boundary save, an open replay and a load at the same time (G-8). | Add a peak-memory figure for the worst supported combination and measure it early. | | |
+| REV-080 | 🟡 Major | Hostile Critic | **Hazard**: INV-6 promises a typed result or error for any input, but running out of memory on `wasm32` is a trap. | Name memory exhaustion as an exception handled by §2.9.4 and advise an outside save before opening a large file. | | |
+| REV-081 | 🟡 Major | Comprehension | **Hazard**: `view_epoch` reads both as one counter per instance and as one per source, so opening a replay could look like a discarded turn (§2.3.4, §2.4.1). | State the model once, including the first match's value and that a replay never changes the live match's `view_epoch`. | | |
+| REV-082 | 🟡 Major | Comprehension | **Hazard**: Unreadable `prior_standing_orders` are ignored by `playStandardAiTurn` and have no rule for the two planners (§2.2.2, §2.5.1, §2.5.2). | State one rule for all three methods and say whether the result reports unused orders. | | |
+| REV-083 | 🟡 Major | Comprehension | **Hazard**: `WasmBridgeInstance` names both the full object and the orchestrator's three-member shape, and the transport handle has no name (§2.2.1, §2.9.3). | Give the handle its own name and write both `initWasm` signatures with the right return type. | | |
+| REV-084 | 🟡 Major | Comprehension | **Hazard**: A discarded turn and a closed match are not error codes, so client text chosen by `code` cannot tell the player that orders are gone (§2.7.2, §3.1). | Add a duty to tell the person in both cases, with this state taking precedence over the code. | | |
+| REV-085 | 🟡 Major | Comprehension | **Hazard**: No duty tells the player that a load left out saved orders (§2.6.3, §3.1). | Add a duty to say that saved orders or records were dropped, and how many. | | |
+| REV-086 | 🟡 Major | Implementation Readiness | **Hazard**: Recovery, single-instance and version-check rules are tested only on the Node wrapper, not on the web wrapper a person plays on (§4.2, §4.3.1, §4.3.3). | Extend the browser trial with a simulated mid-match exception and restore, a forced retirement and an `ABI_MISMATCH` rejection. | | |
+| REV-087 | 🟡 Major | Implementation Readiness | **Hazard**: The recursive `pnpm` build and test will need the Rust and `wasm` tools on every machine, which the design does not say (§2.1, §3.1). | Record the effect in §2.1, in what the hand-off notes tell Machine 1 and in their manual check. | | |
+| REV-088 | 🟢 Nit | Boundary, Codebase Details, Hostile Critic | **Hazard**: A restore keeps the memory banks stored during the discarded turn, so the staff remembers a turn that was undone (§2.3.4, §2.6.1). | Trade-off: say the banks are kept, restore them from the boundary save, or have the client write them again. | | |
+| REV-089 | 🟢 Nit | Boundary | **Hazard**: `importTurnBundle` does not say whether a bundle for a local side's turn is accepted (§2.2.9, §2.8). | State the rule: refuse it, or accept it and add a duty to ask the person to confirm. | | |
+| REV-090 | 🟢 Nit | Boundary | **Hazard**: An `init_match` or `shutdown` request through a borrowed handle still replaces or closes the person's match (§2.2.1, §2.3.1). | Say the guarantee covers only `free()` and add a duty, or let a borrowed handle refuse both requests. | | |
+| REV-091 | 🟢 Nit | Boundary | **Hazard**: INV-2 as worded cannot hold, since a local view rightly shows spotted enemy units, hex owners and other public data (§2.10). | Limit it to what is hidden and name the public data. | | |
+| REV-092 | 🟢 Nit | Boundary | **Hazard**: `ARCHITECTURAL_DIVERGENCE`: the type-only, build-time dependency on `llm_orchestrator` is in neither `sdd_depends_on` nor the departures of §1.2. | Add one sentence in §1.2 or §2.9.3 that names the edge. | | |
+| REV-093 | 🟢 Nit | Zoom-Out | **Hazard**: No target covers the most frequent render read, the one right after an order (G-3, G-4). | Add a third measure to G-3 and set its limit from trial 3 of §4.3.4. | | |
+| REV-094 | 🟢 Nit | Zoom-Out | **Hazard**: Promise-valued planner results serve a worker proxy that the orchestrator cannot use (§2.5.3). | Make `StandardAiPlanner` the two synchronous methods and keep only `currentPlanner` asynchronous. | | |
+| REV-095 | 🟢 Nit | Zoom-Out | **Hazard**: The replay cache counters of `MemoryStatisticsDto` have no consumer and put an internal cache into the versioned contract (§2.7.1). | Drop `replay_cache` or name its consumer. | | |
+| REV-096 | 🟢 Nit | Comprehension | **Hazard**: The state table does not say whether the two staff record writes work once the match has ended (§2.9.1). | Say so in both ended rows. | | |
+| REV-097 | 🟢 Nit | Comprehension | **Hazard**: `MatchStatusDto` does not say whose turn it is, so a loop of AI turns needs a second request after each one (§2.7.1). | Add the three turn fields, or say they are read with `get_state_summary`. | | |
+| REV-098 | 🟢 Nit | Comprehension | **Hazard**: A caller of `initWasm()` cannot tell whether it made the instance, and the owner of one made through the transport is unstated (§2.2.1, §2.9.4). | Keep the ownership rule and say who owns an instance the transport module made. | | |
+| REV-099 | 🟢 Nit | Comprehension | **Hazard**: A `wasmLocation` passed while an instance exists has no stated effect on it (§2.2.1). | Say that it applies only to instances made from then on. | | |
+| REV-100 | 🟢 Nit | Codebase Details | **Hazard**: A pack with a figure above JavaScript's safe range would load and then make `getScenarioReference` fail (§2.2.2, §2.7.1). | State one behavior: clamp the figure, or refuse the pack in `loadScenario`. | | |
+| REV-101 | 🟢 Nit | Hostile Critic | **Hazard**: An engine fault while `loadMatch` replays the draft has no stated outcome (§2.6.3). | Say that the load fails, the old match stays untouched and `discard_draft` is the next step. | | |
+| REV-102 | 🟢 Nit | Hostile Critic | **Hazard**: A seal that keeps failing makes `saveMatch` fail for good, and no duty covers it (§2.3.2). | Add a duty to offer the last outside save. | | |
+| REV-103 | 🟢 Nit | Hostile Critic | **Hazard**: It is unstated whether a forced fresh request retires the healthy instance before the new one is verified (§2.2.1). | Retire only after the new instance passes, and keep the current one when creation fails. | | |
+| REV-104 | 🟢 Nit | Hostile Critic | **Hazard**: What a forced call receives when it overlaps an ordinary creation is unstated (§2.2.1). | State it beside the rule that overlapping calls share one creation. | | |
+
+#### REV-071: Two parties can recover the same trap
+* **Scope**: §2.2.1 (retiring, transport module), §2.7.2, §2.9.4, §3.1, G-10. Builds on REV-003 and REV-013 and reverses neither.
+* **What's Wrong**: A typed call such as `getRenderData` traps. The client follows §2.9.4 and the person plays on. The orchestrator's handle stays on the dead instance, so its next request throws `InstanceDeadError`. The reviewers report that `recoverFromTrap` in `wasm_transport.ts` then calls `initWasm({ forceFreshInstance: true })`, which retires the client's restored instance, and `restoreSession` loads the last kept save. A whole turn can be lost without a second fault. G-10 tests only a trap that the transport meets itself. A related case: when the client forces a fresh instance while the old one is alive, the old handle throws `INSTANCE_FREED`, which the orchestrator does not retry, so that transport stays unusable.
+* **How to Fix**: Trade-off between two options. (a) A client duty: whenever the client replaces the instance, it shuts down the transport and creates a new one before the next staff turn. This needs no new mechanism. (b) In the transport module: a forced request from a stale handle, made while a newer instance is alive, returns a handle on that instance without retiring it, and `restoreSession` does not reload an open match. Option (b) does not reach the `INSTANCE_FREED` case, which starts no recovery. Add a check beside G-10: a typed method traps, the client restores and plays on, then the transport sends a request, and nothing is lost.
+
+#### REV-072: The save duty leaves the person's finished turn exposed
+* **Scope**: §2.6.1, §2.9.4, §3.1. Related to REV-013, whose suggested fix also named a save before a run of AI turns.
+* **What's Wrong**: The listed duty is a save at least at the start of every person's turn. A trap in the AI or staff turn that follows rewinds the person's whole finished turn.
+* **How to Fix**: Add the duty. The accepted rule that everything since the last save is lost stays as it is.
+
+#### REV-073: Late orders from a staff turn can reach another match
+* **Scope**: §2.2.1, §2.2.5, §2.2.8, §2.3.1.
+* **What's Wrong**: A staff turn spans many calls with long waits. A borrowed handle is tied to the instance and not to the match, and `apply_action`, `finish_stage2` and `end_turn` carry no match, turn or epoch identity. When a person loads a save during a wait, the late `end_turn` can close their open turn, and the hash chain records it as legitimate. Only the two planner methods check side, power and turn, and those can coincide.
+* **How to Fix**: Trade-off. (a) The handle refuses changing calls with a typed error once another caller has replaced or closed the match, or closed its turn, until it is renewed. (b) State that the bridge gives no such protection, and add a duty to abort and await the staff turn and shut down its transport first. Either way, test a `loadMatch` between two requests of a staff turn.
+
+#### REV-074: A stopped staff turn has no way forward
+* **Scope**: §2.3.4, §2.5.3, §2.6.3, §3.1. Related to REV-008, which stays.
+* **What's Wrong**: The reviewer reports that `failTurn` in `turn_memory.ts` poisons the transport for any failure after `beginStage2` except a recovered trap, so a transport can refuse a sound match after `turn_discarded`. It also reports that the strategic phase always starts with `beginStage2`, which only the start of a turn accepts. A retried staff turn, or a loaded draft from that point, then fails with `STAGE_VIOLATION` every time.
+* **How to Fix**: After a failed staff turn, create a new transport over the same instance. At a clean boundary the staff turn may be tried again within the limit of §2.3.4. With the turn still open, finish it with `playStandardAiTurn`, or load with `discard_draft`. Test a staff turn stopped after `begin_stage2`, and a save and load at that point.
+
+#### REV-075: A damaged draft is not detected
+* **Scope**: §2.6.2, §2.6.3, `LoadMatchReportDto`, G-6.
+* **What's Wrong**: `match_protocol` verifies the container, but the draft is checked only for `match_id` and `turn_seq`. A changed digit that still parses becomes another legal order and is applied and recorded. The reported `state_hash` has nothing to be compared with. The brief requires that accidental corruption of saves is detected.
+* **How to Fix**: Add a SHA-256 over the draft bytes, with `SAVE_FORMAT_INVALID` on a mismatch. Keep the state hash at the save in the draft and report whether it was reached. This guards against accidents only and is not protection against tampering.
+
+#### REV-076: A draft could close a turn
+* **Scope**: §2.6.3 step 4.
+* **What's Wrong**: The reviewer reports that the recorded step type has an `EndTurn` variant, and the design applies each draft step in order.
+* **How to Fix**: State the refusal and test it.
+
+#### REV-077: The replay cache budget has no bound and no consumer
+* **Scope**: `OpenReplayRequestDto`, `openReplayFromMatch`, `openReplayFromSave`, INV-6.
+* **What's Wrong**: Any `u32` is valid, which is the whole address space of the module, and the reviewer reports that `match_protocol` counts the budget in JSON bytes and not in real memory. No goal, client duty or planned screen sets it.
+* **How to Fix**: The recommendations differ. The Hostile Critic keeps the field and sets a maximum. Zoom-Out fixes the budget at 64 MiB and drops the request type, or asks for a named consumer. Dropping it would also remove one case of REV-060.
+
+#### REV-078: A large save can destroy the live match
+* **Scope**: `loadMatch`, `openReplayFromSave`, §2.9.1.
+* **What's Wrong**: The reviewer reports that `match_protocol` accepts save bodies up to 256 MiB uncompressed, almost five times the measured 54 MB. The new match or replay is built completely while the old one stays. `openReplayFromSave` is said not to touch the live match, yet it can destroy it.
+* **How to Fix**: Set the limit and name the error a larger file gets.
+
+#### REV-079: Peak memory has no figure
+* **Scope**: G-8, §4.3.4 item 2. Related to REV-016, which stays.
+* **What's Wrong**: G-8 judges memory only after short cycles of one AI round.
+* **How to Fix**: Add a figure for a whole-game live match with an open replay and a `loadMatch`.
+
+#### REV-080: INV-6 cannot cover memory exhaustion
+* **Scope**: INV-6, §2.9.4, §3.1.
+* **What's Wrong**: A failed allocation traps and destroys the live match, whatever the input.
+* **How to Fix**: Reword INV-6 and add the advice to the client duties.
+
+#### REV-081: The view epoch has two readings
+* **Scope**: §2.4.1, §2.3.4, `MatchStatusDto.view_epoch`, `ReplayStatusDto.view_epoch`.
+* **What's Wrong**: The epoch "starts at 1 in each instance" and rises with opened replays, which reads as one counter. The text then speaks of the epoch "of the source", which reads as one per slot. With one counter, opening a replay drops the live render cache and can make a client believe its turn was discarded. It is also unclear whether the first match has epoch 1 or 2.
+* **How to Fix**: For example: one instance counter, a slot takes its next value when filled or restarted, and replay operations never change the live value.
+
+#### REV-082: Unreadable standing orders have one rule for one method only
+* **Scope**: §2.5.1 point 1, §2.5.2 request fields, `INVALID_REQUEST`.
+* **What's Wrong**: The lenient rule contradicts the general rule on unknown fields without being named as an exception. If the planners follow the general rule, the ready policy gets a throw, holds the theaters and tells nobody why. If they follow the lenient rule, High Command orders are dropped silently.
+* **How to Fix**: State one rule in §2.5 and type the field so that any leniency is visible.
+
+#### REV-083: One type name for two shapes
+* **Scope**: §2.2.1, §2.9.3.
+* **What's Wrong**: An export under the wrong name loses the typed methods or promises methods that the handle lacks.
+* **How to Fix**: For example, name the handle `WasmBridgeTransportHandle` and say that `WasmBridgeInstance` extends it.
+
+#### REV-084: The player is not told that a turn was lost
+* **Scope**: §2.3.4, §2.7.2, §3.1. Does not reopen REV-025, which covers the developer's `message`.
+* **What's Wrong**: `turn_discarded` and `match_closed` are flags, and through the envelope they are inferred from `getMatchStatus()`. Text chosen by `ENGINE_ERROR` cannot say that this turn's orders are gone or that a save must be loaded.
+* **How to Fix**: Add both duties. An example is enough, such as "Your orders for this turn were lost. The match is back at the start of the turn."
+
+#### REV-085: The player is not told that a load dropped orders
+* **Scope**: `LoadMatchReportDto`, §3.1.
+* **What's Wrong**: A player can go on without knowing that `draft_steps_dropped` or `draft_records_dropped` was not zero.
+* **How to Fix**: Add the duty.
+
+#### REV-086: The web wrapper's safety rules are never checked
+* **Scope**: §4.1 web wrapper row, INV-8, INV-9, INV-12, §4.3.1, §4.3.3.
+* **What's Wrong**: The wrapper tests run on `dist/nodejs`. The web wrapper is a separate entry whose only tier is `probe`, and its browser row names one life-cycle check, `free()` then a fresh instance. The trial of §4.3.4 uses a scratch build and not the finished wrapper.
+* **How to Fix**: Add the three outcomes to the browser row, with the restored state hash equal to the saved one. The simulated exception accepted in REV-014 is enough, so the package needs no trapping export.
+
+#### REV-087: The workspace build gains required tools
+* **Scope**: §2.1, §2.9.3, §3.1, §4.3.3.
+* **What's Wrong**: `pnpm -r run build` now runs `wasm-pack`, so it needs the tools of §2.9.3 and a matching `wasm-bindgen-cli`, also on a machine that does not build this cut.
+* **How to Fix**: Add a row to §2.1 and carry it into the hand-off notes.
+
+#### REV-088: Staff memory outlives the discarded turn
+* **Scope**: §2.3.4, §2.2.11, §2.6.1. Related to REV-010, whose suggested fix asked to say whether such a bank is kept.
+* **What's Wrong**: The reviewers report that `recover_last_clean_turn` clears pending steps and unsealed dispatches but leaves `memory_envelopes`. The bank enters the next boundary save and can reach later prompts. One reviewer adds that older dispatches evicted from the window of 256 are not brought back.
+* **How to Fix**: The recommendations differ: state that banks are kept; restore from the boundary save when one exists; or have the client or orchestrator write the boundary's banks again.
+
+#### REV-089: Import of a local side's turn is undefined
+* **Scope**: §2.2.9, §2.8. Related to REV-005, whose suggested fix asked the same.
+* **What's Wrong**: A person who picks a wrong file at the start of their own turn could have that turn played and closed.
+* **How to Fix**: State the rule. Accepting it may be wanted to rebuild a match from bundles.
+
+#### REV-090: A borrowed handle can still end the match
+* **Scope**: §2.2.1, §2.3.1.
+* **What's Wrong**: `handleRequest` passes everything through, and `init_match` also makes all playable sides local. The orchestrator's `transport.shutdown()` does not send `shutdown` today.
+* **How to Fix**: Either option in the table.
+
+#### REV-091: INV-2 is too strict to test
+* **Scope**: §2.10 INV-2. Related to REV-007, which stays.
+* **What's Wrong**: Read literally, spotted enemy units, hex owners and the role topology of `get_state_summary` break it.
+* **How to Fix**: Name hex owners, victory points, role topology and scenario reference data as public.
+
+#### REV-092: A dependency edge is not declared
+* **Scope**: Front matter, §1.2 item 3, §2.5.3, §2.9.3. The declarations of REV-002 stay.
+* **What's Wrong**: Neither the brief's graph nor `sdd_depends_on` shows the edge to `llm_orchestrator`.
+* **How to Fix**: Name it as a build-time and type-only edge outside the cut graph. The build order itself is REV-106.
+
+#### REV-093: The common render read has no target
+* **Scope**: G-3, G-4, §2.4.2.
+* **What's Wrong**: G-3 measures nothing held and nothing changed. The read after one order also refreshes visibility over the whole map, and G-4 stops before the redraw. The choice about `FowDelta` in §3.3 then rests on the wrong cases.
+* **How to Fix**: Measure time and JSON size after one ground move with the earlier chunks held.
+
+#### REV-094: An asynchronous planner has no user
+* **Scope**: §2.5.3, `StandardAiPlanner`.
+* **What's Wrong**: §2.9.2 places the orchestrator in the instance's thread, so the proxy case adds a second contract to type and test.
+* **How to Fix**: Delete the proxy sentence. The type can be widened later without breaking callers.
+
+#### REV-095: Replay cache counters are unused
+* **Scope**: `MemoryStatisticsDto.replay_cache`, §2.7.1.
+* **What's Wrong**: G-8 needs only `linear_memory_pages`.
+* **How to Fix**: Either option in the table. `boundary_save_bytes` is not affected.
+
+#### REV-096: Staff writes after the end
+* **Scope**: §2.9.1 rows "Ended, not sealed" and "Match ended".
+* **What's Wrong**: Neither write lists `MATCH_ENDED`, and the reviewer reports that `match_protocol` accepts records after a sealed victory. The column names neither.
+* **How to Fix**: State it in both rows.
+
+#### REV-097: The live status omits the turn
+* **Scope**: `MatchStatusDto`, §2.2.5.
+* **What's Wrong**: `ReplayStatusDto` has `turn`, `active_side` and `active_power`, and the live status has none.
+* **How to Fix**: Either option in the table.
+
+#### REV-098: Ownership is not visible
+* **Scope**: §2.2.1, §2.9.4. Keeps the rule of REV-003.
+* **What's Wrong**: After the orchestrator's recovery the fresh instance was made through the transport, so by the current rule the client may not free it.
+* **How to Fix**: Name the owner of such an instance.
+
+#### REV-099: Location of the `.wasm` for an existing instance
+* **Scope**: §2.2.1 `wasmLocation`.
+* **What's Wrong**: A call that returns the current instance ignores or applies the location; the text does not say.
+* **How to Fix**: One sentence.
+
+#### REV-100: Large scenario figures
+* **Scope**: `ScenarioReferenceDto` cost fields.
+* **What's Wrong**: The reviewer reports that the validator checks only the sign, and found no upper check in `scenario_schema` or the scenario builder.
+* **How to Fix**: Choose the behavior and test it.
+
+#### REV-101: A fault during draft replay
+* **Scope**: §2.6.3 steps 4 and 5, §2.3.4.
+* **What's Wrong**: It is unclear whether the load fails or returns the boundary without the draft, and which match `turn_discarded` would describe.
+* **How to Fix**: State it as in the table.
+
+#### REV-102: A finished match that cannot be saved
+* **Scope**: §2.3.2, §2.3.3, §2.6.2. Keeps REV-011 and REV-021.
+* **What's Wrong**: `saveMatch` retries the seal first, and a key conflict fails on every retry. The reviewer rates this unlikely in this release.
+* **How to Fix**: Add the duty.
+
+#### REV-103: Order of creation and retirement
+* **Scope**: §2.2.1.
+* **What's Wrong**: If the former instance is retired first, a failed fetch destroys a healthy match.
+* **How to Fix**: State the order.
+
+#### REV-104: Overlapping forced calls
+* **Scope**: §2.2.1.
+* **What's Wrong**: "Calls that overlap share one creation" has no exception for `forceFreshInstance`.
+* **How to Fix**: State what the forced call receives.
+
+### Table 2: Implementation Deferrals ([DEFERRED_TO_IMPLEMENTATION])
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-105 | 🟢 Nit | Codebase Details | **Hazard**: `[DEFERRED_TO_IMPLEMENTATION]` The test dependencies for the hash check are not named (§2.1, §4.3.1, G-9). | Add `europe_atlantic_harness` and `wasm-bindgen-test` as development dependencies. | | |
+| REV-106 | 🟢 Nit | Codebase Details, Boundary | **Hazard**: `[DEFERRED_TO_IMPLEMENTATION]` The two packages name each other, so `pnpm` may not build the orchestrator first (§2.9.3, G-11). | Check the order from empty `dist/` folders and order the build explicitly if needed. | | |
+| REV-107 | 🟢 Nit | Codebase Details | **Hazard**: `[DEFERRED_TO_IMPLEMENTATION]` The files served to the browser trial omit the runtime import of `@open-hex/protocol-types` (§4.3.3). | Serve that package's output and map its name with an import map. | | |
+| REV-108 | 🟢 Nit | Implementation Readiness | **Hazard**: `[DEFERRED_TO_IMPLEMENTATION]` The workspace build has no stated behavior when a new tool is missing (§2.1). | Fail with a message naming the missing tool and version, and keep other packages buildable through a filter. | | |
+
+#### REV-105: Test dependencies
+* **Scope**: §2.1 dependency paragraph, §4.3.1.
+* **What's Wrong**: The recorded hash and the embedded pack are in `europe_atlantic_harness::recorded`, and `wasm32` tests need `wasm-bindgen-test`. A copied hash would drift.
+* **How to Fix**: Follow the attribute pattern of `crates/europe_atlantic_harness/tests/ai_hash_parity.rs`.
+
+#### REV-106: Build order with a dependency cycle
+* **Scope**: §2.5.3, §2.9.3, G-11.
+* **What's Wrong**: The orchestrator already names the bridge as an optional peer. Neither reviewer could verify how `pnpm` orders the two.
+* **How to Fix**: Check both the filtered command and `pnpm -r run build`.
+
+#### REV-107: Trial page imports
+* **Scope**: §2.2.1 version check, §4.3.3 safety boundary.
+* **What's Wrong**: Without a bundler the page also needs `packages/protocol-types/dist/`.
+* **How to Fix**: Add it to the served scratch copy.
+
+#### REV-108: Missing tools
+* **Scope**: §2.1, §2.9.3. The declaration of the effect itself is REV-087.
+* **What's Wrong**: A failed build of unrelated packages would be the first sign.
+* **How to Fix**: Check the tools at the start of the build script.
+
+### Table 3: Relitigation Findings
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+
+### Table 4: Minor Formatting & Mechanical Quality
+
+| ID | Severity | Contributing Lenses | Hazard Summary & Scope | Safeguard / Target Proposal | Disposition | Resolution / Invariant |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| REV-109 | 🟡 Major | Conciseness | **Hazard**: The G-10 test procedure is written out twice and the two copies already differ (§1.3, §4.3.1). | Keep the pass criteria in G-10 and the mechanics in §4.3.1. | | |
+| REV-110 | 🟢 Nit | Conciseness | **Hazard**: The Node row restates the cycle counts of G-8 (§4.3.3). | Replace the sentence with one that names both measures. | | |
+| REV-111 | 🟢 Nit | Conciseness | **Hazard**: What a dead, freed or retired instance throws is spelled out three times (§2.2.1, §2.2.2, §2.7.2). | Let §2.7.2 own the rule and refer to it from the other two. | | |
+| REV-112 | 🟢 Nit | Conciseness | **Hazard**: The repeat rule of `planTheaterFallback` is stated in full twice (§2.2.7, §2.5.2). | Keep the warning that it changes the match in the row and refer to §2.5.2 for repeats. | | |
+| REV-113 | 🟢 Nit | Conciseness | **Hazard**: The last paragraph of §2.5.3 repeats §2.1 and §2.9.3. | Delete it and move its run-time statement and citation to §2.9.3. | | |
+| REV-114 | 🟢 Nit | Conciseness | **Hazard**: The five reasons against plain reuse of the host preview rules given just below (§2.3.1). | Fold the bullets into one sentence that keeps all five reasons. | | |
+| REV-115 | 🟢 Nit | Conciseness | **Hazard**: The reason why render data is its own type appears twice (§1.2, §2.4.2). | Shorten the §2.4.2 sentence to a reference. | | |
+| REV-116 | 🟢 Nit | Conciseness | **Hazard**: The `cargo tree` sentence of §2.9.3 repeats INV-13 and §4.3.1. | Delete it. | | |
+| REV-117 | 🟢 Nit | Comprehension | **Hazard**: Several planner terms, such as theater, garrison action, High Command and step, are not defined (§1.4, §2.5.2). | Add short entries to §1.4, name the three planners and say once that directives are the standing orders. | | |
+| REV-118 | 🟢 Nit | Comprehension | **Hazard**: The sentence on `prior_standing_orders` in §2.5.3 reads as if the orchestrator sets that field. | Start it with what the policy sends in that field. | | |
+| REV-119 | 🟢 Nit | Comprehension | **Hazard**: The Node row of §2.11 puts an end-of-life date in the "Used" column. | Move the date into a sentence under the table. | | |
+
+#### REV-109: G-10 is written twice
+* **Scope**: §1.3 row G-10, last paragraph of §4.3.1. Keeps what REV-001, REV-014 and REV-037 put there.
+* **What's Wrong**: Only §4.3.1 says how `restoreSession` reaches the instance, and the long cell hides the pass criteria.
+* **How to Fix**: State in the cell the outcomes only: a power turn with an unchanged orchestrator, recovery with the saved state hash, Standard AI orders after a failed model call, and records that read back equal.
+
+#### REV-110: Cycle procedure repeated
+* **Scope**: §4.3.3 row "The story of G-1 in Node".
+* **What's Wrong**: The last sentence restates G-8.
+* **How to Fix**: "It also runs both cycle measures of G-8 and prints the memory figure at each compared cycle."
+
+#### REV-111: Throw rules repeated
+* **Scope**: §2.2.1 "Retiring", §2.2.2 "Errors", §2.7.2.
+* **What's Wrong**: Three copies can drift.
+* **How to Fix**: Keep §2.2.2 in agreement with §2.7.2, as REV-020 requires.
+
+#### REV-112: Repeat rule stated twice
+* **Scope**: §2.2.7 row, §2.5.2. Keeps the warning of REV-022.
+* **What's Wrong**: The row repeats the whole rule.
+* **How to Fix**: "Idempotent per theater and power turn (§2.5.2)."
+
+#### REV-113: Dependency paragraph
+* **Scope**: §2.5.3.
+* **What's Wrong**: The peer dependency, the types-only import and the build order are given elsewhere.
+* **How to Fix**: Move "neither package needs the other at run time (RSK-090)" to §2.9.3.
+
+#### REV-114: Host reuse bullets
+* **Scope**: §2.3.1.
+* **What's Wrong**: Most bullets reappear in the request table and §2.3.2.
+* **How to Fix**: Keep the lost action count of the strategic stage among the reasons, since REV-054 relies on it.
+
+#### REV-115: `RenderSlice` reason
+* **Scope**: §2.4.2 after the `RenderDataDto` table.
+* **What's Wrong**: §1.2 item 3 already gives it.
+* **How to Fix**: "Its parts are the existing generated types (§1.2)."
+
+#### REV-116: Code generator sentence
+* **Scope**: §2.9.3 bullets.
+* **What's Wrong**: The invariant and the command row already hold it.
+* **How to Fix**: Delete the sentence.
+
+#### REV-117: Undefined planner terms
+* **Scope**: §1.4, §2.5.2. Related to REV-027, whose finding listed several of these terms while its recorded resolution defines only the stages and the Stage 2 view.
+* **What's Wrong**: "Standing orders", "directives" and "directive plan" appear to mean one thing, and the three planners are never listed together.
+* **How to Fix**: The planners are the strategic, directive and theater planners.
+
+#### REV-118: Hard sentence in §2.5.3
+* **Scope**: §2.5.3, paragraph on standing orders.
+* **What's Wrong**: The subject of "passes" is easy to misread.
+* **How to Fix**: "As `prior_standing_orders`, the policy sends the standing orders that the orchestrator gives it."
+
+#### REV-119: Date in the wrong column
+* **Scope**: §2.11 table. Keeps the record of REV-039.
+* **What's Wrong**: "Used" holds versions elsewhere.
+* **How to Fix**: Move the date.
+
+### Clean Architectural Passes
+
+* **Operability:** 🟢 PASS: Fast-Pass (Operability review omitted for non-containerized plan/module).
+* **Macro feasibility (Zoom-Out):** The architecture is feasible and addresses §1. No external version is shut down, `wasm-pack` 0.15.2 is the latest, and no platform feature makes the cut redundant. By reading only, a host built per call over the recording engine looks possible.
+* **Boundaries (Boundary):** No silent archetype downgrade, and the trusted-mods, trusted-peer and no-hardening ceilings of the brief are respected.
+* **Codebase grounding (Codebase Details):** The upstream names and types it checked match the repository, and the `match_protocol`, `tactical_executor`, `standard_ai` and `fog_of_war` calls exist with usable signatures.
+* **Comprehension:** The design defines no scheduled job, and no new departure from the brief was found in the parts read.
+* **Resilience (Hostile Critic):** Replay moves keep revisions monotonic, an ordinary refused `end_turn` leaves the turn unchanged, the unchanged orchestrator stops on other engine errors, and unmeasured targets are labelled.
+* **Readiness (Implementation Readiness):** No walking skeleton is required, every §4.1 row is unchecked and listed once, every G and INV identifier has a coverage row, the recorded hash of G-9 exists and `Eval Scope: None` is right.
+* **Text economy (Conciseness):** No embedded implementation code and no sprawling defensive matrix; the method, DTO and error tables are boundary contracts that should stay.
