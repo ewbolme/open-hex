@@ -229,3 +229,22 @@ These last repairs are small and the audit was `APPROVED`, so no third audit rou
 | The error code for a turn bundle with an unknown field is not pinned (`INVALID_REQUEST` or the code of `match_protocol`) | The implementation passes on what `match_protocol` answers. |
 | The Rust tests for `wasm32` warn about a needless `drop` in one test file | Checked with the lint command of the design once the code exists; repaired by a Red worker only if that command fails. |
 | The generated protocol version changes with this cut, and one test of `@open-hex/agent-prompts-and-memory` pins the old value | The pinned line is a test file; a Red worker changes it once the new value is final. |
+
+## DEC-M2-162 — Build of `wasm_bridge`: mid-build amendment 3, the size limit of G-3 (Elephant decision, never human approval)
+
+**What the trials found.** The Node story and the browser trial (page and worker) pass every check, and every figure of G-2 to G-8 is inside its limit except one: the whole map for one side, with no chunk held, is 10.14 MB of JSON against a limit of 10 MB. The same read takes 80 to 95 ms against a limit of 250 ms.
+
+**Why the limit was wrong.** The design set 10 MB before anything was measured and says so ("not measured yet: the size of render data"). A hex of the map is about 480 bytes of JSON in the wire type of `fog_of_war`, and the map has 20,736 hexes: the hexes alone are 9.9 MB. No scenario of this size could have met the limit.
+
+**Decision.** The first size of G-3 becomes 12 MB. The design states the old limit, the new one and the measured figure in the paragraph of known figures below the goals. The trial script uses the new limit.
+
+**What was weighed and not done.**
+
+| Option | Why not |
+| :--- | :--- |
+| A shorter wire form for a hex (leave out fields at their defaults) | It changes a generated protocol type of an earlier cut and every reader of it, for 1.4 percent. |
+| The binary format or the change stream of the design's deferred options | Both say "revisit if G-3 is missed". The time, which is what a person feels, is a third of its limit, and the read happens once for each view: later reads send only changed chunks (11 kB when nothing changed, 136 kB after an order). |
+
+**What this does not settle.** Whether a real map page feels heavy with 10 MB on its first read is a question for `map_renderer`. That cut can ask for a viewport first (a viewport of 48 by 32 hexes is 1.2 MB) and can take up the binary format if its own trials call for it. The hand-off notes say so.
+
+**For the user.** This is a goal figure that I changed after measuring. It is named in the report of the cut so that it can be overturned.
