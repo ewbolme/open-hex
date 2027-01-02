@@ -233,6 +233,17 @@ fn contains_boundary_key_prefix(lowered: &str) -> bool {
     false
 }
 
+/// Scans free text for credentials with the rules that a staff dispatch's text must pass
+/// (`CINV-3`), so that a caller which shortens a text can refuse the whole text first.
+///
+/// # Errors
+///
+/// Returns [`MatchProtocolErrorCode::CredentialRejected`] when `text` holds a forbidden URL
+/// scheme, query secret, auth header, API-key prefix or `userinfo@` form.
+pub fn scan_text_for_credentials(text: &str) -> Result<(), MatchProtocolError> {
+    scan_string_value(text)
+}
+
 /// Scans one decoded UTF-8 string value against all `CINV-3` URL, query-secret, auth-header,
 /// API-key prefix, and `userinfo@` rules.
 pub(crate) fn scan_string_value(value: &str) -> Result<(), MatchProtocolError> {

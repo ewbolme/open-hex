@@ -31,6 +31,7 @@ mod wire;
 
 pub use error::{MatchProtocolError, MatchProtocolErrorCode};
 pub use replay::ReplaySession;
+pub use scanner::scan_text_for_credentials;
 pub use session::{MatchSession, RecordingSimulationEngine};
 pub use wire::{
     CommittedTurnRecord, DispatchProvenance, ImportBundleOutcome, PbemTurnBundle,
