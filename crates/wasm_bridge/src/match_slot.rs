@@ -1,10 +1,10 @@
 //! The match slot: one recorded live match with the sides played on this host.
 
 use fog_of_war::TurnExecutionStage;
-use match_protocol::{MatchSession, ProtocolReplayStep};
+use match_protocol::{MatchProtocolError, MatchSession, ProtocolReplayStep};
 use scenario_schema::SideId;
-use sim_core::SafeI64;
-use tactical_executor::MatchSeedHex;
+use sim_core::{DigestHex, SafeI64};
+use tactical_executor::{EndTurnWireResult, MatchSeedHex};
 
 use crate::BridgeError;
 use crate::dto::live_match::{MatchStatusDto, VictoryPointsDto};
@@ -70,6 +70,30 @@ impl LiveMatch {
         format!("turn-{}", self.session.current_turn_seq().saturating_add(1))
     }
 
+    /// Ends the open turn with the bridge's key and forgets the turn's fallback plans; returns
+    /// the result in its wire form, with the state hash after the turn.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of `match_protocol`; the turn is then still open.
+    pub(crate) fn end_turn(&mut self) -> Result<EndTurnWireResult, MatchProtocolError> {
+        let turn_key = self.turn_key();
+        let (result, _turn_bundle) = self.session.end_turn(turn_key)?;
+        self.fallback_plans = None;
+        Ok(EndTurnWireResult {
+            completed_turn: result.completed_turn,
+            completed_power: result.completed_power,
+            completed_side_id: result.completed_side_id,
+            transient_reveals_cleared: result.transient_reveals_cleared,
+            turn_event_log: result.turn_event_log,
+            combat_reports: result.combat_reports,
+            next_turn: result.next_turn,
+            next_active_side: result.next_active_side,
+            next_active_power: result.next_active_power,
+            state_hash: DigestHex(self.session.state_hash().0),
+        })
+    }
+
     /// Closes the open turn of a match that was won inside it; does nothing otherwise.
     ///
     /// # Errors
@@ -126,7 +150,9 @@ impl LiveMatch {
         }
     }
 
-    /// Reads the victory points; none during the strategic stage, when the engine gives none.
+    /// Reads the victory points; none during the strategic stage, when the engine gives none,
+    /// and none when the engine refuses the read or a total does not fit the wire's safe integer
+    /// (neither is reachable in a sound match).
     fn victory_points(&self) -> Option<VictoryPointsDto> {
         if self.session.stage() == TurnExecutionStage::Stage2Strategic {
             return None;

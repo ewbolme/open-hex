@@ -14,7 +14,6 @@ use crate::bridge_error::{MATCH_CLOSED_MESSAGE, TURN_DISCARDED_MESSAGE};
 use crate::match_methods::default_match_id;
 use crate::match_slot::LiveMatch;
 use crate::scenario_slot::ScenarioSlot;
-use crate::standard_ai_turn::end_turn_wire_result;
 
 /// The answer when even an error cannot be written as JSON, which no value of the wire types does.
 const UNWRITABLE_ANSWER: &str = r#"{"kind":"error","error":{"code":"ENGINE_ERROR","validation_error":null,"fow_error_code":null,"message":"the answer could not be written as JSON"}}"#;
@@ -305,14 +304,8 @@ fn end_turn(live_match: &mut LiveMatch) -> EngineTransportResponse {
             "the turn is in the strategic stage; send finish_stage2 first",
         );
     }
-    let turn_key = live_match.turn_key();
-    match live_match.session.end_turn(turn_key) {
-        Ok((result, _turn_bundle)) => {
-            live_match.fallback_plans = None;
-            EngineTransportResponse::TurnEnded {
-                result: end_turn_wire_result(live_match, result),
-            }
-        }
+    match live_match.end_turn() {
+        Ok(result) => EngineTransportResponse::TurnEnded { result },
         Err(_) => envelope_error(
             EngineTransportErrorCode::EngineError,
             None,

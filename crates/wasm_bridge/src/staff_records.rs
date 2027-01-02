@@ -1,7 +1,10 @@
 //! The dispatches and memory banks of a language-model staff, kept in the match (design
 //! §2.2.11).
 
-use match_protocol::{MAX_DISPATCH_TEXT_BYTES, StaffDispatchRecord};
+use match_protocol::{
+    MAX_DISPATCH_TEXT_BYTES, MAX_PBEM_BUNDLE_BYTES, MatchSession, StaffDispatchRecord,
+    scan_text_for_credentials,
+};
 use scenario_schema::{MajorPowerId, SideId};
 use sim_core::{MemoryBankKind, MemoryEnvelope};
 
@@ -20,19 +23,23 @@ const MEMORY_BANK_KINDS: [MemoryBankKind; 2] = [MemoryBankKind::Intel, MemoryBan
 
 impl BridgeCore {
     /// Stores one dispatch of a local side from a `StaffDispatchRequestDto`. The bridge assigns
-    /// its number, its turn and its round, and cuts a summary that is too long.
+    /// its number, its turn and its round, and cuts a summary that is too long. The whole
+    /// summary is scanned for credentials before it is cut, so that the cut hides none.
     ///
     /// # Errors
     ///
     /// `INVALID_REQUEST` for a malformed request and for a power that has had no turn;
     /// `MATCH_NOT_OPEN`; `SIDE_NOT_LOCAL`; `MATCH_PROTOCOL_ERROR` when `match_protocol`
-    /// refuses the dispatch.
+    /// refuses the dispatch, with `CREDENTIAL_REJECTED` for a credential anywhere in the
+    /// summary.
     pub fn record_staff_dispatch(&mut self, request_json: &str) -> Result<(), BridgeError> {
         let request: StaffDispatchRequestDto = parse_request(request_json)?;
         self.local_match_of(&request.side_id)?;
         let playable_sides = self.scenario()?.playable_sides();
         let live_match = self.live_match_mut()?;
         let (turn_seq, campaign_turn) = dispatch_turn(live_match, &request.major_power_id)?;
+        scan_text_for_credentials(&request.summary_text)
+            .map_err(|error| BridgeError::match_protocol(&error))?;
         let dispatch = StaffDispatchRecord {
             sequence: next_dispatch_sequence(live_match, &playable_sides),
             turn_seq,
@@ -53,7 +60,8 @@ impl BridgeCore {
     ///
     /// # Errors
     ///
-    /// `INVALID_REQUEST` for a malformed side identifier or memory bank; `MATCH_NOT_OPEN`;
+    /// `INVALID_REQUEST` for a malformed side identifier or memory bank, and for a bank whose
+    /// text is over 16 MiB, which is refused before it is read; `MATCH_NOT_OPEN`;
     /// `SIDE_NOT_LOCAL`; `MATCH_PROTOCOL_ERROR` when `match_protocol` refuses the bank.
     pub fn set_memory_envelope(
         &mut self,
@@ -61,6 +69,11 @@ impl BridgeCore {
         memory_bank_json: &str,
     ) -> Result<(), BridgeError> {
         let side_id = parse_side_id(side_id)?;
+        if memory_bank_json.len() > MAX_PBEM_BUNDLE_BYTES {
+            return Err(BridgeError::invalid_request(
+                "the memory bank is over 16 MiB",
+            ));
+        }
         let memory_bank: MemoryEnvelope = parse_request(memory_bank_json)?;
         self.local_match_of(&side_id)?;
         let session = &mut self.live_match_mut()?.session;
@@ -119,6 +132,10 @@ impl BridgeCore {
     }
 
     /// Reads the newest memory banks of one side of the live match, in reading order.
+    ///
+    /// # Errors
+    ///
+    /// `SCENARIO_NOT_LOADED`; `MATCH_PROTOCOL_ERROR` when `match_protocol` refuses a read.
     fn live_memory_banks(
         &self,
         live_match: &LiveMatch,
@@ -130,7 +147,8 @@ impl BridgeCore {
                 let stored = live_match
                     .session
                     .memory_envelope(side_id, major_power_id, bank_kind);
-                if let Ok(Some(memory_bank)) = stored {
+                let stored = stored.map_err(|error| BridgeError::match_protocol(&error))?;
+                if let Some(memory_bank) = stored {
                     side_banks.push(memory_bank.clone());
                 }
             }
@@ -159,12 +177,20 @@ fn dispatch_records(stored_dispatches: Vec<&StaffDispatchRecord>) -> Vec<StaffDi
         .collect()
 }
 
+/// Reads the stored dispatches of every playable side, side by side.
+pub(crate) fn stored_dispatches<'session>(
+    session: &'session MatchSession,
+    playable_sides: &'session [SideId],
+) -> impl Iterator<Item = &'session StaffDispatchRecord> {
+    playable_sides
+        .iter()
+        .flat_map(|side_id| session.staff_dispatches_for_side(side_id))
+}
+
 /// Returns the number of the next dispatch: one more than that of the last stored one.
 fn next_dispatch_sequence(live_match: &LiveMatch, playable_sides: &[SideId]) -> u32 {
-    let stored_dispatches = playable_sides
-        .iter()
-        .flat_map(|side_id| live_match.session.staff_dispatches_for_side(side_id));
-    let last_sequence = stored_dispatches.map(|dispatch| dispatch.sequence).max();
+    let stored = stored_dispatches(&live_match.session, playable_sides);
+    let last_sequence = stored.map(|dispatch| dispatch.sequence).max();
     last_sequence.unwrap_or(0).saturating_add(1)
 }
 

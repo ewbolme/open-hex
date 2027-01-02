@@ -40,6 +40,7 @@ mod scenario_methods;
 mod scenario_slot;
 mod staff_records;
 mod standard_ai_turn;
+mod step_effects;
 mod turn_bundles;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod unit_tests;

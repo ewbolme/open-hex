@@ -75,11 +75,9 @@ impl BridgeError {
         bridge_error
     }
 
-    /// Creates `ENGINE_ERROR`, with the engine's code when it named one.
-    pub(crate) fn engine(code: Option<FowErrorCode>) -> Self {
-        let mut bridge_error = Self::new(BridgeErrorCode::EngineError);
-        bridge_error.details.fow_error_code = code;
-        bridge_error
+    /// Creates `ENGINE_ERROR` for an engine fault that named no code.
+    pub(crate) fn engine() -> Self {
+        Self::new(BridgeErrorCode::EngineError)
     }
 
     /// Creates `MATCH_PROTOCOL_ERROR` with the code of `match_protocol`'s refusal.

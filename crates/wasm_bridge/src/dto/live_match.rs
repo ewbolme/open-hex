@@ -2,7 +2,7 @@
 
 use fog_of_war::TurnExecutionStage;
 use scenario_schema::{MajorPowerId, PlayableSide, SideId};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sim_core::{DigestHex, SafeI64};
 use tactical_executor::MatchSeedHex;
 
@@ -79,9 +79,17 @@ pub struct LoadMatchRequestDto {
     /// The sides played on this host.
     pub local_sides: Vec<SideId>,
     /// Start at the clean boundary and drop the orders of the open turn.
-    #[serde(default)]
+    // The doc comment above is part of the generated schema, so it says nothing of `null`.
+    #[serde(default, deserialize_with = "absent_or_null_as_false")]
     #[cfg_attr(feature = "codegen", ts(optional, as = "Option<bool>"))]
     pub discard_draft: bool,
+}
+
+/// Reads an optional flag: absent, `null` and `false` mean the same (design §2.2.2).
+fn absent_or_null_as_false<'de, Source: Deserializer<'de>>(
+    source: Source,
+) -> Result<bool, Source::Error> {
+    Ok(Option::<bool>::deserialize(source)?.unwrap_or(false))
 }
 
 /// `LoadMatchReportDto` of design §2.7.1.

@@ -15,6 +15,8 @@ use crate::request_json::{parse_request, to_json};
 use crate::save_file::{
     DraftSection, SaveFileParts, TurnDraft, check_save_file_size, join_save_file, split_save_file,
 };
+use crate::staff_records::stored_dispatches;
+use crate::step_effects::{EffectTally, apply_if_valid};
 
 /// What replaying the draft of a save did to the session being loaded.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -117,12 +119,10 @@ impl BridgeCore {
 /// Builds the draft of the open turn: its steps and the dispatches the container leaves out.
 fn open_turn_draft(session: &MatchSession, playable_sides: &[SideId]) -> TurnDraft {
     let boundary_turn_seq = session.current_turn_seq();
-    let dispatches_by_side = playable_sides
-        .iter()
-        .flat_map(|side_id| session.staff_dispatches_for_side(side_id));
-    let mut stored_dispatches: Vec<&StaffDispatchRecord> = dispatches_by_side.collect();
-    stored_dispatches.sort_by_key(|dispatch| dispatch.sequence);
-    let left_out_of_the_container = stored_dispatches
+    let mut dispatches_in_order: Vec<&StaffDispatchRecord> =
+        stored_dispatches(session, playable_sides).collect();
+    dispatches_in_order.sort_by_key(|dispatch| dispatch.sequence);
+    let left_out_of_the_container = dispatches_in_order
         .into_iter()
         .skip_while(|dispatch| dispatch.turn_seq <= boundary_turn_seq);
     TurnDraft {
@@ -156,16 +156,15 @@ fn replay_draft(
     if !request.local_sides.contains(session.active_side_id()) {
         return Err(BridgeError::new(BridgeErrorCode::SideNotLocal));
     }
-    let mut draft_replay = DraftReplay::default();
+    let mut step_tally = EffectTally::default();
     for step in turn_draft.steps {
-        let took_effect = replay_step(session, step)?;
-        let step_count = if took_effect {
-            &mut draft_replay.steps_applied
-        } else {
-            &mut draft_replay.steps_dropped
-        };
-        *step_count = step_count.saturating_add(1);
+        step_tally.count(replay_step(session, step)?);
     }
+    let mut draft_replay = DraftReplay {
+        steps_applied: step_tally.took_effect,
+        steps_dropped: step_tally.without_effect,
+        ..DraftReplay::default()
+    };
     draft_replay.records_dropped = store_draft_dispatches(session, turn_draft.staff_dispatches);
     draft_replay.state_hash_matches = session.state_hash() == turn_draft.state_hash;
     Ok(draft_replay)
@@ -197,9 +196,7 @@ fn replay_step(session: &mut MatchSession, step: ProtocolReplayStep) -> Result<b
     let took_effect = match step {
         ProtocolReplayStep::BeginStage2 {} => session.begin_stage2().is_ok(),
         ProtocolReplayStep::FinishStage2 {} => session.finish_stage2().is_ok(),
-        ProtocolReplayStep::ApplyAction { action } => {
-            session.validate_action(&action).is_ok() && session.apply_action(&action).is_ok()
-        }
+        ProtocolReplayStep::ApplyAction { action } => apply_if_valid(session, &action),
         ProtocolReplayStep::EndTurn {} => false,
     };
     if session.is_poisoned() {

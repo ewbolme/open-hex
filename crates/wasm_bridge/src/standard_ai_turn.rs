@@ -1,9 +1,8 @@
 //! A whole power turn of the Standard AI, which always leaves the match without a turn that
 //! still takes orders (design §2.5.1).
 
-use fog_of_war::{EndTurnResult, TurnExecutionStage};
+use fog_of_war::TurnExecutionStage;
 use scenario_schema::{MajorPowerId, SideId};
-use sim_core::DigestHex;
 use standard_ai::{
     PowerTurnReport, StandardAiError, StandardAiErrorCode, StandingOrderSummary, TurnOptions,
     play_power_turn,
@@ -64,6 +63,11 @@ impl BridgeCore {
         let played = play_power_turn(&mut live_match.session.recording_engine_mut(), &options);
         let turn_report = match played {
             Ok(report) => close_finished_turn(live_match, played_turn, &report),
+            // The AI refuses an ended match before its first step (design §2.5.1), so the turn
+            // is untouched and the match stays open.
+            Err(ai_error) if ai_error.code == StandardAiErrorCode::MatchEnded => {
+                return Err(BridgeError::new(BridgeErrorCode::MatchEnded));
+            }
             Err(ai_error) => close_failed_turn(live_match, played_turn, &ai_error),
         };
         match turn_report {
@@ -152,16 +156,12 @@ fn close_finished_turn(
 ///
 /// # Errors
 ///
-/// `MATCH_ENDED` when the AI refused an ended match; `STANDARD_AI_ERROR` with the AI's code
-/// when the turn cannot be closed.
+/// `STANDARD_AI_ERROR` with the AI's code when the turn cannot be closed.
 fn close_failed_turn(
     live_match: &mut LiveMatch,
     played_turn: PlayedTurn,
     ai_error: &StandardAiError,
 ) -> Result<StandardAiTurnDto, BridgeError> {
-    if ai_error.code == StandardAiErrorCode::MatchEnded {
-        return Err(BridgeError::new(BridgeErrorCode::MatchEnded));
-    }
     let cannot_close = || BridgeError::standard_ai(ai_error.code);
     let session = &mut live_match.session;
     if session.is_poisoned() {
@@ -189,28 +189,8 @@ fn close_turn(live_match: &mut LiveMatch) -> Result<Option<EndTurnWireResult>, B
         let _seal_result = live_match.seal_if_won();
         return Ok(None);
     }
-    let turn_key = live_match.turn_key();
-    let ended = live_match.session.end_turn(turn_key);
-    let (result, _turn_bundle) = ended.map_err(|error| BridgeError::match_protocol(&error))?;
-    live_match.fallback_plans = None;
-    Ok(Some(end_turn_wire_result(live_match, result)))
-}
-
-/// Gives the result of an ended turn its wire form, with the state hash after it.
-pub(crate) fn end_turn_wire_result(
-    live_match: &LiveMatch,
-    result: EndTurnResult,
-) -> EndTurnWireResult {
-    EndTurnWireResult {
-        completed_turn: result.completed_turn,
-        completed_power: result.completed_power,
-        completed_side_id: result.completed_side_id,
-        transient_reveals_cleared: result.transient_reveals_cleared,
-        turn_event_log: result.turn_event_log,
-        combat_reports: result.combat_reports,
-        next_turn: result.next_turn,
-        next_active_side: result.next_active_side,
-        next_active_power: result.next_active_power,
-        state_hash: DigestHex(live_match.session.state_hash().0),
-    }
+    let ended = live_match.end_turn();
+    ended
+        .map(Some)
+        .map_err(|error| BridgeError::match_protocol(&error))
 }

@@ -22,6 +22,7 @@ use crate::dto::standard_ai::{
 use crate::fallback_plans::TurnFallbackPlans;
 use crate::match_slot::LiveMatch;
 use crate::request_json::{parse_request, to_json};
+use crate::step_effects::{EffectTally, apply_if_valid};
 
 /// The turn a planner request names.
 struct RequestedTurn<'request> {
@@ -114,7 +115,7 @@ impl BridgeCore {
         let theater_fallback = kept_or_planned(live_match, &static_scenario, &theater_command_id);
         let recovery = self.recover_if_poisoned();
         if !recovery.left_the_match_sound() {
-            return Err(recovery.mark(BridgeError::engine(None)));
+            return Err(recovery.mark(BridgeError::engine()));
         }
         to_json(&theater_fallback)
     }
@@ -302,17 +303,9 @@ fn apply_garrison_actions(
     session: &mut MatchSession,
     garrison_actions: &[TurnAction],
 ) -> (u32, u32) {
-    let mut applied_count: u32 = 0;
-    let mut refused_count: u32 = 0;
+    let mut tally = EffectTally::default();
     for garrison_action in garrison_actions {
-        let took_effect = session.validate_action(garrison_action).is_ok()
-            && session.apply_action(garrison_action).is_ok();
-        let count = if took_effect {
-            &mut applied_count
-        } else {
-            &mut refused_count
-        };
-        *count = count.saturating_add(1);
+        tally.count(apply_if_valid(session, garrison_action));
     }
-    (applied_count, refused_count)
+    (tally.took_effect, tally.without_effect)
 }
