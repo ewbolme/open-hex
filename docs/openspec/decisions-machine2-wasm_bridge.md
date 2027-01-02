@@ -322,3 +322,18 @@ These last repairs are small and the audit was `APPROVED`, so no third audit rou
 | CODE-033 | Nit | ACCEPTED | The comment of `loadMatch` names the refusal of a save with a default-form match identifier when not every playable side is local. |
 
 The round had no Blocker, so no third review runs; the repairs get the adversarial check of the diff, the whole command table again and Confirmation 3.
+
+## DEC-M2-166: Confirmation 3, first visit: a final sweep of the files without a clean audit (Elephant decision, never human approval)
+
+**State.** The repairs of both code critic rounds are committed. The whole command table of design §4.3.1 passes on the final code: 14 of 14 commands exit 0, with 1,855 workspace tests, 208 tests of `wasm_bridge`, 7 `wasm32` tests and 163 package tests. The test lock is intact (61 files). The Node story and the browser trial passed again after the first repair round; the later changes were comments and tests only.
+
+**The open point.** Of the cut's 95 production files, 57 never had a clean full audit. In the first round two reviewers, the general defect lens and the authenticity lens, lost part of their context on the larger shard; the second round read only the repaired files. The 57 files are the core of the Rust crate and most of the TypeScript package.
+
+**Options weighed.**
+
+1. Finish now, and name the gap in the confirmation. Cheapest; the gap stays on the two lenses that find real defects.
+2. Run the second round again. It would read the same repaired files and close nothing.
+3. Sweep all 95 files. Closes the gap, and reads 38 files again that are already clean.
+4. **Chosen:** sweep the 57 files only, with full reads and smaller shards (two shards of 20 and 37 files), so that no reviewer loses context. One sweep, triaged under the MVP policy.
+
+**Why.** `map_renderer` and `web_client` build on this crate, and a defect found there costs more than one found here. The sweep is about six tenths of the cost of the first round.
