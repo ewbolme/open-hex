@@ -520,7 +520,7 @@ The following shared `WorldState` fields span multiple Rust simulation cuts via 
 * **Upholds:** CINV-1, CINV-2, CINV-4, CINV-6, CINV-7
 
 ### Cut: `wasm_bridge`
-* **Target Spec:** `docs/openspec/specs/wasm_bridge/spec.md`
+* **Target Spec:** `docs/openspec/specs/wasm_bridge/design.md`
 * **Core Role:** Provides the unified single-linear-memory Rust-to-WebAssembly (`wasm-bindgen`) facade bundling `scenario_schema`, pure-Rust `turn_engine`, `match_protocol` pure serialization/hashing (via opaque binary/JSON envelopes plus `wasm-bindgen`-exported header structs; `RSK-125`), `tactical_executor` (behind an async serialized TS DTO seam implementing the same `EngineTransport` message set as `tactical_executor`'s Cuts 1–7 stdio host and deriving `abi_version()` from `xtask`-emitted `PROTOCOL_ABI_VERSION`; `RSK-125`, `RSK-126`), and single-threaded `standard_ai` into separate `dist/web` and `dist/nodejs` builds under conditional exports and uniform `async await initWasm()` with `wasm-opt = false` for hermetic offline builds (`RSK-078`), enforcing panic-free fallible `Result` boundaries (`RSK-123`), exposing a single `.openhex` `Uint8Array` loader (`RSK-128`), and exposing `match_protocol`'s dedicated read-only replay-session handle separately from live match handles (`RSK-134`).
 * **Archetype:** `module`
 * **Status:** Proposed
@@ -659,6 +659,14 @@ Written by Machine 2 on 2027-01-01 at the owner's request. Each entry says what 
 * **Candidate tournaments.** A tournament can be limited to one candidate entry, which then plays only every other entry and itself.
 * **Core invariant lists.** Section 1 does not yet name `ai_gym` under "Applies to" for CINV-1, CINV-2 and CINV-4.
 * **On Windows.** Machine 1 ran the gym on Windows on 2027-01-01: playing, scoring and merging worked, building a seat from a revision failed. That fault and the test faults it found are repaired, but the repairs are checked on Linux only and wait for a run on Windows. 59 of the gym's tests still run on Unix only. On Windows a time limit or an interrupt ends one program and not the programs under it, so a stopped build can still be writing when the next one starts; the gym's hand-off notes say what to do until that is built. Whether a game gives the same final state hash on Linux and on Windows has not been compared yet.
+
+### Notes: `wasm_bridge` (Cut 14, designed on 2027-01-01)
+
+* **Where the design departs from the cut block above.** The design follows the verified TypeScript consumer and says so in its Section 1.2. `initWasm(options)` resolves to an instance with `abiVersion()`, `handleRequest()` and `free()`; it is not `initWasm(): Promise<void>` with `abi_version()`. The envelope has the thirteen messages of the existing host, not five. `wasm_bridge` becomes the fifth crate with generated types; no generator is in the `.wasm`.
+* **`PROTOCOL_ABI_VERSION` changes with this cut**, because the set of generated types grows. The generated files change on both machines at once, and one pinned digest in `packages/agent-prompts-and-memory/tests/schema_and_validator.test.js` takes the new value.
+* **A pack holds no display names** for nations, unit types or tech tracks; only the scenario, cities, sea zones and weather zones have names. The bridge gives identifiers, and the screens of Cut 16 must make labels from them until a pack carries names.
+* **Saving in the middle of a turn.** `match_protocol` writes a save only between turns and gives back no older one, so the bridge keeps the container of the last turn boundary. A function in `match_protocol` that returns that container would make this unnecessary; it is a request to Machine 1, not a change made here.
+* **The stdio host differs in scope.** The stdio host of `tactical_executor` still runs the older land-only engine, while the bridge runs the whole game. This cut does not change that host.
 
 ### Notes: order and holds
 
