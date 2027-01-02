@@ -1,0 +1,386 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BridgeErrorDto",
+  "description": "The details of a failed call (design §2.7.2).",
+  "type": "object",
+  "properties": {
+    "code": {
+      "description": "What kind of failure this is.",
+      "$ref": "#/$defs/BridgeErrorCode"
+    },
+    "fow_error_code": {
+      "description": "Filled for `FOW_ERROR`, and for `ENGINE_ERROR` when the engine named a code.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FowErrorCode"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "match_closed": {
+      "description": "The match was closed because it could not be restored.",
+      "type": "boolean"
+    },
+    "match_protocol_error_code": {
+      "description": "Filled for `MATCH_PROTOCOL_ERROR`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MatchProtocolCode"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "message": {
+      "description": "Fixed English text for a developer's log; it repeats no input.",
+      "type": "string"
+    },
+    "module_abi_version": {
+      "description": "Filled for `ABI_MISMATCH`: the version compiled into the module.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "scenario_error": {
+      "description": "Filled for `SCENARIO_LOAD_FAILED` when the loader refused the archive.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ScenarioErrorDto"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "standard_ai_error_code": {
+      "description": "Filled for `STANDARD_AI_ERROR`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StandardAiCode"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "turn_discarded": {
+      "description": "The open turn was lost when the bridge restored the last clean boundary.",
+      "type": "boolean"
+    },
+    "types_abi_version": {
+      "description": "Filled for `ABI_MISMATCH`: the version of the TypeScript types.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "code",
+    "message",
+    "turn_discarded",
+    "match_closed"
+  ],
+  "$defs": {
+    "BridgeErrorCode": {
+      "description": "Every code of a bridge error (design §2.7.2). The first four are used only by the TypeScript\nwrapper; they are listed here so that one generated type holds the whole list.",
+      "oneOf": [
+        {
+          "description": "The `.wasm` file could not be fetched, compiled or instantiated.",
+          "type": "string",
+          "const": "MODULE_LOAD_FAILED"
+        },
+        {
+          "description": "Module and TypeScript types come from different builds.",
+          "type": "string",
+          "const": "ABI_MISMATCH"
+        },
+        {
+          "description": "This call or an earlier one trapped.",
+          "type": "string",
+          "const": "INSTANCE_DEAD"
+        },
+        {
+          "description": "The instance or the transport handle was freed or retired.",
+          "type": "string",
+          "const": "INSTANCE_FREED"
+        },
+        {
+          "description": "The input is malformed, has an unknown field, or breaks a rule of its type.",
+          "type": "string",
+          "const": "INVALID_REQUEST"
+        },
+        {
+          "description": "No scenario is loaded.",
+          "type": "string",
+          "const": "SCENARIO_NOT_LOADED"
+        },
+        {
+          "description": "No live match is open.",
+          "type": "string",
+          "const": "MATCH_NOT_OPEN"
+        },
+        {
+          "description": "No replay is open.",
+          "type": "string",
+          "const": "REPLAY_NOT_OPEN"
+        },
+        {
+          "description": "The archive was refused.",
+          "type": "string",
+          "const": "SCENARIO_LOAD_FAILED"
+        },
+        {
+          "description": "The manifest has no such atlas.",
+          "type": "string",
+          "const": "ASSET_NOT_FOUND"
+        },
+        {
+          "description": "The side named, or the active side, is not played on this host.",
+          "type": "string",
+          "const": "SIDE_NOT_LOCAL"
+        },
+        {
+          "description": "The side, power or turn of a planner request is not the active one.",
+          "type": "string",
+          "const": "NOT_ACTIVE_TURN"
+        },
+        {
+          "description": "The match has a victor and takes no more orders.",
+          "type": "string",
+          "const": "MATCH_ENDED"
+        },
+        {
+          "description": "A replay was asked of a match that has not ended.",
+          "type": "string",
+          "const": "REPLAY_NOT_FINISHED"
+        },
+        {
+          "description": "The file is neither save form, or its draft cannot be used.",
+          "type": "string",
+          "const": "SAVE_FORMAT_INVALID"
+        },
+        {
+          "description": "The file is over the size limit.",
+          "type": "string",
+          "const": "SAVE_TOO_LARGE"
+        },
+        {
+          "description": "A view was refused.",
+          "type": "string",
+          "const": "FOW_ERROR"
+        },
+        {
+          "description": "`match_protocol` refused.",
+          "type": "string",
+          "const": "MATCH_PROTOCOL_ERROR"
+        },
+        {
+          "description": "The AI failed and its turn could not be closed.",
+          "type": "string",
+          "const": "STANDARD_AI_ERROR"
+        },
+        {
+          "description": "The engine failed outside the other cases.",
+          "type": "string",
+          "const": "ENGINE_ERROR"
+        },
+        {
+          "description": "A result could not be written as JSON.",
+          "type": "string",
+          "const": "INTERNAL_ERROR"
+        }
+      ]
+    },
+    "FowErrorCode": {
+      "description": "Machine-readable error codes returned across visibility, projection, tracker, and session APIs.",
+      "oneOf": [
+        {
+          "description": "Side identifier is not declared in the scenario.",
+          "type": "string",
+          "const": "UNKNOWN_SIDE"
+        },
+        {
+          "description": "Neutral side is unspawned or vacated, or target major power has capitulated.",
+          "type": "string",
+          "const": "INACTIVE_SIDE"
+        },
+        {
+          "description": "Major power identifier does not exist in the world state.",
+          "type": "string",
+          "const": "UNKNOWN_POWER"
+        },
+        {
+          "description": "Command node identifier does not exist in the world state.",
+          "type": "string",
+          "const": "UNKNOWN_COMMAND_NODE"
+        },
+        {
+          "description": "Command node is not of the required hierarchy kind (such as `TheaterBranchCommand`).",
+          "type": "string",
+          "const": "INVALID_COMMAND_NODE_KIND"
+        },
+        {
+          "description": "Major power or command node ownership does not match the caller's side or power scope.",
+          "type": "string",
+          "const": "OWNERSHIP_MISMATCH"
+        },
+        {
+          "description": "Supplied `WorldState` does not match the tracker's bound `ScenarioBundleHash`.",
+          "type": "string",
+          "const": "SCENARIO_MISMATCH"
+        },
+        {
+          "description": "Supplied hex identifier or coordinate lies outside map bounds.",
+          "type": "string",
+          "const": "OUT_OF_BOUNDS"
+        },
+        {
+          "description": "Live observer projection was requested while `victor.is_none()`.",
+          "type": "string",
+          "const": "OBSERVER_NOT_ALLOWED"
+        },
+        {
+          "description": "Operation is illegal in the current `TurnExecutionStage` or for a non-active side during Stage 2.",
+          "type": "string",
+          "const": "STAGE_VIOLATION"
+        },
+        {
+          "description": "Operation cannot execute after a campaign victor has been declared.",
+          "type": "string",
+          "const": "MATCH_ENDED"
+        },
+        {
+          "description": "Revision or epoch counter reached its integer ceiling prior to mutation.",
+          "type": "string",
+          "const": "INTEGER_OVERFLOW"
+        },
+        {
+          "description": "Underlying `sim_core` invariant or mutator returned an error.",
+          "type": "string",
+          "const": "SIM_CORE_ERROR"
+        },
+        {
+          "description": "Untrusted wire JSON failed parsing or structural validation.",
+          "type": "string",
+          "const": "SERIALIZATION_ERROR"
+        }
+      ]
+    },
+    "MatchProtocolCode": {
+      "description": "The codes of `match_protocol::MatchProtocolErrorCode`.",
+      "type": "string",
+      "enum": [
+        "INVALID_FORMAT",
+        "INCOMPATIBLE_VERSION",
+        "SCENARIO_MISMATCH",
+        "MATCH_MISMATCH",
+        "HASH_CHAIN_CORRUPTED",
+        "STATE_HASH_MISMATCH",
+        "MEMORY_DIGEST_MISMATCH",
+        "CREDENTIAL_REJECTED",
+        "UNKNOWN_TURN",
+        "REPLAY_TURN_OUT_OF_RANGE",
+        "IDEMPOTENCY_CONFLICT",
+        "INVALID_BOUNDARY",
+        "SESSION_POISONED",
+        "SERIALIZATION_ERROR",
+        "COMPRESSION_ERROR",
+        "ENGINE_ERROR",
+        "INTEGER_OVERFLOW"
+      ]
+    },
+    "ScenarioErrorCode": {
+      "description": "The codes of `scenario_schema::ErrorCode`.",
+      "type": "string",
+      "enum": [
+        "MISSING_MANIFEST",
+        "AMBIGUOUS_MANIFEST",
+        "VERSION_MISMATCH",
+        "UNSUPPORTED_FORMAT",
+        "PATH_INVALID",
+        "SYMLINK_REJECTED",
+        "CASE_COLLISION",
+        "DUPLICATE_ENTRY",
+        "STRAY_FILE",
+        "SIZE_LIMIT_EXCEEDED",
+        "ENTRY_LIMIT_EXCEEDED",
+        "DUPLICATE_KEY",
+        "UNKNOWN_FIELD",
+        "PARSE_ERROR",
+        "INVALID_ASSET",
+        "VALIDATION_FAILED",
+        "IO_ERROR",
+        "USAGE_ERROR"
+      ]
+    },
+    "ScenarioErrorDto": {
+      "description": "Where in a pack `scenario_schema` found a fault.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The loader's code.",
+          "$ref": "#/$defs/ScenarioErrorCode"
+        },
+        "column": {
+          "description": "Column in that line, from 1.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "field_path": {
+          "description": "Path of the field inside the file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "Pack-relative file, when the fault is in one file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "Line in that file, from 1.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ]
+    },
+    "StandardAiCode": {
+      "description": "The codes of `standard_ai::StandardAiErrorCode`.",
+      "type": "string",
+      "enum": [
+        "MATCH_ENDED",
+        "NOT_ACTIVE_POWER",
+        "UNKNOWN_THEATER",
+        "ENGINE_FAULT",
+        "TACTICAL_FAULT",
+        "INTEGER_OVERFLOW",
+        "DUPLICATE_JOB",
+        "GAME_DID_NOT_END",
+        "REPLAY_MISMATCH",
+        "SCENARIO_LOAD",
+        "WORKER_FAILED"
+      ]
+    }
+  }
+}

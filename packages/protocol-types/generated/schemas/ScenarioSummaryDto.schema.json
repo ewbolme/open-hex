@@ -1,0 +1,264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ScenarioSummaryDto",
+  "description": "`ScenarioSummaryDto` of design §2.7.1.",
+  "type": "object",
+  "properties": {
+    "attribution": {
+      "description": "Attribution text of the pack, when it names one.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "bundle_hash": {
+      "description": "SHA-256 digest of the gameplay data of the pack.",
+      "$ref": "#/$defs/DigestHex"
+    },
+    "calendar": {
+      "description": "The campaign calendar.",
+      "$ref": "#/$defs/CalendarDto"
+    },
+    "display_name": {
+      "description": "Name to show to a player.",
+      "type": "string"
+    },
+    "has_assets": {
+      "description": "Whether the pack has art of its own.",
+      "type": "boolean"
+    },
+    "license": {
+      "description": "License text of the pack, when it names one.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "major_powers": {
+      "description": "Every major power, in identifier order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ScenarioMajorPowerDto"
+      }
+    },
+    "map_height": {
+      "description": "Height of the map in hexes.",
+      "type": "integer",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0
+    },
+    "map_width": {
+      "description": "Width of the map in hexes.",
+      "type": "integer",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0
+    },
+    "ruleset_version": {
+      "description": "Version of the rules the pack was written for.",
+      "type": "string"
+    },
+    "scenario_id": {
+      "description": "Identifier of the scenario.",
+      "type": "string"
+    },
+    "schema_version": {
+      "description": "Version of the pack format.",
+      "type": "string"
+    },
+    "sides": {
+      "description": "Every side, in identifier order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ScenarioSideDto"
+      }
+    },
+    "warnings": {
+      "description": "Faults that did not stop the pack from loading.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ScenarioWarningDto"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "scenario_id",
+    "display_name",
+    "bundle_hash",
+    "schema_version",
+    "ruleset_version",
+    "map_width",
+    "map_height",
+    "calendar",
+    "sides",
+    "major_powers",
+    "has_assets",
+    "warnings"
+  ],
+  "$defs": {
+    "AssetOverrideSectionDto": {
+      "description": "The part of the asset manifest in which a warning was found.",
+      "type": "string",
+      "enum": [
+        "terrain_overrides",
+        "unit_overrides",
+        "stamp_overrides"
+      ]
+    },
+    "CalendarDto": {
+      "description": "The campaign calendar of a scenario, as in `scenario_schema::CalendarSpec`.",
+      "type": "object",
+      "properties": {
+        "days_per_round": {
+          "description": "Calendar days that pass in one round.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "max_rounds": {
+          "description": "Number of rounds after which the campaign ends.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "start_day": {
+          "description": "Day of the first round, from 1.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "start_month": {
+          "description": "Month of the first round, from 1.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "start_year": {
+          "description": "Year of the first round.",
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start_year",
+        "start_month",
+        "start_day",
+        "days_per_round",
+        "max_rounds"
+      ]
+    },
+    "DigestHex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "PlayableSide": {
+      "description": "The two playable sides in v1 scenarios.",
+      "oneOf": [
+        {
+          "description": "Allied powers side.",
+          "type": "string",
+          "const": "allies"
+        },
+        {
+          "description": "Axis powers side.",
+          "type": "string",
+          "const": "axis"
+        }
+      ]
+    },
+    "ScenarioMajorPowerDto": {
+      "description": "One major power of a scenario.",
+      "type": "object",
+      "properties": {
+        "initial_belligerent": {
+          "description": "Whether it is at war when the scenario starts.",
+          "type": "boolean"
+        },
+        "major_power_id": {
+          "description": "Identifier of the power.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "side_id": {
+          "description": "The side it belongs to.",
+          "$ref": "#/$defs/SideId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "major_power_id",
+        "side_id",
+        "initial_belligerent"
+      ]
+    },
+    "ScenarioSideDto": {
+      "description": "One side of a scenario.",
+      "type": "object",
+      "properties": {
+        "playable_side": {
+          "description": "Which of the two playable sides it is; `null` for a neutral side.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayableSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "side_id": {
+          "description": "Identifier of the side.",
+          "$ref": "#/$defs/SideId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "side_id"
+      ]
+    },
+    "ScenarioWarningDto": {
+      "description": "A fault of a pack that did not stop it from loading.",
+      "oneOf": [
+        {
+          "description": "An override of the asset manifest names a sprite key the scenario does not have.",
+          "type": "object",
+          "properties": {
+            "index": {
+              "description": "Position of the override in that part, from 0.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "unknown_sprite_key"
+            },
+            "section": {
+              "description": "The part of the manifest.",
+              "$ref": "#/$defs/AssetOverrideSectionDto"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "section",
+            "index"
+          ]
+        }
+      ]
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

@@ -1,0 +1,809 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ScenarioReferenceDto",
+  "description": "`ScenarioReferenceDto` of design §2.7.1.",
+  "type": "object",
+  "properties": {
+    "air_unit_types": {
+      "description": "Every air wing type.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AirUnitTypeDto"
+      }
+    },
+    "cities": {
+      "description": "Every hex with a city name.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CityDto"
+      }
+    },
+    "decisions": {
+      "description": "Every event that asks a power to decide.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DecisionDto"
+      }
+    },
+    "ground_unit_types": {
+      "description": "Every ground unit type.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/GroundUnitTypeDto"
+      }
+    },
+    "nations": {
+      "description": "Every nation, major powers first, in identifier order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NationDto"
+      }
+    },
+    "naval_unit_types": {
+      "description": "Every ship type.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NavalUnitTypeDto"
+      }
+    },
+    "sea_zones": {
+      "description": "Every sea zone.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SeaZoneDto"
+      }
+    },
+    "tech_tracks": {
+      "description": "Every tech track.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TechTrackDto"
+      }
+    },
+    "weather_zones": {
+      "description": "Every weather zone.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WeatherZoneDto"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "nations",
+    "ground_unit_types",
+    "naval_unit_types",
+    "air_unit_types",
+    "tech_tracks",
+    "cities",
+    "sea_zones",
+    "weather_zones",
+    "decisions"
+  ],
+  "$defs": {
+    "AirUnitTypeDto": {
+      "description": "An air wing type: its identifier and every field of `AirWingTypeDef`.",
+      "type": "object",
+      "properties": {
+        "air_attack": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "defense": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "fuel_use": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "ground_attack": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "ic_cost": {
+          "$ref": "#/$defs/SafeI64"
+        },
+        "manpower_cost": {
+          "$ref": "#/$defs/SafeI64"
+        },
+        "material_costs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SafeI64"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "max_strength": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "naval_attack": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "range_hexes": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "refit_material_costs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SafeI64"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "sensor_range": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "strategic_bombing": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "tech_track": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TechTrackId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit_type_id": {
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit_type_id",
+        "max_strength",
+        "air_attack",
+        "ground_attack",
+        "naval_attack",
+        "strategic_bombing",
+        "defense",
+        "range_hexes",
+        "sensor_range",
+        "fuel_use",
+        "ic_cost",
+        "manpower_cost",
+        "material_costs",
+        "refit_material_costs"
+      ]
+    },
+    "CityDto": {
+      "description": "A hex that has a city name.",
+      "type": "object",
+      "properties": {
+        "hex": {
+          "description": "Where the city is.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "hex",
+        "name"
+      ]
+    },
+    "DecisionDto": {
+      "description": "An event that asks a power to decide, without its conditions and effects.",
+      "type": "object",
+      "properties": {
+        "default_option_id": {
+          "description": "The answer taken when the power gives none.",
+          "$ref": "#/$defs/DecisionOptionId"
+        },
+        "event_id": {
+          "description": "Identifier of the event.",
+          "$ref": "#/$defs/EventId"
+        },
+        "major_power_id": {
+          "description": "The power that is asked.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "options": {
+          "description": "The answers, in identifier order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DecisionOptionDto"
+          }
+        },
+        "prompt_key": {
+          "description": "The English text of the question.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "major_power_id",
+        "prompt_key",
+        "default_option_id",
+        "options"
+      ]
+    },
+    "DecisionOptionDto": {
+      "description": "One answer a power can give to a decision.",
+      "type": "object",
+      "properties": {
+        "decision_option_id": {
+          "description": "Identifier of the answer.",
+          "$ref": "#/$defs/DecisionOptionId"
+        },
+        "label_key": {
+          "description": "The English text of the answer.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "decision_option_id",
+        "label_key"
+      ]
+    },
+    "DecisionOptionId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "EventId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "GroundUnitTypeDto": {
+      "description": "A ground unit type: its identifier and every field of `GroundUnitTypeDef`.",
+      "type": "object",
+      "properties": {
+        "defense": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "fuel_use": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "hard_attack": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "hardness_bps": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "ic_cost": {
+          "$ref": "#/$defs/SafeI64"
+        },
+        "manpower_cost": {
+          "$ref": "#/$defs/SafeI64"
+        },
+        "material_costs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SafeI64"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "max_strength": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "movement_points": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "refit_material_costs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SafeI64"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "sensor_range": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "soft_attack": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "supply_use": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "tech_track": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TechTrackId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit_type_id": {
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit_type_id",
+        "max_strength",
+        "soft_attack",
+        "hard_attack",
+        "hardness_bps",
+        "defense",
+        "movement_points",
+        "sensor_range",
+        "supply_use",
+        "fuel_use",
+        "ic_cost",
+        "manpower_cost",
+        "material_costs",
+        "refit_material_costs"
+      ]
+    },
+    "HexCoord": {
+      "description": "Authored 2D flat-top `odd-q` hex coordinate (`y = 0` North).",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "0-based column index (`0..width`).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "y": {
+          "description": "0-based row index (`0..height`, increasing southward).",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MinorNationId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "NationDto": {
+      "description": "One nation at the start of the scenario.",
+      "type": "object",
+      "properties": {
+        "capital_hex": {
+          "description": "Its capital.",
+          "$ref": "#/$defs/HexCoord"
+        },
+        "controlling_major_power_id": {
+          "description": "The major power that controls it at the start: itself for a major power, `null` for a\nminor nation that no major power controls.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nation": {
+          "description": "The nation: a major power or a minor nation.",
+          "$ref": "#/$defs/NationId"
+        },
+        "side_id": {
+          "description": "The side it starts on.",
+          "$ref": "#/$defs/SideId"
+        },
+        "spawnable_midgame": {
+          "description": "Whether it can enter the game after the start.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nation",
+        "side_id",
+        "capital_hex",
+        "spawnable_midgame"
+      ]
+    },
+    "NationId": {
+      "description": "Reference to either a `MajorPower` or a `MinorNation`.",
+      "oneOf": [
+        {
+          "description": "Reference to a playable major power.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::major_powers`.",
+              "$ref": "#/$defs/MajorPowerId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "major"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "description": "Reference to a minor nation.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Identifier in `FactionsSpec::minor_nations`.",
+              "$ref": "#/$defs/MinorNationId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "minor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "NavalShipClassDto": {
+      "description": "The classes of ships, as in `scenario_schema::NavalShipClass`.",
+      "type": "string",
+      "enum": [
+        "surface",
+        "capital",
+        "carrier",
+        "submarine",
+        "transport"
+      ]
+    },
+    "NavalUnitTypeDto": {
+      "description": "A ship type: its identifier and every field of `NavalShipTypeDef`.",
+      "type": "object",
+      "properties": {
+        "amphibious_capacity": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "anti_air": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "armor": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "asw": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "fuel_use": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "ic_cost": {
+          "$ref": "#/$defs/SafeI64"
+        },
+        "manpower_cost": {
+          "$ref": "#/$defs/SafeI64"
+        },
+        "material_costs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SafeI64"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "max_hp": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "range_hexes": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "refit_material_costs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SafeI64"
+          },
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        "sensor_range": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "ship_class": {
+          "$ref": "#/$defs/NavalShipClassDto"
+        },
+        "speed_knots": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "surface_attack": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "tech_track": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TechTrackId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit_type_id": {
+          "$ref": "#/$defs/UnitTypeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "unit_type_id",
+        "max_hp",
+        "surface_attack",
+        "anti_air",
+        "asw",
+        "armor",
+        "speed_knots",
+        "range_hexes",
+        "sensor_range",
+        "fuel_use",
+        "ship_class",
+        "amphibious_capacity",
+        "ic_cost",
+        "manpower_cost",
+        "material_costs",
+        "refit_material_costs"
+      ]
+    },
+    "SafeI64": {
+      "type": "integer",
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991
+    },
+    "SeaZoneDto": {
+      "description": "A sea zone with its neighbors.",
+      "type": "object",
+      "properties": {
+        "adjacent_sea_zone_ids": {
+          "description": "The zones next to it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SeaZoneId"
+          },
+          "uniqueItems": true
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "sea_zone_id": {
+          "description": "Identifier of the zone.",
+          "$ref": "#/$defs/SeaZoneId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sea_zone_id",
+        "name",
+        "adjacent_sea_zone_ids"
+      ]
+    },
+    "SeaZoneId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "TechTierModifiersDto": {
+      "description": "What one tier of a tech track changes, as in `scenario_schema::TechTierModifiers`.",
+      "type": "object",
+      "properties": {
+        "attack_bonus_bps": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "defense_bonus_bps": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "ic_efficiency_bps": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "movement_bonus": {
+          "type": "integer",
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128
+        },
+        "range_bonus": {
+          "type": "integer",
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768
+        },
+        "sensor_bonus": {
+          "type": "integer",
+          "format": "int8",
+          "maximum": 127,
+          "minimum": -128
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "attack_bonus_bps",
+        "defense_bonus_bps",
+        "movement_bonus",
+        "range_bonus",
+        "sensor_bonus",
+        "ic_efficiency_bps"
+      ]
+    },
+    "TechTrackDto": {
+      "description": "A tech track: its identifier and every field of `TechTrackDef`.",
+      "type": "object",
+      "properties": {
+        "max_tier": {
+          "description": "Number of tiers.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "tech_track_id": {
+          "description": "Identifier of the track.",
+          "$ref": "#/$defs/TechTrackId"
+        },
+        "tier_costs_ic": {
+          "description": "Cost of each tier in industrial capacity.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SafeI64"
+          }
+        },
+        "tier_modifiers": {
+          "description": "What each tier changes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TechTierModifiersDto"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tech_track_id",
+        "max_tier",
+        "tier_costs_ic",
+        "tier_modifiers"
+      ]
+    },
+    "TechTrackId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "UnitTypeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "WeatherZoneDto": {
+      "description": "A weather zone.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "weather_zone_id": {
+          "description": "Identifier of the zone.",
+          "$ref": "#/$defs/WeatherZoneId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "weather_zone_id",
+        "name"
+      ]
+    },
+    "WeatherZoneId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "@open-hex/wasm-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index_web.d.ts",
+      "node": "./dist/index_node.js",
+      "default": "./dist/index_web.js"
+    },
+    "./fallback-policy": {
+      "types": "./dist/fallback_policy.d.ts",
+      "default": "./dist/fallback_policy.js"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@open-hex/protocol-types": "workspace:*"
+  },
+  "peerDependencies": {
+    "@open-hex/llm-orchestrator": ">=0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@open-hex/llm-orchestrator": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@open-hex/llm-orchestrator": "workspace:*",
+    "@types/node": "^22.0.0"
+  }
+}

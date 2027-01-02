@@ -3,6 +3,7 @@
 //! `PBEM` exchange, dispatches, memories, and [`RecordingSimulationEngine`] (`G-2`..`G-5`, `G-7`,
 //! `INV-1`..`INV-5`).
 
+mod boundary_save;
 mod pbem;
 mod recording;
 mod records;

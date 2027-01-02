@@ -2,13 +2,17 @@
 //! JSON-lines [`run_stdio_host`] loop (`design.md` §2.2.3, §2.3.4).
 
 #[cfg(feature = "stdio-host")]
+mod program_arguments;
+#[cfg(feature = "stdio-host")]
 mod stdio;
 
 #[cfg(feature = "stdio-host")]
-pub use stdio::run_stdio_host;
+pub use program_arguments::{HostProgramMode, host_program_mode, write_abi_version};
+#[cfg(feature = "stdio-host")]
+pub use stdio::{JsonLineAnswer, run_json_lines_loop, run_stdio_host};
 
 use fog_of_war::{
-    ApplyActionError, FowError, SimulationEngine, TurnExecutionStage, ValidationError,
+    ApplyActionError, FowError, FowErrorCode, SimulationEngine, TurnExecutionStage, ValidationError,
 };
 use ground_and_supply::GroundSliceEngine;
 use sim_core::{CommandNodeId, DigestHex, MajorPowerId, ScenarioBundle, SideId, TurnAction};
@@ -151,9 +155,13 @@ fn tactical_error_payload(error: TacticalError) -> EngineTransportError {
         TacticalErrorCode::Fow(fow_code) => {
             (EngineTransportErrorCode::TacticalError, Some(fow_code))
         }
+        // A victory inside the turn is named, so that a client can tell it from a fault.
+        TacticalErrorCode::MatchEnded => (
+            EngineTransportErrorCode::TacticalError,
+            Some(FowErrorCode::MatchEnded),
+        ),
         TacticalErrorCode::InvalidScope
         | TacticalErrorCode::StageViolation
-        | TacticalErrorCode::MatchEnded
         | TacticalErrorCode::IntegerOverflow => (EngineTransportErrorCode::TacticalError, None),
     };
     EngineTransportError {
@@ -191,7 +199,7 @@ struct ScenarioLoadFailure {
     /// Wire error code to emit.
     code: EngineTransportErrorCode,
     /// Optional Fog-of-War sub-code.
-    fow_error_code: Option<fog_of_war::FowErrorCode>,
+    fow_error_code: Option<FowErrorCode>,
     /// Static non-reflecting diagnostic text.
     message: &'static str,
 }
@@ -317,12 +325,25 @@ impl
 impl<E: SimulationEngine> EngineTransportHost<E, NoEngineFactory, DeterministicTacticalExecutor> {
     /// Wraps an already-initialized `engine` and `match_seed` without supporting `InitMatch`.
     pub fn from_engine(engine: E, match_seed: MatchSeedHex) -> Self {
+        Self::from_engine_with_stage2_actions(engine, match_seed, 0)
+    }
+
+    /// Wraps an already-initialized `engine` as [`Self::from_engine`] does, for a caller that
+    /// makes a host anew for each request and so keeps the count itself.
+    ///
+    /// `stage2_committed_actions` is the number of actions applied since the engine entered
+    /// `Stage2Strategic`, `0` outside that stage; `get_stage2_delta_summary` reports it.
+    pub fn from_engine_with_stage2_actions(
+        engine: E,
+        match_seed: MatchSeedHex,
+        stage2_committed_actions: u32,
+    ) -> Self {
         Self {
             engine: Some(engine),
             factory: NoEngineFactory,
             executor: DeterministicTacticalExecutor,
             session_match_seed: Some(match_seed),
-            stage2_committed_actions: 0,
+            stage2_committed_actions,
         }
     }
 }

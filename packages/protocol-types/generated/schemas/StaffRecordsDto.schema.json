@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StaffRecordsDto",
+  "description": "`StaffRecordsDto` of design §2.7.1.",
+  "type": "object",
+  "properties": {
+    "dispatches": {
+      "description": "The dispatches of the side, in the order they were recorded.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/StaffDispatchDto"
+      }
+    },
+    "memory_envelopes": {
+      "description": "The memory banks of the side's powers.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MemoryEnvelope"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "dispatches",
+    "memory_envelopes"
+  ],
+  "$defs": {
+    "DigestHex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "DispatchProvenanceDto": {
+      "description": "Where a dispatch came from, as in `match_protocol::DispatchProvenance`.",
+      "type": "object",
+      "properties": {
+        "attempts": {
+          "description": "Number of attempts.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "cached_input_tokens": {
+          "description": "Tokens of the input that were read from a cache.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "fallback_cause": {
+          "description": "Why the fallback was used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fallback_used": {
+          "description": "Whether a fallback wrote the orders.",
+          "type": "boolean"
+        },
+        "input_tokens": {
+          "description": "Tokens sent.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "model_id": {
+          "description": "Identifier of the model.",
+          "type": "string"
+        },
+        "output_tokens": {
+          "description": "Tokens received.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "prompt_static_hash": {
+          "description": "Digest of the static part of the prompt.",
+          "$ref": "#/$defs/DigestHex"
+        },
+        "provider_id": {
+          "description": "Identifier of the provider.",
+          "type": "string"
+        },
+        "schema_hash": {
+          "description": "Digest of the schema the answer had to fit.",
+          "$ref": "#/$defs/DigestHex"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider_id",
+        "model_id",
+        "prompt_static_hash",
+        "schema_hash",
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+        "attempts",
+        "fallback_used"
+      ]
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MemoryBankKind": {
+      "description": "Scoped persistent memory bank category for LLM command staffs (`RSK-049`, `RSK-077`).",
+      "oneOf": [
+        {
+          "description": "Intelligence and fog-of-war contact memory bank.",
+          "type": "string",
+          "const": "intel"
+        },
+        {
+          "description": "Strategic planning and directive memory bank.",
+          "type": "string",
+          "const": "strategic"
+        }
+      ]
+    },
+    "MemoryEnvelope": {
+      "description": "Signed-digest, faction-scoped persistent memory envelope (`RSK-049`, `RSK-077`, `CINV-2`).",
+      "type": "object",
+      "properties": {
+        "bank_kind": {
+          "description": "Logical memory bank classification (`intel` or `strategic`).",
+          "$ref": "#/$defs/MemoryBankKind"
+        },
+        "major_power_id": {
+          "description": "Major power owning this memory bank.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "memory_schema_version": {
+          "description": "Exact memory envelope schema version (`MEMORY_SCHEMA_VERSION = \"1.0\"`).",
+          "type": "string"
+        },
+        "payload_digest": {
+          "description": "Unprefixed lowercase 64-char hex SHA-256 over `payload_utf8.as_bytes()`.",
+          "$ref": "#/$defs/DigestHex"
+        },
+        "payload_utf8": {
+          "description": "Opaque UTF-8 payload bounded to `MAX_MEMORY_PAYLOAD_BYTES`.",
+          "type": "string"
+        },
+        "side_id": {
+          "description": "Immutable faction side owning this memory bank.",
+          "$ref": "#/$defs/SideId"
+        },
+        "turn_updated": {
+          "description": "Last campaign turn on which this memory envelope was updated.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "memory_schema_version",
+        "side_id",
+        "major_power_id",
+        "turn_updated",
+        "bank_kind",
+        "payload_utf8",
+        "payload_digest"
+      ]
+    },
+    "RoleId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "StaffDispatchDto": {
+      "description": "`StaffDispatchDto` of design §2.7.1: the fields of `match_protocol::StaffDispatchRecord`.",
+      "type": "object",
+      "properties": {
+        "campaign_turn": {
+          "description": "The round it belongs to.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "major_power_id": {
+          "description": "The power of the staff.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "provenance": {
+          "description": "Where it came from.",
+          "$ref": "#/$defs/DispatchProvenanceDto"
+        },
+        "role_id": {
+          "description": "The role that wrote it.",
+          "$ref": "#/$defs/RoleId"
+        },
+        "sequence": {
+          "description": "Position of the record in the match, from 1.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "side_id": {
+          "description": "The side of the staff.",
+          "$ref": "#/$defs/SideId"
+        },
+        "stage_id": {
+          "description": "The stage of the staff cycle.",
+          "$ref": "#/$defs/StageId"
+        },
+        "summary_text": {
+          "description": "The redacted summary.",
+          "type": "string"
+        },
+        "turn_seq": {
+          "description": "Number of the power turn it belongs to.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "turn_seq",
+        "campaign_turn",
+        "side_id",
+        "major_power_id",
+        "role_id",
+        "stage_id",
+        "summary_text",
+        "provenance"
+      ]
+    },
+    "StageId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

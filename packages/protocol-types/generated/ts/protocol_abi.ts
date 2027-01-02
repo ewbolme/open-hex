@@ -1,1 +1,1 @@
-export const PROTOCOL_ABI_VERSION = "5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a" as const;
+export const PROTOCOL_ABI_VERSION = "461980c49b543575e48e2a5c3ee77391f5dafa83325412c22892d929a27e8183" as const;

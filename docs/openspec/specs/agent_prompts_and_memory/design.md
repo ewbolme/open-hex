@@ -504,7 +504,7 @@ All `parse*` entrypoints reject `!rawJson.isWellFormed()` (`INVALID_JSON`) and `
 | Node.js | `>=22 LTS` (verified on `v24.13.1` host; maintaining workspace Node 22 LTS compatibility; ES2024/NodeNext ESM) | Offline test runner (`node --test`) and Node ESM target | `docs/openspec/architecture_brief.md` §3 |
 | `pnpm` | `12.25.1` | Workspace package manager | Root `package.json` (`packageManager`) |
 | `typescript` | `6.0.3` | Strict ESM compilation (`"target": "ES2024"`) and declaration generation | Root `package.json` (`devDependencies`) |
-| `@open-hex/protocol-types` | `workspace:*` (`PROTOCOL_ABI_VERSION = 5fabccb3b5f90f8b41c02665e2a8e84efaf99bdd43df56b0d027500ee34bda5a`) | Canonical generated JSON Schemas and TS DTOs | `packages/protocol-types/package.json` |
+| `@open-hex/protocol-types` | `workspace:*` (`PROTOCOL_ABI_VERSION = 461980c49b543575e48e2a5c3ee77391f5dafa83325412c22892d929a27e8183`, the value since Cut 14 `wasm_bridge` registered its root DTOs) | Canonical generated JSON Schemas and TS DTOs | `packages/protocol-types/package.json` |
 | JSON Schema Draft 2020-12 | `2020-12` (`schemars 1.2.3` dialect) | Local authoritative validation dialect | `https://json-schema.org/draft/2020-12/schema` |
 | OpenAI Structured Outputs | `strict: true` | Projected provider structured-output target | `https://platform.openai.com/docs/guides/structured-outputs` |
 | Anthropic Claude Structured Outputs | `output_config.format` (GA) | Projected provider structured-output target | `https://platform.claude.com/docs/en/build-with-claude/structured-outputs` |

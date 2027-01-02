@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LoadMatchRequestDto",
+  "description": "`LoadMatchRequestDto` of design §2.7.1.",
+  "type": "object",
+  "properties": {
+    "discard_draft": {
+      "description": "Start at the clean boundary and drop the orders of the open turn.",
+      "type": "boolean",
+      "default": false
+    },
+    "local_sides": {
+      "description": "The sides played on this host.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SideId"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "local_sides"
+  ],
+  "$defs": {
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    }
+  }
+}

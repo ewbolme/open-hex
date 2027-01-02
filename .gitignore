@@ -3,3 +3,4 @@ node_modules/
 packages/protocol-types/dist/
 packages/agent-prompts-and-memory/dist/
 packages/llm-orchestrator/dist/
+packages/wasm-bridge/dist/

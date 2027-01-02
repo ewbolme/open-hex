@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReplayMoveDto",
+  "description": "`ReplayMoveDto` of design §2.7.1.",
+  "oneOf": [
+    {
+      "description": "Go to the state after the turn of this number; 0 is the start.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "to_turn"
+        },
+        "turn_seq": {
+          "description": "Number of the turn.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "turn_seq"
+      ]
+    },
+    {
+      "description": "Go one turn on.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "step_forward"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Go one turn back.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "step_backward"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    }
+  ]
+}

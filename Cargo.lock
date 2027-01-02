@@ -1053,6 +1053,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ab365ce29ba0232367502b2894556ae77a9c214d33dbf453fdba7f586905918"
 
 [[package]]
+name = "wasm_bridge"
+version = "0.1.0"
+dependencies = [
+ "europe_atlantic_harness",
+ "flate2",
+ "fog_of_war",
+ "js-sys",
+ "match_protocol",
+ "scenario_schema",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sim_core",
+ "standard_ai",
+ "tactical_executor",
+ "toml",
+ "ts-rs",
+ "turn_engine",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+ "zip",
+]
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1109,6 +1134,7 @@ dependencies = [
  "sim_core",
  "tactical_executor",
  "ts-rs",
+ "wasm_bridge",
 ]
 
 [[package]]

@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TheaterFallbackRequestDto",
+  "description": "`TheaterFallbackRequestDto` of design §2.5.2.",
+  "type": "object",
+  "properties": {
+    "major_power_id": {
+      "description": "The power the caller plans for.",
+      "$ref": "#/$defs/MajorPowerId"
+    },
+    "prior_standing_orders": {
+      "description": "Standing orders of an earlier turn that are still in force.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StandingOrderSummaryDto"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "side_id": {
+      "description": "The side the caller plans for.",
+      "$ref": "#/$defs/SideId"
+    },
+    "theater_command_id": {
+      "description": "The theater to plan.",
+      "$ref": "#/$defs/CommandNodeId"
+    },
+    "turn": {
+      "description": "The round the caller plans for.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "side_id",
+    "major_power_id",
+    "turn",
+    "theater_command_id"
+  ],
+  "$defs": {
+    "CommandNodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "OperationalPosture": {
+      "description": "High-level ground operational posture governing Phase C movement, attack, and entrenchment rules.",
+      "oneOf": [
+        {
+          "description": "Aggressively advances toward targets and attacks legal adjacent hostiles.",
+          "type": "string",
+          "const": "offensive"
+        },
+        {
+          "description": "Advances toward objectives while engaging advantageous adjacent hostiles.",
+          "type": "string",
+          "const": "balanced"
+        },
+        {
+          "description": "Holds and entrenches positions, attacking only enemies occupying or blocking targets.",
+          "type": "string",
+          "const": "defensive"
+        },
+        {
+          "description": "Remains stationary and entrenches eligible ready ground units.",
+          "type": "string",
+          "const": "hold"
+        }
+      ]
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "StandingOrderEntryDto": {
+      "description": "The standing order of one theater, as in `standard_ai::StandingOrderEntry`.",
+      "type": "object",
+      "properties": {
+        "constraints": {
+          "description": "Limits the theater must keep.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "objectives_summary": {
+          "description": "What the theater is to achieve.",
+          "type": "string"
+        },
+        "posture_guidance": {
+          "description": "The posture it asks for.",
+          "$ref": "#/$defs/OperationalPosture"
+        },
+        "priority": {
+          "description": "Its priority among the theaters.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "theater_command_id": {
+          "description": "The theater command the order is for.",
+          "$ref": "#/$defs/CommandNodeId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "theater_command_id",
+        "posture_guidance",
+        "priority",
+        "objectives_summary",
+        "constraints"
+      ]
+    },
+    "StandingOrderSourceDto": {
+      "description": "Where standing orders came from, as in `standard_ai::StandingOrderSource`.",
+      "oneOf": [
+        {
+          "description": "A High Command wrote them in this turn.",
+          "type": "string",
+          "const": "high_command"
+        },
+        {
+          "description": "They are still in force from an earlier turn.",
+          "type": "string",
+          "const": "carried_forward"
+        },
+        {
+          "description": "A fallback wrote them.",
+          "type": "string",
+          "const": "fallback_synthesized"
+        }
+      ]
+    },
+    "StandingOrderSummaryDto": {
+      "description": "`StandingOrderSummaryDto` of design §2.7.1: the fields of `standard_ai::StandingOrderSummary`.",
+      "type": "object",
+      "properties": {
+        "fallback_reason": {
+          "description": "Why a fallback wrote them, when one did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "major_power_id": {
+          "description": "The power the orders are for.",
+          "$ref": "#/$defs/MajorPowerId"
+        },
+        "national_intent": {
+          "description": "What the power wants to achieve.",
+          "type": "string"
+        },
+        "side_id": {
+          "description": "The side of the power.",
+          "$ref": "#/$defs/SideId"
+        },
+        "source": {
+          "description": "Where they came from.",
+          "$ref": "#/$defs/StandingOrderSourceDto"
+        },
+        "theater_directives": {
+          "description": "One order per theater.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StandingOrderEntryDto"
+          }
+        },
+        "turn": {
+          "description": "The round in which they were written.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "side_id",
+        "major_power_id",
+        "turn",
+        "source",
+        "national_intent",
+        "theater_directives"
+      ]
+    }
+  }
+}

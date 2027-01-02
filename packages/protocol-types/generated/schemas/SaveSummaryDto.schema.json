@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SaveSummaryDto",
+  "description": "`SaveSummaryDto` of design §2.7.1.",
+  "type": "object",
+  "properties": {
+    "has_draft": {
+      "description": "The file holds the orders of an open turn.",
+      "type": "boolean"
+    },
+    "match_id": {
+      "description": "Identifier of the match.",
+      "type": "string"
+    },
+    "match_seed": {
+      "description": "Seed of the match.",
+      "$ref": "#/$defs/MatchSeedHex"
+    },
+    "protocol_version": {
+      "description": "Version of the save format of `match_protocol`.",
+      "type": "string"
+    },
+    "ruleset_version": {
+      "description": "Version of the rules the match is played with.",
+      "type": "string"
+    },
+    "scenario_bundle_hash": {
+      "description": "Digest of the scenario the match needs.",
+      "$ref": "#/$defs/DigestHex"
+    },
+    "turn_seq": {
+      "description": "Number of closed power turns.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "victor": {
+      "description": "The side that won, when the match has ended.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlayableSide"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "has_draft",
+    "protocol_version",
+    "ruleset_version",
+    "scenario_bundle_hash",
+    "match_id",
+    "match_seed",
+    "turn_seq"
+  ],
+  "$defs": {
+    "DigestHex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "MatchSeedHex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "PlayableSide": {
+      "description": "The two playable sides in v1 scenarios.",
+      "oneOf": [
+        {
+          "description": "Allied powers side.",
+          "type": "string",
+          "const": "allies"
+        },
+        {
+          "description": "Axis powers side.",
+          "type": "string",
+          "const": "axis"
+        }
+      ]
+    }
+  }
+}

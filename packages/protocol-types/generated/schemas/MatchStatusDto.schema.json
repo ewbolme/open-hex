@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MatchStatusDto",
+  "description": "`MatchStatusDto` of design §2.7.1.",
+  "type": "object",
+  "properties": {
+    "active_power": {
+      "description": "The power whose turn it is.",
+      "$ref": "#/$defs/MajorPowerId"
+    },
+    "active_side_id": {
+      "description": "The side whose power is active.",
+      "$ref": "#/$defs/SideId"
+    },
+    "local_sides": {
+      "description": "The sides played on this host.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SideId"
+      }
+    },
+    "match_id": {
+      "description": "Identifier of the match.",
+      "type": "string"
+    },
+    "match_seed": {
+      "description": "Seed of the match.",
+      "$ref": "#/$defs/MatchSeedHex"
+    },
+    "open_turn_steps": {
+      "description": "Recorded steps of the open turn.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "sealed": {
+      "description": "The match has ended and its last turn is closed.",
+      "type": "boolean"
+    },
+    "stage": {
+      "description": "The stage of the open turn.",
+      "$ref": "#/$defs/TurnExecutionStage"
+    },
+    "turn": {
+      "description": "The round being played.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "turn_seq": {
+      "description": "Number of closed power turns.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "victor": {
+      "description": "The side that won, when the match has ended.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlayableSide"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "victory_points": {
+      "description": "Victory points; `null` during the strategic stage, when the engine gives none.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VictoryPointsDto"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "view_epoch": {
+      "description": "The view epoch of the live match (design §2.4.1).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "match_id",
+    "match_seed",
+    "local_sides",
+    "turn_seq",
+    "turn",
+    "active_side_id",
+    "active_power",
+    "stage",
+    "open_turn_steps",
+    "sealed",
+    "view_epoch"
+  ],
+  "$defs": {
+    "MajorPowerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "MatchSeedHex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "PlayableSide": {
+      "description": "The two playable sides in v1 scenarios.",
+      "oneOf": [
+        {
+          "description": "Allied powers side.",
+          "type": "string",
+          "const": "allies"
+        },
+        {
+          "description": "Axis powers side.",
+          "type": "string",
+          "const": "axis"
+        }
+      ]
+    },
+    "SafeI64": {
+      "type": "integer",
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991
+    },
+    "SideId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "TurnExecutionStage": {
+      "description": "Monotonic per-turn execution stage governing visibility freezing and action gating (`REV-004`).",
+      "oneOf": [
+        {
+          "description": "Initial Stage 1 read-only reporting state at the start of a power's turn.",
+          "type": "string",
+          "const": "turn_start"
+        },
+        {
+          "description": "Stage 2 map-frozen strategic orders phase (`Economy`, `Campaign`, `Ground::ReassignCommand`).",
+          "type": "string",
+          "const": "stage2_strategic"
+        },
+        {
+          "description": "Stage 3 forward-only live operational execution phase.",
+          "type": "string",
+          "const": "live_execution"
+        }
+      ]
+    },
+    "VictoryPointsDto": {
+      "description": "The victory points of both playable sides.",
+      "type": "object",
+      "properties": {
+        "allies": {
+          "description": "Points of the Allies.",
+          "$ref": "#/$defs/SafeI64"
+        },
+        "axis": {
+          "description": "Points of the Axis.",
+          "$ref": "#/$defs/SafeI64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "allies",
+        "axis"
+      ]
+    }
+  }
+}
