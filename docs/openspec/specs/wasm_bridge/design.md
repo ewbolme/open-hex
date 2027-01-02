@@ -161,7 +161,7 @@ The crate names `scenario_schema`, `sim_core`, `fog_of_war`, `turn_engine`, `mat
 | Option | Type | Meaning |
 | :--- | :--- | :--- |
 | `forceFreshInstance` | `boolean`, default `false` | `true`: make a new WebAssembly instance with new linear memory, make it the current one and retire the former one (below). |
-| `wasmLocation` | `string` or `URL`, optional | Where the `.wasm` file is, as a URL or, in Node, a file path. Without it the wrapper takes the file beside its own build output. A location applies only to instances made from then on, and the last one given is used for all of them. |
+| `wasmLocation` | `string` or `URL`, optional | Where the `.wasm` file is, as a URL or, in Node, a file path. Without it the wrapper takes the file beside its own build output. A location applies only to instances made from then on, and the last one given is used for all of them. A location from which no instance could be made does not stay: a later call that names no location uses the one before it. |
 
 Rules:
 
