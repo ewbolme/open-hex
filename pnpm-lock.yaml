@@ -219,6 +219,9 @@ importers:
       '@open-hex/llm-orchestrator':
         specifier: workspace:*
         version: link:../llm-orchestrator
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
 
 packages:
 

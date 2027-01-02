@@ -15,7 +15,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
@@ -30,6 +30,7 @@
     }
   },
   "devDependencies": {
-    "@open-hex/llm-orchestrator": "workspace:*"
+    "@open-hex/llm-orchestrator": "workspace:*",
+    "@types/node": "^22.0.0"
   }
 }
