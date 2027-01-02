@@ -14,10 +14,15 @@ const LOCK_FILE = new URL("../../../Cargo.lock", import.meta.url);
 /** A version that `wasm-bindgen` has never had. */
 const OTHER_VERSION = "0.0.1";
 
+/** Why the test cannot run on this system, or `false` where it can. */
+const SKIP_REASON =
+  process.platform === "win32" &&
+  "Windows cannot run the fake programs, which are #!/bin/sh scripts";
+
 /** Reads the version of `wasm-bindgen` that the workspace is locked to. */
 function lockedVersion() {
   const lockText = fs.readFileSync(LOCK_FILE, "utf8");
-  return /^name = "wasm-bindgen"\nversion = "([^"]+)"$/m.exec(lockText)[1];
+  return /^name = "wasm-bindgen"\r?\nversion = "([^"]+)"$/m.exec(lockText)[1];
 }
 
 /** Puts a program that runs `shellCommands` into `directoryPath`. */
@@ -27,18 +32,15 @@ function writeProgram(directoryPath, programName, shellCommands) {
   });
 }
 
-/** Runs the package's build command with another `wasm-bindgen` and builders that build nothing. */
+/** Runs the package's build with another `wasm-bindgen` and a `wasm-pack` that builds nothing. */
 function buildWithOtherVersion(directoryPath) {
   const builtMarker = path.join(directoryPath, "a-builder-was-run");
-  const pretendToBuild = `touch "${builtMarker}"\nexit 1`;
   writeProgram(directoryPath, "wasm-bindgen", `echo "wasm-bindgen ${OTHER_VERSION}"`);
   writeProgram(
     directoryPath,
     "wasm-pack",
-    `[ "$1" = "--version" ] && echo "wasm-pack 0.15.2" && exit 0\n${pretendToBuild}`
+    `[ "$1" = "--version" ] && echo "wasm-pack 0.15.2" && exit 0\ntouch "${builtMarker}"\nexit 1`
   );
-  // The real compiler would rewrite `dist/` under the tests that run at the same time.
-  writeProgram(directoryPath, "tsc", pretendToBuild);
   const manifest = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8"));
   const build = spawnSync(manifest.scripts.build, {
     cwd: PACKAGE_ROOT,
@@ -56,7 +58,7 @@ function buildWithOtherVersion(directoryPath) {
 /** RSK-078: with another version `wasm-pack` would download the right one. */
 describe("the build command with another wasm-bindgen than Cargo.lock names", () => {
   /** A developer learns from the message which version to install. */
-  test("fails before it builds anything and names both versions", () => {
+  test("fails before it builds anything and names both versions", { skip: SKIP_REASON }, () => {
     const temporary = createTemporaryDirectory("other-wasm-bindgen");
     try {
       const { exitCode, output, hasBuilt } = buildWithOtherVersion(temporary.directoryPath);

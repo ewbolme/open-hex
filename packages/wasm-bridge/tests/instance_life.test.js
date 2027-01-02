@@ -193,6 +193,16 @@ describe("a creation that fails", () => {
 
 /** Design §2.2.1, `wasmLocation`: where the module is loaded from. */
 describe("wasmLocation", () => {
+  /** Makes a runtime on the real loader that records each location the loader is asked for. */
+  function createLocationRecordingRuntime() {
+    const usedLocations = [];
+    const runtime = createBridgeRuntime((wasmLocation) => {
+      usedLocations.push(wasmLocation);
+      return loadNodeRawModule(wasmLocation);
+    });
+    return { runtime, usedLocations };
+  }
+
   /** Node takes a path, and a URL as an object or as text. */
   test("loads the module from a file path and from a URL", async () => {
     const temporary = createTemporaryDirectory("wasm-location");
@@ -212,15 +222,24 @@ describe("wasmLocation", () => {
 
   /** A location given while an instance is live waits for the next instance. */
   test("the last location given is used for every instance made from then on", async () => {
-    const usedLocations = [];
-    const runtime = createBridgeRuntime((wasmLocation) => {
-      usedLocations.push(wasmLocation);
-      return loadNodeRawModule(wasmLocation);
-    });
+    const { runtime, usedLocations } = createLocationRecordingRuntime();
     await runtime.initWasm();
     await runtime.initWasm({ wasmLocation: BUILT_MODULE });
     await runtime.initWasm({ forceFreshInstance: true });
     await runtime.initWasm({ forceFreshInstance: true });
     assert.deepEqual(usedLocations.slice(1), [BUILT_MODULE, BUILT_MODULE]);
+  });
+
+  /** Otherwise one wrong location would stop every later call that names none. */
+  test("a location that failed to load gives way to the one before it", async () => {
+    const { runtime, usedLocations } = createLocationRecordingRuntime();
+    const missingModule = `${BUILT_MODULE}.missing`;
+    await runtime.initWasm({ wasmLocation: BUILT_MODULE });
+    await assert.rejects(
+      runtime.initWasm({ forceFreshInstance: true, wasmLocation: missingModule }),
+      bridgeError(WasmBridgeError, "MODULE_LOAD_FAILED")
+    );
+    await assert.doesNotReject(runtime.initWasm({ forceFreshInstance: true }));
+    assert.deepEqual(usedLocations, [BUILT_MODULE, missingModule, BUILT_MODULE]);
   });
 });
