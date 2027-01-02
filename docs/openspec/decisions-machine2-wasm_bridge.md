@@ -337,3 +337,22 @@ The round had no Blocker, so no third review runs; the repairs get the adversari
 4. **Chosen:** sweep the 57 files only, with full reads and smaller shards (two shards of 20 and 37 files), so that no reviewer loses context. One sweep, triaged under the MVP policy.
 
 **Why.** `map_renderer` and `web_client` build on this crate, and a defect found there costs more than one found here. The sweep is about six tenths of the cost of the first round.
+
+## DEC-M2-167: Triage of the final sweep, code critic iteration 3 (Elephant decision, never human approval)
+
+**Report:** `specs/wasm_bridge/code_critic_report.md`, commit `953c284`: `APPROVED`, 0 Blockers, 4 Majors, 6 Nits. No reviewer lost context, so all 95 production files of the cut now have a clean full audit. The general defect lens reported no defect in the 57 files; the findings are test gaps, doc comments and copied code.
+
+| ID | Severity | Decision | What is done, or why not |
+| :--- | :--- | :--- | :--- |
+| CODE-034 | Major | ACCEPTED | New test through Red: a pack that the loader accepts and the scenario builder refuses gives `SCENARIO_LOAD_FAILED`, and scenario and match stay as they were. |
+| CODE-035 | Major | ACCEPTED | New test through Red: a finished save of another scenario gives `MATCH_PROTOCOL_ERROR` with `SCENARIO_MISMATCH` from `openReplayFromSave`, and the open replay stays. |
+| CODE-036 | Major | ACCEPTED | `initWasm`, `createTransportModule` and `createSharedRestore` are exported one at a time with doc comments that reach the declaration files; `createSharedRestore` states its result and what a failed restore does. |
+| CODE-037 | Major | DEFERRED | The type-level comment of a wire type is copied into the generated schemas, so a better sentence changes `PROTOCOL_ABI_VERSION` on both machines and the pinned value in a locked test. The fields are documented. The thirteen sentences are written with the next change of the wire types; the hand-off notes say so. |
+| CODE-038 | Nit | ACCEPTED (MODIFIED) | The wrapper's `INTERNAL_ERROR` paths are listed with the paths checked by reading only; the module cannot produce them. |
+| CODE-039 | Nit | ACCEPTED (MODIFIED) | The recovery step after a refused bundle stays as a second line of defence and is listed with the paths checked by reading only. |
+| CODE-040 | Nit | ACCEPTED (MODIFIED) | New test through Red, if the existing oversize fixture makes it small: `SAVE_TOO_LARGE` with an open-turn draft. The second size check stays; it guards the joined file. |
+| CODE-041 | Nit | ACCEPTED | The one-round loop of the trial gets the same cap as the whole-game loop. |
+| CODE-042 | Nit | DEFERRED | Sharing the container input means changing Machine 1's existing `to_save_bytes`; that is not additive. Machine 1 is told in the hand-off notes. |
+| CODE-043 | Nit | DEFERRED | The copied decoding runs only on a pack that the loader has validated. Using `sim_core`'s function needs the static scenario built earlier in `from_loaded`; it is taken up when `map_renderer` works on the reference data. Listed in the hand-off notes. |
+
+The round had no Blocker, so no further review runs. After the repairs: the whole command table, the Node story and the browser trial again (a trial file changes), then Confirmation 3.
