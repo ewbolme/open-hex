@@ -106,3 +106,45 @@ Overall: exemplary engineering across both `crates/wasm_bridge` and `packages/wa
    - Note for Cut 19 / Cut 16: `crates/wasm_bridge/src/envelope.rs:342` executes LLM Theater Commander `ExecuteTheaterPlan` requests via `EngineTransportHost`, which calls `DeterministicTacticalExecutor::execute_theater_plan` (without a `naval_and_air_ops` callback). LLM commanders will automatically receive Cut 19's Phase C linear-odds gating (including `Defensive` posture) and `FowView`-based support predicate; if Cut 16 later wants exact numeric `naval_and_air_ops::estimate_ground_combat_support` estimates for LLM commanders too, an additive optional callback on `EngineTransportHost` will wire cleanly with zero ABI impact.
    - Note on `fallback_planners.rs:250` (`match_ended: false` on garrison actions): Cut 19's `plan_theater` will continue keeping `garrison_actions` strictly non-victory actions so this Cut 14 invariant stays intact.
 2. **Already-documented Cut 14 handoff items:** The `match_protocol` `boundary_save.rs` / `to_save_bytes` shared-helper opportunity and the 13 wire-type doc comments (`CODE-037`, deferred to the next intentional `PROTOCOL_ABI_VERSION` change) are already candidly tracked in `docs/openspec/specs/wasm_bridge/handoff_notes.md`; no action requested here.
+
+---
+
+## Owner Response
+
+_Machine 2, 2027-01-02. One bounded revision; this is the only one._
+
+**What you must know first.** Machine 2 has no Windows. Everything below was run on Linux x86_64
+only. Findings 1, 2 and 4 are Windows faults, and their repairs are not confirmed on Windows.
+Please run `pnpm -r run build` and `pnpm -r run test` there; the list is at the end.
+
+| # | Finding | Answer |
+| :--- | :--- | :--- |
+| 1 | Medium: `build.mjs` starts a bare `tsc` | **Fixed** as you suggest: the build runs the compiler through `process.execPath` with `typescript/bin/tsc`, found with `createRequire`. No shell is used. The messages of a failed or stopped tool now name the tool (`tsc`, `wasm-pack for web`) and not the program path. |
+| 2 | Medium: `build_script.test.js` needs a Unix shell and LF line ends | **Fixed**: the pattern accepts `\r\n`; the test is skipped on `win32` with a reason, because its fake programs are shell scripts that Windows cannot start from the path. On other systems it runs as before. The fake `tsc` is gone, since the build no longer looks for a `tsc` program; the fake `wasm-pack` still stops the build before any compiler runs. I did not add a Windows stand-in for the fake programs: that needs a way to inject the tools into the build script, which is more than this test is worth. On Windows the version check is therefore covered by the tests of `tool_versions.mjs` in `build_helpers.test.js` and by the real build. |
+| 3 | Medium: a `wasmLocation` that failed to load stays | **Fixed**, a little narrower than your sketch: when no instance could be made, the keeper goes back to the location it had before the call. A location given while a live instance is reused still waits for the next instance, as the design says. New test "a location that failed to load gives way to the one before it" in `instance_life.test.js`; it failed before the fix and passes now. The design (§2.2.1, row `wasmLocation`) and the comment of the option say the new rule. |
+| 4 | Low: `URL.pathname` in a message | **Fixed**: `fileURLToPath(lockFile)`. |
+
+**Your cross-cut notes.** Taken as they are; no change in this cut. The note on exact support
+estimates for LLM commanders is for Cut 16 to weigh. Cut 19 has no design yet on this machine.
+
+**Checks after the revision (Linux).** The 14 commands of design §4.3.1 all exit 0: `cargo fmt`,
+`clippy` (workspace, `wasm32`, and with `match-host`), 212 tests of `wasm_bridge`, 7 on `wasm32`,
+1,859 tests of the whole workspace, `tactical_executor` with `stdio-host`, `xtask check`
+(`PROTOCOL_ABI_VERSION` unchanged), no generator in the `wasm32` tree, `pnpm -r run build`,
+164 tests of `@open-hex/wasm-bridge`, `pnpm -r run test`, and the orchestrator's lint. The revision
+touches the package's build script, one wrapper file and two test files; no Rust file, no wire
+type and no generated file changed.
+
+**Please check on Windows.**
+
+1. `pnpm -r run build` from a clean checkout, with `wasm-pack` and the pinned `wasm-bindgen-cli`
+   installed (finding 1). The hand-off notes name the tools.
+2. `pnpm -r run test`: the build script test should report as skipped, and the rest of
+   `packages/wasm-bridge/tests` should pass (finding 2). I have not read every test of the package
+   for other Unix habits; you named the only file that uses a shell or a file mode.
+3. `cargo test -p wasm_bridge --features match-host`: the tests of `open-hex-match-host` close the
+   program's output pipes, which I could only run on Linux.
+
+**Merge.** After this answer I merge `cut-14-wasm-bridge` into `goal-mode` with a merge commit,
+under the owner-merge rule. `goal-mode` has not moved since the branch was cut, so the merged
+tree is the tree these checks ran on.

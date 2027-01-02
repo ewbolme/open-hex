@@ -215,6 +215,10 @@ This cut registers its root DTOs for code generation, so `PROTOCOL_ABI_VERSION` 
 * **The workspace build and test need more tools.** From this cut on, `pnpm -r run build` and
   `pnpm -r run test` build the `.wasm` file and the program `open-hex-match-host`. Every machine
   that runs them needs the tools listed under "How to build and try it".
+* **Windows is not verified.** After your review the package's build runs the TypeScript compiler
+  through Node, and the build script test is skipped on Windows. Neither was run on Windows.
+  Please run `pnpm -r run build`, `pnpm -r run test` and
+  `cargo test -p wasm_bridge --features match-host` there.
 * **Two files of yours still name the old version.** `docs/openspec/goal-progress.md` (line 13) and
   `docs/openspec/elephant-decisions.md` quote `5fabccb3…da5a`. This cut does not edit them.
 * **Generated files changed.** `packages/protocol-types/generated/**` and
