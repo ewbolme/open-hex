@@ -120,3 +120,21 @@ Decisions here are Elephant decisions under the owner's standing delegation, nev
 No finding is rejected. None of these closes a finding by accepting a drawback that harms play; the one stated drawback (REV-088) costs the AI staff a memory of an undone turn and is repaired when the turn is played again.
 
 **Next.** The changes are material (three upstream fixes and a new recovery rule), so a third review pass follows. It is the last one allowed by the owner's limit of three.
+
+## DEC-M2-158 — Design review iteration 3: triage (Elephant decision, never human approval)
+
+**Swarm.** Verdict PASSED, no blocker, 12 major and 18 nit findings, REV-120 to REV-149. Dispatch: `batch; peak 4/4; eligible 7; delivery`. Every reviewer received the read rule; no report says that it opened a restricted file. This was the third pass, the last one the owner's limit allows; the design goes to the build after its findings are applied.
+
+| Group | Findings | Decision |
+| :--- | :--- | :--- |
+| After a failed staff turn | REV-120 | Accepted: the client finishes a stopped staff turn only when the same turn of the same power is still open. |
+| After a trap | REV-121, REV-122, REV-124 | Accepted, two of them modified: instances are numbered, the lost-turn check compares the instance number together with the view epoch, and one shared restore per dead instance is exported as a small helper so that the client and the staff layer cannot load the save twice. The person is told what was lost. |
+| Play by e-mail | REV-123, REV-129, REV-132, REV-133 | Accepted: a save before a bundle is released, a warning before an older save is loaded, a goal with a named check for two hosts that exchange turns, and the same side rules on load as on start. |
+| Loading | REV-125, REV-128, REV-139 | Accepted as one report field and client duties. |
+| Staff records | REV-126, REV-127 | Accepted, one modified: the bridge assigns the sequence, turn number and round of a staff dispatch, because the staff layer's own turn field holds the round; the client's duty to store and hand back the records is written down. |
+| Command-line program | REV-130, REV-131, REV-134 | Accepted. The sentence "the same full game" was the Elephant's overstatement: the command line gets the full rules through the envelope but no Standard AI opponent, save file or replay. The design and the brief now say so, the three are listed as deferred options, and the real command-line program is run against the new host in a named check. This is a developer tool; the product is the browser client, so the gap does not harm play. |
+| Smaller contract points | REV-135 to REV-138 | Accepted. |
+| Left to the build | REV-140, REV-141, REV-142 | Deferred to implementation. |
+| Wording and duplication | REV-143 to REV-149 | Accepted. |
+
+No finding is rejected.
