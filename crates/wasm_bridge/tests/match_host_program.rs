@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::io::Write;
+use std::io::{Write, pipe};
 use std::process::{Command, Output, Stdio};
 
 use common::bridge::{MATCH_SEED_HEX, error_codes};
@@ -137,6 +137,44 @@ fn failed_standard_output_ends_the_program_with_code_1() {
     let output = run_program_without_a_reader(VERSION_REQUEST);
     assert_eq!(output.status.code(), Some(1));
     assert!(!output.stderr.is_empty());
+}
+
+/// Opens an output whose reader is already gone, so that every write to it fails.
+fn output_without_a_reader() -> Stdio {
+    let (reader, writer) = pipe().expect("a pipe opens");
+    drop(reader);
+    Stdio::from(writer)
+}
+
+/// Runs the program while nobody can read its standard output or error and returns its exit code.
+fn exit_code_without_any_reader(arguments: &[&str], input: &[u8]) -> Option<i32> {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_open-hex-match-host"))
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(output_without_a_reader())
+        .stderr(output_without_a_reader())
+        .spawn()
+        .expect("the program starts");
+    let mut program_input = program.stdin.take().expect("a piped input");
+    program_input.write_all(input).expect("the input is taken");
+    drop(program_input);
+    program.wait().expect("the program ends").code()
+}
+
+/// A failure that cannot be told on standard error keeps its exit code 1: the program does not
+/// panic over the text.
+#[test]
+fn failed_standard_output_and_error_end_the_program_with_code_1() {
+    assert_eq!(exit_code_without_any_reader(&[], VERSION_REQUEST), Some(1));
+}
+
+/// Invalid arguments that cannot be told on standard error keep their exit code 2.
+#[test]
+fn unknown_argument_with_a_closed_standard_error_ends_the_program_with_code_2() {
+    assert_eq!(
+        exit_code_without_any_reader(&["--no-such-option"], b""),
+        Some(2)
+    );
 }
 
 /// A line that cannot be a request is refused alone: the line after it is answered.
