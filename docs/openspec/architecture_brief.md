@@ -662,6 +662,6 @@ Written by Machine 2 on 2027-01-01 at the owner's request. Each entry says what 
 
 ### Notes: order and holds
 
-* Cuts 14 `wasm_bridge`, 15 `map_renderer` and 16 `web_client` were put on hold for Machine 2 by the owner's decision of 2027-01-01, until the AI work is done. The functional AI (Cut 13) is now built. Whether the hold ends with it, before `ai_play_quality`, is the owner's decision.
+* Cuts 14 `wasm_bridge`, 15 `map_renderer` and 16 `web_client` were put on hold for Machine 2 by the owner's decision of 2027-01-01, until the AI work is done. The owner lifted the hold on the same day, after Cuts 13 and 18 were merged into `goal-mode`: the three cuts are built in that order, before `ai_play_quality`. The game they make playable has the functional AI of version 1 as its opponent, which is not yet worth playing against.
 * `ai_play_quality` (Cut 19) is registered in Section 5 and has no design yet.
 * Simulation faults found by games are corrected before further AI versions are judged.
