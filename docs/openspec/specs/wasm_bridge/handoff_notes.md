@@ -126,6 +126,14 @@ brackets explains each duty.
 * **The version constant.** `PROTOCOL_ABI_VERSION` is now
   `461980c49b543575e48e2a5c3ee77391f5dafa83325412c22892d929a27e8183`. `initWasm` refuses a module
   whose version differs from the one the TypeScript types were generated with (`ABI_MISMATCH`).
+* **No deadline on the loading of the module.** `initWasm` waits as long as the browser takes to
+  fetch and compile the `.wasm` file, and later calls wait behind a load that has not settled. The
+  client sets its own deadline and treats a load that does not settle as a page that failed to
+  load. A deadline inside the package is left to `web_client`.
+* **The ready fallback policy does not report what it catches.** When a planner call throws an
+  error that does not say the turn is gone, `createStandardAiFallbackPolicy` answers with the
+  trivial policy and keeps no trace of the error. A programming error then looks like an ordinary
+  "hold". `web_client` designs the client's log and should add a way to report such an error.
 
 ## Measured figures
 
@@ -194,6 +202,12 @@ This cut registers its root DTOs for code generation, so `PROTOCOL_ABI_VERSION` 
   a caller that keeps the count of stage 2 actions itself. The JSON-lines loop of the stdio host is
   public as `run_json_lines_loop` with `JsonLineAnswer`. Section 2 of the crate's design says so,
   marked "Added by Cut 14" and "Amended by Cut 14".
+* **Two more additive changes after the code review.** `tactical_executor` now holds the reading
+  of a host program's arguments and the `--abi-version` answer (`HostProgramMode`,
+  `host_program_mode`, `write_abi_version`, feature `stdio-host`), and `open-hex-stdio-host` uses
+  them; its behaviour and messages are unchanged. `match_protocol` has the public function
+  `scan_text_for_credentials`, which runs the scan of a dispatch's text on any text; the bridge
+  uses it to refuse a summary with a credential before it cuts the summary to 2,048 bytes.
 * **The workspace build and test need more tools.** From this cut on, `pnpm -r run build` and
   `pnpm -r run test` build the `.wasm` file and the program `open-hex-match-host`. Every machine
   that runs them needs the tools listed under "How to build and try it".
@@ -209,7 +223,11 @@ This cut registers its root DTOs for code generation, so `PROTOCOL_ABI_VERSION` 
   stored during it stay stored. The session keeps only the latest bank of a power.
 * **Theater results never report the end of the match.** `match_ended` of a theater result is
   always false in this release; the client reads the victor from `getMatchStatus()`.
-* **Two paths have no test that reaches them.** No valid scenario or save makes a planner of the
-  Standard AI fail, or a shared restore fail, so these error paths are checked by reading only.
+* **Some error paths have no test that reaches them.** No public call breaks a session the way
+  an engine fault would, and none makes a planner of the Standard AI fail. So three paths are
+  checked by reading only: a restore that fails after such a fault (the match is then closed), a
+  garrison order that breaks the engine, and a failing strategic planner. A failed directive plan
+  is tested inside the crate. A way to provoke such faults in `match_protocol` or `standard_ai`
+  would close the gap.
 * **The command line is smaller than the browser.** `open-hex-match-host` has no Standard AI
   opponent, save file or replay.
