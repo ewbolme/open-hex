@@ -268,3 +268,43 @@ These last repairs are small and the audit was `APPROVED`, so no third audit rou
 | The Node story gave the wrapper the default module path as its "moved copy" | A weak check in the trial | The story copies the module into its output folder and loads that copy. |
 
 **Not verified.** No Windows run and no browser other than the desktop app's pane (Chromium). No figure from a phone or a slow computer. The `.wasm` file is 10.7 MB without `wasm-opt`.
+
+## DEC-M2-164: Triage of the code critic report, iteration 1 (Elephant decision, never human approval)
+
+**Report:** `specs/wasm_bridge/code_critic_report.md`, commit `3844244`: `CHANGES_REQUESTED`, 3 Blockers, 13 Majors, 13 Nits. Decided under the MVP policy: fix what matters, take the smallest meaningful check for a real test gap, defer the rest in the open.
+
+| ID | Severity | Decision | What is done, or why not |
+| :--- | :--- | :--- | :--- |
+| CODE-001 | Blocker | ACCEPTED (MODIFIED) | The trial server answers 404 for a path it cannot read instead of ending. Checked by hand in the repeated browser trial (`/%` and `//`, then a normal request); no unit test for a trial tool. |
+| CODE-002 | Blocker | ACCEPTED | `runTool` gets a time limit for each tool and reports the tool's own error. |
+| CODE-003 | Blocker | ACCEPTED | The `wasm-bindgen --version` call gets a 30 s limit; a timeout is its own error, not "missing". |
+| CODE-004 | Major | ACCEPTED | `getAssetManifest()` is typed `AssetManifest \| null`, as design §2.2.4 says. New package test: a pack without art gives `null`. |
+| CODE-005 | Major | ACCEPTED | `discard_draft: null` is read as absent. New Rust test. |
+| CODE-006 | Major | ACCEPTED (MODIFIED) | The claim that a strategic-stage victory loses the match is rejected: the engine moves such a turn to live execution, so the turn is sealed. The arm that would close a sound match on the AI's "match ended" is changed to return `MATCH_ENDED` and leave the match open. No test: the arm cannot be reached through any public call. |
+| CODE-007 | Major | ACCEPTED | The trial page gives a `FAILED` worker verdict on a worker error, a fixed sentence without a message, and `FAILED` overall on a page error. |
+| CODE-008 | Major | ACCEPTED | The match host writes to stderr without panicking. New test: closed stdout gives exit code 1. |
+| CODE-009 | Major | ACCEPTED (MODIFIED) | One crate-internal table test: a kept failed directive plan gives `planner_error` on the theater call and on a repeat, and a theater without a directive gives `UNKNOWN_THEATER`. A failing strategic planner needs a fault seam in `standard_ai`; deferred. |
+| CODE-010 | Major | DEFERRED | Both outcomes need a session that an engine fault broke, and no public call of `match_protocol` or `fog_of_war` makes one. The hand-off notes already list the two error paths as untested; a fault seam in those crates is the later fix. |
+| CODE-011 | Major | ACCEPTED (MODIFIED) | One table test of the glue guards and one case of a lock file without `wasm-bindgen`. A fake `wasm-bindgen` on the path is rejected as scaffolding. |
+| CODE-012 | Major | ACCEPTED | The argument reading and the version writer move into the `tactical_executor` library; both entry points use them. Additive for Machine 1's crate. |
+| CODE-013 | Major | ACCEPTED | Errors, preconditions and side effects added to the interface docs. |
+| CODE-014 | Major | ACCEPTED | Doc comments for the ready policy's methods and its `@returns`. |
+| CODE-015 | Major | ACCEPTED | `serveDirectory` resolves with the port only and documents its rejection. |
+| CODE-016 | Major | ACCEPTED | `@throws` names the lock-file failure. |
+| CODE-017 | Nit | ACCEPTED | One private function builds the refusal answer. |
+| CODE-018 | Nit | ACCEPTED (MODIFIED) | The scratch copy refuses a directory that is not empty. The `Host` check is rejected: the server listens on loopback only and serves a scratch copy. |
+| CODE-019 | Nit | ACCEPTED | Renamed to `filesDirectory`. |
+| CODE-020 | Nit | ACCEPTED | Renamed to `FILES_ADDRESS`. |
+| CODE-021 | Nit | ACCEPTED (MODIFIED) | Documented: the client supplies the deadline of a module load. A deadline inside the keeper is deferred to Cut 16. |
+| CODE-022 | Nit | DEFERRED | Reporting a caught error needs a new option of the policy, which is an interface change. Cut 16 `web_client` designs the client's log and takes it up; hand-off note added. |
+| CODE-023 | Nit | ACCEPTED | A memory bank over 16 MiB is refused with `INVALID_REQUEST` before it is parsed. New test case. |
+| CODE-024 | Nit | ACCEPTED (MODIFIED) | An error while reading a memory bank is passed on as `MATCH_PROTOCOL_ERROR`. The `null` of `victory_points` is documented. |
+| CODE-025 | Nit | ACCEPTED | The whole summary is scanned for credentials before it is cut. New test with a credential across the limit. |
+| CODE-026 | Nit | REJECTED | The messages carry only typed identifiers of the loaded pack, which have a restricted alphabet, and never request text; the hostile-input test of INV-6 pins that. The developer's detail is worth keeping. |
+| CODE-027 | Nit | ACCEPTED | One `LiveMatch::end_turn`, one reader of the stored dispatches, one "apply if valid" helper. |
+| CODE-028 | Nit | ACCEPTED | `BridgeError::engine` loses its unused parameter. |
+| CODE-029 | Nit | DEFERRED | Moving the type touches the registered root types and the generated files for no change in behaviour. |
+
+**Pre-existing item** (`xtask` `generate_in_memory` is long): not of this cut; left.
+
+**New tests** go to a fresh Red worker after the lock is opened: CODE-004, 005, 008, 009, 011, 023, 025. Because the round had Blockers, the code critic runs again on the repair delta.
