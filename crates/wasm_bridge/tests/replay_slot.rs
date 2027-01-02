@@ -184,6 +184,32 @@ fn replays_before_the_third_turn() -> (BridgeCore, ReplaySession) {
     (bridge, native_replay)
 }
 
+/// Opens the finished save of the two-power scenario in `bridge`, which holds another scenario, and
+/// returns the refusal.
+fn refusal_of_a_foreign_save(bridge: &mut BridgeCore) -> Value {
+    let (mut finished, _) = finished_match();
+    let foreign_save = save(&mut finished);
+    failure(bridge.open_replay_from_save(&foreign_save))
+}
+
+/// A finished save of another scenario is refused with the code of `match_protocol`.
+#[test]
+fn save_of_another_scenario_is_not_replayed() {
+    let (mut bridge, _) = replays_before_the_third_turn();
+    let error = refusal_of_a_foreign_save(&mut bridge);
+    assert_eq!(error["code"], "MATCH_PROTOCOL_ERROR");
+    assert_eq!(error["match_protocol_error_code"], "SCENARIO_MISMATCH");
+}
+
+/// A finished save of another scenario leaves the open replay at its position.
+#[test]
+fn save_of_another_scenario_keeps_the_open_replay() {
+    let (mut bridge, _) = replays_before_the_third_turn();
+    let before = answer(bridge.get_replay_status());
+    let _ = refusal_of_a_foreign_save(&mut bridge);
+    assert_eq!(answer(bridge.get_replay_status()), before);
+}
+
 /// Each side's view at the replay's position is the one that `match_protocol` shows there.
 #[test]
 fn replay_shows_the_view_of_each_side_at_its_position() {

@@ -17,12 +17,12 @@ use common::bridge::{
 use common::catalog::{DESTROYER, FIGHTER, INFANTRY};
 use common::orders::winning_answer;
 use common::protocol_fixtures::mid_turn_victory_bundle;
-use common::scenario::{materials, small_war};
+use common::scenario::{materials, slug, small_war};
 use common::sessions::small_war_match;
 use packs::{Format, PackFixture};
 use scenario_schema::load_from_zip_bytes;
 use serde_json::{Value, json};
-use sim_core::{ScenarioBundle, UnitTypeId};
+use sim_core::{ScenarioBundle, StaticScenario, UnitTypeId};
 use wasm_bridge::BridgeCore;
 
 /// Largest whole number that JavaScript holds exactly.
@@ -222,6 +222,43 @@ fn refused_archive_keeps_the_scenario_and_the_match() {
         state_hash(&mut bridge),
     );
     assert_eq!(after, before);
+}
+
+/// Packs the small war with a unit whose number leaves none for a later unit: the loader accepts the
+/// archive and the scenario builder refuses it.
+fn archive_that_only_the_builder_refuses() -> Vec<u8> {
+    let mut bundle = small_war();
+    let ground_units = &mut bundle.oob.ground_units;
+    let placement = ground_units.remove("uk_north_1");
+    ground_units.insert(
+        slug("dyn_u_18446744073709551615"),
+        placement.expect("fixture: the unit exists"),
+    );
+    let archive = archive_of(&bundle);
+    let loaded = load_from_zip_bytes(&archive).expect("fixture: the loader accepts the pack");
+    assert!(StaticScenario::from_bundle(loaded.bundle).is_err());
+    archive
+}
+
+/// A pack that only the scenario builder refuses fails to load, without an error of the loader.
+#[test]
+fn pack_that_the_builder_refuses_is_refused_without_a_loader_error() {
+    let archive = archive_that_only_the_builder_refuses();
+    let error = failure(small_war_match().load_scenario(&archive));
+    assert_eq!(error["code"], "SCENARIO_LOAD_FAILED");
+    assert_eq!(error["scenario_error"], Value::Null);
+}
+
+/// A pack that only the scenario builder refuses leaves the loaded scenario and the live match.
+#[test]
+fn pack_that_the_builder_refuses_keeps_the_scenario_and_the_match() {
+    let archive = archive_that_only_the_builder_refuses();
+    let mut bridge = small_war_match();
+    let summary = answer(bridge.get_scenario_summary());
+    let status = match_status(&mut bridge);
+    let _ = failure(bridge.load_scenario(&archive));
+    assert_eq!(answer(bridge.get_scenario_summary()), summary);
+    assert_eq!(match_status(&mut bridge), status);
 }
 
 /// The manifest of a pack with art is handed over as the pack defines it.
