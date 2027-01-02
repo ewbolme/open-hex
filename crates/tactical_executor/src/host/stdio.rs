@@ -114,17 +114,19 @@ fn write_response_line<W: Write>(writer: &mut W, response_json: &str) -> io::Res
     writer.flush().map_err(|error| stdout_io_error(&error))
 }
 
+/// Builds the answer that refuses one line and keeps the session open.
+fn refusal(code: EngineTransportErrorCode, message: &'static str) -> io::Result<JsonLineAnswer> {
+    Ok(JsonLineAnswer {
+        response_json: response_line(&error_response(code, message))?,
+        ends_session: false,
+    })
+}
+
 /// Answers one framed line: the framing refusals here, every other line through `answer_line`.
 fn answer_frame(
     raw_bytes: &[u8],
     answer_line: &mut impl FnMut(&str) -> io::Result<JsonLineAnswer>,
 ) -> io::Result<JsonLineAnswer> {
-    let refusal = |code, message| {
-        Ok(JsonLineAnswer {
-            response_json: response_line(&error_response(code, message))?,
-            ends_session: false,
-        })
-    };
     match std::str::from_utf8(raw_bytes) {
         Err(_) => refusal(
             EngineTransportErrorCode::InvalidRequest,
@@ -157,13 +159,10 @@ pub fn run_json_lines_loop<R: BufRead, W: Write>(
     loop {
         let answer = match read_bounded_line(&mut reader)? {
             FramedLine::Eof => break,
-            FramedLine::Oversized => JsonLineAnswer {
-                response_json: response_line(&error_response(
-                    EngineTransportErrorCode::FramingLimitExceeded,
-                    "request line exceeded MAX_STDIO_LINE_BYTES framing limit",
-                ))?,
-                ends_session: false,
-            },
+            FramedLine::Oversized => refusal(
+                EngineTransportErrorCode::FramingLimitExceeded,
+                "request line exceeded MAX_STDIO_LINE_BYTES framing limit",
+            )?,
             FramedLine::Bytes(raw_bytes) => answer_frame(&raw_bytes, &mut answer_line)?,
         };
         write_response_line(&mut writer, &answer.response_json)?;

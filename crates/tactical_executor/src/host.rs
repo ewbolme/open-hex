@@ -2,8 +2,12 @@
 //! JSON-lines [`run_stdio_host`] loop (`design.md` §2.2.3, §2.3.4).
 
 #[cfg(feature = "stdio-host")]
+mod program_arguments;
+#[cfg(feature = "stdio-host")]
 mod stdio;
 
+#[cfg(feature = "stdio-host")]
+pub use program_arguments::{HostProgramMode, host_program_mode, write_abi_version};
 #[cfg(feature = "stdio-host")]
 pub use stdio::{JsonLineAnswer, run_json_lines_loop, run_stdio_host};
 
