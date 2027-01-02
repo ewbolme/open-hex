@@ -17,7 +17,7 @@ Open-Hex is a turn-based war game on a hex map. Its rules, its computer opponent
 
 It delivers two things:
 
-* **The crate `crates/wasm_bridge`.** It compiles the rules, the match session, the order executor and the Standard AI into one `.wasm` file.
+* **The crate `crates/wasm_bridge`.** It compiles the rules, the match session, the order executor and the Standard AI into one `.wasm` file. It also builds a native program that serves the same full game to the command line (§2.3.5).
 * **The package `packages/wasm-bridge`**, named `@open-hex/wasm-bridge`. It loads that file in a browser page, in a Web Worker or in Node, and gives the caller one object with typed methods.
 
 The bridge has no screens. It is shown by a Node script and by a trial page in a real browser. The next two cuts build on it: `map_renderer` (Cut 15) draws the map from its render data, and `web_client` (Cut 16) is the game a person plays.
@@ -26,7 +26,7 @@ The bridge has no screens. It is shown by a Node script and by a trial page in a
 
 1. No browser can run the game today. The Rust crates compile for `wasm32`, but nothing exports them to JavaScript. `@open-hex/llm-orchestrator` already imports `@open-hex/wasm-bridge`, a package that does not exist.
 2. The message set that exists, the `EngineTransport` envelope of `tactical_executor`, covers orders and views. It has no message for render data, saves, turn bundles, replays, scenario data or the Standard AI. Its shared host answers the envelope but cannot serve a recorded match alone: among other gaps (§2.3.1), it ends a turn without an idempotency key, which a recorded match refuses.
-3. The architecture brief and the verified code disagree. The brief gives `initWasm(): Promise<void>` and `abi_version()`; the verified consumer in `packages/llm-orchestrator/src/browser/types.ts` needs an instance with `abiVersion()`, `handleRequest()` and `free()`. The brief lists five messages; that consumer sends thirteen. The brief permits code generation on four crates only and also asks this cut for a generated `ScenarioSummaryDto`. This design follows the verified code and supersedes the brief on these three points. It departs from the brief on three more. The brief asks for async-wrapped entry points; here only `initWasm` is asynchronous and the methods are synchronous, because the orchestrator's transport wraps its own calls. The brief asks for header structs exported by `wasm-bindgen`; here the header data of `match_protocol` leaves as JSON DTOs, so that one wire rule covers every value (§2.2.2). The brief asks for `RenderSlice` DTOs; here render data is `RenderDataDto`, made of the parts of `RenderSlice`, because `fog_of_war` lets no other crate build a `RenderSlice`.
+3. The architecture brief and the verified code disagree. The brief gives `initWasm(): Promise<void>` and `abi_version()`; the verified consumer in `packages/llm-orchestrator/src/browser/types.ts` needs an instance with `abiVersion()`, `handleRequest()` and `free()`. The brief lists five messages; that consumer sends thirteen. The brief permits code generation on four crates only and also asks this cut for a generated `ScenarioSummaryDto`. This design follows the verified code and supersedes the brief on these three points. It departs from the brief on four more. The brief asks for async-wrapped entry points; here only `initWasm` is asynchronous and the methods are synchronous, because the orchestrator's transport wraps its own calls. The brief asks for header structs exported by `wasm-bindgen`; here the header data of `match_protocol` leaves as JSON DTOs, so that one wire rule covers every value (§2.2.2). The brief asks for `RenderSlice` DTOs; here render data is `RenderDataDto`, made of the parts of `RenderSlice`, because `fog_of_war` lets no other crate build a `RenderSlice`. Neither the brief's graph nor `sdd_depends_on` has an edge to `llm_orchestrator`; here the package uses the type declarations of `@open-hex/llm-orchestrator` at build time and its code in tests only, and nothing of that package is in the shipped files (§2.9.3).
 4. A client that had to combine the crates' own rules (who may see what, how a finished turn is closed, what follows an AI error) could get each of them wrong. The rules belong on one side of the boundary, once.
 
 ### 1.3 Measurable Goals
@@ -37,17 +37,17 @@ The bridge has no screens. It is shown by a Node script and by a trial page in a
 | :--- | :--- | :--- |
 | G-1 | A person can play, save and watch a game with this module alone | With this one module and no game server, a browser page loads the Europe scenario, starts a match, shows one side only what it may see, takes a player's legal orders and refuses illegal ones, lets the Standard AI play the other powers, saves and loads in the middle of a turn, and watches the replay of a finished match. A Node script does the same. |
 | G-2 | Starting is quick | `loadScenario` at most 1 s. `startMatch` at most 0.5 s. |
-| G-3 | The map can be redrawn while playing | Render data of one side for the whole map, nothing held: at most 250 ms and 10 MB of JSON text. The same read with every chunk held and nothing changed: at most 60 ms and 200 KB. |
-| G-4 | Orders feel immediate | `validate_action` and then `apply_action` of one ground move: at most 100 ms together, when the boundary save of §2.6.1 exists. |
+| G-3 | The map can be redrawn while playing | Render data of one side for the whole map, nothing held: at most 250 ms and 10 MB of JSON text. The same read with every chunk held and nothing changed: at most 60 ms and 200 KB. The same read right after one applied order, with the chunks from before the order held: at most 80 ms and at most 400 KB (a guess). Trial 3 of §4.3.4 sets the second and third measures together. |
+| G-4 | Orders feel immediate | `validate_action` and then `apply_action` of one ground move: at most 100 ms together. |
 | G-5 | The opponent does not keep the player waiting | `playStandardAiTurn` over one whole game: median at most 0.5 s, worst at most 3 s. |
-| G-6 | A player can save at any time | `prepareSave`, `saveMatch` and `loadMatch` each at most 3 s, at the start of a match and at the end of a whole game. After a load the state hash equals the hash at the save, open turn included, and no draft step is dropped. |
+| G-6 | A player can save at any time | `saveMatch` and `loadMatch` each at most 3 s, at the start of a match and at the end of a whole game. After a load the state hash equals the hash at the save, open turn included (`state_hash_matches`), and no draft step is dropped. |
 | G-7 | A replay can be watched | Opening the replay of a whole game at most 3 s. One step forward at most 1 s. |
-| G-8 | Long sessions do not fill memory | Ten cycles of load scenario, start, one AI round, save, load, close, run in a fresh instance (§2.2.1): linear memory after cycle 10 is at most 5% above its size after cycle 3, and at most 1 GiB. Twenty cycles of fresh instance, load scenario, start, one AI round, retire (§2.2.1), judged in Node with garbage collection forced between cycles: the resident memory of the process after cycle 20 is at most 256 MiB above its value after cycle 5. |
+| G-8 | Long sessions do not fill memory | Ten cycles of load scenario, start, one AI round, save, load, close, run in a fresh instance (§2.2.1): linear memory after cycle 10 is at most 5% above its size after cycle 3, and at most 1 GiB. Twenty cycles of fresh instance, load scenario, start, one AI round, retire (§2.2.1), judged in Node with garbage collection forced between cycles: the resident memory of the process after cycle 20 is at most 256 MiB above its value after cycle 5. With a whole-game match, an open replay and a load of a whole-game save at the same time, linear memory stays at most 2 GiB. |
 | G-9 | The same game as native | A three-round game with seed 1939 through `playStandardAiTurn` ends with the state hash `AI_THREE_ROUND_STATE_HASH` that `europe_atlantic_harness` records. |
-| G-10 | The orchestrator works unchanged | `createWasmEngineTransport` of `@open-hex/llm-orchestrator`, given this package's transport module (§2.2.1) through its existing option `wasmModule`, plays a power turn without a change to the orchestrator's source, and recovers after a trap. The check lives in this package's tests. The trap is simulated at the wrapper's boundary to the raw module, by an exception of the class `WebAssembly.RuntimeError` thrown in the middle of a match after several orders. The transport then makes a real fresh instance, its `restoreSession` callback loads the scenario and the save kept before, and the state hash after recovery equals the hash at that save. When a model call fails, the orchestrator receives the Standard AI's orders through the ready policy (§2.5.3), and after `saveMatch` and `loadMatch` the staff's dispatches and memory banks read back equal. |
+| G-10 | The orchestrator works unchanged | `createWasmEngineTransport` of `@open-hex/llm-orchestrator`, given this package's transport module (§2.2.1), plays a power turn with no change to the orchestrator's source. After a trap, whether the orchestrator's transport or the client meets it first, the restored match has the state hash of the save kept before, and no second recovery replaces a match that the client has restored. When a model call fails, the orchestrator receives the Standard AI's orders through the ready policy (§2.5.3). After `saveMatch` and `loadMatch` the staff's dispatches and memory banks read back equal. §4.3.1 says how this is checked. |
 | G-11 | The package builds offline | With the tools of §2.9 installed and the dependencies fetched, the build makes both outputs with no network access. |
 
-Known figures behind the targets, all for `wasm32` under Node: scenario load about 220 ms; one side's view about 12 ms; AI power turn median 0.23 s, worst 1.16 s. Native figures: the body of a save is 54 MB of JSON and 0.7 MB compressed; save 0.22 s, load 0.55 s; a replay keyframe about 3.4 MiB. Not measured yet: any browser figure, save and load on `wasm32`, the size of render data, and the memory kept across fresh instances (the 256 MiB of G-8 is a guess). §4.3.4 says what the build tries first.
+Known figures behind the targets, all for `wasm32` under Node: scenario load about 220 ms; one side's view about 12 ms; AI power turn median 0.23 s, worst 1.16 s. Native figures: the body of a save is 54 MB of JSON and 0.7 MB compressed; save 0.22 s, load 0.55 s; a replay keyframe about 3.4 MiB. Not measured yet: any browser figure, save and load on `wasm32`, the size of render data, the memory kept across fresh instances and the peak memory of the third measure of G-8 (the third measure of G-3 and the 256 MiB and the 2 GiB of G-8 are guesses). §4.3.4 says what the build tries first.
 
 ### 1.4 References & Terminology
 
@@ -61,7 +61,13 @@ Known figures behind the targets, all for `wasm32` under Node: scenario load abo
 * **Power turn:** the turn of one major power. A **round** is one power turn of every major power.
 * **Stages of a power turn** (`TurnExecutionStage` of `fog_of_war`): the turn starts (`TurnStart`). `begin_stage2` enters the **strategic stage** (`Stage2Strategic`), in which production, research and decisions are ordered, units can be reassigned between commands, and the map is frozen. `finish_stage2` leaves it for the **operational stage** (`LiveExecution`), in which theaters are planned and units act. `end_turn` closes the turn; it is refused during the strategic stage. The strategic stage can be left out: an order given at the start goes straight to the operational stage, after which `begin_stage2` is refused.
 * **Stage 2 validation view:** what the orders of the strategic stage are checked against (`Stage2ValidationView`): the frozen map of the turn's start, kept up to date with what the orders already applied in that stage have spent and changed.
-* **`turn_seq` and turn numbers:** closed power turns are numbered from 1, as `match_protocol` defines it (`CommittedTurnRecord.turn_seq`). `MatchStatusDto.turn_seq` is the number of turns closed so far, 0 in a new match; the power turn being played has the number `turn_seq + 1`. `turn` in the envelope is the round, a different number. Each use takes:
+* **High Command:** the national command at the top of a power's command tree. In a language-model staff it is the role that gives the standing orders.
+* **Theater:** one theater command below a power's High Command, with the units assigned to it; `theater_command_id` names it.
+* **Standing orders:** what a power's theaters are ordered to pursue: a national intent and theater directives (`StandingOrderSummaryDto`). "Directives", as in "directive plan" and "directive planner", are these standing orders.
+* **Planners:** `standard_ai` has three: the strategic, directive and theater planners.
+* **Garrison action:** an order by which a garrison entrenches. The theater planner returns these beside its theater plan (§2.5.2).
+* **Step:** one recorded change of a match: an applied action, the entry into or the end of the strategic stage, or the end of a turn. A replay's `step_forward` and `step_backward` are not such steps; each moves by a whole power turn.
+* **`turn_seq` and turn numbers:** closed power turns are numbered from 1, as `match_protocol` defines it (`CommittedTurnRecord.turn_seq`). `MatchStatusDto.turn_seq` is the number of turns closed so far, 0 in a new match; the power turn being played has the number `turn_seq + 1`. `turn`, in the envelope and in the DTOs, is the round, a different number. Each use takes:
     * the key of a turn (§2.3.3): the number of the turn being closed;
     * `StandardAiTurnDto.turn_seq`: the number of the turn it played;
     * `exportTurnBundle(turnSeq)`: 1 to the current `turn_seq`, and in "ended, not sealed" also the won turn, `turn_seq + 1` (§2.3.2);
@@ -69,16 +75,16 @@ Known figures behind the targets, all for `wasm32` under Node: scenario load abo
     * the `turn_seq` of a draft: that of its boundary;
     * `StaffDispatchDto.turn_seq`: the number of the turn it was made in, which is `turn_seq + 1` for the turn being played.
 * **Closed turn:** a power turn recorded in the match's hash chain. A turn is closed by ending it, or by a terminal seal when the match was won inside it. A **sealed** match is one that has ended and whose last turn is closed (§2.3.2).
-* **Clean boundary:** the moment between two power turns, with nothing recorded of the next one. `match_protocol` can save only there.
+* **Clean boundary:** the moment between two power turns, with nothing recorded of the next one. `match_protocol` saves the match as it stands only there; while a turn is open it can write the save container of the last clean boundary (§2.6.1).
 * **Open turn:** the current power turn once it has at least one step or a stored staff dispatch.
 * **Local side:** a side whose powers are played on this host, by a person, the Standard AI or a language-model staff.
 * **Chunk:** a block of 16 x 16 hexes, the unit in which render data is cached.
 * **View epoch:** a number that changes when revisions start anew (§2.4.1).
-* **Open-turn draft:** the steps of the open turn, kept in a save beside the clean boundary.
+* **Open-turn draft:** the steps of the open turn and the staff dispatches that the container leaves out, kept in a save beside the container of the last clean boundary (§2.6.2).
 * **Turn bundle:** one closed power turn as JSON, for play by e-mail (PBEM).
 * **DTO:** a type whose JSON form crosses the boundary. A **root DTO** is one that `xtask` exports by name, together with the types it contains.
 * **`CINV-` and `RSK-` identifiers:** the core invariants and the triage rows of `docs/openspec/architecture_brief.md`.
-* **Machine 1:** two machines build this project in parallel. Machine 1 is the one that does not build this cut; it owns `match_protocol`, `turn_engine` and `campaign_and_events`, which this cut may not edit.
+* **Machine 1:** two machines build this project in parallel. Machine 1 is the one that does not build this cut; it owns `match_protocol`, `turn_engine` and `campaign_and_events`. Of these, this cut edits only `match_protocol`, by the one method of §2.1.
 
 ## 2. Architecture, Interfaces & System Invariants
 
@@ -115,14 +121,19 @@ flowchart TB
 * **Dispatch core.** Ordinary Rust with no JavaScript type in it, so that native tests reach every rule. It owns the three slots.
 * **Export layer.** A thin `wasm-bindgen` layer over the core. It converts text and bytes only.
 * **Wrapper.** Committed TypeScript in `packages/wasm-bridge`. It loads the module, checks its version, turns JSON into typed values, and tracks whether an instance is alive.
+* **Native program.** `open-hex-match-host` puts the same dispatch core behind JSON lines on standard input and output (§2.3.5).
 
-The crate names `scenario_schema`, `sim_core`, `fog_of_war`, `turn_engine`, `match_protocol`, `tactical_executor` and `standard_ai` as dependencies, because it uses types of each directly. Its only external dependencies are `wasm-bindgen`, `js-sys`, `serde` and `serde_json`, plus `schemars` and `ts-rs` behind the feature `codegen`.
+The crate names `scenario_schema`, `sim_core`, `fog_of_war`, `turn_engine`, `match_protocol`, `tactical_executor` and `standard_ai` as dependencies, because it uses types of each directly. Its only external dependencies are `wasm-bindgen`, `js-sys`, `serde`, `serde_json` and `sha2` (for the digest of §2.6.2), plus `schemars` and `ts-rs` behind the feature `codegen`.
 
 **Changes to what exists.**
 
 | Existing thing | Change |
 | :--- | :--- |
-| Source of the earlier Rust crates | None by hand. `crates/tactical_executor/src/protocol_abi.rs` is a generated file and is generated again. |
+| Source of the earlier Rust crates | Edited by hand only as the next three rows and the row for `crates/xtask` say. `crates/tactical_executor/src/protocol_abi.rs` is a generated file and is generated again. |
+| `crates/match_protocol` | A new additive method, `MatchSession::last_clean_turn_save_bytes` (§2.6.1), with tests in that crate and an amendment of `docs/openspec/specs/match_protocol/design.md`. The container format does not change. |
+| `crates/tactical_executor`, the shared host in `src/host.rs` | It answers the executor's "match ended" with `TACTICAL_ERROR` and the fog-of-war code `MATCH_ENDED`, which the orchestrator recognises, so that a garrison victory does not fail the turn. A test in that crate covers it, and `docs/openspec/specs/tactical_executor/design.md` is amended. |
+| `crates/tactical_executor`, the line reader of its stdio host | Made public, for `open-hex-match-host` (§2.3.5). The old host behaves as before. |
+| `pnpm -r run build` and `pnpm -r run test` | From this cut on they need, on every machine, the Rust toolchain, the `wasm32` target, `wasm-pack` and the pinned `wasm-bindgen-cli` (§2.9.3). |
 | `crates/xtask` | Registers the root DTOs of §2.7.1 and enables `wasm_bridge/codegen`. |
 | `PROTOCOL_ABI_VERSION` | **Changes**, because the set of exported types grows. The generated files change on every machine at once; an older client and a newer module refuse each other. `@open-hex/llm-orchestrator` compares the version in a CLI session file for equality, so sessions saved before the change are refused; its stdio transport checks the host's version, so `open-hex-stdio-host` must be rebuilt. There is no migration, because nothing has been released: old CLI sessions are started anew. Saves and turn bundles of `match_protocol` are not affected, because their headers carry `match_protocol`'s own versions and not this one. |
 | `packages/agent-prompts-and-memory/tests/schema_and_validator.test.js` | The pinned digest in `EXPECTED_ABI_DIGEST` takes the new value. |
@@ -138,14 +149,16 @@ The crate names `scenario_schema`, `sim_core`, `fog_of_war`, `turn_engine`, `mat
 | Option | Type | Meaning |
 | :--- | :--- | :--- |
 | `forceFreshInstance` | `boolean`, default `false` | `true`: make a new WebAssembly instance with new linear memory, make it the current one and retire the former one (below). |
-| `wasmLocation` | `string` or `URL`, optional | Where the `.wasm` file is, as a URL or, in Node, a file path. Without it the wrapper takes the file beside its own build output. The location last given is used for later instances too. |
+| `wasmLocation` | `string` or `URL`, optional | Where the `.wasm` file is, as a URL or, in Node, a file path. Without it the wrapper takes the file beside its own build output. A location applies only to instances made from then on, and the last one given is used for all of them. |
 
 Rules:
 
-* **One live instance.** There is one live instance per JavaScript context, the current one. Without `forceFreshInstance`, `initWasm` returns it when it is neither dead nor freed, and otherwise makes a new one. Calls that overlap share one creation.
-* **Retiring.** Making a fresh instance retires the former one: it is freed when it is not dead, the wrapper drops every reference to its module instance and memory so that the engine can reclaim them, and every later call on the former object except `free()` throws (`INSTANCE_FREED`, or the dead-instance error when it was dead). The wrapper drops the same references after `free()` and after a trap.
-* **Ownership.** The caller that made an instance with `initWasm` owns it and is the only one that should call its `free()`.
-* **Transport module.** The main entry also exports `createTransportModule(): WasmBridgeModule`, a module object made for the orchestrator's option `wasmModule`. Its `initWasm(options)` resolves to a borrowed handle on the current instance of this JavaScript context, making one when there is none. `abiVersion()` and `handleRequest()` pass through. The handle's `free()` only detaches the handle: later calls on that handle except `free()` throw `INSTANCE_FREED`, while the instance and its match stay alive. With `forceFreshInstance: true` it makes a fresh current instance as the option says and returns a handle on that one. A handle stays on the instance it was made on: after a fresh instance has retired that one, its calls throw as above. A client that shares one instance between its own calls and the orchestrator must give the orchestrator this module; shutting the transport down then never ends the person's match. The plain `initWasm` still fits the orchestrator's declared contract for a caller that lets the orchestrator own the instance.
+* **One live instance.** There is one live instance per JavaScript context, the current one. Without `forceFreshInstance`, `initWasm` returns it when it is neither dead nor freed, and otherwise makes a new one. Calls are served in the order made: calls without `forceFreshInstance` that overlap share one creation, and a forced call waits for a creation in flight and then makes its own instance (through the transport module it then follows the rule below).
+* **Retiring.** Making a fresh instance retires the former one: it is freed when it is not dead, the wrapper drops every reference to its module instance and memory so that the engine can reclaim them, and every later call on the former object except `free()` throws (§2.7.2). The wrapper drops the same references after `free()` and after a trap. The former instance is retired only after the new one has passed its checks; when creation fails, the call rejects and a current instance that was live stays live.
+* **Ownership.** The client owns every instance of its JavaScript context, also one that the transport module made after a trap: it gets that one with `initWasm()` and frees it. A `TransportHandle` is only borrowed.
+* **Transport module.** The main entry also exports `createTransportModule(): TransportModule`, a module object made for the orchestrator's option `wasmModule`. Its `initWasm(options?: InitWasmOptions): Promise<TransportHandle>` resolves to a new borrowed handle on the current instance of this JavaScript context, making one when there is none. A `TransportHandle` has three members, `abiVersion()`, `handleRequest()` and `free()`. It is pinned to no instance and no match: every call goes to the live instance that is current at that moment. While there is none, a call makes none and throws as the former current instance does: `InstanceDeadError` after a trap, so that the orchestrator starts its recovery, and `INSTANCE_FREED` after `free()`. `abiVersion()` and `handleRequest()` pass through, except that the request `shutdown` is answered with `shutdown_ack` and closes nothing. `init_match` replaces the match as always, so a client that starts matches itself does not let the orchestrator send it. The handle's `free()` only detaches the handle: later calls on that handle except `free()` throw `INSTANCE_FREED`, while the instance and its match stay alive. Through this module `forceFreshInstance: true` never retires a live instance: it makes a fresh one only when the current instance is dead or absent, and otherwise returns a handle on the live one. A client that shares one instance between its own calls and the orchestrator must give the orchestrator this module; shutting the transport down then never ends the person's match. The plain `initWasm` still fits the orchestrator's declared contract for a client that lets the orchestrator free the instance.
+* **One owner of recovery: the client.** A trap can be met by the client's own calls or by the orchestrator's. Either way the client's code restores the match (§2.9.4): the client itself, or its `restoreSession` callback when the orchestrator notices the trap first. After the client has restored, the orchestrator's next request works on the restored match, and no second recovery replaces it.
+* **A staff turn in flight.** Before any call that replaces the match or closes its turn, the client stops the staff turn that is in flight and waits until it has ended, because a handle would carry late orders of that turn into the match as it then stands. The load that `restoreSession` makes during the orchestrator's own recovery is part of that turn and is excepted.
 * **Version check.** Before it hands out an instance, `initWasm` compares `abiVersion()` with `PROTOCOL_ABI_VERSION` of `@open-hex/protocol-types`. When they differ it rejects with `ABI_MISMATCH`, whose details carry both values in `module_abi_version` and `types_abi_version` (§2.7.2), and frees what it made (RSK-126).
 * A file that cannot be fetched, compiled or instantiated rejects with `MODULE_LOAD_FAILED`.
 
@@ -155,8 +168,8 @@ Rules:
 * **Values.** Structured values cross the WebAssembly boundary as JSON text. `handleRequest` takes and returns that text itself, and a turn bundle crosses as opaque JSON text in both directions: `exportTurnBundle` returns it and `importTurnBundle` takes it. Every other structured value is taken and returned parsed, typed by `@open-hex/protocol-types`; `importTurnBundle` returns a parsed report like every other typed method.
 * **Bytes.** Binary values are `Uint8Array` copies, in both directions. A caller never receives a view into linear memory.
 * **Numbers.** A 64-bit value crosses as a string: a match seed as 16 lower-case hexadecimal digits (`MatchSeedHex`), other unsigned 64-bit counts as decimal digits. Signed 64-bit figures of a scenario cross as `SafeI64`, a JSON number within JavaScript's safe range.
-* **Field names** are in snake_case. Unknown fields are refused. An optional field may be absent or `null` in a request and is always present, as a value or `null`, in an answer.
-* **Errors.** `handleRequest` answers a failure with the envelope's `error` response; every other method throws a `WasmBridgeError`. A dead, freed or retired instance is the exception: there `handleRequest` throws as the other methods do, `InstanceDeadError` on a dead instance and a `WasmBridgeError` with `INSTANCE_FREED` on a freed or retired one (§2.7.2).
+* **Field names** are in snake_case. Unknown fields are refused, with one exception: a `prior_standing_orders` value that does not fit its type counts as none (§2.5). An optional field may be absent or `null` in a request and is always present, as a value or `null`, in an answer.
+* **Errors.** `handleRequest` answers a failure with the envelope's `error` response; every other method throws a `WasmBridgeError`. A dead, freed or retired instance is the exception, for `handleRequest` too (§2.7.2).
 * **No partial change.** A method that fails leaves all slots as they were, unless its row or §2.3.4 says otherwise.
 
 In the tables below each method can also fail with `INVALID_REQUEST`, `INSTANCE_DEAD`, `INSTANCE_FREED` and `INTERNAL_ERROR`; these are not repeated.
@@ -180,7 +193,7 @@ In the tables below each method can also fail with `INVALID_REQUEST`, `INSTANCE_
 | `getAssetManifest()` | `AssetManifest` or `null` | `null` for a pack without art. `SCENARIO_NOT_LOADED`. |
 | `getAssetPng(atlasId: string)` | `Uint8Array` | The PNG file of one key of the manifest's `atlases`. `ASSET_NOT_FOUND`, `SCENARIO_NOT_LOADED`. |
 
-The bytes are checked by `scenario_schema` alone; its limits on archive and image size apply. The scenario itself stays in Rust. The caller makes object URLs from PNG bytes; the bridge makes none, because Node has none.
+The bytes are checked by `scenario_schema`, whose limits on archive and image size apply. The bridge adds one check: a pack with a figure that would cross as `SafeI64` and lies outside JavaScript's safe range is refused with `SCENARIO_LOAD_FAILED` (`scenario_error` is `null`), so that no loaded scenario makes `getScenarioReference` fail. The scenario itself stays in Rust. The caller makes object URLs from PNG bytes; the bridge makes none, because Node has none.
 
 #### 2.2.5 Live match
 
@@ -210,35 +223,34 @@ Orders, the two strategic stage changes, views for a side, turn logs and the end
 | :--- | :--- | :--- |
 | `playStandardAiTurn(request: StandardAiTurnRequestDto)` | `StandardAiTurnDto` | Plays and closes the active power's turn (§2.5.1). `MATCH_NOT_OPEN`, `SIDE_NOT_LOCAL`, `MATCH_ENDED`, `STANDARD_AI_ERROR`, `MATCH_PROTOCOL_ERROR`. |
 | `planStrategicFallback(request: StrategicFallbackRequestDto)` | `StrategicFallbackDto` | Changes nothing in the match. `MATCH_NOT_OPEN`, `SIDE_NOT_LOCAL`, `MATCH_ENDED`, `NOT_ACTIVE_TURN`, `FOW_ERROR`, `ENGINE_ERROR`. |
-| `planTheaterFallback(request: TheaterFallbackRequestDto)` | `TheaterFallbackDto` | Changes the match: it applies the theater's garrison actions as recorded steps. It is not a preview. A repeated call for the same theater in one power turn returns the kept result and applies nothing (§2.5.2). `MATCH_NOT_OPEN`, `SIDE_NOT_LOCAL`, `MATCH_ENDED`, `NOT_ACTIVE_TURN`, `FOW_ERROR` (with `STAGE_VIOLATION` during the strategic stage), `MATCH_PROTOCOL_ERROR` (the boundary save could not be made), `ENGINE_ERROR`. |
+| `planTheaterFallback(request: TheaterFallbackRequestDto)` | `TheaterFallbackDto` | Changes the match: it applies the theater's garrison actions as recorded steps. It is not a preview; for repeated calls see §2.5.2. `MATCH_NOT_OPEN`, `SIDE_NOT_LOCAL`, `MATCH_ENDED`, `NOT_ACTIVE_TURN`, `FOW_ERROR` (with `STAGE_VIOLATION` during the strategic stage), `ENGINE_ERROR`. |
 
 #### 2.2.8 Save and load
 
 | Method | Result | State change and errors |
 | :--- | :--- | :--- |
-| `prepareSave()` | nothing | Makes the boundary save of §2.6.1 when it is missing and the match is at a clean boundary; otherwise does nothing. `MATCH_NOT_OPEN`, `MATCH_PROTOCOL_ERROR`. |
-| `saveMatch()` | `Uint8Array` | A save file, at any moment of a match except as §2.3.2 and §2.6.2 say. `MATCH_NOT_OPEN`, `MATCH_PROTOCOL_ERROR`, `DRAFT_TOO_LARGE`. |
-| `inspectSave(save: Uint8Array)` | `SaveSummaryDto` | Reads the headers only and needs no scenario. `SAVE_FORMAT_INVALID`, `MATCH_PROTOCOL_ERROR`. |
-| `loadMatch(save: Uint8Array, request: LoadMatchRequestDto)` | `LoadMatchReportDto` | Replaces the live match. `SCENARIO_NOT_LOADED`, `SAVE_FORMAT_INVALID`, `SIDE_NOT_LOCAL` (§2.6.3), `MATCH_PROTOCOL_ERROR` (among them `SCENARIO_MISMATCH` when the loaded scenario is another one). |
+| `saveMatch()` | `Uint8Array` | A save file, at any moment of a match except as §2.3.2 and §2.6.2 say. `MATCH_NOT_OPEN`, `MATCH_PROTOCOL_ERROR`, `SAVE_TOO_LARGE`. |
+| `inspectSave(save: Uint8Array)` | `SaveSummaryDto` | Reads the headers only and needs no scenario. `SAVE_TOO_LARGE`, `SAVE_FORMAT_INVALID`, `MATCH_PROTOCOL_ERROR`. |
+| `loadMatch(save: Uint8Array, request: LoadMatchRequestDto)` | `LoadMatchReportDto` | Replaces the live match. `SCENARIO_NOT_LOADED`, `SAVE_TOO_LARGE`, `SAVE_FORMAT_INVALID`, `SIDE_NOT_LOCAL` (§2.6.3), `MATCH_PROTOCOL_ERROR` (among them `SCENARIO_MISMATCH` when the loaded scenario is another one). |
 
 #### 2.2.9 Turn bundles
 
 | Method | Result | State change and errors |
 | :--- | :--- | :--- |
 | `exportTurnBundle(turnSeq: number)` | `string` | The bundle of a closed turn as opaque JSON text; the won turn of an unsealed match is sealed first (§2.3.2). Until the match has ended and is sealed only turns of local sides. `MATCH_NOT_OPEN`, `SIDE_NOT_LOCAL`, `MATCH_PROTOCOL_ERROR`. |
-| `importTurnBundle(bundleJson: string)` | `ImportTurnBundleReportDto` | Applies the next turn of the match, or reports that this turn was already applied. Needs a clean boundary. `MATCH_NOT_OPEN`, `MATCH_PROTOCOL_ERROR`. |
+| `importTurnBundle(bundleJson: string)` | `ImportTurnBundleReportDto` | Applies the next turn of the match, or reports that this turn was already applied. Needs a clean boundary. A bundle whose turn belongs to a local side is refused with `INVALID_REQUEST`: a local side's turns come from play or from a save. `MATCH_NOT_OPEN`, `MATCH_PROTOCOL_ERROR`. |
 
 #### 2.2.10 Replay
 
 | Method | Result | State change and errors |
 | :--- | :--- | :--- |
-| `openReplayFromMatch(request: OpenReplayRequestDto)` | `ReplayStatusDto` | Opens the replay of the live match once it has ended and is sealed (§2.3.2), at turn 0. Replaces the open replay. `MATCH_NOT_OPEN`, `REPLAY_NOT_FINISHED`, `MATCH_PROTOCOL_ERROR`. |
-| `openReplayFromSave(save: Uint8Array, request: OpenReplayRequestDto)` | `ReplayStatusDto` | The same from a save file of a finished match. The live match is not touched. `SCENARIO_NOT_LOADED`, `REPLAY_NOT_FINISHED`, `SAVE_FORMAT_INVALID`, `MATCH_PROTOCOL_ERROR`. |
+| `openReplayFromMatch()` | `ReplayStatusDto` | Opens the replay of the live match once it has ended and is sealed (§2.3.2), at turn 0. Replaces the open replay. `MATCH_NOT_OPEN`, `REPLAY_NOT_FINISHED`, `MATCH_PROTOCOL_ERROR`. |
+| `openReplayFromSave(save: Uint8Array)` | `ReplayStatusDto` | The same from a save file of a finished match. The live match is not touched. `SCENARIO_NOT_LOADED`, `REPLAY_NOT_FINISHED`, `SAVE_TOO_LARGE`, `SAVE_FORMAT_INVALID`, `MATCH_PROTOCOL_ERROR`. |
 | `moveReplay(request: ReplayMoveDto)` | `ReplayStatusDto` | Goes to a turn, one turn forward or one back. `REPLAY_NOT_OPEN`, `MATCH_PROTOCOL_ERROR` with `REPLAY_TURN_OUT_OF_RANGE`. |
 | `getReplayStatus()` | `ReplayStatusDto` | `REPLAY_NOT_OPEN`. |
 | `closeReplay()` | nothing | Empties the replay slot. Does nothing when it is empty. |
 
-The replay is a handle of its own and never the live match (RSK-134). `match_protocol` forbids opening a replay to look at an unfinished match, because a save holds both sides' secrets; the bridge therefore refuses a save whose header names no victor.
+The replay is a handle of its own and never the live match (RSK-134). `match_protocol` forbids opening a replay to look at an unfinished match, because a save holds both sides' secrets; the bridge therefore refuses a save whose header names no victor. The cache budget of a replay is fixed at 64 MiB.
 
 #### 2.2.11 Staff records
 
@@ -250,32 +262,28 @@ The replay is a handle of its own and never the live match (RSK-134). `match_pro
 | `setMemoryEnvelope(sideId: string, memoryBank: MemoryEnvelope)` | nothing | Stores one memory bank of a local side's power. The same errors. |
 | `getStaffRecords(request: StaffRecordsRequestDto)` | `StaffRecordsDto` | The dispatches and memory banks of one side. Live: a local side; any side once the match has ended and is sealed (§2.3.2). Replay: any side. `MATCH_NOT_OPEN`, `REPLAY_NOT_OPEN`, `SIDE_NOT_LOCAL`. |
 
+Both writes stay available once the match has ended, under the rules of `match_protocol`: a memory bank at any time; a staff dispatch for a closed turn, and also for the open turn while the match is ended but not sealed (§2.3.2). Neither answers `MATCH_ENDED`.
+
 ### 2.3 The Envelope over a Recorded Match
 
 #### 2.3.1 Requests
 
-The wire types are those of `tactical_executor`, unchanged. The bridge's answers equal those of `tactical_executor`'s `EngineTransportHost` for the same engine state, except where this section states a bridge rule (RSK-037). For every request that needs no bridge rule, the bridge delegates to that host over the session's recording engine (`MatchSession::recording_engine_mut`) when that builds; the build settles this early (§4.3.4), and otherwise the bridge serves those requests itself. Plain reuse of the host is not enough:
-
-* it owns its engine and gives no mutable access to the session, which the typed methods need;
-* it ends a turn without a key;
-* it knows no local sides;
-* it does not seal a won match;
-* it keeps a count of the actions of the strategic stage that is lost when it is built anew over a recorded or loaded session.
+The wire types are those of `tactical_executor`, unchanged. The bridge's answers equal those of `tactical_executor`'s `EngineTransportHost` for the same engine state, except where this section states a bridge rule (RSK-037). For every request that needs no bridge rule, the bridge delegates to that host over the session's recording engine (`MatchSession::recording_engine_mut`) when that builds; the build settles this early (§4.3.4), and otherwise the bridge serves those requests itself. Plain reuse of the host is not enough, because it owns its engine and gives no mutable access to the session that the typed methods need, ends a turn without a key, knows no local sides, does not seal a won match, and loses its count of the actions of the strategic stage when it is built anew over a recorded or loaded session.
 
 Whichever way is built, the conformance check of §4.3.1 holds the answers equal. Only the points below are particular to the bridge.
 
 | Request | Behavior in the bridge |
 | :--- | :--- |
-| `init_match` | Checks the version, decodes the base64 archive, and then does exactly what `loadScenario` and `startMatch` do, as one step that either succeeds or changes nothing. There is one loader (RSK-128). The limit of 23 MiB for a decoded archive stays; `loadScenario` has the larger limit of `scenario_schema`. All playable sides become local, because the request has no field for them. A source `directory_path` is answered with `UNSUPPORTED_OPERATION`. |
+| `init_match` | Checks the version, decodes the base64 archive, and then does exactly what `loadScenario` and `startMatch` do, as one step that either succeeds or changes nothing. There is one loader (RSK-128). The limit of 23 MiB for a decoded archive stays; `loadScenario` has the larger limit of `scenario_schema`. All playable sides become local, because the request has no field for them. The module answers a source `directory_path` with `UNSUPPORTED_OPERATION`; the native program of §2.3.5 accepts it. |
 | `get_state_summary` | Carries `role_topology`, the tree of staff roles. |
 | `get_fow_view`, `get_theater_fow_slice`, `get_turn_logs` | Without `side_id`, the active side. A side that is not local is answered with `INVALID_REQUEST`. |
 | `begin_stage2`, `finish_stage2`, `get_stage2_delta_summary`, `validate_action`, `apply_action`, `execute_theater_plan`, `end_turn` | Refused with `INVALID_REQUEST` while the active side is not local. Each change is recorded as a step of the match. |
 | `end_turn` | Closes the turn with the bridge's key (§2.3.3). During the strategic stage: `ENGINE_ERROR` with the fog-of-war code `STAGE_VIOLATION`. After the match has ended: the rule below. |
-| `shutdown` | Closes the live match and the replay and answers `shutdown_ack`. The instance stays usable. |
+| `shutdown` | Closes the live match and the replay and answers `shutdown_ack`. The instance stays usable. Through a `TransportHandle` it closes nothing (§2.2.1); the native program ends after the answer (§2.3.5). |
 
 **A side that is not local.** While the active side is not local, every envelope request that changes the match or reads the private data of a side that is not local is refused with `INVALID_REQUEST`. `init_match` and `shutdown` replace or close the whole match and read nothing of it, so this rule does not refuse them.
 
-**After the end.** Once the match has ended, every envelope request that would change it (`begin_stage2`, `finish_stage2`, `apply_action`, `execute_theater_plan`, `end_turn`) is answered with `ENGINE_ERROR` and the fog-of-war code `MATCH_ENDED`, before the executor is called. This rule comes before the local-side rule. The orchestrator treats that code as a victory inside the turn. It is a stated difference from the shared host, which answers `execute_theater_plan` after the end with `TACTICAL_ERROR` and no code.
+**After the end.** Once the match has ended, the answers to the envelope requests that would change it (`begin_stage2`, `finish_stage2`, `apply_action`, `execute_theater_plan`, `end_turn`) are the shared host's. They carry the code `MATCH_ENDED`, as `fow_error_code` or as the code of the `validation_error`; `execute_theater_plan` is answered with `TACTICAL_ERROR` and that fog-of-war code (§2.1). The local-side rule does not come before these answers, since nothing can change any more. The orchestrator treats the code as a victory inside the turn.
 
 **A refused `end_turn`.** An `end_turn` through the envelope that the engine refuses while the session stays sound leaves the turn open and unchanged, and the error says why (for example `STAGE_VIOLATION`: leave the strategic stage first). The person can go on. Only `playStandardAiTurn` has the stronger rule of §2.5.1.
 
@@ -291,6 +299,7 @@ If the seal itself fails, the call that applied the winning step still returns i
 * Reads that cross sides wait for the seal: the observer view, observer render data, and another side's views and records are refused. Observer reads answer `FOW_ERROR` with `OBSERVER_NOT_ALLOWED` and do not try the seal.
 * `saveMatch`, `exportTurnBundle` of the won turn and `openReplayFromMatch` try the seal again first, and fail with `MATCH_PROTOCOL_ERROR` when it fails again.
 * `getMatchStatus` is a pure read and does not retry.
+* A seal can fail on every try (§2.3.3). When it keeps failing, the client offers the person the last save it keeps outside the instance (§2.9.4).
 
 #### 2.3.3 Idempotency keys
 
@@ -302,9 +311,22 @@ A save or bundle made by a host that forms keys in another way could hold a key 
 
 An engine fault can leave the session unusable ("poisoned"). Before the failing call returns, the bridge restores the last clean boundary with `recover_last_clean_turn`. The open turn is lost, the view epoch changes, and the error says so: `turn_discarded` is `true` in a `BridgeErrorDto`, and the message of an envelope error says that the open turn was discarded. When the restore fails too, the bridge closes the match and sets `match_closed`; the client then loads its last save. No later call ever meets a poisoned session.
 
-A program does not learn this from message text, which is for a developer's log only. After any envelope error a client that had a match open calls `getMatchStatus()`. A thrown `MATCH_NOT_OPEN` means that the match was closed. A `view_epoch` higher than the one the client held when it sent the request means that the open turn was discarded.
+Memory banks written during a discarded turn are kept, because `match_protocol` keeps only the latest copy: the staff may remember a turn that was undone, and the orchestrator writes its banks again when it replays the turn.
+
+A program does not learn this from message text, which is for a developer's log only. After any envelope error a client that had a match open calls `getMatchStatus()`. A thrown `MATCH_NOT_OPEN` means that the match was closed. A `MatchStatusDto.view_epoch` higher than the one the client held when it sent the request means that the open turn was discarded: only a new generation of the live match changes that value (§2.4.1).
+
+A staff turn can also fail inside the fallback policy, where no envelope answer reaches the client. So after every staff turn that ends in a failure the client makes the same check, against the epoch it held when the turn began, before it does anything else with the match.
 
 When the same turn is discarded a second time, or closing it fails again after a restore, the client must stop retrying: the match cannot continue from this boundary, and the client offers an earlier save.
+
+#### 2.3.5 The native program `open-hex-match-host`
+
+So that the command line plays the same full game as the browser, `crates/wasm_bridge` has a native program that serves the envelope through the dispatch core of §2.1. It is built only with the feature `match-host` (`cargo build -p wasm_bridge --features match-host`), which enables the feature `stdio-host` of `tactical_executor` and is never part of the `.wasm` build.
+
+* **Invocation.** `open-hex-match-host` reads requests from standard input; `open-hex-match-host --abi-version` prints `PROTOCOL_ABI_VERSION` and exits. The Node command-line program is pointed at it with its existing option `--engine-bin` or the variable `OPEN_HEX_ENGINE_BIN`; `packages/llm-orchestrator` is not changed.
+* **Framing.** The JSON lines of `open-hex-stdio-host`, read with that host's line reader: one request a line, one answer a line. A blank line, or one that is not UTF-8, is answered with `INVALID_REQUEST`, and one over 32 MiB with `FRAMING_LIMIT_EXCEEDED`.
+* **Exit.** As the old host: code 0 after the answer to `shutdown` or at the end of the input, 1 when standard input or output fails, 2 for invalid arguments.
+* **Differences from the module.** A `directory_path` source is accepted. Every playable side is local, as after any `init_match`.
 
 ### 2.4 Render Data
 
@@ -313,7 +335,7 @@ When the same turn is discarded a second time, or closing it fails again after a
 The bridge sends whole chunks and leaves out those that the caller already holds (RSK-047). The caller names a viewport, a rectangle of hexes, and the chunks it holds with their revisions. The reply names every chunk in the viewport and contains only those whose revision differs.
 
 * **Cache key.** A chunk is cached under the view epoch, the source, the viewer, the chunk's identifier and its revision. Revisions are counted per viewer, so chunks of one viewer say nothing about another's.
-* **View epoch.** A whole number that starts at 1 in each instance and rises with every started or loaded match, every restore of §2.3.4, every opened replay and every applied turn bundle. It is needed because those operations start revisions again at 1 (an applied bundle does so when the session rebuilds its engine), and an old chunk would then look current. When the epoch in the request is not the one of the source, the bridge ignores the held chunks and sends all. An epoch means nothing in another instance: a client must drop its cache with the instance.
+* **View epoch.** A whole number from one counter per instance. Each new generation of the live match (a start, a load, a restore of §2.3.4, an applied turn bundle) and each opened replay takes the next value. The first value is 1, so the first match of an instance has 1 when no replay was opened before it. `MatchStatusDto.view_epoch` is the live match's value and `ReplayStatusDto.view_epoch` the replay's; opening or moving a replay never changes the live match's value. The epoch is needed because a new generation and a newly opened replay start revisions again at 1 (an applied bundle does so when the session rebuilds its engine), and an old chunk would then look current. When the epoch in the request is not the one of the source, the bridge ignores the held chunks and sends all. An epoch means nothing in another instance: a client must drop its cache with the instance.
 * **Revisions** come from `fog_of_war`, which raises a chunk's revision when anything drawn in it changes for that viewer (RSK-046).
 * **Strategic stage.** Between `begin_stage2` and `finish_stage2` the map of the active side is frozen, and a read for the other side fails with `STAGE_VIOLATION`.
 
@@ -338,17 +360,19 @@ The bridge sends whole chunks and leaves out those that the caller already holds
 | `chunks` | list of `RenderSliceChunk` | The chunks of the viewport that the caller lacks, ascending by `chunk_id`. |
 | `viewing_side`, `is_observer`, `turn`, `active_side`, `active_power`, `victor`, `state_revision`, `viewport`, `weather_zones`, `convoy_routes`, `command_links` | as in `RenderSlice` | Always complete. |
 
-`RenderDataDto` is a type of its own, because `fog_of_war` lets no other crate build a `RenderSlice`. Its parts are the generated types that exist.
+`RenderDataDto` is a type of its own (§1.2). Its parts are the generated types that exist.
 
 The first read after a change pays for the refresh of that viewer's visibility in `fog_of_war`, which covers the whole map once; further reads before the next change do not. A client that pans or redraws without a change must use its cache and not call the bridge in every frame.
 
 ### 2.5 Standard AI
 
+**Prior standing orders.** One rule holds for `playStandardAiTurn` and both planners: a `prior_standing_orders` value that does not fit its type counts as none, and the request is not refused for it. Each result has `prior_standing_orders_used: bool`, `true` when the request's value was read and given to the AI.
+
 #### 2.5.1 A whole power turn
 
 `playStandardAiTurn` is for a computer opponent. It plays the active power with `play_power_turn` and closes the turn, so a client cannot leave it half done:
 
-1. The match seed is the session's. The prior standing orders are those of the request; an object that cannot be read as a standing-order summary counts as none.
+1. The match seed is the session's. The prior standing orders are those of the request, read as the rule for all three methods above says.
 2. Success without a victor: the bridge ends the turn with its key.
 3. Success with a victor: the bridge seals the turn (§2.3.2) and does not end it.
 4. An error of the AI other than "the match has ended": the steps already applied stay. The bridge leaves the strategic stage when the turn is still in it, ends the turn once (or seals it when those steps won the match), and the result carries `ai_error`. The AI is not called again in that turn.
@@ -358,7 +382,9 @@ The first read after a change pays for the refresh of that viewer's visibility i
 
 The AI is deterministic and fails again at the same boundary. After `turn_discarded`, or after loading its last save when the match was closed, a client must not repeat the call for that turn; it passes the turn without orders by `end_turn`.
 
-The turn may already be open: the AI plays from any stage.
+The turn may already be open: the AI plays from any stage. So, while the match is open, a staff turn that failed or was aborted, after `begin_stage2` too, can always be finished: by `playStandardAiTurn`, which closes it, or by the client sending `finish_stage2` when the turn is in the strategic stage and then `end_turn`, through the `handleRequest` of its own instance.
+
+A staff turn that failed or was stopped before `begin_stage2` of its turn has changed nothing in the match, and when its transport is still usable the client may simply run it again. After one that failed or was stopped after `begin_stage2`, the client finishes the turn in one of the two ways above, unless it replaces the match instead. Whenever a failed or stopped staff turn leaves the orchestrator's transport unusable (its `isPoisoned` is true), at whatever stage it stopped, the client makes a new orchestrator transport over a new `TransportHandle` before the next staff turn. The orchestrator poisons its transport when a staff turn fails after `begin_stage2`, unless the failure was a recovered trap, and when its own recovery from a trap fails, also before `begin_stage2`.
 
 `StandardAiTurnRequestDto` has the one optional field `prior_standing_orders` (`StandingOrderSummaryDto`). A caller that plays all powers with the Standard AI leaves it out. To keep orders of a language-model High Command in force for their three rounds, the caller passes that summary again in each turn.
 
@@ -374,6 +400,7 @@ The turn may already be open: the AI plays from any stage.
 | `standing_orders` | `StandingOrderSummaryDto` or `null` | What the AI ordered its theaters to do. |
 | `end_turn` | `EndTurnWireResult` or `null` | The result of ending the turn, with the event log and combat reports of the side that played. `null` when the match was won inside the turn. |
 | `ai_error` | `{ code: StandardAiErrorCode, message: string }` or `null` | Point 4. |
+| `prior_standing_orders_used` | `bool` | Whether the request's prior orders reached the AI (§2.5). |
 | `status` | `MatchStatusDto` | The match afterward. |
 
 Everything in this report belongs to the side that played (§2.8).
@@ -387,15 +414,15 @@ When a language model fails, `@open-hex/llm-orchestrator` asks a `FallbackPolicy
 | Request fields | `side_id: SideId`, `major_power_id: MajorPowerId`, `turn: u32`, `prior_standing_orders?: StandingOrderSummaryDto` | the same and `theater_command_id: CommandNodeId` |
 | During the strategic stage | Plans strategic actions on the current Stage 2 validation view, which shows what the orders already applied in this stage have spent. Then plans directives on the same view. | Refused with `FOW_ERROR` and the code `STAGE_VIOLATION`. |
 | Outside it | Returns no actions and only plans directives, on the active side's current view. The orchestrator calls it this way when it has no directives in the operational stage. | Plans the theater. |
-| Result fields | `actions: TurnAction[]`, `standing_orders: StandingOrderSummaryDto` or `null`, `planner_error` or `null` | `plan: TheaterPlanBundle` or `null`, `garrison_actions_applied: u32`, `garrison_actions_refused: u32`, `planner_error` or `null`, `match_ended: bool` |
+| Result fields | `actions: TurnAction[]`, `standing_orders: StandingOrderSummaryDto` or `null`, `planner_error` or `null`, `prior_standing_orders_used: bool` | `plan: TheaterPlanBundle` or `null`, `garrison_actions_applied: u32`, `garrison_actions_refused: u32`, `planner_error` or `null`, `match_ended: bool`, `prior_standing_orders_used: bool` |
 
 `planner_error` has the shape of `ai_error`: `{ code: StandardAiErrorCode, message: string }` or `null`.
 
 Rules:
 
 * A request whose side, power or turn is not the active one fails with `NOT_ACTIVE_TURN`.
-* **One directive plan per power turn.** The first theater call of a power turn outside the strategic stage makes the directive plan. The bridge keeps it, with the view it was made on, and uses both for every theater of that turn.
-* **Idempotent within a power turn.** The bridge keeps each theater's result. A repeated `planTheaterFallback` call for the same theater returns the kept result and applies nothing. The kept results are dropped together with the directive plan and its view when the turn is closed, restored or loaded.
+* **One directive plan per power turn.** The first theater call of a power turn outside the strategic stage makes the directive plan. The bridge keeps it, with the view it was made on, and uses both for every theater of that turn. `prior_standing_orders_used` of each theater result tells whether that plan was made with prior orders.
+* **Idempotent within a power turn.** The bridge keeps each theater's result. A repeated `planTheaterFallback` call for the same theater returns the kept result and applies nothing. The kept results are dropped together with the directive plan and its view when the turn is closed, restored or loaded, or when the match is replaced or closed.
 * Each directive goes to the theater planner exactly as the directive planner returned it.
 * **Garrison actions.** Before it returns, `planTheaterFallback` validates and applies the theater's garrison actions, because the orchestrator's result type has no field for them. Refused ones are counted and dropped. Applied ones are steps of the match. They are missing from the orchestrator's own list of committed actions, so a client must restore a match from a save of the bridge and never from that list.
 * **A planner error is a result, not a failure.** It fills `planner_error`. A failed strategic planner gives no actions; a failed directive planner gives `standing_orders: null` and, for a theater, `plan: null`; a failed theater planner gives `plan: null`.
@@ -406,68 +433,71 @@ Rules:
 
 | Option | Type | Meaning |
 | :--- | :--- | :--- |
-| `currentPlanner` | function returning a `StandardAiPlanner` or a promise of one | Asked on every call, so that the policy follows a fresh instance after a trap. In the instance's own thread, a call of `initWasm` serves. |
+| `currentPlanner` | function returning a `StandardAiPlanner` or a promise of one | Asked on every call, so that the policy follows a fresh instance after a trap. It makes no instance, because recovery is the client's (§2.2.1): in the instance's own thread, a function that returns the instance the client holds serves, and the client replaces that one when it restores. |
 | `trivialPolicy` | `FallbackPolicy` | The orchestrator's `createDefaultFallbackPolicy("hold")`, passed in by the caller. |
 
-`StandardAiPlanner` is the pair of planner methods, whose results may also be promises. An instance is one; so is a client's proxy to an instance in a worker, although the orchestrator's WASM transport cannot use such a proxy (§2.9.2).
+`StandardAiPlanner` is the two planner methods, synchronous as on an instance (§2.2.2); an instance is one. Only `currentPlanner` may be asynchronous.
 
 | Seam call | What the policy returns |
 | :--- | :--- |
 | `policyId`, `theaterFallbackMode` | `standard_ai`, `hold`. |
 | `resolveStrategicFallback` | The bridge's actions, and its standing orders as `standingDirectives`. With `standing_orders: null`: the trivial policy's directives and the bridge's actions. |
 | `resolveTheaterFallbackPlan` | `generated_plan` with the plan. With `plan: null`: `policy_mode` with `hold` and no prior plan, so the executor holds that theater. |
-| `resolveTheaterFallbackPlan`, when the bridge answers `match_ended: true` | `policy_mode` with `hold`, whatever the plan. The orchestrator's next changing request is then answered with `MATCH_ENDED` (§2.3.1), which it treats as a victory inside the turn. |
+| `resolveTheaterFallbackPlan`, when the bridge answers `match_ended: true` | `policy_mode` with `hold`, whatever the plan. The orchestrator's next changing request, `execute_theater_plan`, is then answered with `TACTICAL_ERROR` and the fog-of-war code `MATCH_ENDED` (§2.3.1), which it treats as a victory inside the turn. |
 | Either, when the planner throws a `WasmBridgeError` whose details have `turn_discarded` or `match_closed` | A failed `OrchestratorResult` that is not retryable, so the orchestrator stops that turn. |
 | Either, on any other throw, a dead instance included | The trivial policy's result. After a dead instance the orchestrator notices it at its next request and starts its own recovery. |
 
 The policy never throws.
 
-The policy sends standing orders that the orchestrator passes as `prior_standing_orders`: for `resolveTheaterFallbackPlan` the `standingDirectives` of its input; for `resolveStrategicFallback` the `active_standing_directives` of the `strategicBank` in its input, or none when that is `null`. It ignores the seed the orchestrator passes; the bridge uses the session's.
-
-The package names `@open-hex/llm-orchestrator` as an optional peer dependency and imports only types from it (RSK-090). The dependency in the other direction is optional too, so neither package needs the other at run time. In the workspace, the development dependency of §2.9.3 makes the orchestrator build first.
+As `prior_standing_orders` the policy sends the standing orders that the orchestrator gives it: for `resolveTheaterFallbackPlan` the `standingDirectives` of its input; for `resolveStrategicFallback` the `active_standing_directives` of the `strategicBank` in its input, or none when that is `null`. It ignores the seed the orchestrator passes; the bridge uses the session's.
 
 ### 2.6 Saves
 
-#### 2.6.1 The boundary save
+#### 2.6.1 The last clean boundary
 
-`match_protocol` can write its save container only at a clean boundary, and no function gives back an older one. So that a player can save in the middle of a turn, the bridge keeps the container of the last boundary, the **boundary save**, about 0.7 MB.
+`match_protocol` writes a session as it stands (`to_save_bytes`) only at a clean boundary. So that a player can save in the middle of a turn, this cut adds a method to it (§2.1):
 
-| Event | Boundary save |
-| :--- | :--- |
-| `prepareSave`, or `saveMatch` at a clean boundary | Made when missing. |
-| The first step of a turn through the envelope or `planTheaterFallback`, or the first dispatch stored for a turn that is not closed | Made first when missing. This call then takes as long as a save. |
-| `playStandardAiTurn` at a clean boundary | Not made; the call is never interrupted between steps. |
-| A turn is closed or imported, or a memory bank or a dispatch of a closed turn is stored at a clean boundary | Dropped. |
-| `loadMatch` | The container just loaded is kept. |
-| A restore of §2.3.4 | Dropped. It is made again from the restored session when next needed. |
+`MatchSession::last_clean_turn_save_bytes(&self) -> Result<Vec<u8>, MatchProtocolError>`
 
-A client should call `prepareSave` when a person's turn begins, so that the first order does not wait. When the boundary save cannot be made, the step that needed it is refused and nothing changes. Until a match has ended, an open turn therefore always has its boundary save, and `saveMatch` never lacks one.
+When no turn is open it does not refuse on that account: it returns a save with the same content as that of `to_save_bytes`, so that a load of either gives the same state hash.
+
+While a turn is open it returns the save container of the last clean boundary, written from the session's newest checkpoint and the committed turn records:
+
+* The state hash and the victor are the checkpoint's.
+* The staff dispatches are the ones before the first unsealed one, that is before the first one of a turn that is not closed.
+* The memory banks are the latest ones, because the session keeps no older copy.
+* It refuses a poisoned session (`SessionPoisoned`) and a missing or stale checkpoint (`InvalidBoundary`). The container format does not change.
+
+Apart from the memory banks, the container can differ from a save taken at the boundary in one way: the session keeps the newest 256 dispatches, and those of the open turn may already have pushed older ones out. The bridge keeps no copy of a save: each call of `saveMatch` writes one anew, at a clean boundary too.
 
 #### 2.6.2 Save file
 
-`saveMatch` at a clean boundary, which includes a sealed match, returns the container as it is. With an open turn of a match that has not ended it returns:
+`saveMatch` at a clean boundary, which includes a sealed match, returns the container of `to_save_bytes` as it is. With an open turn of a match that has not ended it calls `last_clean_turn_save_bytes`, adds the draft and returns:
 
 | Bytes | Content |
 | :--- | :--- |
 | 4 | The ASCII text `OHWB` |
 | 2 | Format version, unsigned, little-endian: 1 |
-| 4 | Length of the draft in bytes, unsigned, little-endian, at most 16 MiB |
+| 4 | Length of the draft in bytes, unsigned, little-endian |
+| 32 | SHA-256 of the draft's bytes |
 | as given | The draft, JSON in UTF-8 |
-| the rest | The container of the clean boundary |
+| the rest | The container of the last clean boundary |
 
-The draft has the fields `match_id`, `turn_seq` (that of the boundary), `steps` (the session's pending steps), `staff_dispatches` and `memory_envelopes` (what was stored since the turn opened). To a client the whole file is opaque (RSK-125). `loadMatch` and `openReplayFromSave` accept both forms, so a container from another host of `match_protocol` loads too. A draft over the 16 MiB limit is not written: `saveMatch` fails with `DRAFT_TOO_LARGE`, the match is unchanged, and the client ends the turn and saves at the boundary.
+The draft has the fields `match_id`, `turn_seq` (that of the boundary), `state_hash` (the state hash at the save), `steps` (the session's pending steps) and `staff_dispatches`. The last holds, in order, the dispatches that the container leaves out: every one from the first unsealed one on, which are those of the open turn and any of a closed turn stored after the first of them. The draft holds no memory banks, because the container already holds the latest ones. To a client the whole file is opaque (RSK-125). `loadMatch` and `openReplayFromSave` accept both forms, so a container from another host of `match_protocol` loads too.
+
+**Size.** One limit of 16 MiB on a save file holds in both directions. `saveMatch` never returns a file that the loading methods would refuse for its size: when the file would be over the limit, at a clean boundary or with a draft, it fails with `SAVE_TOO_LARGE`, no save is written and the match is unchanged. `inspectSave`, `loadMatch` and `openReplayFromSave` refuse a file over the limit with the same code before they decode anything. The figure is far above a whole game's file, about 0.7 MB (§1.3); the trial of §4.3.4 measures that file with full default memory banks, and the figure is set from it. The limit is reachable only with memory banks far above the orchestrator's default size of 64 KiB each (`match_protocol` accepts up to 4 MiB each); the client then tells the person that the save could not be made. The limit on the file does not bound the decoded body, whose limit of 256 MiB is `match_protocol`'s; the exception that INV-6 names and the duty to keep a save outside the instance (§2.9.4) cover that case.
 
 #### 2.6.3 Loading
 
-1. The container is decoded and verified by `match_protocol`.
-2. The draft must belong to it: equal `match_id` and `turn_seq`. Otherwise `SAVE_FORMAT_INVALID`.
+1. A file over the size limit of §2.6.2 is refused with `SAVE_TOO_LARGE`. Otherwise the container is decoded and verified by `match_protocol`.
+2. The draft must be whole and belong to the container: its digest matches, `match_id` and `turn_seq` are equal, and no step in it closes a turn. Otherwise `SAVE_FORMAT_INVALID`.
 3. A draft belongs to the side that is active at the save's boundary. When that side is not among `local_sides`, the load is refused with `SIDE_NOT_LOCAL`, unless `discard_draft` is set.
-4. Each step is validated and applied in order; one that no longer applies is counted and skipped. Then the dispatches and memory banks are stored in the same way.
-5. Only then does the new match replace the old one. An error in steps 1 to 3 leaves the old match open.
+4. Each step is validated and applied in order; one that no longer applies is counted and skipped. Then the draft's dispatches are stored in the same way. A dispatch that the container already holds is not stored again. An engine fault while the draft is replayed fails the load with `SAVE_FORMAT_INVALID`, and the next step is a load with `discard_draft`. The session being built is thrown away, so §2.3.4 does not apply to it.
+5. Only then does the new match replace the old one. An error in steps 1 to 4 leaves the old match open.
 
-`LoadMatchRequestDto` has `local_sides: SideId[]` (required; a save does not name them) and `discard_draft` (`bool`, default `false`). With `discard_draft` the draft is not read and the match starts at the clean boundary, which also rescues a save whose draft is damaged.
+`LoadMatchRequestDto` has `local_sides: SideId[]` (required; a save does not name them) and `discard_draft` (`bool`, default `false`). With `discard_draft` the draft is not read and the match starts at the clean boundary, which also rescues a save whose draft is damaged. The container holds the latest memory banks, so `discard_draft` keeps those written during the discarded turn.
 
-`LoadMatchReportDto`: `draft_steps_applied`, `draft_steps_dropped`, `draft_records_dropped` (dispatches and memory banks), all `u32`; `state_hash: DigestHex`; `status: MatchStatusDto`.
+`LoadMatchReportDto`: `draft_steps_applied`, `draft_steps_dropped`, `draft_records_dropped` (dispatches), all `u32`; `state_hash: DigestHex`; `state_hash_matches: bool`, whether the state after the replayed draft has the saved hash (`true` when no draft was replayed); `status: MatchStatusDto`. After a load with dropped draft steps or records, or with `state_hash_matches` false, the client tells the person so, with the counts.
 
 After a load the event logs and combat reports of earlier turns are gone; `match_protocol` does not save them. Those of the open turn return with the draft.
 
@@ -475,7 +505,7 @@ After a load the event logs and combat reports of earlier turns are gone; `match
 
 #### 2.7.1 Root DTOs of this cut
 
-Each is exported by `xtask` as a TypeScript type and a JSON schema: `ScenarioSummaryDto`, `ScenarioReferenceDto`, `StartMatchRequestDto`, `MatchStatusDto`, `RenderDataRequestDto`, `RenderDataDto`, `StandardAiTurnRequestDto`, `StandardAiTurnDto`, `StrategicFallbackRequestDto`, `StrategicFallbackDto`, `TheaterFallbackRequestDto`, `TheaterFallbackDto`, `LoadMatchRequestDto`, `LoadMatchReportDto`, `SaveSummaryDto`, `ImportTurnBundleReportDto`, `OpenReplayRequestDto`, `ReplayMoveDto`, `ReplayStatusDto`, `StaffDispatchDto`, `StaffRecordsRequestDto`, `StaffRecordsDto`, `MemoryStatisticsDto`, `BridgeErrorDto`.
+Each is exported by `xtask` as a TypeScript type and a JSON schema: `ScenarioSummaryDto`, `ScenarioReferenceDto`, `StartMatchRequestDto`, `MatchStatusDto`, `RenderDataRequestDto`, `RenderDataDto`, `StandardAiTurnRequestDto`, `StandardAiTurnDto`, `StrategicFallbackRequestDto`, `StrategicFallbackDto`, `TheaterFallbackRequestDto`, `TheaterFallbackDto`, `LoadMatchRequestDto`, `LoadMatchReportDto`, `SaveSummaryDto`, `ImportTurnBundleReportDto`, `ReplayMoveDto`, `ReplayStatusDto`, `StaffDispatchDto`, `StaffRecordsRequestDto`, `StaffRecordsDto`, `MemoryStatisticsDto`, `BridgeErrorDto`.
 
 The code generators are behind the feature `codegen`, which only `xtask` enables. `wasm_bridge` is the fifth crate with that feature; this widens the rule of RSK-079, whose purpose stands: no generator is in the `.wasm`. Types of `match_protocol`, `standard_ai` and `scenario_schema` that have no generated form are mirrored by DTOs of this crate. A new field on one of those types needs an amendment here.
 
@@ -515,13 +545,12 @@ A field taken from a `Def` type keeps that type; its signed 64-bit figures cross
 | DTO | Fields |
 | :--- | :--- |
 | `StartMatchRequestDto` | `match_seed: MatchSeedHex`, `local_sides: SideId[]` (at least one, each playable, none twice), `match_id?: string` (required when not every playable side is local, §2.2.5) |
-| `MatchStatusDto` | `match_id: string`, `match_seed: MatchSeedHex`, `local_sides: SideId[]`, `turn_seq: u32`, `open_turn_steps: u32`, `sealed: bool` (the match has ended and its last turn is closed), `victor: PlayableSide` or `null`, `victory_points: { allies: SafeI64, axis: SafeI64 }` or `null` during the strategic stage, when the engine gives none, `view_epoch: u32`, `boundary_save_ready: bool` |
+| `MatchStatusDto` | `match_id: string`, `match_seed: MatchSeedHex`, `local_sides: SideId[]`, `turn_seq: u32`, `turn: u32`, `active_side_id: SideId`, `active_power: MajorPowerId`, `stage: TurnExecutionStage` (these four with the meaning they have in the state summary of the envelope), `open_turn_steps: u32`, `sealed: bool` (the match has ended and its last turn is closed), `victor: PlayableSide` or `null`, `victory_points: { allies: SafeI64, axis: SafeI64 }` or `null` during the strategic stage, when the engine gives none, `view_epoch: u32` |
 | `SaveSummaryDto` | `has_draft: bool`, and of the container's header `protocol_version: string`, `ruleset_version: string`, `scenario_bundle_hash: DigestHex`, `match_id: string`, `match_seed: MatchSeedHex`, `turn_seq: u32`, `victor: PlayableSide` or `null` |
 | `ImportTurnBundleReportDto` | `outcome: "applied" \| "already_applied"`, `status: MatchStatusDto` |
-| `OpenReplayRequestDto` | `cache_budget_bytes?: u32`, default 67,108,864 (64 MiB) |
 | `ReplayMoveDto` | `{ "kind": "to_turn", "turn_seq": u32 }`, `{ "kind": "step_forward" }` or `{ "kind": "step_backward" }` |
 | `ReplayStatusDto` | `match_id: string`, `turn_seq: u32`, `latest_turn_seq: u32`, `turn: u32`, `active_side: PlayableSide`, `active_power: MajorPowerId`, `victor: PlayableSide` or `null`, `state_hash: DigestHex`, `view_epoch: u32` |
-| `MemoryStatisticsDto` | `linear_memory_pages: u32` (65,536 bytes each), `boundary_save_bytes: u32`, `replay_cache` or `null` with `entries: u32` and, as decimal strings, `cached_bytes`, `max_cache_bytes`, `hits`, `misses` |
+| `MemoryStatisticsDto` | `linear_memory_pages: u32` (65,536 bytes each) |
 
 Victory points are public in a live match too: the owner of every hex is public in each side's view.
 
@@ -538,7 +567,7 @@ The main entry exports two error classes:
 
 What each entry point throws:
 
-* Every method of an instance except `free()`, `handleRequest` included, throws `InstanceDeadError` on a dead instance and a `WasmBridgeError` with `INSTANCE_FREED` on a freed or retired one. A handle of the transport module does the same.
+* Every method of an instance except `free()`, `handleRequest` included, throws `InstanceDeadError` on a dead instance, also once a fresh instance has retired it, and a `WasmBridgeError` with `INSTANCE_FREED` on a freed instance or on one retired while it was live. A `TransportHandle` does the same for the instance that is current when it is called, and throws `INSTANCE_FREED` once it has been detached.
 * `initWasm` rejects with a `WasmBridgeError` (`MODULE_LOAD_FAILED`, `ABI_MISMATCH`).
 * Every other failure of a typed method is a `WasmBridgeError`.
 * `handleRequest` answers every other failure inside the envelope.
@@ -563,17 +592,17 @@ This is the only list of bridge error codes:
 | `MODULE_LOAD_FAILED` | The `.wasm` file could not be fetched, compiled or instantiated. |
 | `ABI_MISMATCH` | Module and TypeScript types come from different builds. |
 | `INSTANCE_DEAD` | This call or an earlier one trapped. Make a fresh instance. |
-| `INSTANCE_FREED` | `free()` was called on the instance or on this transport handle, or a fresh instance retired the instance (§2.2.1). |
+| `INSTANCE_FREED` | `free()` was called on the instance or on this transport handle, or a fresh instance retired the instance while it was live (§2.2.1). |
 | `INVALID_REQUEST` | The input is malformed, has an unknown field, or breaks a rule of its type. |
 | `SCENARIO_NOT_LOADED`, `MATCH_NOT_OPEN`, `REPLAY_NOT_OPEN` | The slot that the method needs is empty. |
-| `SCENARIO_LOAD_FAILED` | `scenario_schema` or the scenario builder refused the archive. |
+| `SCENARIO_LOAD_FAILED` | `scenario_schema`, the scenario builder or the range check of §2.2.4 refused the archive. |
 | `ASSET_NOT_FOUND` | The manifest has no such atlas. |
 | `SIDE_NOT_LOCAL` | The side named, or the active side, is not played on this host. |
 | `NOT_ACTIVE_TURN` | The side, power or turn of a planner request is not the active one. |
 | `MATCH_ENDED` | The match has a victor and takes no more orders. |
 | `REPLAY_NOT_FINISHED` | A replay was asked of a match that has not ended. |
-| `SAVE_FORMAT_INVALID` | The file is neither save form, or its draft is damaged or belongs to another boundary. |
-| `DRAFT_TOO_LARGE` | The open-turn draft is over the limit of §2.6.2, so no save was written. |
+| `SAVE_FORMAT_INVALID` | The file is neither save form, or its draft is damaged, belongs to another boundary, holds a step that closes a turn or meets an engine fault when it is replayed. |
+| `SAVE_TOO_LARGE` | The file is over the size limit of §2.6.2: it was not read, or no save was written. |
 | `FOW_ERROR` | A view was refused; `fow_error_code` passes unchanged. |
 | `MATCH_PROTOCOL_ERROR` | `match_protocol` refused; its code passes unchanged. |
 | `STANDARD_AI_ERROR` | The AI failed and its turn could not be closed. |
@@ -582,7 +611,7 @@ This is the only list of bridge error codes:
 
 Inside the envelope the upstream errors pass unchanged as an `EngineTransportError`, with its `validation_error` and `fow_error_code`. An `EngineTransportError` has no field for a match-protocol code; a refusal of `match_protocol` there is `ENGINE_ERROR`.
 
-**Messages.** The reader of `message` is a developer of a client, in a console or a log. A message is fixed English text that says what was refused and what the caller does next. A client shows a person its own text, chosen by `code`. Three messages must say the next step: `INSTANCE_DEAD` (make a fresh instance and load the last save), a discarded turn (the open turn is gone; the match is at its last boundary) and a closed match (load the last save). No message repeats text from the input. A file name or field path in `scenario_error` is what `scenario_schema` already permits.
+**Messages.** The reader of `message` is a developer of a client, in a console or a log. A message is fixed English text that says what was refused and what the caller does next. A client shows a person its own text, chosen by `code`. When `turn_discarded` or `match_closed` is set, or the status check of §2.3.4 shows it, the client tells the person that the orders of the turn are gone or that the match was closed; this takes precedence over the text for the code. Three messages must say the next step: `INSTANCE_DEAD` (make a fresh instance and load the last save), a discarded turn (the open turn is gone; the match is at its last boundary) and a closed match (load the last save). No message repeats text from the input. A file name or field path in `scenario_error` is what `scenario_schema` already permits.
 
 **Traps.** The raw module reports its own failures as values and never by throwing, so any exception that comes out of a call into the module is fatal. The wrapper marks the instance dead and throws an `InstanceDeadError` on that same call, with the original exception as its `cause`. Because that class is a `WebAssembly.RuntimeError`, the orchestrator starts its recovery on that call, whatever the original class was. The wrapper checks the JavaScript types of its arguments before it calls the module and refuses a wrong type with `INVALID_REQUEST` (`handleRequest` answers it inside the envelope), so that a caller's mistake never reaches the generated glue code and never kills an instance.
 
@@ -602,10 +631,10 @@ Inside the envelope the upstream errors pass unchanged as an `EngineTransportErr
 | State | Entered by | What works |
 | :--- | :--- | :--- |
 | No scenario | `initWasm` | `loadScenario`, `inspectSave`, `init_match`, statistics |
-| Scenario loaded | `loadScenario`; `closeMatch` or `shutdown` from "Match open", "Ended, not sealed" or "Match ended" | also scenario data, `startMatch`, `loadMatch`, `openReplayFromSave` |
+| Scenario loaded | `loadScenario`; `closeMatch`, or `shutdown` other than through a `TransportHandle`, from "Match open", "Ended, not sealed" or "Match ended" | also scenario data, `startMatch`, `loadMatch`, `openReplayFromSave` |
 | Match open | `startMatch`, `loadMatch`, `init_match` | also everything of §2.2.5 to §2.2.9, the staff record methods of §2.2.11 and the envelope |
-| Ended, not sealed | a victor whose seal failed (§2.3.2) | reads of local sides; `saveMatch`, `exportTurnBundle` of the won turn and `openReplayFromMatch` try the seal first; no orders, no reads that cross sides |
-| Match ended | a victor, once the last turn is sealed, or `loadMatch` of a finished match | reads, the observer, `saveMatch`, `exportTurnBundle` of any turn, `openReplayFromMatch`; no orders |
+| Ended, not sealed | a victor whose seal failed (§2.3.2) | reads of local sides; both staff record writes of §2.2.11, a dispatch also for the open turn; `saveMatch`, `exportTurnBundle` of the won turn and `openReplayFromMatch` try the seal first; no orders, no reads that cross sides |
+| Match ended | a victor, once the last turn is sealed, or `loadMatch` of a finished match | reads, the observer, `saveMatch`, `exportTurnBundle` of any turn, `openReplayFromMatch`, both staff record writes of §2.2.11, a dispatch for a closed turn only; no orders |
 | Dead | any exception out of a call into the module (§2.7.2) | `free()` |
 | Freed | `free()`, or retirement by a fresh instance | nothing; `free()` again is harmless |
 
@@ -623,9 +652,9 @@ An instance may live on the main thread, in a Web Worker or in Node. An AI turn,
 
 Prerequisites: the Rust toolchain of `rust-toolchain.toml`, `wasm-pack` 0.15.2, `wasm-bindgen-cli` in the version of `Cargo.lock`, Node 22 and pnpm.
 
-`packages/wasm-bridge/package.json` declares `@open-hex/protocol-types` as a workspace dependency, and `@open-hex/llm-orchestrator` as an optional peer dependency and also as a workspace development dependency, for types and tests.
+`packages/wasm-bridge/package.json` declares `@open-hex/protocol-types` as a workspace dependency, and `@open-hex/llm-orchestrator` as an optional peer dependency and also as a workspace development dependency, for types and tests. The orchestrator names this package as an optional peer dependency too, so neither package needs the other at run time (RSK-090). The edge to `llm_orchestrator` is outside `sdd_depends_on`: the package uses the type declarations of `@open-hex/llm-orchestrator` at build time and its code in tests only; nothing of that package is in the shipped files.
 
-The package declares the shapes of its transport module and of that module's handle itself, structurally equal to the orchestrator's `WasmBridgeModule` and `WasmBridgeInstance` (the object of `initWasm` has the members of that handle and the typed methods). The main entry therefore imports no type from the optional peer, and a consumer without the orchestrator type-checks; only `./fallback-policy` imports the orchestrator's types.
+The package declares `TransportModule` and `TransportHandle` itself, structurally equal to the orchestrator's types `WasmBridgeModule` and `WasmBridgeInstance`. The orchestrator's `WasmBridgeInstance` is thus the shape of this package's `TransportHandle`; this package's `WasmBridgeInstance`, the object of `initWasm`, has those three members and the typed methods. The main entry therefore imports no type from the optional peer, and a consumer without the orchestrator type-checks; only `./fallback-policy` imports the orchestrator's types.
 
 `pnpm --filter "@open-hex/wasm-bridge..." run build` is the one build command. It first builds the workspace packages that this package depends on, so a build from empty `dist/` folders of all packages must succeed (G-11). The build of this package runs `wasm-pack` twice and then the TypeScript compiler:
 
@@ -646,23 +675,27 @@ The package declares the shapes of its transport module and of that module's han
 * The two outputs are separate directories, and the wrapper entries are the only public way in (RSK-039).
 * The web wrapper, its types and the policy import nothing from `node:`.
 * `wasm-opt` is off, and the build fails when the installed `wasm-bindgen-cli` differs from `Cargo.lock`, so that nothing is downloaded (RSK-078).
-* The build names the crate and never uses `--workspace`; `xtask` stays outside the default members (RSK-124). `cargo tree` for the `wasm32` build lists no code-generation crate.
+* The build names the crate and never uses `--workspace`; `xtask` stays outside the default members (RSK-124).
 * **For `web_client`:** it copies `dist/web/wasm_bridge_bg.wasm` into its own output and passes the address as `wasmLocation`, or keeps the file beside the glue code. The copy is that cut's work.
 
 #### 2.9.4 After a trap
 
-A trap loses everything in the dead instance, its match and boundary save included. The client makes a fresh instance with `initWasm`, calls `loadScenario` and then `loadMatch` with the last save it kept outside the instance. Everything since that save is lost. When the orchestrator's transport recovers, its `restoreSession` callback does this loading on the current instance, which it reaches with `initWasm()`. An instance object that the client held before that recovery is retired (§2.2.1), so the client asks `initWasm()` again.
+A trap loses everything in the dead instance, its match included. Recovery is the client's (§2.2.1): it makes a fresh instance with `initWasm`, calls `loadScenario` and then `loadMatch` with the last save it kept outside the instance. Everything since that save is lost.
+
+The client keeps such a save at the start of a person's turn, again when that turn has closed and before AI or staff turns start, and before it opens a large file. Each of these costs a full save, at a clean boundary too.
+
+When the orchestrator notices the trap first, its transport makes the fresh instance, and its `restoreSession` callback, which the client supplies, does this loading on the current instance, which it reaches with `initWasm()`. When the client has restored first, the transport's handle works on the restored match and no second recovery follows. An instance object that the client held before a recovery is retired (§2.2.1), so the client asks `initWasm()` again.
 
 ### 2.10 System Invariants
 
 | ID | Invariant |
 | :--- | :--- |
 | INV-1 | **Same result everywhere (CINV-1).** The same scenario, seed and steps give the same state hash through the bridge on `wasm32` as in native Rust. Imports and replays apply recorded steps and never call the AI or the executor. |
-| INV-2 | **No leak between sides (CINV-2).** Until the match has ended and is sealed, no answer of a method for the match as it was started or loaded holds anything that a side which is not local in it sees, owns or plans, and no both-sided data at all. An answer for one side holds nothing that is hidden from that side. The bytes of a save are exempt: they hold both sides by design (§2.8). |
+| INV-2 | **No leak between sides (CINV-2).** Until the match has ended and is sealed, nothing that the fog-of-war rules hide from a side reaches that side's caller through an answer of a method for the match as it was started or loaded, and no answer holds hidden data of a side that is not local in it. What a view rightly carries is not hidden: spotted enemy units, hex owners and the other public facts that the view type defines; victory points are public too (§2.7.1). The bytes of a save are exempt: they hold both sides by design (§2.8). |
 | INV-3 | **An illegal order changes nothing (CINV-4).** Every action, from a person, a planner or a draft, is validated before it is applied. A refused one leaves the state hash and the pending steps as they were. |
 | INV-4 | **Packs are data (CINV-5).** Scenario bytes enter only through the loader of `scenario_schema`, by either method. No content of a pack is executed or changed, and images leave as the PNG bytes that were validated. |
 | INV-5 | **Render data follows the viewport (CINV-8).** A render read builds and sends only chunks that meet the viewport. Without a change since the viewer's last read, it does no work over the whole map. |
-| INV-6 | **No panic.** The crate denies `clippy::panic`, `clippy::unwrap_used`, `clippy::expect_used` and `clippy::indexing_slicing`. Any input to any method gives a typed result or a typed error (RSK-123). No message repeats input text. |
+| INV-6 | **No panic.** The crate denies `clippy::panic`, `clippy::unwrap_used`, `clippy::expect_used` and `clippy::indexing_slicing`. Any input to any method gives a typed result or a typed error (RSK-123). The one exception is exhausted memory: it is a trap and is handled as §2.9.4 says. No message repeats input text. |
 | INV-7 | **Copies only.** No value that a method returns changes when linear memory changes or is freed. |
 | INV-8 | **Single slots.** There is one live instance per JavaScript context, and it holds at most one scenario, one live match and one replay. A retired, freed or dead instance holds no reference to its memory in the wrapper. |
 | INV-9 | **One version.** No instance reaches a caller unless its `abiVersion()` equals the constant of `@open-hex/protocol-types`. |
@@ -679,10 +712,11 @@ Checked on 2027-01-01.
 | :--- | :--- | :--- | :--- |
 | `wasm-bindgen`, `wasm-bindgen-cli` | 0.2.130, pinned in `Cargo.lock` | 0.2.132 (2026-12-31) | https://crates.io/api/v1/crates/wasm-bindgen , https://crates.io/api/v1/crates/wasm-bindgen-cli , https://raw.githubusercontent.com/wasm-bindgen/wasm-bindgen/main/CHANGELOG.md |
 | `wasm-pack` | 0.15.2 | 0.15.2 (2026-12-16) | https://crates.io/api/v1/crates/wasm-pack , https://wasm-bindgen.github.io/wasm-pack/ |
-| Node 22, end of life | April 2027 | date not fetched anew for this design | https://nodejs.org/en/about/previous-releases |
 | Browser of the trial | Chrome 156 in the desktop app's browser pane | | seen in the pane |
 
 The other versions are the repository's pins in `Cargo.toml`, `rust-toolchain.toml` and `package.json`, and were not compared with newer releases; `js-sys`, which this cut adds to `Cargo.toml`, takes the version that goes with `wasm-bindgen` 0.2.130.
+
+Node 22, one of those pins, reaches its end of life in April 2027 (https://nodejs.org/en/about/previous-releases; the date was not fetched anew for this design).
 
 Assumptions about `wasm-pack` that no document confirmed; each is an early trial of the build:
 
@@ -695,34 +729,41 @@ If either is false, the build script calls `cargo build` and the installed `wasm
 
 ### 3.1 In Scope
 
-* `crates/wasm_bridge` and `packages/wasm-bridge` as in Section 2.
+* `crates/wasm_bridge` and `packages/wasm-bridge` as in Section 2, with the native program `open-hex-match-host` (§2.3.5).
+* The changes to `match_protocol` and `tactical_executor` of §2.1, with their tests and the amendments of those two crates' designs.
 * The registration of this cut's root DTOs in `crates/xtask`, the files it generates, and the pinned digest of §2.1.
 * A Node script that plays the story of G-1 on the real pack.
 * The trial page for the browser trial of §4.3.3.
 * `docs/openspec/specs/wasm_bridge/handoff_notes.md` with the measured figures and the duties of the client. This is the complete list of those duties:
   * run the instance in a worker (§2.9.2);
   * run the orchestrator in the thread that holds the instance (§2.9.2);
-  * give an orchestrator that shares the instance `createTransportModule()`, and call `free()` only on an instance the client made (§2.2.1);
+  * give an orchestrator that shares the instance `createTransportModule()`, and own and free every instance, also one made after a trap (§2.2.1);
+  * when the client starts matches itself, not let the orchestrator send `init_match` (§2.2.1);
+  * stop a staff turn in flight, and wait until it has ended, before any call that replaces the match or closes its turn (§2.2.1);
+  * after a staff turn that failed or was stopped after `begin_stage2`, finish the turn unless the match is replaced; when a failed or stopped staff turn leaves the orchestrator's transport poisoned, make a new one before the next staff turn (§2.5.1);
+  * give the ready policy a `currentPlanner` that makes no instance (§2.5.3);
   * show text from packs and language models as plain text (§2.8);
   * show a person the client's own text for an error, chosen by `code` (§2.7.2);
+  * tell the person, ahead of that text, when the orders of a turn are gone or the match was closed (§2.7.2);
+  * tell the person, with the counts, when a load left out saved orders or records or did not reach the saved state hash (§2.6.3);
   * keep the AI side's view and report from the person (§2.8);
   * keep saves private, and offer turn bundles, never saves, for play by e-mail (§2.8);
-  * call `prepareSave` at the start of a person's turn (§2.6.1);
-  * keep a save outside the instance, at least at the start of every person's turn (§2.6.1, §2.9.4);
-  * after a trap, restore from that save, in `restoreSession` when the orchestrator's transport recovers, and then ask `initWasm()` for the instance again (§2.9.4);
-  * after any envelope error, call `getMatchStatus()`, and load the last save when the match was closed (§2.3.4);
+  * keep a save outside the instance at the start of a person's turn, again when that turn has closed and before AI or staff turns start, and before opening a large file (§2.9.4);
+  * own the recovery after a trap: restore from that save, supply `restoreSession`, and then ask `initWasm()` for the instance again (§2.9.4);
+  * after any envelope error, and after every staff turn that ends in a failure and before anything else with the match, call `getMatchStatus()`, and load the last save when the match was closed (§2.3.4);
   * stop retrying a turn that is discarded a second time, or that fails to close again after a restore, and offer an earlier save (§2.3.4);
   * after `playStandardAiTurn` discarded the turn or closed the match, pass that turn with `end_turn` and do not call it again (§2.5.1);
   * pass a High Command's standing orders again in each turn to keep them in force (§2.5.1);
-  * on `DRAFT_TOO_LARGE`, end the turn and save at the boundary (§2.6.2);
+  * when `saveMatch` fails with `SAVE_TOO_LARGE`, tell the person that the save could not be made (§2.6.2);
+  * when the seal of a won turn keeps failing, offer the person the last save kept outside the instance (§2.3.2);
   * drop the render cache with the instance (§2.4.1);
   * pan and redraw from the render cache while nothing has changed (§2.4.2);
   * restore from bridge saves only (§2.5.2);
   * copy the `.wasm` file into the client's own output, or keep it beside the glue code (§2.9.3).
 
-  The notes also record the two effects of the version change (§2.1): CLI sessions saved before it are refused, and the stdio host must be rebuilt. The file also tells Machine 1 about the point below and passes on the request of §3.3 for a function in `match_protocol`.
+  The notes also record the two effects of the version change (§2.1): CLI sessions saved before it are refused, and the stdio host must be rebuilt. The file also tells Machine 1 about the method added to its crate `match_protocol` (§2.6.1) and about the tools that `pnpm -r run build` and `pnpm -r run test` now need (§2.1).
 
-**A known difference that stays.** The stdio host of `tactical_executor` still runs the older land-only engine, while the bridge runs `turn_engine` with land, sea, air, economy and events. The two speak the same envelope about games of different scope. This cut does not change that host.
+**The older host stays.** `open-hex-stdio-host` remains the land-only program of `tactical_executor`, which sits below `turn_engine` and does not depend on it. The command line plays the full game with `open-hex-match-host` (§2.3.5).
 
 ### 3.2 Explicit Non-Goals
 
@@ -744,8 +785,7 @@ If either is false, the build script calls `cargo build` and the installed `wasm
 | WebAssembly threads | They need special HTTP headers and shared memory. One power turn is already within G-5. |
 | `wasm-opt` | It is downloaded during the build. The file is served from the same machine; a comparable test build of the AI with the pack inside was 7.5 MB, 1.7 MB with gzip. |
 | `wasm-bindgen` 0.2.132 | 0.2.131 changes how optional values are typed, and no fix after 0.2.130 is needed here. |
-| Moving the stdio host to `turn_engine` | The host belongs to `tactical_executor`, a finished crate of an earlier cut that this cut may not edit. §3.1 states the difference that stays. |
-| A function in `match_protocol` that returns the last boundary's container | It would make the boundary save of §2.6.1 unnecessary. The deciding reason: `match_protocol` is a finished crate owned by Machine 1, which this cut is not permitted to edit. The hand-off notes pass the request on. When the function exists, an amendment removes the boundary save, `prepareSave`, `boundary_save_ready` and `boundary_save_bytes`. It is the first remedy to ask for if G-6 or the first order of a turn is too slow. |
+| Moving `open-hex-stdio-host` to `turn_engine` | It is the land-only program of `tactical_executor`, which sits below `turn_engine`. `open-hex-match-host` (§2.3.5) gives the command line the full game. |
 | An alternative key on conflict, or a check of foreign keys at load and import | No host but the bridge closes turns of `match_protocol` (§2.3.3). Revisit when another one does. |
 | Replay of an unfinished match for local sides only | `match_protocol` forbids it during a live match, and the bridge cannot tell whether a save's match is still being played elsewhere. |
 | Moving the workspace to the next long-term-support line of Node | It is a change for all packages and not this cut's. Node 22 reaches its end of life in April 2027 (§2.11). |
@@ -758,9 +798,12 @@ If either is false, the build script calls `cargo build` and the installed `wasm
 |---|---|---|
 | [ ] | `crates/wasm_bridge` | unit, probe |
 | [ ] | `crates/wasm_bridge/Cargo.toml` and root `Cargo.toml` lines | linter |
+| [ ] | `open-hex-match-host` of `crates/wasm_bridge`, with the public line reader of `tactical_executor` | unit |
+| [ ] | `MatchSession::last_clean_turn_save_bytes` in `crates/match_protocol`, with the amendment of that crate's design | unit |
+| [ ] | `MATCH_ENDED` answer of the shared host in `crates/tactical_executor`, with the amendment of that crate's design | unit |
 | [ ] | `initWasm`, web wrapper | probe |
 | [ ] | `initWasm`, Node wrapper | unit |
-| [ ] | `createTransportModule` | unit |
+| [ ] | `createTransportModule`, with the types `TransportModule` and `TransportHandle` | unit |
 | [ ] | `@open-hex/wasm-bridge/fallback-policy` | unit |
 | [ ] | `packages/wasm-bridge/package.json` | unit |
 | [ ] | `packages/wasm-bridge` build script | unit, probe |
@@ -811,16 +854,18 @@ Run from the repository root, in this order. No step uses the network.
 | `cargo fmt --all -- --check` | Format |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lints, native (supporting check of INV-6) |
 | `cargo clippy -p wasm_bridge --target wasm32-unknown-unknown --all-targets -- -D warnings` | Lints, `wasm32` (supporting check of INV-6) |
-| `cargo test -p wasm_bridge --no-fail-fast` | The dispatch core, native: every rule of §2.3 to §2.8 on small scenarios; hostile input to every method, which must give a typed error whose message repeats none of it (INV-6); and the three-round game (G-9). Among the checks: a table of every envelope request while the active side is not local; a garrison victory followed by `execute_theater_plan`, answered with `MATCH_ENDED`; and a conformance check that runs one script of envelope requests natively through the bridge and through the shared `EngineTransportHost` over the same engine state and requires equal answers, apart from the stated bridge rules (§2.3.1) |
+| `cargo clippy -p wasm_bridge --all-targets --features match-host -- -D warnings` | Lints of the native program |
+| `cargo test -p wasm_bridge --features match-host --no-fail-fast` | The dispatch core, native: every rule of §2.3 to §2.8 on small scenarios; hostile input to every method, which must give a typed error whose message repeats none of it (INV-6); and the three-round game (G-9). Among the checks: a table of every envelope request while the active side is not local; a garrison victory followed by `execute_theater_plan`, answered with `TACTICAL_ERROR` and `MATCH_ENDED`; a draft with a step that closes a turn, which is refused; both ways of §2.5.1 to finish a turn stopped after `begin_stage2`; one test that starts `open-hex-match-host` and plays a short script; and a conformance check that runs one script of envelope requests natively through the bridge and through the shared `EngineTransportHost` over the same engine state and requires equal answers, apart from the stated bridge rules (§2.3.1) |
 | `cargo test -p wasm_bridge --target wasm32-unknown-unknown` | The real exports under Node, and the three-round hash on `wasm32` (INV-1, INV-7) |
-| `cargo test --workspace --no-fail-fast` | The rest of the workspace |
+| `cargo test --workspace --no-fail-fast` | The rest of the workspace, with the tests of `last_clean_turn_save_bytes` in `match_protocol`, with and without an open turn, and of the `MATCH_ENDED` answer in `tactical_executor` |
+| `cargo test -p tactical_executor --features stdio-host --no-fail-fast` | The old host, whose line reader is now public |
 | `cargo run -p xtask -- check` | Generated types and `PROTOCOL_ABI_VERSION` are current (INV-13) |
 | `cargo tree -p wasm_bridge --target wasm32-unknown-unknown -e normal` | No `schemars` or `ts-rs` in the `.wasm` (INV-13) |
 | `pnpm -r run build` | All packages, this one included |
-| `pnpm --filter @open-hex/wasm-bridge run test` | `node --test` on `dist/nodejs`: wrapper, version check, trap and fresh instance, an exception of any class out of the raw module and arguments of wrong types (INV-12), policy, and the orchestrator's transport over the package (G-10) |
+| `pnpm --filter @open-hex/wasm-bridge run test` | `node --test` on `dist/nodejs`: wrapper, version check, trap and fresh instance, an exception of any class out of the raw module and arguments of wrong types (INV-12), policy, the orchestrator's transport over the package (G-10), and a staff turn stopped after `begin_stage2`, finished, and followed by a staff turn over a new transport (§2.5.1) |
 | `pnpm -r run test` and `pnpm --filter @open-hex/llm-orchestrator run lint` | The other packages with the new version constant |
 
-The check of G-10 gives the orchestrator `createTransportModule()` through its option `wasmModule`. The trap is simulated at the wrapper's boundary to the raw module, by a `WebAssembly.RuntimeError` thrown in the middle of a match after several orders. The transport then makes a real fresh instance, its `restoreSession` callback reaches it with `initWasm()` and loads the scenario and the save kept before, and the state hash after recovery equals the hash at that save. A real trap is produced only in the first trial of §4.3.4. The same tests make one model call fail and check that the orchestrator receives the Standard AI's orders through the ready policy, and compare the staff's dispatches and memory banks before `saveMatch` and after `loadMatch` (G-10).
+The check of G-10 lives in this package's tests and gives the orchestrator `createTransportModule()` through its option `wasmModule`. The trap is simulated at the wrapper's boundary to the raw module, by a `WebAssembly.RuntimeError` thrown in the middle of a match after several orders. The transport then makes a real fresh instance, its `restoreSession` callback reaches it with `initWasm()` and loads the scenario and the save kept before, and the state hash after recovery equals the hash at that save. A second check traps in a typed method, lets the client restore, compares the state hash with the hash at the save, and then requires a transport request to succeed on the restored match, with no second recovery. A real trap is produced only in the first trial of §4.3.4. The same tests make one model call fail and check that the orchestrator receives the Standard AI's orders through the ready policy, and compare the staff's dispatches and memory banks before `saveMatch` and after `loadMatch` (G-10).
 
 #### 4.3.2 Behavioral Evaluation Harness Architecture
 
@@ -830,10 +875,10 @@ Eval Scope: None (Purely Deterministic Cut — No Runtime LLM/Agent Behavior)
 
 | Outcome | What must be demonstrated | Executor | Environment and limits |
 | :--- | :--- | :--- | :--- |
-| The story of G-1 in Node | The script loads the real pack, starts a match, makes a legal and an illegal order, lets the AI play, saves and loads inside a turn with equal hashes, then plays a whole AI game to its victor and steps through its replay. Times and sizes of G-2 to G-8 are printed, as a cross-check of the browser figures. It also runs the ten cycles of G-8 in a fresh instance and prints linear memory after cycles 3 and 10, and runs the twenty instance cycles of G-8, with garbage collection forced between cycles, and prints the resident memory after cycles 5 and 20. The save of the finished game is kept for the browser trial. | Agent, command line | Release build; files in a scratch directory. |
-| The same in a browser, once in a page and once in a worker | `initWasm`; scenario load; match start; a `FowView` and render data read, and a second render read that receives no unchanged chunk; a human order; an AI power turn; a save with an open-turn draft and its load; one replay step from the finished save; `free()` and then a fresh instance that works. Zero console errors and page errors. The worker also plays one whole AI game (G-5), calls `prepareSave`, `saveMatch` and `loadMatch` at its start and at its end (G-6), opens and steps that game's replay (G-7), and runs the ten cycles of G-8 in a fresh instance, not in the one that played the whole game. G-2 to G-8 are judged by the figures from the browser worker; the second measure of G-8 (memory across instances) is judged in Node. | Agent, the desktop app's browser pane | See the boundary below. |
+| The story of G-1 in Node | The script loads the real pack, starts a match, makes a legal and an illegal order, lets the AI play, saves and loads inside a turn with equal hashes, then plays a whole AI game to its victor and steps through its replay. Times and sizes of G-2 to G-8 are printed, as a cross-check of the browser figures. It also runs the three measures of G-8 (cycles in one instance, cycles of fresh instances and the peak) and prints the memory figure at each point that G-8 compares. The save of the finished game is kept for the browser trial. | Agent, command line | Release build; files in a scratch directory. |
+| The same in a browser, once in a page and once in a worker | `initWasm`; scenario load; match start; a `FowView` and render data read, and a second render read that receives no unchanged chunk; a human order and the render read right after it (G-3); an AI power turn; a save with an open-turn draft and its load; one replay step from the finished save; `free()` and then a fresh instance that works. Zero console errors and page errors. The worker also plays one whole AI game (G-5), calls `saveMatch` and `loadMatch` at its start and at its end (G-6), opens and steps that game's replay (G-7), runs the ten cycles of G-8 in a fresh instance, not in the one that played the whole game, and runs the third measure of G-8. On the web wrapper the trial also shows a simulated exception in the middle of a match followed by the restore of §2.9.4 with equal state hash, a forced fresh instance that retires the former one, and an `ABI_MISMATCH` rejection. G-2 to G-8 are judged by the figures from the browser worker; the second measure of G-8 (memory across instances) is judged in Node. | Agent, the desktop app's browser pane | See the boundary below. |
 | The package builds offline (G-11) | The build command of §2.9.3 succeeds from empty `dist/` directories of all packages with networking disabled for the process. | Agent, command line | The tools of §2.9.3 installed beforehand. |
-| The hand-off notes are complete | A manual check that the notes carry everything §3.1 requires of them: every client duty, the figures the build measured, the two effects of the version change, and what the file tells Machine 1 (the stdio host difference that stays and the request of §3.3). | Agent, reading the file | After the Node script and the browser trial. |
+| The hand-off notes are complete | A manual check that the notes carry everything §3.1 requires of them: every client duty, the figures the build measured, the two effects of the version change, and what the file tells Machine 1 (the method added to `match_protocol` and the tools that the workspace build and test now need). | Agent, reading the file | After the Node script and the browser trial. |
 
 **Safety boundary of the browser trial.** The server listens on 127.0.0.1 only and serves a scratch copy of the trial page, the package output, the pack archive and the finished save. The page makes no request to another host, and the network list of the pane is read to confirm it. No account, credential or personal file is used. The trial runs in a tab of its own in the browser pane and uses neither the desktop's mouse and keyboard nor another browser. Afterward the tab is closed, the server is stopped by the process identifier it was started with, and the scratch directory is deleted.
 
@@ -842,7 +887,7 @@ Eval Scope: None (Purely Deterministic Cut — No Runtime LLM/Agent Behavior)
 Each answer can change this design, so it comes before the rest of the build:
 
 1. **A fresh instance.** The glue code for the web returns early once it is initialized, and the code for Node makes its instance at import. Find how the wrapper makes a second instance with new linear memory on both, also after a trap, and how much resident memory repeated instances keep (G-8). The trap here is a real one, from a scratch build with a deliberately trapping export that is not part of the package. What stays fixed is the contract of §2.2.1: a fresh instance has new linear memory and works after a trap. Only the mechanism is open. If a target has no such mechanism, this design is amended before the rest is built.
-2. **Save and load on `wasm32`.** Time and peak memory for the 54 MB body of a whole game, in Node and in the browser (G-6, G-8).
-3. **Render data.** JSON size and time for the whole map and for a screen-sized viewport (G-3).
+2. **Save and load on `wasm32`.** Time and peak memory for the 54 MB body of a whole game, in Node and in the browser (G-6, G-8), the size of its save file with full default memory banks (§2.6.2), and the peak linear memory of the third measure of G-8.
+3. **Render data.** JSON size and time for the whole map, for a screen-sized viewport, for the read with every chunk held and nothing changed and for the read right after one applied order (G-3); the last two set the second and third measures of G-3 together.
 4. **`wasm-pack` without downloads.** The two assumptions of §2.11, with networking disabled.
 5. **The shared envelope host.** Whether `EngineTransportHost` builds over the session's recording engine (§2.3.1). When it does not, the bridge serves those requests itself.

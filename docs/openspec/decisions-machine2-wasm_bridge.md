@@ -73,3 +73,50 @@ Decisions here are Elephant decisions under the owner's standing delegation, nev
 | Small text points | 032, 036, 038, 039, 063 to 066, 068, 069 | Accepted. |
 
 **One conflict between reviewers, settled by reading the code.** `REV-019`: the shared host answers a plan execution after the end with a tactical error without a code (`crates/tactical_executor/src/host.rs`), and the orchestrator recognises only the code `MATCH_ENDED` (`packages/llm-orchestrator/src/browser/coordinator_helpers.ts`). The finding stands.
+
+## DEC-M2-156 — Faults of earlier cuts are fixed at the source (the owner's decision)
+
+**What the Elephant had done.** The design worked around every mismatch it found between earlier cuts inside the bridge and changed none of the earlier code, on the Elephant's strict reading of "never edit Cuts 1–9 crates" and "do not work on Machine 1's cuts".
+
+**Owner's words (2027-01-01), after the Elephant listed the mismatches:** "you are allowed to fix all these things - that is normal".
+
+**What changes (Elephant's plan under that permission):**
+
+1. `tactical_executor`: the shared host answers "the match has ended" with the code that the TypeScript staff layer recognises, with a test in that crate. The bridge then needs no stated difference from the shared host.
+2. `match_protocol` (Machine 1's crate): one additive function gives the save container of the last turn boundary while a turn is open. The bridge's cached boundary save, the method `prepareSave`, two status fields and the possible wait before the first order of a turn are removed from the design. The change is additive, its design is amended, and Machine 1 is told in the hand-off notes, because Machine 1 may be editing the same crate.
+3. A host program over the bridge's own core lets the command line play the same full game as the browser; the old host stays a land-only program of `tactical_executor`, which cannot depend on the full engine.
+4. Ending a turn with a key, closing a won match and checking local sides stay in the bridge: the earlier designs give them to the bridge, so they are not faults of the earlier code.
+
+**The owner's second note (2027-01-01):** another AI is improving the gym and running tests. The Elephant checked this machine (no gym run, no second worktree in the repository folder) and told the owner which files of this cut could collide with that work: the root `Cargo.toml`, `Cargo.lock`, `tactical_executor`, `match_protocol`, and the serialized types of `standard_ai` that the bridge mirrors.
+
+## DEC-M2-157 — Design review iteration 2: triage (Elephant decision, never human approval)
+
+**Swarm.** Verdict PASSED, no blocker, 18 major and 31 nit findings, REV-071 to REV-119. Dispatch: `batch; peak 4/4; eligible 7; delivery`. Every reviewer received the rule not to open the ledgers, the peer notes or the progress file. One reviewer's file search returned three restricted file names; it reports that it opened none. Three reviewers made no statement either way.
+
+**Upstream fixes (DEC-M2-156), sent as amendments of REV-018, REV-019 and REV-065.**
+
+| Fix | Decision | Why |
+| :--- | :--- | :--- |
+| Save in the middle of a turn | `match_protocol` gets an additive method that writes the save container of the last clean boundary from the newest checkpoint. Memory banks in it are the latest ones. | The session keeps no older copy of a bank, and its own recovery already behaves this way. A second copy of every bank would change Machine 1's session state for a case (a discarded draft) that costs the staff only a memory of an undone turn. |
+| "Match ended" in the shared host | Keep `TACTICAL_ERROR`, add the fog-of-war code `MATCH_ENDED`. | Smallest change; the staff layer reads only that code. |
+| Command line plays the full game | A native program in the bridge's crate over the bridge's core; the old land-only host stays. | `tactical_executor` cannot depend on the full engine without turning the layering around. The command-line program already takes the host's path as an option, so the staff package is not changed. |
+
+**Findings.**
+
+| Group | Findings | Decision |
+| :--- | :--- | :--- |
+| One owner of recovery | REV-071 | Accepted, modified: the client owns recovery; a transport handle follows the current live instance and never retires a healthy one. |
+| Staff turn and the match | REV-072, REV-073, REV-074, REV-090 | Accepted as client duties and one rule (a stopped staff turn can always be finished). No binding of handles to matches: a duty is enough for one page that owns both. |
+| Draft loading | REV-075, REV-076, REV-101 | Accepted: digest, saved state hash with a report after loading, refusal of a draft that closes a turn, stated outcome of an engine fault. |
+| Memory limits | REV-077, REV-078, REV-079, REV-080, REV-095 | Accepted: fixed replay cache budget and no request type, a bridge limit on save file size, a peak-memory goal, memory exhaustion named as a trap. |
+| Ambiguous contracts | REV-081, REV-082, REV-083, REV-089, REV-096 to REV-100, REV-103, REV-104 | Accepted: each gets one stated rule. |
+| What the person is told | REV-084, REV-085, REV-102 | Accepted as client duties. |
+| Verification and workspace effects | REV-086, REV-087 | Accepted: the browser trial covers recovery, retirement and the version check; the new tool requirement of the recursive build is recorded and told to Machine 1. |
+| Memory banks of a discarded turn | REV-088 | Accepted, modified: stated as kept (see the first table). |
+| Smaller contract points | REV-091 to REV-094 | Accepted. |
+| Left to the build | REV-105 to REV-108 | Deferred to implementation. |
+| Wording and duplication | REV-109 to REV-119 | Accepted. |
+
+No finding is rejected. None of these closes a finding by accepting a drawback that harms play; the one stated drawback (REV-088) costs the AI staff a memory of an undone turn and is repaired when the turn is played again.
+
+**Next.** The changes are material (three upstream fixes and a new recovery rule), so a third review pass follows. It is the last one allowed by the owner's limit of three.
