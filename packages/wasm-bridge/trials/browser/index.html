@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Trial page of @open-hex/wasm-bridge (design §4.3.3). It is served from a scratch copy on
+     127.0.0.1 by serve.mjs and makes no request to another host. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>wasm-bridge trial: running</title>
+    <style>
+      body { font: 14px/1.4 system-ui, sans-serif; margin: 1rem; }
+      pre { background: #f4f4f4; padding: 0.75rem; overflow-x: auto; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>Trial of the WebAssembly bridge</h1>
+    <p id="verdict">Running. The worker plays a whole game, which takes some minutes.</p>
+    <h2>In the page</h2>
+    <pre id="page-report">waiting</pre>
+    <h2>In a worker</h2>
+    <pre id="worker-report">waiting</pre>
+    <script type="module" src="./trial_page.js"></script>
+  </body>
+</html>
