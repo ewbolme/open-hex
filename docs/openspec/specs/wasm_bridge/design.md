@@ -275,7 +275,7 @@ The replay is a handle of its own and never the live match (RSK-134). `match_pro
 | :--- | :--- | :--- |
 | `recordStaffDispatch(request: StaffDispatchRequestDto)` | nothing | Adds one dispatch of a local side, with the fields that the bridge assigns (below). `MATCH_NOT_OPEN`, `SIDE_NOT_LOCAL`, `MATCH_PROTOCOL_ERROR`. |
 | `setMemoryEnvelope(sideId: string, memoryBank: MemoryEnvelope)` | nothing | Stores one memory bank of a local side's power. The same errors. A memory bank or a dispatch whose power does not belong to the side that the call names is refused by `match_protocol` (`MATCH_PROTOCOL_ERROR`), and nothing is stored. A memory bank whose JSON text is over 16 MiB is refused with `INVALID_REQUEST` before it is read. |
-| `getStaffRecords(request: StaffRecordsRequestDto)` | `StaffRecordsDto` | The dispatches and memory banks of one side. Live: a local side; any side once the match has ended and is sealed (§2.3.2). Replay: any side. `MATCH_NOT_OPEN`, `REPLAY_NOT_OPEN`, `SIDE_NOT_LOCAL`. |
+| `getStaffRecords(request: StaffRecordsRequestDto)` | `StaffRecordsDto` | The dispatches and memory banks of one side. Live: a local side; any side once the match has ended and is sealed (§2.3.2). Replay: any side. `MATCH_NOT_OPEN`, `REPLAY_NOT_OPEN`, `SIDE_NOT_LOCAL`; `MATCH_PROTOCOL_ERROR` when `match_protocol` refuses the read of a memory bank. |
 
 Both writes stay available once the match has ended, under the rules of `match_protocol`: a memory bank at any time; a staff dispatch for a closed turn, and also for the open turn while the match is ended but not sealed (§2.3.2). Neither answers `MATCH_ENDED`.
 
