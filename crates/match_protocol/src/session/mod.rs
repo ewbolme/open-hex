@@ -249,6 +249,17 @@ impl MatchSession {
         })
     }
 
+    /// Writes the save container of the last clean boundary, also while a turn is open.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MatchProtocolErrorCode::SessionPoisoned`] for a poisoned session and
+    /// [`MatchProtocolErrorCode::InvalidBoundary`] for a missing or stale checkpoint.
+    #[allow(clippy::todo)]
+    pub fn last_clean_turn_save_bytes(&self) -> Result<Vec<u8>, MatchProtocolError> {
+        todo!("match_protocol: MatchSession::last_clean_turn_save_bytes")
+    }
+
     /// Returns a scoped [`SimulationEngine`] adapter recording successful actions while rejecting
     /// unkeyed `end_turn()`.
     pub fn recording_engine_mut(&mut self) -> RecordingSimulationEngine<'_> {

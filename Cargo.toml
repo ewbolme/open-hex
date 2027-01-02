@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/scenario_schema", "crates/sim_core", "crates/fog_of_war", "crates/ground_and_supply", "crates/tactical_executor", "crates/economy_and_production", "crates/campaign_and_events", "crates/naval_and_air_ops", "crates/turn_engine", "crates/match_protocol", "crates/standard_ai", "crates/ai_gym", "crates/europe_atlantic_harness", "crates/xtask"]
-default-members = ["crates/scenario_schema", "crates/sim_core", "crates/fog_of_war", "crates/ground_and_supply", "crates/tactical_executor", "crates/economy_and_production", "crates/campaign_and_events", "crates/naval_and_air_ops", "crates/turn_engine", "crates/match_protocol", "crates/standard_ai", "crates/ai_gym", "crates/europe_atlantic_harness"]
+members = ["crates/scenario_schema", "crates/sim_core", "crates/fog_of_war", "crates/ground_and_supply", "crates/tactical_executor", "crates/economy_and_production", "crates/campaign_and_events", "crates/naval_and_air_ops", "crates/turn_engine", "crates/match_protocol", "crates/standard_ai", "crates/wasm_bridge", "crates/ai_gym", "crates/europe_atlantic_harness", "crates/xtask"]
+default-members = ["crates/scenario_schema", "crates/sim_core", "crates/fog_of_war", "crates/ground_and_supply", "crates/tactical_executor", "crates/economy_and_production", "crates/campaign_and_events", "crates/naval_and_air_ops", "crates/turn_engine", "crates/match_protocol", "crates/standard_ai", "crates/wasm_bridge", "crates/ai_gym", "crates/europe_atlantic_harness"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,5 +19,6 @@ thiserror = "2.0.21"
 clap = { version = "4.6.10", features = ["derive"] }
 schemars = "1.2.3"
 ts-rs = "12.0.1"
+js-sys = "0.3.107"
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-test = "0.3.80"
