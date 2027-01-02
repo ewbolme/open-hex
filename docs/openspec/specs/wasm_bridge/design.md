@@ -3,7 +3,7 @@ sdd_cut_archetype: module
 sdd_spec_id: SPEC-wasm_bridge
 sdd_level: COMPONENT
 sdd_implements: wasm_bridge
-sdd_impl_status: NOT_STARTED
+sdd_impl_status: VERIFIED
 sdd_depends_on: scenario_schema, turn_engine, match_protocol, tactical_executor, standard_ai
 ---
 
@@ -835,24 +835,24 @@ If either is false, the build script calls `cargo build` and the installed `wasm
 
 | Done | Deliverable | Test Tier |
 |---|---|---|
-| [ ] | `crates/wasm_bridge` | unit, probe |
-| [ ] | `crates/wasm_bridge/Cargo.toml` and root `Cargo.toml` lines | linter |
-| [ ] | `open-hex-match-host` of `crates/wasm_bridge`, with the public line reader of `tactical_executor` | unit |
-| [ ] | `MatchSession::last_clean_turn_save_bytes` in `crates/match_protocol`, with the amendment of that crate's design | unit |
-| [ ] | `MATCH_ENDED` answer of the shared host in `crates/tactical_executor`, with the amendment of that crate's design | unit |
-| [ ] | `initWasm`, web wrapper | probe |
-| [ ] | `initWasm`, Node wrapper | unit |
-| [ ] | `createTransportModule`, with the types `TransportModule` and `TransportHandle` | unit |
-| [ ] | `createSharedRestore` | unit |
-| [ ] | `@open-hex/wasm-bridge/fallback-policy` | unit |
-| [ ] | `packages/wasm-bridge/package.json` | unit |
-| [ ] | `packages/wasm-bridge` build script | unit, probe |
-| [ ] | Node script for the story of G-1 | probe |
-| [ ] | Browser trial page | probe |
-| [ ] | Registration of this cut's root DTOs in `crates/xtask` | unit, linter |
-| [ ] | Error classes `WasmBridgeError` and `InstanceDeadError` | unit |
-| [ ] | Generated types of the root DTOs of §2.7.1 | unit, linter |
-| [ ] | `docs/openspec/specs/wasm_bridge/handoff_notes.md` | probe |
+| [x] | `crates/wasm_bridge` | unit, probe |
+| [x] | `crates/wasm_bridge/Cargo.toml` and root `Cargo.toml` lines | linter |
+| [x] | `open-hex-match-host` of `crates/wasm_bridge`, with the public line reader of `tactical_executor` | unit |
+| [x] | `MatchSession::last_clean_turn_save_bytes` in `crates/match_protocol`, with the amendment of that crate's design | unit |
+| [x] | `MATCH_ENDED` answer of the shared host in `crates/tactical_executor`, with the amendment of that crate's design | unit |
+| [x] | `initWasm`, web wrapper | probe |
+| [x] | `initWasm`, Node wrapper | unit |
+| [x] | `createTransportModule`, with the types `TransportModule` and `TransportHandle` | unit |
+| [x] | `createSharedRestore` | unit |
+| [x] | `@open-hex/wasm-bridge/fallback-policy` | unit |
+| [x] | `packages/wasm-bridge/package.json` | unit |
+| [x] | `packages/wasm-bridge` build script | unit, probe |
+| [x] | Node script for the story of G-1 | probe |
+| [x] | Browser trial page | probe |
+| [x] | Registration of this cut's root DTOs in `crates/xtask` | unit, linter |
+| [x] | Error classes `WasmBridgeError` and `InstanceDeadError` | unit |
+| [x] | Generated types of the root DTOs of §2.7.1 | unit, linter |
+| [x] | `docs/openspec/specs/wasm_bridge/handoff_notes.md` | probe |
 
 ### 4.2 Invariant & Requirement Coverage Table
 
