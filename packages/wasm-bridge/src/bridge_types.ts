@@ -45,9 +45,10 @@ export interface InitWasmOptions {
  * Borrowed access of the orchestrator to one instance (design §2.2.1). It has the shape of the
  * orchestrator's type `WasmBridgeInstance`.
  *
- * `abiVersion` and `handleRequest` throw an `InstanceDeadError` when the instance is dead, and a
- * `WasmBridgeError` with `INSTANCE_FREED` when this handle was freed or the instance was freed
- * or replaced.
+ * `abiVersion` and `handleRequest` throw an `InstanceDeadError` once the instance is dead or a
+ * fresh instance has replaced it, also when it was replaced while it was live, so that the
+ * orchestrator starts its recovery. They throw a `WasmBridgeError` with `INSTANCE_FREED` when
+ * this handle itself was freed, and while the instance is freed and not yet replaced.
  */
 export interface TransportHandle {
   /** Returns the `PROTOCOL_ABI_VERSION` compiled into the module. */
@@ -65,7 +66,8 @@ export interface TransportHandle {
  * One WebAssembly instance with its scenario, its live match and its replay (design §2.2). Every
  * method runs to its end before it returns. A method other than `handleRequest` and `free` throws
  * a `WasmBridgeError` when the module refuses the call; every method but `free` throws an
- * `InstanceDeadError` on a dead instance and `INSTANCE_FREED` on a freed or retired one. The
+ * `InstanceDeadError` on a dead instance, also once a fresh instance has retired it, and
+ * `INSTANCE_FREED` on a freed instance and on one that was retired while it was live. The
  * codes named at a method are the `code` of that `WasmBridgeError`; a refused call changes
  * nothing unless the method says so.
  */
@@ -170,7 +172,9 @@ export interface WasmBridgeInstance extends TransportHandle {
   /**
    * Loads a save file into the match slot and replays the orders of its open turn; the report
    * counts the steps and records that no longer applied and were dropped. Throws
-   * `INVALID_REQUEST` for local sides that break the rule of `startMatch`; `SCENARIO_NOT_LOADED`;
+   * `INVALID_REQUEST` for local sides that break the rule of `startMatch`, and for a save whose
+   * match identifier has the default form when not every playable side is local;
+   * `SCENARIO_NOT_LOADED`;
    * `SAVE_TOO_LARGE`; `SAVE_FORMAT_INVALID` for a damaged file or draft (load again with
    * `discard_draft` to start at the clean boundary); `SIDE_NOT_LOCAL` for a draft of a side that
    * is not local; `MATCH_PROTOCOL_ERROR` when the container is refused.
@@ -228,8 +232,8 @@ export interface WasmBridgeInstance extends TransportHandle {
   setMemoryEnvelope(sideId: string, memoryEnvelope: MemoryEnvelope): void;
   /**
    * Returns the dispatches and memory banks of one side. Throws `MATCH_NOT_OPEN` or
-   * `REPLAY_NOT_OPEN`, and `SIDE_NOT_LOCAL` for a side of the live match that is not local while
-   * the match is not sealed.
+   * `REPLAY_NOT_OPEN`; `SIDE_NOT_LOCAL` for a side of the live match that is not local while
+   * the match is not sealed; `MATCH_PROTOCOL_ERROR` when the read of a memory bank is refused.
    */
   getStaffRecords(request: StaffRecordsRequestDto): StaffRecordsDto;
 }

@@ -228,6 +228,7 @@ This cut registers its root DTOs for code generation, so `PROTOCOL_ABI_VERSION` 
   checked by reading only: a restore that fails after such a fault (the match is then closed), a
   garrison order that breaks the engine, and a failing strategic planner. A failed directive plan
   is tested inside the crate. A way to provoke such faults in `match_protocol` or `standard_ai`
-  would close the gap.
+  would close the gap. The two time limits of the build tools (a `wasm-pack`, `tsc` or
+  `wasm-bindgen --version` call that does not end) are also checked by reading only.
 * **The command line is smaller than the browser.** `open-hex-match-host` has no Standard AI
   opponent, save file or replay.

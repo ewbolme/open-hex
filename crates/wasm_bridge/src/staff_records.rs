@@ -88,7 +88,7 @@ impl BridgeCore {
     ///
     /// `INVALID_REQUEST` for a malformed request; `MATCH_NOT_OPEN`, `REPLAY_NOT_OPEN`;
     /// `SIDE_NOT_LOCAL` for a side of the live match that is not local while the match is not
-    /// sealed.
+    /// sealed; `MATCH_PROTOCOL_ERROR` when `match_protocol` refuses the read of a memory bank.
     pub fn get_staff_records(&mut self, request_json: &str) -> Result<String, BridgeError> {
         let request: StaffRecordsRequestDto = parse_request(request_json)?;
         let side_id = &request.side_id;
