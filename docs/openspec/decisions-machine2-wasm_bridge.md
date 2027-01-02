@@ -248,3 +248,23 @@ These last repairs are small and the audit was `APPROVED`, so no third audit rou
 **What this does not settle.** Whether a real map page feels heavy with 10 MB on its first read is a question for `map_renderer`. That cut can ask for a viewport first (a viewport of 48 by 32 hexes is 1.2 MB) and can take up the binary format if its own trials call for it. The hand-off notes say so.
 
 **For the user.** This is a goal figure that I changed after measuring. It is named in the report of the cut so that it can be overturned.
+
+## DEC-M2-163 — Build of `wasm_bridge`: Confirmation 2, proceed to the code review (Elephant decision, never human approval)
+
+**Decision.** Proceed to the Code Critic swarm.
+
+**What the decision rests on.**
+
+* **The command table of the design's §4.3.1, all fourteen steps with exit code 0** in the main checkout: format; lints natively, for `wasm32` and for the native program; the crate's tests natively (199) and for `wasm32`; the whole workspace (1,847 Rust tests passed, none failed); `tactical_executor` with its stdio host; `xtask check`; the dependency tree of the `.wasm` without `schemars` and `ts-rs`; the build of all packages; the package's tests (154); the tests of the other packages (138 and 185) and the orchestrator's lint.
+* **The test lock is intact** (57 files, checked after every production pass).
+* **The practical checks of §4.3.3:** the Node story and the browser trial (page and worker) pass with every figure inside its limit; the console is empty and every request went to 127.0.0.1; the offline build from empty output folders succeeds with the network disabled; a game with another seed and an Axis order behaves the same; the hand-off notes carry all 31 client duties, the figures, the two effects of the version change and the notes for Machine 1.
+
+**What changed during the practical checks.**
+
+| Finding | Kind | What was done |
+| :--- | :--- | :--- |
+| The whole map with nothing held is 10.14 MB of JSON, over a limit of 10 MB that was set before measuring | A design assumption that did not hold | Mid-build amendment 3 (DEC-M2-162): the limit is 12 MB. |
+| The browser wrote the 404 of the trial's own "missing file" probe to the console | A fault of the trial page | The browser probe asks for a file that is served but is no module; the Node probe keeps the missing file. |
+| The Node story gave the wrapper the default module path as its "moved copy" | A weak check in the trial | The story copies the module into its output folder and loads that copy. |
+
+**Not verified.** No Windows run and no browser other than the desktop app's pane (Chromium). No figure from a phone or a slow computer. The `.wasm` file is 10.7 MB without `wasm-opt`.
