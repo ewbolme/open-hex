@@ -138,3 +138,30 @@ No finding is rejected. None of these closes a finding by accepting a drawback t
 | Wording and duplication | REV-143 to REV-149 | Accepted. |
 
 No finding is rejected.
+
+## DEC-M2-159 — Build of `wasm_bridge`: plan, Red phase and a first design amendment (Elephant decision, never human approval)
+
+**Plan.** The dispatch core is plain Rust behind a fixed native surface (`wasm_bridge::BridgeCore`, one method per instance method of the design), so that native tests reach every rule; the export layer, the TypeScript wrappers and the native program follow. Tests are written by two Red workers, one for Rust and one for Node. The second is a fresh worker and not the first one continued, because the first had little context left; later Rust repairs go to the first and Node repairs to the second.
+
+**A seam for the Node tests.** The package builds its entries from one internal function, `createBridgeRuntime(loadRawModule)`, and a loader for each output. Tests give that function a loader that wraps the real one, which is how they simulate a trap, a foreign exception and another version without any hook made only for tests.
+
+**Early trials (design §4.3.4), in a scratch directory.**
+
+| Trial | Result |
+| :--- | :--- |
+| `wasm-pack` with networking disabled | Both targets build with `--mode no-install` and cargo's `--offline`. |
+| Fresh instance in Node after a real trap | Works. Deleting the cache entry alone leaked every instance (4 GiB after 20 instances of 200 MiB); a new `createRequire` for each instance releases them (resident memory flat). |
+| Fresh instance for the web output | The generated loader keeps one instance for the life of the page. A build step that wraps it into a factory gives each instance its own state; under Node resident memory stays flat. The browser confirms it in the practical trial. |
+| A trapped instance | Still answers calls after an `unreachable` trap, so only the wrapper can mark it dead (INV-12). |
+
+**Amendment of the design before the tests are locked.** The first Red worker reported points that the design left open or stated wrongly. Each is a clarification and none changes a goal, so no new review pass is run.
+
+| Point | Decision |
+| :--- | :--- |
+| "A garrison victory" | No garrison action can end a match in this release. The design now speaks of a victory inside the turn, and says that `match_ended` of a theater result is `false` in this release; the field stays. |
+| An engine fault inside `execute_theater_plan` | The shared host answers a success that carries a halt. The bridge answers an envelope error whenever it restored the boundary or closed the match during a request, because the actions such an answer lists are gone. |
+| A theater that is not the active power's | `INVALID_REQUEST`, nothing changes. |
+| A draft dispatch the container already holds | Not stored again and not counted as dropped. |
+| `controlling_major_power_id` of a major power's nation | That power's own identifier, as the engine holds it at the start. |
+
+Left as the implementation decides, with no contract change: which of `ENGINE_ERROR` and `MATCH_PROTOCOL_ERROR` refuses a scenario that cannot be played (the layer that refuses names it), and a match that is already decided when it starts.
