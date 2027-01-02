@@ -2,21 +2,19 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { InstanceDeadError } from "@open-hex/wasm-bridge";
 import {
   countCalls,
   createObservedRuntime,
   createRestoreOf,
   startMiniMatch,
-  trapOnce
+  trapInstance
 } from "./bridge_fixtures.js";
 
 /** Starts a match, keeps a save of it outside the instance and lets the instance trap. */
 async function trapAfterSave() {
   const match = await startMiniMatch();
   const save = match.instance.saveMatch();
-  trapOnce(match.boundary, "get_match_status");
-  assert.throws(() => match.instance.getMatchStatus(), InstanceDeadError);
+  trapInstance(match);
   return { ...match, restore: createRestoreOf(match.runtime, save) };
 }
 
@@ -50,9 +48,7 @@ describe("the function of createSharedRestore", () => {
   test("restores again after the restored instance has died too", async () => {
     const { runtime, boundary, restore } = await trapAfterSave();
     await restore();
-    const restored = await runtime.initWasm();
-    trapOnce(boundary, "save_match");
-    assert.throws(() => restored.saveMatch(), InstanceDeadError);
+    trapInstance({ boundary, instance: await runtime.initWasm() });
     await restore();
     assert.equal(countCalls(boundary, "load_match"), 2);
     assert.equal((await runtime.initWasm()).generation, 3);

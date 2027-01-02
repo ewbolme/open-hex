@@ -6,14 +6,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  connectStaff,
   envelopeOperation,
   rawOutcome,
   readStateHash,
-  runStaffTurn,
   startMiniMatch,
   unwrap
 } from "./bridge_fixtures.js";
+import { connectStaff, runStaffTurn } from "./staff_fixtures.js";
 
 /** Starts a match, notes Britain's turn as a client does, and connects the staff. */
 async function startNotedTurn() {
@@ -56,7 +55,7 @@ async function stopAfterBeginStage2(staff) {
   });
 }
 
-/** The turn is open: it has to be finished. */
+/** Design §2.5.1 (G-10): the turn is open, and the client has to finish it. */
 describe("a staff turn stopped after begin_stage2", () => {
   /** This is the state that the table of §2.5.1 finds in its fourth and fifth row. */
   test("leaves the turn open in the strategic stage and the transport poisoned", async () => {
@@ -80,7 +79,7 @@ describe("a staff turn stopped after begin_stage2", () => {
   });
 });
 
-/** The turn is closed already, whatever the staff turn reports. */
+/** Design §2.5.1 (G-10): the turn is closed already, whatever the staff turn reports. */
 describe("a staff turn that closed its turn before it was given up", () => {
   /** With an order committed, the orchestrator runs an aborted turn on to its end. */
   test("is not finished again after an abort that followed the first committed action", async () => {

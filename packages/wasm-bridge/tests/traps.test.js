@@ -14,7 +14,7 @@ import {
   readStateHash,
   sendRequest,
   startMiniMatch,
-  trapOnce
+  trapInstance
 } from "./bridge_fixtures.js";
 
 /** What can come out of the raw module, and the call it comes out of. */
@@ -85,8 +85,7 @@ describe("a dead instance", () => {
   async function startDeadMatch() {
     const match = await startMiniMatch();
     const save = match.instance.saveMatch();
-    trapOnce(match.boundary, "get_match_status");
-    assert.throws(() => match.instance.getMatchStatus(), InstanceDeadError);
+    trapInstance(match);
     return { ...match, save };
   }
 
@@ -152,9 +151,9 @@ describe("an argument of a wrong type", () => {
   /** One table over every typed method that takes an argument. */
   test("is refused with INVALID_REQUEST before the module is called", async (suite) => {
     const { boundary, instance } = await startMiniMatch();
-    boundary.calls.length = 0;
     for (const { method, callArguments } of WRONG_ARGUMENTS) {
       await suite.test(`${method}(${callArguments.map((argument) => typeof argument)})`, () => {
+        boundary.calls.length = 0;
         assert.throws(
           () => instance[method](...callArguments),
           bridgeError(WasmBridgeError, "INVALID_REQUEST")

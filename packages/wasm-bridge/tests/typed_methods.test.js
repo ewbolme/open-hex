@@ -8,16 +8,15 @@ import { describe, test } from "node:test";
 import { WasmBridgeError, initWasm } from "@open-hex/wasm-bridge";
 import { PROTOCOL_ABI_VERSION } from "@open-hex/protocol-types";
 import {
+  BRITISH_TURN,
   LOAD_REQUEST,
   MINI_ARCHIVE,
   START_REQUEST,
   bridgeError,
+  rawOutcome,
   sendRequest,
   startMiniMatch
 } from "./bridge_fixtures.js";
-
-/** Scope of a planner request for Britain's first turn. */
-const BRITISH_TURN = { side_id: "allies", major_power_id: "uk", turn: 1 };
 
 /** A dispatch of the British High Command. */
 const DISPATCH_REQUEST = {
@@ -137,24 +136,35 @@ function checkTypedCall({ instance, boundary }, { method, callArguments, gives }
 
 /** Design §2.2.2: structured values cross as JSON text and reach the caller parsed. */
 describe("typed methods of an instance", () => {
-  let preparation;
-
-  /** Prepares, once for all tests, a finished match to load and the instance of the session. */
-  async function prepareSession() {
-    return { finishedSave: await saveFinishedMatch(), match: await startMiniMatch() };
-  }
-
-  for (const { method, callArguments = [], gives } of SESSION) {
-    /** Compares one method with the raw call that it makes. */
-    test(`${method} passes its arguments on and gives the caller the result: ${gives}`, async () => {
-      preparation ??= prepareSession();
-      const { finishedSave, match } = await preparation;
+  /** One session, because most methods need the state that an earlier one has left. */
+  test("pass their arguments on and give the caller the module's result", async (session) => {
+    const finishedSave = await saveFinishedMatch();
+    const match = await startMiniMatch();
+    for (const { method, callArguments = [], gives } of SESSION) {
       const givenArguments = callArguments.map((argument) =>
         argument === "finished save" ? finishedSave : argument
       );
-      checkTypedCall(match, { method, callArguments: givenArguments, gives });
-    });
-  }
+      await session.test(`${method} gives its caller: ${gives}`, () => {
+        checkTypedCall(match, { method, callArguments: givenArguments, gives });
+      });
+    }
+  });
+
+  /** The session only sees a refusal, because its text is no bundle. */
+  test("importTurnBundle gives the parsed report of an applied bundle", async () => {
+    const { boundary, instance } = await startMiniMatch();
+    const report = { outcome: "applied", status: instance.getMatchStatus() };
+    boundary.onCall = () => rawOutcome({ text: JSON.stringify(report) });
+    assert.deepEqual(instance.importTurnBundle("{}"), report);
+  });
+
+  /** The session only sees a refusal, because the small scenario has no art. */
+  test("getAssetPng gives the bytes of the image", async () => {
+    const { boundary, instance } = await startMiniMatch();
+    const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47);
+    boundary.onCall = () => rawOutcome({ bytes: png });
+    assert.deepEqual(instance.getAssetPng("terrain"), png);
+  });
 });
 
 /** Design §2.2.2, §2.2.3 and §2.7.2: the envelope, the version and the shape of an error. */

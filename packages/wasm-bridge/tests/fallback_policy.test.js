@@ -5,21 +5,19 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { InstanceDeadError } from "@open-hex/wasm-bridge";
 import { createStandardAiFallbackPolicy } from "@open-hex/wasm-bridge/fallback-policy";
 import {
+  BRITISH_TURN,
   LOAD_REQUEST,
   MINI_ARCHIVE,
   rawOutcome,
   sendRequest,
   startMiniMatch,
+  trapInstance,
   trapOnce
 } from "./bridge_fixtures.js";
 
-/** Scope of Britain's first turn, as the bridge names it. */
-const BRITISH_TURN = { side_id: "allies", major_power_id: "uk", turn: 1 };
-
-/** The same scope, as the orchestrator names it. */
+/** Scope of Britain's first turn, as the orchestrator names it. */
 const SEAM_SCOPE = { sideId: "allies", majorPowerId: "uk", turn: 1 };
 
 /** Standing orders that a High Command gave, as the orchestrator hands them to the policy. */
@@ -45,7 +43,7 @@ const STRATEGIC_PLAN_WITHOUT_ORDERS = {
     { domain: "economy", action: { kind: "invest_research", tech_track_id: "armor", ic_spend: 2 } }
   ],
   standing_orders: null,
-  planner_error: { code: "ENGINE_ERROR", message: "No directives." },
+  planner_error: { code: "ENGINE_FAULT", message: "No directives." },
   prior_standing_orders_used: false
 };
 
@@ -54,7 +52,7 @@ const NO_THEATER_PLAN = {
   plan: null,
   garrison_actions_applied: 0,
   garrison_actions_refused: 0,
-  planner_error: { code: "ENGINE_ERROR", message: "No plan." },
+  planner_error: { code: "ENGINE_FAULT", message: "No plan." },
   match_ended: false,
   prior_standing_orders_used: false
 };
@@ -267,10 +265,7 @@ const REASONS_FOR_THE_TRIVIAL_POLICY = [
   },
   {
     reason: "the instance is dead",
-    prepare({ boundary, instance }) {
-      trapOnce(boundary, "get_match_status");
-      assert.throws(() => instance.getMatchStatus(), InstanceDeadError);
-    },
+    prepare: (match) => trapInstance(match),
     plannersAsked: 0
   },
   {

@@ -13,6 +13,7 @@ import {
   readStateHash,
   sendRequest,
   startMiniMatch,
+  trapInstance,
   trapOnce
 } from "./bridge_fixtures.js";
 
@@ -22,12 +23,6 @@ async function borrowHandle() {
   const transportModule = match.runtime.createTransportModule();
   const handle = await transportModule.initWasm();
   return { ...match, transportModule, handle };
-}
-
-/** Lets a typed method of the client's instance trap. */
-function trapInstance({ boundary, instance }) {
-  trapOnce(boundary, "get_match_status");
-  assert.throws(() => instance.getMatchStatus(), InstanceDeadError);
 }
 
 /** Design §2.2.1: a handle is borrowed access to the client's own match. */

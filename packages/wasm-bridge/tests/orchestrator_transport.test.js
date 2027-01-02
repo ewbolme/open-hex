@@ -5,23 +5,21 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { InstanceDeadError } from "@open-hex/wasm-bridge";
 import { LEGAL_UK_GROUND_MOVE_ACTION } from "../../llm-orchestrator/tests/scenario_fixtures.js";
 import {
   LOAD_REQUEST,
   MINI_ARCHIVE,
-  MODEL_FAILURE,
   RESEARCH_ORDER,
-  connectStaff,
   countCalls,
   createRestoreOf,
   readStateHash,
-  runStaffTurn,
   sendRequest,
   startMiniMatch,
+  trapInstance,
   trapOnce,
   unwrap
 } from "./bridge_fixtures.js";
+import { MODEL_FAILURE, connectStaff, runStaffTurn } from "./staff_fixtures.js";
 
 /** Returns what the planner `rawName` answered in its only call. */
 function planOf(boundary, rawName) {
@@ -139,8 +137,7 @@ describe("a trap in the middle of a match", () => {
   test("met and restored by the client is not restored again by the transport", async () => {
     const { runtime, boundary, instance, transport, restoreMatch } =
       await startMatchWithKeptSave();
-    trapOnce(boundary, "save_match");
-    assert.throws(() => instance.saveMatch(), InstanceDeadError);
+    trapInstance({ boundary, instance }, "save_match");
     await restoreMatch();
     const restored = await runtime.initWasm();
     sendRequest(restored, { op: "apply_action", action: LEGAL_UK_GROUND_MOVE_ACTION });
@@ -156,8 +153,7 @@ describe("a trap in the middle of a match", () => {
   test("leaves a transport that works on the match which the client restored", async () => {
     const { runtime, boundary, instance, transport, restoreMatch } =
       await startMatchWithKeptSave();
-    trapOnce(boundary, "save_match");
-    assert.throws(() => instance.saveMatch(), InstanceDeadError);
+    trapInstance({ boundary, instance }, "save_match");
     await restoreMatch();
     await transport.getStateSummary();
     unwrap(await transport.applyAction(LEGAL_UK_GROUND_MOVE_ACTION));

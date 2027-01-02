@@ -5,19 +5,16 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { InstanceDeadError } from "@open-hex/wasm-bridge";
 import {
-  MODEL_FAILURE,
-  connectStaff,
   countCalls,
   createRestoreOf,
   envelopeOperation,
   readStateHash,
-  runStaffTurn,
   startMiniMatch,
-  trapOnce,
+  trapInstance,
   unwrap
 } from "./bridge_fixtures.js";
+import { MODEL_FAILURE, connectStaff, runStaffTurn } from "./staff_fixtures.js";
 
 /** Starts a match, keeps a save of it and connects the staff with the client's shared restore. */
 async function startStaffWithRestore() {
@@ -35,8 +32,7 @@ async function restoreDuringTheaterCall({ boundary, instance, staff, restoreMatc
       if (schemaName !== "theater_operational_output") {
         return undefined;
       }
-      trapOnce(boundary, "get_match_status");
-      assert.throws(() => instance.getMatchStatus(), InstanceDeadError);
+      trapInstance({ boundary, instance });
       await restoreMatch();
       boundary.calls.length = 0;
       return MODEL_FAILURE;

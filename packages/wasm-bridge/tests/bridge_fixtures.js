@@ -1,23 +1,12 @@
 /**
- * Shared set-up of the tests of `@open-hex/wasm-bridge`: a small scenario with a match on it, a
- * view of the boundary to the raw module, and a language-model staff with canned replies.
+ * Shared set-up of the tests of `@open-hex/wasm-bridge`: a small scenario with a match on it, and
+ * a view of the boundary to the raw module.
  */
 
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
-import {
-  createDefaultFallbackPolicy,
-  createMockProviderAdapter,
-  createWasmEngineTransport,
-  runMajorPowerTurn
-} from "@open-hex/llm-orchestrator";
 import { packScenarioDirToOpenHexBytes } from "@open-hex/llm-orchestrator/node";
-import { createStandardAiFallbackPolicy } from "@open-hex/wasm-bridge/fallback-policy";
-import { createRuntimeConfig } from "../../llm-orchestrator/tests/config_fixtures.js";
-import {
-  createLlmResponse,
-  createRoleJsonPayload
-} from "../../llm-orchestrator/tests/coordinator_fixtures.js";
+import { InstanceDeadError } from "@open-hex/wasm-bridge";
 import { writeMinimalLandScenarioDirectory } from "../../llm-orchestrator/tests/scenario_fixtures.js";
 import { createTemporaryDirectory } from "../../llm-orchestrator/tests/test_env_helpers.js";
 import { loadNodeRawModule } from "../dist/node_loader.js";
@@ -33,16 +22,13 @@ export const START_REQUEST = {
 /** Load of a save with the same local sides. */
 export const LOAD_REQUEST = { local_sides: START_REQUEST.local_sides };
 
+/** Scope of a planner request for Britain's first turn. */
+export const BRITISH_TURN = { side_id: "allies", major_power_id: "uk", turn: 1 };
+
 /** A legal order of Britain in the strategic stage. */
 export const RESEARCH_ORDER = {
   domain: "economy",
   action: { kind: "invest_research", tech_track_id: "armor", ic_spend: 5 }
-};
-
-/** Answer of a language-model provider that refuses a call for good. */
-export const MODEL_FAILURE = {
-  ok: false,
-  error: { code: "PROVIDER_TERMINAL_ERROR", message: "The model is gone.", retryable: false }
 };
 
 /** The `.openhex` archive of the small land scenario of the orchestrator's tests. */
@@ -104,15 +90,19 @@ function observeRawExports(rawExports, boundary) {
 
 /**
  * Creates a JavaScript context of its own whose calls into the raw module pass `boundary`:
- * `calls` lists them with the module's outcome, `rawExports` holds a weak reference to each
- * instance made, and `onCall` may throw, or answer a call in the module's place.
+ * `calls` lists them with the module's outcome, `rawExports` holds a weak reference to what the
+ * loader returned for each instance, `memories` one to each linear memory that the loader shows,
+ * and `onCall` may throw, or answer a call in the module's place.
  */
 export function createObservedRuntime() {
-  const boundary = { calls: [], rawExports: [], onCall: null };
+  const boundary = { calls: [], rawExports: [], memories: [], onCall: null };
   const runtime = createBridgeRuntime(async (wasmLocation) => {
-    const observed = observeRawExports(await loadNodeRawModule(wasmLocation), boundary);
-    boundary.rawExports.push(new WeakRef(observed));
-    return observed;
+    const rawExports = await loadNodeRawModule(wasmLocation);
+    boundary.rawExports.push(new WeakRef(rawExports));
+    if (rawExports.memory instanceof WebAssembly.Memory) {
+      boundary.memories.push(new WeakRef(rawExports.memory));
+    }
+    return observeRawExports(rawExports, boundary);
   });
   return { runtime, boundary };
 }
@@ -133,6 +123,13 @@ export function trapOnce(boundary, trappingCall) {
     boundary.onCall = null;
     throw new WebAssembly.RuntimeError("unreachable");
   };
+}
+
+/** Kills an instance by a trap in `rawName`, the raw form of a method without arguments. */
+export function trapInstance({ boundary, instance }, rawName = "get_match_status") {
+  const method = rawName.replace(/_([a-z])/g, (_match, letter) => letter.toUpperCase());
+  trapOnce(boundary, rawName);
+  assert.throws(() => instance[method](), InstanceDeadError);
 }
 
 /** Counts the calls of one raw method. */
@@ -177,100 +174,5 @@ export function createRestoreOf(runtime, save) {
     await setImmediate();
     instance.loadScenario(MINI_ARCHIVE);
     return instance.loadMatch(save, LOAD_REQUEST);
-  });
-}
-
-/** Connects the orchestrator and the ready policy to the match over a new transport module. */
-export async function connectStaff(runtime, restoreMatch) {
-  const transportModule = runtime.createTransportModule();
-  const transport = unwrap(
-    await createWasmEngineTransport({
-      wasmModule: transportModule,
-      async restoreSession(freshTransport) {
-        await restoreMatch();
-        return await freshTransport.getStateSummary();
-      }
-    })
-  );
-  const fallbackPolicy = createStandardAiFallbackPolicy({
-    transportModule,
-    trivialPolicy: createDefaultFallbackPolicy("hold")
-  });
-  return { transport, fallbackPolicy };
-}
-
-/** Builds the fields by which a canned reply of each role differs from the shared fixtures. */
-function repliesForMiniScenario(scope, theaterCommandId) {
-  const { side_id: _sideId, ...planScope } = scope;
-  return {
-    theater_staff_report: { theater_command_id: theaterCommandId },
-    intelligence_office_output: { estimated_whereabouts: [], sector_briefs: [] },
-    civilian_leadership_output: { strategic_actions: [RESEARCH_ORDER] },
-    high_command_output: {
-      strategic_actions: [],
-      standing_directives: {
-        national_intent: "Hold the line.",
-        theater_directives: [
-          {
-            theater_command_id: theaterCommandId,
-            posture_guidance: "defensive",
-            priority: 5,
-            objectives_summary: "Hold.",
-            constraints: []
-          }
-        ]
-      }
-    },
-    theater_operational_output: {
-      theater_command_id: theaterCommandId,
-      plan_bundle: {
-        operational: {
-          ...planScope,
-          theater_command_id: theaterCommandId,
-          posture: "defensive",
-          objectives: [],
-          notes: "Hold."
-        },
-        air: null,
-        naval: null
-      }
-    }
-  };
-}
-
-/** Answers a model call with a valid reply; only Britain's civilian leadership gives an order. */
-function replyAsStaff({ correlation, schemaName }) {
-  const isGermany = correlation.major_power_id === "germany";
-  const scope = {
-    side_id: isGermany ? "axis" : "allies",
-    major_power_id: correlation.major_power_id,
-    role_id: correlation.role_id,
-    turn: correlation.turn_seq
-  };
-  const replies = repliesForMiniScenario(scope, isGermany ? "ger_theater_west" : "uk_theater_west");
-  return createLlmResponse(
-    createRoleJsonPayload(schemaName.replace("_output", ""), { ...scope, ...replies[schemaName] })
-  );
-}
-
-/**
- * Plays the active power's turn with a language-model staff. `onModelCall` may answer a call in
- * the staff's place.
- */
-export function runStaffTurn(staff, { onModelCall, ...turnOptions } = {}) {
-  const provider = createMockProviderAdapter(
-    async (request) =>
-      (await onModelCall?.(request)) ?? { ok: true, value: replyAsStaff(request) },
-    { providerId: "mock_primary" }
-  );
-  return runMajorPowerTurn({
-    matchId: START_REQUEST.match_id,
-    matchSeed: START_REQUEST.match_seed,
-    config: createRuntimeConfig({
-      powerProviderMap: { uk: "mock_primary", germany: "mock_primary" }
-    }),
-    providers: { mock_primary: provider },
-    ...staff,
-    ...turnOptions
   });
 }

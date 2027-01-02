@@ -18,10 +18,11 @@ import { loadNodeRawModule } from "../dist/node_loader.js";
 import { createBridgeRuntime } from "../dist/runtime.js";
 import {
   bridgeError,
+  countCalls,
   createObservedRuntime,
   rawOutcome,
   startMiniMatch,
-  trapOnce
+  trapInstance
 } from "./bridge_fixtures.js";
 
 /** The module that the build puts beside the Node wrapper. */
@@ -93,14 +94,20 @@ describe("an instance that was freed or retired", () => {
       assert.throws(() => instance.handleRequest("{}"), isFreed);
       assert.doesNotThrow(() => instance.free());
     });
+
+    /** Design §2.2.1: a wrapper that only drops its references has freed nothing. */
+    test(`has freed the module exactly once when it is ${ending}`, async () => {
+      const { runtime, boundary, instance } = await startMiniMatch();
+      await endInstance(runtime, instance);
+      assert.equal(countCalls(boundary, "free"), 1);
+      instance.free();
+      assert.equal(countCalls(boundary, "free"), 1);
+    });
   }
 
   const reclaimedEndings = {
     ...endings,
-    dead(_runtime, instance, boundary) {
-      trapOnce(boundary, "get_match_status");
-      assert.throws(() => instance.getMatchStatus(), WebAssembly.RuntimeError);
-    }
+    dead: (_runtime, instance, boundary) => trapInstance({ boundary, instance })
   };
 
   for (const [ending, endInstance] of Object.entries(reclaimedEndings)) {
@@ -111,6 +118,7 @@ describe("an instance that was freed or retired", () => {
       await setImmediate();
       collectGarbage();
       assert.equal(boundary.rawExports[0].deref(), undefined);
+      assert.equal(boundary.memories[0]?.deref(), undefined);
       assert.equal(instance.generation, 1);
     });
   }
@@ -135,13 +143,40 @@ describe("a creation that fails", () => {
     });
   });
 
-  /** A file that is missing is the plainest load failure. */
-  test("rejects a location without a file with MODULE_LOAD_FAILED", async () => {
+  /** RSK-126: the version is read from an instance that no caller will ever get. */
+  test("frees the module of another version", async () => {
+    const { runtime, boundary } = createObservedRuntime();
+    boundary.onCall = answerAnotherVersion;
+    await assert.rejects(runtime.initWasm(), WasmBridgeError);
+    assert.equal(countCalls(boundary, "free"), 1);
+  });
+
+  /** One file cannot be read, the other cannot be compiled. */
+  test("rejects a missing file and a file of junk with MODULE_LOAD_FAILED", async () => {
+    const temporary = createTemporaryDirectory("wasm-junk");
+    try {
+      const junkModule = path.join(temporary.directoryPath, "junk.wasm");
+      fs.writeFileSync(junkModule, "no WebAssembly");
+      for (const wasmLocation of [`${junkModule}.missing`, junkModule]) {
+        await assert.rejects(
+          createObservedRuntime().runtime.initWasm({ wasmLocation }),
+          bridgeError(WasmBridgeError, "MODULE_LOAD_FAILED")
+        );
+      }
+    } finally {
+      temporary.cleanup();
+    }
+  });
+
+  /** A wrapper that kept the rejected creation would fail until the page is loaded again. */
+  test("does not stop the next call from making a working instance", async () => {
     const { runtime } = createObservedRuntime();
     await assert.rejects(
       runtime.initWasm({ wasmLocation: `${BUILT_MODULE}.missing` }),
       bridgeError(WasmBridgeError, "MODULE_LOAD_FAILED")
     );
+    const instance = await runtime.initWasm({ wasmLocation: BUILT_MODULE });
+    assert.equal(instance.abiVersion(), PROTOCOL_ABI_VERSION);
   });
 
   /** The former instance is retired only after the new one has passed its checks. */
@@ -157,13 +192,14 @@ describe("a creation that fails", () => {
 
 /** Design §2.2.1, `wasmLocation`: where the module is loaded from. */
 describe("wasmLocation", () => {
-  /** Node takes a path and a URL. */
+  /** Node takes a path, and a URL as an object or as text. */
   test("loads the module from a file path and from a URL", async () => {
     const temporary = createTemporaryDirectory("wasm-location");
     try {
       const copiedModule = path.join(temporary.directoryPath, "copied.wasm");
       fs.copyFileSync(BUILT_MODULE, copiedModule);
-      for (const wasmLocation of [copiedModule, pathToFileURL(copiedModule)]) {
+      const moduleUrl = pathToFileURL(copiedModule);
+      for (const wasmLocation of [copiedModule, moduleUrl, moduleUrl.href]) {
         const { runtime } = createObservedRuntime();
         const instance = await runtime.initWasm({ wasmLocation });
         assert.equal(instance.abiVersion(), PROTOCOL_ABI_VERSION);

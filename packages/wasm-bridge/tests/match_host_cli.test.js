@@ -25,7 +25,10 @@ const WORKSPACE_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 function buildMatchHost() {
   const build = spawnSync(
     "cargo",
-    ["build", "-p", "wasm_bridge", "--features", "match-host", "--message-format", "json"],
+    [
+      ...["build", "-p", "wasm_bridge", "--features", "match-host"],
+      ...["--locked", "--offline", "--message-format", "json"]
+    ],
     { cwd: WORKSPACE_ROOT, encoding: "utf8", maxBuffer: 2 ** 26 }
   );
   assert.equal(build.status, 0, build.error?.message ?? build.stderr);
