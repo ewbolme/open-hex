@@ -36,7 +36,8 @@ export interface InitWasmOptions {
   readonly forceFreshInstance?: boolean;
   /**
    * Where the `.wasm` file is, as a URL or, in Node, a file path. It applies to every instance
-   * made from then on.
+   * made from then on. A location from which no instance could be made does not stay: a later
+   * call that names no location uses the one before it.
    */
   readonly wasmLocation?: string | URL;
 }

@@ -6,6 +6,7 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 
 /**
  * Reads the version of the `wasm-bindgen` crate that the workspace is locked to.
@@ -18,7 +19,7 @@ export function lockedWasmBindgenVersion(lockFile) {
   const lockText = fs.readFileSync(lockFile, "utf8");
   const lockedPackage = /^name = "wasm-bindgen"\r?\nversion = "([^"]+)"$/m.exec(lockText);
   if (lockedPackage === null) {
-    throw new Error(`${lockFile.pathname} names no wasm-bindgen package`);
+    throw new Error(`${fileURLToPath(lockFile)} names no wasm-bindgen package`);
   }
   return lockedPackage[1];
 }

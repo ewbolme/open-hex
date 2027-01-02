@@ -23,7 +23,10 @@ export interface KeptInstance {
 export class InstanceKeeper {
   /** The loader of the environment, Node or web. */
   readonly #loadRawModule: LoadRawModule;
-  /** The newest `wasmLocation` a caller gave; `undefined` means the file beside the glue code. */
+  /**
+   * Where the next instance is loaded from: the newest `wasmLocation` a caller gave, unless no
+   * instance could be made from it. `undefined` means the file beside the glue code.
+   */
   #wasmLocation: string | URL | undefined;
   /** How many instances of this context have passed their checks. */
   #generationCount = 0;
@@ -50,7 +53,8 @@ export class InstanceKeeper {
    * @param options - The options of `initWasm`.
    * @returns The instance that is current once this call is served.
    * @throws WasmBridgeError with `MODULE_LOAD_FAILED` or `ABI_MISMATCH` (as a rejection) when no
-   *   instance could be made; an instance that was live then stays the current one.
+   *   instance could be made; an instance that was live then stays the current one, and a
+   *   `wasmLocation` of that call is forgotten.
    */
   obtain(options: InitWasmOptions = {}): Promise<KeptInstance> {
     const kept = this.#served.then(() => this.#serve(options));
@@ -60,6 +64,7 @@ export class InstanceKeeper {
 
   /** Serves one call once all earlier ones are served. */
   async #serve({ forceFreshInstance, wasmLocation }: InitWasmOptions): Promise<KeptInstance> {
+    const formerLocation = this.#wasmLocation;
     if (wasmLocation !== undefined) {
       this.#wasmLocation = wasmLocation;
     }
@@ -67,7 +72,13 @@ export class InstanceKeeper {
     if (forceFreshInstance !== true && current?.link.lifeState === "live") {
       return current;
     }
-    return await this.#makeCurrent();
+    try {
+      return await this.#makeCurrent();
+    } catch (failure) {
+      // Recovery after a trap names no location, so it must find the last one that worked.
+      this.#wasmLocation = formerLocation;
+      throw failure;
+    }
   }
 
   /** Makes a new instance, checks it, and only then retires the former one. */
