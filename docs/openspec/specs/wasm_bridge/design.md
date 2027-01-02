@@ -603,7 +603,7 @@ Inside the envelope the upstream errors pass unchanged as an `EngineTransportErr
 | :--- | :--- | :--- |
 | No scenario | `initWasm` | `loadScenario`, `inspectSave`, `init_match`, statistics |
 | Scenario loaded | `loadScenario`; `closeMatch` or `shutdown` from "Match open", "Ended, not sealed" or "Match ended" | also scenario data, `startMatch`, `loadMatch`, `openReplayFromSave` |
-| Match open | `startMatch`, `loadMatch`, `init_match` | also everything of §2.2.5 to §2.2.9 and the envelope |
+| Match open | `startMatch`, `loadMatch`, `init_match` | also everything of §2.2.5 to §2.2.9, the staff record methods of §2.2.11 and the envelope |
 | Ended, not sealed | a victor whose seal failed (§2.3.2) | reads of local sides; `saveMatch`, `exportTurnBundle` of the won turn and `openReplayFromMatch` try the seal first; no orders, no reads that cross sides |
 | Match ended | a victor, once the last turn is sealed, or `loadMatch` of a finished match | reads, the observer, `saveMatch`, `exportTurnBundle` of any turn, `openReplayFromMatch`; no orders |
 | Dead | any exception out of a call into the module (§2.7.2) | `free()` |
@@ -669,6 +669,7 @@ A trap loses everything in the dead instance, its match and boundary save includ
 | INV-10 | **Every turn is recorded.** Each step of a live match is in its session's log, and every closed turn has a key. No method reaches an engine past the session. |
 | INV-11 | **No credential.** No method, option or DTO takes an API key, token or provider address, and no save, bundle or error holds one. |
 | INV-12 | **Fail closed.** Any exception thrown out of the raw module marks the instance dead. No argument of a wrong JavaScript type reaches the module. |
+| INV-13 | **No code generator in the module.** The `wasm32` build of the crate contains neither `schemars` nor `ts-rs`, and the generated types and `PROTOCOL_ABI_VERSION` are current. |
 
 ### 2.11 External Versions
 
@@ -743,7 +744,7 @@ If either is false, the build script calls `cargo build` and the installed `wasm
 | WebAssembly threads | They need special HTTP headers and shared memory. One power turn is already within G-5. |
 | `wasm-opt` | It is downloaded during the build. The file is served from the same machine; a comparable test build of the AI with the pack inside was 7.5 MB, 1.7 MB with gzip. |
 | `wasm-bindgen` 0.2.132 | 0.2.131 changes how optional values are typed, and no fix after 0.2.130 is needed here. |
-| Moving the stdio host to `turn_engine` | It would change a finished crate of Machine 1. §3.1 states the difference that stays. |
+| Moving the stdio host to `turn_engine` | The host belongs to `tactical_executor`, a finished crate of an earlier cut that this cut may not edit. §3.1 states the difference that stays. |
 | A function in `match_protocol` that returns the last boundary's container | It would make the boundary save of §2.6.1 unnecessary. The deciding reason: `match_protocol` is a finished crate owned by Machine 1, which this cut is not permitted to edit. The hand-off notes pass the request on. When the function exists, an amendment removes the boundary save, `prepareSave`, `boundary_save_ready` and `boundary_save_bytes`. It is the first remedy to ask for if G-6 or the first order of a turn is too slow. |
 | An alternative key on conflict, or a check of foreign keys at load and import | No host but the bridge closes turns of `match_protocol` (§2.3.3). Revisit when another one does. |
 | Replay of an unfinished match for local sides only | `match_protocol` forbids it during a live match, and the bridge cannot tell whether a save's match is still being played elsewhere. |
@@ -797,6 +798,7 @@ If either is false, the build script calls `cargo build` and the installed `wasm
 | INV-10 | unit | Deterministic Assertion |
 | INV-11 | unit | Deterministic Assertion |
 | INV-12 | unit | Deterministic Assertion |
+| INV-13 | linter | Deterministic Assertion |
 
 ### 4.3 Verification Plan & Evaluation Harness Architecture
 
@@ -812,8 +814,8 @@ Run from the repository root, in this order. No step uses the network.
 | `cargo test -p wasm_bridge --no-fail-fast` | The dispatch core, native: every rule of §2.3 to §2.8 on small scenarios; hostile input to every method, which must give a typed error whose message repeats none of it (INV-6); and the three-round game (G-9). Among the checks: a table of every envelope request while the active side is not local; a garrison victory followed by `execute_theater_plan`, answered with `MATCH_ENDED`; and a conformance check that runs one script of envelope requests natively through the bridge and through the shared `EngineTransportHost` over the same engine state and requires equal answers, apart from the stated bridge rules (§2.3.1) |
 | `cargo test -p wasm_bridge --target wasm32-unknown-unknown` | The real exports under Node, and the three-round hash on `wasm32` (INV-1, INV-7) |
 | `cargo test --workspace --no-fail-fast` | The rest of the workspace |
-| `cargo run -p xtask -- check` | Generated types and `PROTOCOL_ABI_VERSION` are current |
-| `cargo tree -p wasm_bridge --target wasm32-unknown-unknown -e normal` | No `schemars` or `ts-rs` in the `.wasm` |
+| `cargo run -p xtask -- check` | Generated types and `PROTOCOL_ABI_VERSION` are current (INV-13) |
+| `cargo tree -p wasm_bridge --target wasm32-unknown-unknown -e normal` | No `schemars` or `ts-rs` in the `.wasm` (INV-13) |
 | `pnpm -r run build` | All packages, this one included |
 | `pnpm --filter @open-hex/wasm-bridge run test` | `node --test` on `dist/nodejs`: wrapper, version check, trap and fresh instance, an exception of any class out of the raw module and arguments of wrong types (INV-12), policy, and the orchestrator's transport over the package (G-10) |
 | `pnpm -r run test` and `pnpm --filter @open-hex/llm-orchestrator run lint` | The other packages with the new version constant |
@@ -831,7 +833,7 @@ Eval Scope: None (Purely Deterministic Cut — No Runtime LLM/Agent Behavior)
 | The story of G-1 in Node | The script loads the real pack, starts a match, makes a legal and an illegal order, lets the AI play, saves and loads inside a turn with equal hashes, then plays a whole AI game to its victor and steps through its replay. Times and sizes of G-2 to G-8 are printed, as a cross-check of the browser figures. It also runs the ten cycles of G-8 in a fresh instance and prints linear memory after cycles 3 and 10, and runs the twenty instance cycles of G-8, with garbage collection forced between cycles, and prints the resident memory after cycles 5 and 20. The save of the finished game is kept for the browser trial. | Agent, command line | Release build; files in a scratch directory. |
 | The same in a browser, once in a page and once in a worker | `initWasm`; scenario load; match start; a `FowView` and render data read, and a second render read that receives no unchanged chunk; a human order; an AI power turn; a save with an open-turn draft and its load; one replay step from the finished save; `free()` and then a fresh instance that works. Zero console errors and page errors. The worker also plays one whole AI game (G-5), calls `prepareSave`, `saveMatch` and `loadMatch` at its start and at its end (G-6), opens and steps that game's replay (G-7), and runs the ten cycles of G-8 in a fresh instance, not in the one that played the whole game. G-2 to G-8 are judged by the figures from the browser worker; the second measure of G-8 (memory across instances) is judged in Node. | Agent, the desktop app's browser pane | See the boundary below. |
 | The package builds offline (G-11) | The build command of §2.9.3 succeeds from empty `dist/` directories of all packages with networking disabled for the process. | Agent, command line | The tools of §2.9.3 installed beforehand. |
-| The hand-off notes are complete | A manual check that the notes carry every duty of §3.1 and the figures the build measured. | Agent, reading the file | After the Node script and the browser trial. |
+| The hand-off notes are complete | A manual check that the notes carry everything §3.1 requires of them: every client duty, the figures the build measured, the two effects of the version change, and what the file tells Machine 1 (the stdio host difference that stays and the request of §3.3). | Agent, reading the file | After the Node script and the browser trial. |
 
 **Safety boundary of the browser trial.** The server listens on 127.0.0.1 only and serves a scratch copy of the trial page, the package output, the pack archive and the finished save. The page makes no request to another host, and the network list of the pane is read to confirm it. No account, credential or personal file is used. The trial runs in a tab of its own in the browser pane and uses neither the desktop's mouse and keyboard nor another browser. Afterward the tab is closed, the server is stopped by the process identifier it was started with, and the scratch directory is deleted.
 
