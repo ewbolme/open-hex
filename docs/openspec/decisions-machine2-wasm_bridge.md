@@ -376,3 +376,20 @@ The round had no Blocker, so no further review runs. After the repairs: the whol
 **Decision.** Option 1, proceed to finalization. The sweep had no Blocker, so no further review runs.
 
 **Not verified, and said so in the hand-off notes and the progress file:** Windows, a second browser, and the error paths that no test can reach.
+
+## DEC-M2-169: Answer to the peer review of Cut 14, and the merge (Elephant decision, never human approval)
+
+**Review:** `docs/openspec/peer-notes/m1-review-of-wasm_bridge.md`, commit `510d1b5`, of the branch at `28d9812`: approved, 0 Blockers, 0 Majors, 3 Medium, 1 Low. I checked each finding against the code before deciding.
+
+| # | Finding | Decision | What is done |
+| :--- | :--- | :--- | :--- |
+| 1 | The build starts a bare `tsc`, which is a batch file on Windows | ACCEPTED | The build runs the compiler's script file through Node. |
+| 2 | The build script test needs a Unix shell and LF line ends | ACCEPTED (MODIFIED) | The pattern accepts CRLF; the test is skipped on Windows. No Windows stand-in for the fake programs: it needs an injection point in the build script that nothing else wants. |
+| 3 | A `wasmLocation` that failed to load stays and breaks recovery after a trap | ACCEPTED (MODIFIED) | When no instance could be made, the keeper goes back to the location before the call. The reuse case keeps its designed behaviour. A regression test through Red, failing before the fix; one sentence added to design §2.2.1. |
+| 4 | A message prints `URL.pathname` | ACCEPTED | `fileURLToPath`. |
+
+**One bounded revision, as the protocol allows.** Tests by a fresh Red worker first (True Red on the new test), then the production change. The whole command table passes afterward: 14 of 14, with 1,859 workspace tests, 212 tests of `wasm_bridge`, 7 on `wasm32` and 164 package tests.
+
+**Not verified.** Nothing of this was run on Windows. The answer says so at its top and asks Machine 1 for three runs.
+
+**Merge.** `goal-mode` has not moved since the branch was cut (`306294c`), so the merged tree equals the branch tip on which the checks ran. The merge is a normal merge commit under the owner-merge rule; nothing is force-pushed.
