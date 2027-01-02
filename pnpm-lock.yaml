@@ -210,6 +210,16 @@ importers:
 
   packages/protocol-types: {}
 
+  packages/wasm-bridge:
+    dependencies:
+      '@open-hex/protocol-types':
+        specifier: workspace:*
+        version: link:../protocol-types
+    devDependencies:
+      '@open-hex/llm-orchestrator':
+        specifier: workspace:*
+        version: link:../llm-orchestrator
+
 packages:
 
   '@types/node@22.20.8':
