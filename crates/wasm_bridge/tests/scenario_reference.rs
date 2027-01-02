@@ -43,14 +43,15 @@ fn entries_of<Identifier: Serialize, Definition: Serialize>(
         .collect()
 }
 
-/// Lists the nations of `bundle`, major powers first, as the reference data shows them. The entry
-/// of a major power has no controlling power here, because the design does not say what it holds.
+/// Lists the nations of `bundle`, major powers first, as the reference data shows them. A major
+/// power controls itself.
 fn nation_entries(bundle: &ScenarioBundle) -> Vec<Value> {
     let factions = &bundle.factions;
     let major_powers = factions.major_powers.iter().map(|(power, definition)| {
         json!({
             "nation": { "kind": "major", "id": power },
             "side_id": definition.side_id,
+            "controlling_major_power_id": power,
             "capital_hex": definition.capital_hex,
             "spawnable_midgame": false,
         })
@@ -65,15 +66,6 @@ fn nation_entries(bundle: &ScenarioBundle) -> Vec<Value> {
         })
     });
     major_powers.chain(minor_nations).collect()
-}
-
-/// Removes the controlling power from the entry of a major power and keeps it in every other.
-fn without_self_control(mut entry: Value) -> Value {
-    if entry["nation"]["kind"] == "major" {
-        let fields = entry.as_object_mut().expect("an entry is an object");
-        fields.remove("controlling_major_power_id");
-    }
-    entry
 }
 
 /// Lists the cities of `bundle`.
@@ -141,7 +133,7 @@ fn nations_are_listed_in_identifier_order() {
             let matching = entries
                 .iter()
                 .filter(|entry| entry["nation"]["kind"] == kind);
-            matching.cloned().map(without_self_control).collect()
+            matching.cloned().collect()
         };
         assert_eq!(of_kind(listed), of_kind(&nation_entries(&bundle)), "{kind}");
     }

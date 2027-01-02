@@ -6,12 +6,12 @@
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, answer, bridge_with_match, failure, match_status, planner_request, send_accepted,
-    send_operations, state_hash,
+    BOTH_SIDES, answer, bridge_with_match, failure, failure_code, match_status, planner_request,
+    send_accepted, send_operations, state_hash,
 };
 use common::orders::{apply_request, entrench};
 use common::planning::{directives, planner_input};
-use common::scenario::{UK_MAIN, add_city, at, front_with_units, small_war, start};
+use common::scenario::{GERMANY_MAIN, UK_MAIN, add_city, at, front_with_units, small_war, start};
 use serde_json::{Value, json};
 use sim_core::ScenarioBundle;
 use standard_ai::plan_theater;
@@ -150,6 +150,19 @@ fn kept_answers_are_dropped_when_the_turn_closes() {
     send_operations(&mut bridge, &["end_turn", "end_turn"]);
     let second_round = bridge.plan_theater_fallback(&theater_request(UK_MAIN, 2).to_string());
     assert_eq!(answer(second_round)["plan"]["operational"]["turn"], 2);
+}
+
+/// Only a theater of the active power is planned; any other command is refused and nothing changes.
+#[test]
+fn command_that_is_no_theater_of_the_active_power_is_refused() {
+    let mut bridge = bridge_with_match(&small_war(), BOTH_SIDES);
+    let before = (match_status(&mut bridge), state_hash(&mut bridge));
+    for command in [GERMANY_MAIN, "uk_high_command", "nowhere"] {
+        let request = theater_request(command, 1).to_string();
+        let refusal = bridge.plan_theater_fallback(&request);
+        assert_eq!(failure_code(refusal), "INVALID_REQUEST", "{command}");
+    }
+    assert_eq!((match_status(&mut bridge), state_hash(&mut bridge)), before);
 }
 
 /// In the strategic stage no theater is planned.

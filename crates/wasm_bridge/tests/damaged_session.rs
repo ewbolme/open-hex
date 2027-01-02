@@ -26,6 +26,35 @@ fn break_the_engine(bridge: &mut BridgeCore) -> Value {
     send(bridge, &apply_request(&assemble_task_force()))
 }
 
+/// Sends a theater plan whose fleet breaks the engine inside the tactical executor and returns the
+/// answer.
+fn break_the_engine_in_the_executor(bridge: &mut BridgeCore) -> Value {
+    let fleet = NavalObjective::AssembleFleet {
+        port_hex: HexCoord::new(5, 5),
+        ship_ids: vec![slug("uk_destroyer_1")],
+        sea_hex: HexCoord::new(6, 5),
+        owner_nation: major_nation("uk"),
+    };
+    let naval_plan = NavalMissionPlan {
+        major_power_id: slug("uk"),
+        theater_command_id: slug("uk_theater_west"),
+        role_id: slug("uk_theater_west_role"),
+        turn: 2,
+        missions: vec![fleet],
+        notes: None,
+    };
+    let plan = TheaterPlanBundle {
+        operational: None,
+        air: None,
+        naval: Some(naval_plan),
+    };
+    let request = uk_west_request(1939, Some(plan), FallbackPolicyMode::Hold, None);
+    send(
+        bridge,
+        &json!({ "op": "execute_theater_plan", "request": request }),
+    )
+}
+
 /// Asserts that `bridge` is back at the boundary that `status` and `hash` describe, one view epoch
 /// later.
 fn assert_restored(bridge: &mut BridgeCore, mut status: Value, hash: &Value) {
@@ -89,36 +118,22 @@ fn restore_drops_the_open_dispatch_and_keeps_the_memory_bank() {
     );
 }
 
-/// A fault inside the tactical executor is repaired in the same way, whatever form its answer has.
+/// A fault inside the tactical executor is repaired in the same way.
 #[test]
 fn engine_fault_inside_the_executor_restores_the_last_boundary() {
-    let fleet = NavalObjective::AssembleFleet {
-        port_hex: HexCoord::new(5, 5),
-        ship_ids: vec![slug("uk_destroyer_1")],
-        sea_hex: HexCoord::new(6, 5),
-        owner_nation: major_nation("uk"),
-    };
-    let naval_plan = NavalMissionPlan {
-        major_power_id: slug("uk"),
-        theater_command_id: slug("uk_theater_west"),
-        role_id: slug("uk_theater_west_role"),
-        turn: 2,
-        missions: vec![fleet],
-        notes: None,
-    };
-    let plan = TheaterPlanBundle {
-        operational: None,
-        air: None,
-        naval: Some(naval_plan),
-    };
-    let request = uk_west_request(1939, Some(plan), FallbackPolicyMode::Hold, None);
     let mut bridge = armed_bridge();
     let (status, hash) = (match_status(&mut bridge), state_hash(&mut bridge));
-    let _ = send(
-        &mut bridge,
-        &json!({ "op": "execute_theater_plan", "request": request }),
-    );
+    let _ = break_the_engine_in_the_executor(&mut bridge);
     assert_restored(&mut bridge, status, &hash);
+}
+
+/// The answer is then an error and not the halted success of the shared host, because the actions
+/// that such a success lists are gone.
+#[test]
+fn engine_fault_inside_the_executor_is_answered_with_an_error() {
+    let response = break_the_engine_in_the_executor(&mut armed_bridge());
+    assert_eq!(response["kind"], "error", "{response}");
+    assert_eq!(response["error"]["code"], "ENGINE_ERROR");
 }
 
 /// A turn whose end breaks the engine is discarded too, and the error has no fog-of-war code.

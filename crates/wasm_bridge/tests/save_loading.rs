@@ -155,7 +155,7 @@ fn draft_dispatch_that_is_refused_is_dropped() {
     assert_eq!(records["dispatches"], json!([]));
 }
 
-/// A dispatch that the container holds already is stored once.
+/// A dispatch that the container holds already is stored once and does not count as dropped.
 #[test]
 fn draft_dispatch_that_the_container_holds_is_not_stored_twice() {
     let mut saved = bridge_with_an_open_turn();
@@ -164,11 +164,12 @@ fn draft_dispatch_that_the_container_holds_is_not_stored_twice() {
     let request = records_request("live", "allies");
     let stored = answer(saved.get_staff_records(&request));
     draft["staff_dispatches"] = stored["dispatches"].clone();
-    let (mut loaded, _) = load(
+    let (mut loaded, report) = load(
         &join_save(&draft, &container),
         &load_request(BOTH_SIDES).to_string(),
     );
     assert_eq!(answer(loaded.get_staff_records(&request)), stored);
+    assert_eq!(report["draft_records_dropped"], 0);
 }
 
 /// A file that is no save, or whose draft is damaged or belongs elsewhere, is refused.
