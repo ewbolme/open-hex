@@ -115,6 +115,30 @@ fn unknown_argument_ends_the_program_with_code_2() {
     assert_eq!(output.status.code(), Some(2));
 }
 
+/// Runs the program with `input` while nobody can read its standard output.
+fn run_program_without_a_reader(input: &[u8]) -> Output {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_open-hex-match-host"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the program starts");
+    // Closed before the program has a request, so that its first answer meets the closed pipe.
+    drop(program.stdout.take());
+    let mut program_input = program.stdin.take().expect("a piped input");
+    program_input.write_all(input).expect("the input is read");
+    drop(program_input);
+    program.wait_with_output().expect("the program ends")
+}
+
+/// An answer that cannot be written ends the program with code 1 and a text on standard error.
+#[test]
+fn failed_standard_output_ends_the_program_with_code_1() {
+    let output = run_program_without_a_reader(VERSION_REQUEST);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!output.stderr.is_empty());
+}
+
 /// A line that cannot be a request is refused alone: the line after it is answered.
 #[test]
 fn unreadable_line_is_refused_and_the_next_one_answered() {

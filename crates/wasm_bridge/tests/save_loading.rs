@@ -80,6 +80,17 @@ fn open_turn_comes_back_with_the_same_state() {
     assert_eq!(state_hash(&mut loaded), state_hash(&mut saved));
 }
 
+/// An optional field may be `null`, which means the same as leaving it out (design §2.2.2).
+#[test]
+fn null_discard_draft_loads_as_without_the_field() {
+    let file = save(&mut bridge_with_an_open_turn());
+    let mut request = load_request(BOTH_SIDES);
+    let (_, report_without_the_field) = load(&file, &request.to_string());
+    request["discard_draft"] = Value::Null;
+    let (_, report) = load(&file, &request.to_string());
+    assert_eq!(report, report_without_the_field);
+}
+
 /// The dispatch of the open turn comes back with the draft.
 #[test]
 fn dispatch_of_the_open_turn_comes_back() {

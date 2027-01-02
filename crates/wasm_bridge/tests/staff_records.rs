@@ -233,6 +233,28 @@ fn staff_text_with_a_credential_is_refused() {
     assert_eq!(records, json!({ "dispatches": [], "memory_envelopes": [] }));
 }
 
+/// Cutting a summary does not hide a credential that lies across the limit: the whole text is
+/// refused, although its first 2,048 bytes alone would be stored (CINV-3).
+#[test]
+fn credential_across_the_summary_limit_is_refused() {
+    let address = "//staff:password@host";
+    let bytes_before_the_limit = "//staff:pass".len();
+    let report = "x".repeat(MAX_SUMMARY_BYTES - bytes_before_the_limit - 1);
+    let summary_text = format!("{report} {address}");
+    record(
+        &mut sandbox_match(),
+        "uk",
+        &summary_text[..MAX_SUMMARY_BYTES],
+    );
+
+    let mut bridge = sandbox_match();
+    let dispatch = dispatch_request("allies", "uk", &summary_text).to_string();
+    let error = failure(bridge.record_staff_dispatch(&dispatch));
+    assert_eq!(error["code"], "MATCH_PROTOCOL_ERROR");
+    assert_eq!(error["match_protocol_error_code"], "CREDENTIAL_REJECTED");
+    assert_eq!(allied_records(&mut bridge)["dispatches"], json!([]));
+}
+
 /// Dispatches of closed turns and memory banks come back from a save (G-10 names the same for the
 /// orchestrator's own records).
 #[test]

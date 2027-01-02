@@ -22,6 +22,9 @@ use wasm_bridge::{BridgeCore, BridgeError};
 /// Word that every hostile input carries and no answer may repeat.
 const CANARY: &str = "canary-7731";
 
+/// Most bytes of the JSON text of a memory bank: 16 MiB.
+const MAX_MEMORY_BANK_TEXT_BYTES: usize = 16 * 1024 * 1024;
+
 /// Calls one method with one text.
 type TextCall = fn(&mut BridgeCore, &str) -> Result<(), BridgeError>;
 
@@ -165,6 +168,21 @@ fn unknown_field_is_an_invalid_request_for_every_method() {
         let code = assert_typed_error(method, call(&mut bridge, &request.to_string()));
         assert_eq!(code, "INVALID_REQUEST", "{method}");
     }
+}
+
+/// A memory bank that would be stored is refused when its text is one byte over the limit.
+#[test]
+fn memory_bank_text_over_the_limit_is_refused() {
+    let mut bank_text = json!(intelligence_bank()).to_string();
+    bank_text.push_str(&" ".repeat(MAX_MEMORY_BANK_TEXT_BYTES + 1 - bank_text.len()));
+    let mut bridge = bridge_with_match_and_replay();
+    let outcome = bridge.set_memory_envelope("allies", &bank_text);
+    assert_eq!(
+        assert_typed_error("set_memory_envelope", outcome),
+        "INVALID_REQUEST"
+    );
+    let records = answer(bridge.get_staff_records(&records_request("live", "allies")));
+    assert_eq!(records["memory_envelopes"], json!([]));
 }
 
 /// Well-formed requests that name something unknown are refused without repeating the name.

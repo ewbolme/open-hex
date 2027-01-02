@@ -150,6 +150,12 @@ describe("typed methods of an instance", () => {
     }
   });
 
+  /** Design §2.2.4: the small scenario has no art. */
+  test("getAssetManifest gives null for a pack without art", async () => {
+    const { instance } = await startMiniMatch();
+    assert.equal(instance.getAssetManifest(), null);
+  });
+
   /** The session only sees a refusal, because its text is no bundle. */
   test("importTurnBundle gives the parsed report of an applied bundle", async () => {
     const { boundary, instance } = await startMiniMatch();

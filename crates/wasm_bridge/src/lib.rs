@@ -41,6 +41,8 @@ mod scenario_slot;
 mod staff_records;
 mod standard_ai_turn;
 mod turn_bundles;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod unit_tests;
 
 pub use bridge_core::BridgeCore;
 pub use bridge_error::BridgeError;
