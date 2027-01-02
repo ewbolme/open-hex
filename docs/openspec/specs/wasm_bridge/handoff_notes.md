@@ -208,6 +208,10 @@ This cut registers its root DTOs for code generation, so `PROTOCOL_ABI_VERSION` 
   them; its behaviour and messages are unchanged. `match_protocol` has the public function
   `scan_text_for_credentials`, which runs the scan of a dispatch's text on any text; the bridge
   uses it to refuse a summary with a credential before it cuts the summary to 2,048 bytes.
+* **One duplication in `match_protocol` is left for you.** `last_clean_turn_save_bytes` fills nine
+  of the twelve fields of the save container the same way as your `to_save_bytes`. One shared
+  private method would remove the copy, but it changes your existing method, so this cut did not
+  touch it.
 * **The workspace build and test need more tools.** From this cut on, `pnpm -r run build` and
   `pnpm -r run test` build the `.wasm` file and the program `open-hex-match-host`. Every machine
   that runs them needs the tools listed under "How to build and try it".
@@ -230,5 +234,20 @@ This cut registers its root DTOs for code generation, so `PROTOCOL_ABI_VERSION` 
   is tested inside the crate. A way to provoke such faults in `match_protocol` or `standard_ai`
   would close the gap. The two time limits of the build tools (a `wasm-pack`, `tsc` or
   `wasm-bindgen --version` call that does not end) are also checked by reading only.
+  Three more paths cannot be reached, because the module never produces their input, and are
+  checked by reading only: the wrapper's `INTERNAL_ERROR` for module text that is not JSON or for
+  a missing text or missing bytes; and the step that restores the session after a refused turn
+  bundle, which is a second line of defence because `match_protocol` leaves the session unchanged
+  on a refusal.
+  `SAVE_TOO_LARGE` is tested for a save at a turn boundary only; a save with an open-turn draft
+  passes the same single size check, which is checked by reading.
+* **Thirteen wire types have a thin type comment.** The request and reply types of the Standard
+  AI, the replay, the staff records, the render data and the scenario summary carry a type
+  comment that names only the type and its design section; their fields are documented. The
+  comment is copied into the generated schemas, so a better sentence changes
+  `PROTOCOL_ABI_VERSION`. Write the thirteen sentences with the next change of the wire types.
+* **Reference data decodes hex identifiers itself.** The city list of the reference data reads
+  hex identifiers with its own copy of the decoding in `sim_core`, on a pack that the loader has
+  validated. `map_renderer` should move it to `sim_core`'s function when it works on that data.
 * **The command line is smaller than the browser.** `open-hex-match-host` has no Standard AI
   opponent, save file or replay.

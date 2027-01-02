@@ -10,12 +10,18 @@ const MOST_POWER_TURNS = 4000;
  *
  * @param instance - A `WasmBridgeInstance` with a live match in which every side is local.
  * @returns The status of the match afterward.
+ * @throws Error when the round does not end within `MOST_POWER_TURNS` power turns.
  */
 export function playOneRound(instance) {
   const roundAtStart = instance.getMatchStatus().turn;
   let status = instance.playStandardAiTurn({}).status;
+  let powerTurns = 1;
   while (status.turn === roundAtStart && status.victor === null) {
+    if (powerTurns >= MOST_POWER_TURNS) {
+      throw new Error(`the round did not end within ${MOST_POWER_TURNS} power turns`);
+    }
     status = instance.playStandardAiTurn({}).status;
+    powerTurns += 1;
   }
   return status;
 }
