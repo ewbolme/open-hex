@@ -126,6 +126,7 @@ fn viewport_without_a_hex_of_the_map_has_no_chunks() {
     let mut bridge = six_chunk_match();
     for (case, corners) in [
         ("inverted", [16, 0, 15, 15]),
+        ("inverted inside one chunk", [5, 0, 3, 15]),
         ("off the map", [40, 20, 50, 30]),
     ] {
         let render_data = map_in(&mut bridge, corners);

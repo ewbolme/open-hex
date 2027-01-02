@@ -6,15 +6,21 @@
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, MATCH_ID, answer, bridge_with_match, bridge_with_scenario, failure, failure_code,
-    match_status, render_request, save, send_operations, state_hash,
+    BOTH_SIDES, MATCH_ID, answer, assert_map_is_slice, bridge_with_match, bridge_with_scenario,
+    failure, failure_code, match_status, render_request, save, send_accepted, send_operations,
+    state_hash,
 };
+use common::orders::{apply_request, entrench};
 use common::protocol_fixtures::tiny_two_power_bundle;
+use common::scenario::{slug, small_war, static_scenario};
+use match_protocol::ReplaySession;
 use serde_json::{Value, json};
 use wasm_bridge::BridgeCore;
 
 /// Turns of the finished match: two powers, two rounds.
 const TURNS: usize = 4;
+/// Room for the positions that a native replay keeps.
+const NATIVE_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Plays a match of two rounds to its end without orders and returns it with the state hash at
 /// every boundary, the first one before any turn.
@@ -158,19 +164,68 @@ fn only_a_successful_opening_replaces_the_open_replay() {
     assert_eq!([&reopened["turn_seq"], &reopened["view_epoch"]], [0, 3]);
 }
 
-/// Each side's view and the whole map can be read at the replay's position.
-#[test]
-fn replay_shows_each_side_and_the_whole_map() {
-    let mut bridge = bridge_with_replay();
+/// Plays a small war of two rounds in which a British unit entrenches in the third turn, and moves
+/// its replay and a native one to the position before that turn. The finished match stays open
+/// beside the replay.
+fn replays_before_the_third_turn() -> (BridgeCore, ReplaySession) {
+    let mut bundle = small_war();
+    bundle.meta.calendar.max_rounds = 2;
+    let mut bridge = bridge_with_match(&bundle, BOTH_SIDES);
+    send_operations(&mut bridge, &["end_turn", "end_turn"]);
+    send_accepted(&mut bridge, &apply_request(&entrench("uk_north_1")));
+    send_operations(&mut bridge, &["end_turn", "end_turn"]);
+    let finished_save = save(&mut bridge);
+    let mut native_replay =
+        ReplaySession::from_save_bytes(static_scenario(bundle), &finished_save, NATIVE_CACHE_BYTES)
+            .expect("fixture: a container of match_protocol");
+    native_replay.jump_to_turn(2).expect("fixture: turn 2");
+    answer(bridge.open_replay_from_match());
     move_to(&mut bridge, &json!({ "kind": "to_turn", "turn_seq": 2 }));
+    (bridge, native_replay)
+}
+
+/// Each side's view at the replay's position is the one that `match_protocol` shows there.
+#[test]
+fn replay_shows_the_view_of_each_side_at_its_position() {
+    let (mut bridge, native_replay) = replays_before_the_third_turn();
     for side in BOTH_SIDES {
-        let view = answer(bridge.get_replay_fow_view(side));
+        let native_view = native_replay.fow_view(&slug(side));
         assert_eq!(
-            [&view["viewing_side"], &view["turn"]],
-            [&json!(side), &json!(2)]
+            answer(bridge.get_replay_fow_view(side)),
+            json!(native_view.expect("fixture: a view")),
+            "{side}"
         );
     }
-    assert_eq!(answer(bridge.get_observer_view("replay"))["turn"], 2);
+}
+
+/// The view without fog is that of the replay's position too.
+#[test]
+fn replay_shows_the_view_without_fog_at_its_position() {
+    let (mut bridge, native_replay) = replays_before_the_third_turn();
+    let native_view = native_replay.observer_view();
+    assert_eq!(
+        answer(bridge.get_observer_view("replay")),
+        json!(native_view.expect("fixture: a view"))
+    );
+}
+
+/// The map without fog is that of the replay's position and not the last one, which the finished
+/// match beside it shows.
+#[test]
+fn replay_shows_the_map_without_fog_at_its_position() {
+    let (mut bridge, mut native_replay) = replays_before_the_third_turn();
+    let request = render_request("replay", &json!({ "kind": "observer" })).to_string();
+    let render_data = answer(bridge.get_render_data(&request));
+    let map = serde_json::from_value(render_data["viewport"].clone()).expect("a rectangle");
+    let slice_here = native_replay.observer_render_slice(map);
+    native_replay.jump_to_turn(4).expect("fixture: the end");
+    let last_slice = native_replay.observer_render_slice(map);
+    let units = "/chunks/0/detailed_ground_units";
+    assert_ne!(
+        render_data.pointer(units),
+        json!(last_slice.expect("fixture: a slice")).pointer(units)
+    );
+    assert_map_is_slice(&render_data, &slice_here.expect("fixture: a slice"));
 }
 
 /// Render data of a replay carries the replay's epoch and may be read for any viewer.

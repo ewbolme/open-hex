@@ -7,13 +7,13 @@ mod common;
 
 use common::bridge::{
     BOTH_SIDES, MATCH_SEED_HEX, answer, bridge_with_match, match_status, planner_request,
-    render_request, send_accepted, send_operations, start_request, state_hash, theater_request,
+    render_request, send_accepted, start_request, state_hash, theater_request,
 };
 use common::executor_fixtures::{build_stored_zip_bytes, bundle_to_pack_files, encode_base64};
 use common::orders::{apply_request, entrench, winning_answer};
 use common::protocol_fixtures::{make_memory_envelope, mid_turn_victory_bundle, sandbox_bundle};
 use common::save_files::join_save;
-use common::sessions::{load_request, sandbox_match};
+use common::sessions::load_request;
 use common::staff::{dispatch_request, records_request};
 use serde_json::{Value, json};
 use sim_core::{MemoryBankKind, MemoryEnvelope};
@@ -28,8 +28,9 @@ type TextCall = fn(&mut BridgeCore, &str) -> Result<(), BridgeError>;
 /// Name of a method, its call and the builder of a request that it understands.
 type JsonMethod = (&'static str, TextCall, fn() -> Value);
 
-/// Every method that takes JSON text, ready to be called.
-const JSON_METHODS: [JsonMethod; 11] = [
+/// Every method that takes a request as JSON text. A turn bundle is no request: `match_protocol`
+/// writes and reads it.
+const JSON_METHODS: [JsonMethod; 10] = [
     (
         "start_match",
         |bridge, text| bridge.start_match(text).map(drop),
@@ -83,11 +84,6 @@ const JSON_METHODS: [JsonMethod; 11] = [
         |bridge, text| bridge.get_staff_records(text).map(drop),
         || json!({ "source": "live", "side_id": "allies" }),
     ),
-    (
-        "import_turn_bundle",
-        |bridge, text| bridge.import_turn_bundle(text).map(drop),
-        turn_of_another_host,
-    ),
 ];
 
 /// Makes an empty memory bank of the British staff.
@@ -122,17 +118,8 @@ fn assert_typed_error(case: &str, outcome: Result<(), BridgeError>) -> String {
     error.code().to_owned()
 }
 
-/// Asserts that `code` is the one that `method` gives to text which is not its request.
-fn assert_invalid_request(method: &str, code: &str) {
-    // `match_protocol` reads a turn bundle itself and may refuse the text with its own code.
-    let may_pass_its_code = method == "import_turn_bundle" && code == "MATCH_PROTOCOL_ERROR";
-    assert!(
-        code == "INVALID_REQUEST" || may_pass_its_code,
-        "{method}: {code}"
-    );
-}
-
-/// Text that is not the JSON of a request is refused by every method that takes one.
+/// Text that is not the JSON of a request or of a turn bundle is refused by every method that takes
+/// one.
 #[test]
 fn malformed_json_is_an_invalid_request_for_every_method() {
     let texts = [
@@ -146,24 +133,29 @@ fn malformed_json_is_an_invalid_request_for_every_method() {
     ];
     let mut bridge = bridge_with_match_and_replay();
     let before = (match_status(&mut bridge), state_hash(&mut bridge));
-    for (method, call, _) in JSON_METHODS {
+    let import: TextCall = |bridge, text| bridge.import_turn_bundle(text).map(drop);
+    let request_calls = JSON_METHODS.map(|(method, call, _)| (method, call));
+    for (method, call) in request_calls
+        .into_iter()
+        .chain([("import_turn_bundle", import)])
+    {
         for text in &texts {
             let case = format!("{method}: {}", &text[..text.len().min(40)]);
             let code = assert_typed_error(&case, call(&mut bridge, text));
-            assert_invalid_request(method, &code);
+            // `match_protocol` may refuse the text of a turn bundle with its own code.
+            let may_pass_its_code =
+                method == "import_turn_bundle" && code == "MATCH_PROTOCOL_ERROR";
+            assert!(
+                code == "INVALID_REQUEST" || may_pass_its_code,
+                "{case}: {code}"
+            );
         }
     }
     assert_eq!((match_status(&mut bridge), state_hash(&mut bridge)), before);
 }
 
-/// Exports the first turn of a sandbox match that another host has played.
-fn turn_of_another_host() -> Value {
-    let mut other_host = sandbox_match();
-    send_operations(&mut other_host, &["end_turn"]);
-    answer(other_host.export_turn_bundle(1))
-}
-
-/// A field that the design does not know is refused, whichever request carries it.
+/// A field that the design does not know is refused, whichever request carries it. The same for a
+/// turn bundle is in `turn_bundles.rs`.
 #[test]
 fn unknown_field_is_an_invalid_request_for_every_method() {
     let mut bridge = bridge_with_match_and_replay();
@@ -171,7 +163,7 @@ fn unknown_field_is_an_invalid_request_for_every_method() {
         let mut request = well_formed_request();
         request[CANARY] = json!(true);
         let code = assert_typed_error(method, call(&mut bridge, &request.to_string()));
-        assert_invalid_request(method, &code);
+        assert_eq!(code, "INVALID_REQUEST", "{method}");
     }
 }
 

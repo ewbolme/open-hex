@@ -1,5 +1,6 @@
 //! Calls of the dispatch core: starting a match, sending envelope requests and reading answers.
 
+use fog_of_war::RenderSlice;
 use serde_json::{Value, json};
 use sim_core::ScenarioBundle;
 use wasm_bridge::{BridgeCore, BridgeError};
@@ -53,6 +54,15 @@ pub fn theater_request(side: &str, power: &str, turn: u32, theater: &str) -> Val
 /// Builds a request for the whole map of the live match or the replay that holds no chunk yet.
 pub fn render_request(source: &str, viewer: &Value) -> Value {
     json!({ "source": source, "viewer": viewer, "held_chunks": [] })
+}
+
+/// Asserts that `render_data` is `slice` beside the two fields that only the bridge knows.
+pub fn assert_map_is_slice(render_data: &Value, slice: &RenderSlice) {
+    let mut expected = json!(slice);
+    for bridge_field in ["view_epoch", "chunk_ids"] {
+        expected[bridge_field] = render_data[bridge_field].clone();
+    }
+    assert_eq!(*render_data, expected);
 }
 
 /// Saves the live match.

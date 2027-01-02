@@ -105,6 +105,24 @@ fn other_version_of_an_applied_turn_is_refused() {
     );
 }
 
+/// A turn with a field that the format does not know is refused for this field alone: without it the
+/// same host applies the turn.
+#[test]
+fn turn_with_an_unknown_field_is_refused() {
+    let [mut allied_host, mut axis_host] = two_hosts_after_the_allied_turns();
+    let first_turn = exported(&mut allied_host, 1);
+    let mut altered_turn: Value = serde_json::from_str(&first_turn).expect("a bundle is JSON");
+    altered_turn["comment"] = json!("well played");
+    let before = (match_status(&mut axis_host), state_hash(&mut axis_host));
+    let _ = failure(axis_host.import_turn_bundle(&altered_turn.to_string()));
+    assert_eq!(
+        (match_status(&mut axis_host), state_hash(&mut axis_host)),
+        before
+    );
+    let report = answer(axis_host.import_turn_bundle(&first_turn));
+    assert_eq!(report["outcome"], "applied");
+}
+
 /// A turn of a match with another identifier is refused.
 #[test]
 fn turn_of_another_match_is_refused() {

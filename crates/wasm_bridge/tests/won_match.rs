@@ -6,9 +6,9 @@
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, answer, bridge_with_match, bridge_with_scenario, error_codes, failure,
-    failure_code, match_status, planner_request, render_request, save, send, send_accepted,
-    send_operations, state_hash, theater_request,
+    BOTH_SIDES, answer, assert_map_is_slice, bridge_with_match, bridge_with_scenario, error_codes,
+    failure, failure_code, match_status, planner_request, render_request, save, send,
+    send_accepted, send_operations, state_hash, theater_request,
 };
 use common::orders::{apply_request, entrench, hold_theater_request, winning_answer};
 use common::protocol_fixtures::mid_turn_victory_bundle;
@@ -177,11 +177,7 @@ fn sealed_match_shows_the_map_without_fog() {
     let render_data = answer(bridge.get_render_data(&request));
     let map = serde_json::from_value(render_data["viewport"].clone()).expect("a rectangle");
     let native_slice = native_match(&sealed_save).observer_render_slice(map);
-    let mut expected = json!(native_slice.expect("fixture: a slice"));
-    for bridge_field in ["view_epoch", "chunk_ids"] {
-        expected[bridge_field] = render_data[bridge_field].clone();
-    }
-    assert_eq!(render_data, expected);
+    assert_map_is_slice(&render_data, &native_slice.expect("fixture: a slice"));
 }
 
 /// The records of the other side can be read too.

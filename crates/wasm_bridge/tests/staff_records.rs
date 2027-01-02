@@ -36,6 +36,29 @@ fn british_bank(kind: MemoryBankKind, payload: &str) -> Value {
     json!(make_memory_envelope("allies", "uk", 1, kind, payload))
 }
 
+/// Stores a dispatch and a memory bank of `power` in the first round and returns both as they are
+/// read back; `sequence` is the number of the dispatch and `turn_seq` that of the power's turn.
+fn store_records_of(
+    bridge: &mut BridgeCore,
+    (side, power): (&str, &str),
+    (sequence, turn_seq): (u32, u32),
+) -> Value {
+    let mut dispatch = dispatch_request(side, power, &format!("Report of {power}."));
+    assert!(bridge.record_staff_dispatch(&dispatch.to_string()).is_ok());
+    dispatch["sequence"] = json!(sequence);
+    dispatch["turn_seq"] = json!(turn_seq);
+    dispatch["campaign_turn"] = json!(1);
+    let bank = json!(make_memory_envelope(
+        side,
+        power,
+        1,
+        MemoryBankKind::Intel,
+        "{}"
+    ));
+    assert!(bridge.set_memory_envelope(side, &bank.to_string()).is_ok());
+    json!({ "dispatches": [dispatch], "memory_envelopes": [bank] })
+}
+
 /// Dispatches are numbered in the order they are stored and belong to the power's present turn, or
 /// to its last one when that is closed. The round is that of the turn.
 #[test]
@@ -135,6 +158,45 @@ fn newest_memory_bank_of_each_kind_is_read_back() {
     assert_eq!(stored, json!([intelligence, plans]));
 }
 
+/// With both sides on one host each read gives the records of the side that it names and nothing of
+/// the other.
+#[test]
+fn live_read_gives_the_records_of_one_side_only() {
+    let mut bridge = sandbox_match();
+    let allied = store_records_of(&mut bridge, ("allies", "uk"), (1, 1));
+    send_operations(&mut bridge, &["end_turn", "end_turn"]);
+    let axis = store_records_of(&mut bridge, ("axis", "germany"), (2, 3));
+    for (side, expected) in [("allies", allied), ("axis", axis)] {
+        let records = answer(bridge.get_staff_records(&records_request("live", side)));
+        assert_eq!(records, expected, "{side}");
+    }
+}
+
+/// Naming a local side does not help to store a record of the other side's power, here of Germany
+/// during its turn.
+#[test]
+fn record_of_a_power_of_the_other_side_is_refused() {
+    let mut bridge = bridge_with_match(&sandbox_bundle(), &["allies"]);
+    send_operations(&mut bridge, &["end_turn", "end_turn"]);
+    let before = save(&mut bridge);
+    let dispatch = dispatch_request("allies", "germany", "Waiting.").to_string();
+    let bank = make_memory_envelope("axis", "germany", 1, MemoryBankKind::Intel, "{}");
+    for (record, error) in [
+        ("dispatch", failure(bridge.record_staff_dispatch(&dispatch))),
+        (
+            "memory bank",
+            failure(bridge.set_memory_envelope("allies", &json!(bank).to_string())),
+        ),
+    ] {
+        assert_eq!(error["code"], "MATCH_PROTOCOL_ERROR", "{record}");
+        assert_eq!(
+            error["match_protocol_error_code"], "INVALID_BOUNDARY",
+            "{record}"
+        );
+    }
+    assert!(save(&mut bridge) == before, "a record was stored");
+}
+
 /// A host neither writes nor reads the records of a side that is played elsewhere.
 #[test]
 fn records_of_a_side_that_is_not_local_are_refused() {
@@ -212,10 +274,10 @@ fn staff_records_can_be_written_after_the_end() {
 fn replay_gives_the_records_of_any_side() {
     let mut bridge = bridge_with_match(&mid_turn_victory_bundle(), &["allies"]);
     send_accepted(&mut bridge, &winning_answer());
-    record(&mut bridge, "uk", "Victory.");
+    let stored = store_records_of(&mut bridge, ("allies", "uk"), (1, 1));
     answer(bridge.open_replay_from_match());
     let allied = answer(bridge.get_staff_records(&records_request("replay", "allies")));
-    assert_eq!(allied, allied_records(&mut bridge));
+    assert_eq!(allied, stored);
     let axis = answer(bridge.get_staff_records(&records_request("replay", "axis")));
-    assert_eq!(axis["dispatches"], json!([]));
+    assert_eq!(axis, json!({ "dispatches": [], "memory_envelopes": [] }));
 }

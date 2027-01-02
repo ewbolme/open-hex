@@ -18,9 +18,11 @@ use common::scenario::{
 };
 use common::sessions::{load_request, small_war_match};
 use common::staff::{UK_NORTH, defensive_standing_orders};
+use fog_of_war::SimulationEngine;
 use serde_json::{Value, json};
 use sim_core::ScenarioBundle;
 use standard_ai::{PlannerInput, StandingOrderSummary, plan_theater};
+use turn_engine::TurnEngine;
 use wasm_bridge::BridgeCore;
 
 /// Builds a front on which one British unit is the garrison of York and another is free.
@@ -48,17 +50,15 @@ fn plan_for(bridge: &mut BridgeCore, theater: &str) -> Value {
     answer(bridge.plan_theater_fallback(&british_request(theater, 1).to_string()))
 }
 
-/// Plans `theater` natively on the view at the start of the first British turn, with the given
-/// standing orders.
+/// Plans `theater` natively on the present view of `engine`, with the given standing orders.
 fn native_plan(
-    bundle: ScenarioBundle,
+    engine: &TurnEngine,
     theater: &str,
     prior_standing_orders: Option<&StandingOrderSummary>,
 ) -> Value {
-    let engine = start(bundle);
     let input = PlannerInput {
         prior_standing_orders,
-        ..planner_input(&engine)
+        ..planner_input(engine)
     };
     let directive_plan = directives_for(&input);
     let mut theater_directives = directive_plan.theater_directives.iter();
@@ -78,7 +78,7 @@ fn garrison_actions_are_applied_as_steps() {
     assert_eq!(
         fallback,
         json!({
-            "plan": native_plan(garrisoned_front(), UK_MAIN, None),
+            "plan": native_plan(&start(garrisoned_front()), UK_MAIN, None),
             "garrison_actions_applied": 1,
             "garrison_actions_refused": 0,
             "planner_error": null,
@@ -127,14 +127,21 @@ fn refused_garrison_action_is_counted() {
     assert_eq!(match_status(&mut bridge)["open_turn_steps"], steps);
 }
 
-/// The second theater is planned on the view of the first call, although the match has moved on.
+/// The second theater is planned on the view of the first call, although an order has changed what
+/// it would plan now.
 #[test]
 fn every_theater_of_a_turn_is_planned_on_the_first_view() {
     let mut bridge = small_war_match();
     plan_for(&mut bridge, UK_MAIN);
-    send_accepted(&mut bridge, &apply_request(&entrench("uk_north_1")));
+    let order = entrench("uk_north_1");
+    send_accepted(&mut bridge, &apply_request(&order));
     let second = plan_for(&mut bridge, UK_NORTH);
-    assert_eq!(second["plan"], native_plan(small_war(), UK_NORTH, None));
+
+    let mut engine = start(small_war());
+    let first_plan = native_plan(&engine, UK_NORTH, None);
+    engine.apply_action(&order).expect("fixture: a legal order");
+    assert_ne!(native_plan(&engine, UK_NORTH, None), first_plan);
+    assert_eq!(second["plan"], first_plan);
 }
 
 /// The one directive plan is made with the standing orders of the first call, which change the plan
@@ -147,16 +154,23 @@ fn prior_standing_orders_of_the_first_call_change_every_plan() {
     first_request["prior_standing_orders"] = json!(prior_orders);
     let first = answer(bridge.plan_theater_fallback(&first_request.to_string()));
     let second = plan_for(&mut bridge, UK_NORTH);
+    let engine = start(small_war());
     for (theater, fallback) in [(UK_MAIN, first), (UK_NORTH, second)] {
-        let bound_plan = native_plan(small_war(), theater, Some(&prior_orders));
-        assert_ne!(
-            bound_plan,
-            native_plan(small_war(), theater, None),
-            "{theater}"
-        );
+        let bound_plan = native_plan(&engine, theater, Some(&prior_orders));
+        assert_ne!(bound_plan, native_plan(&engine, theater, None), "{theater}");
         assert_eq!(fallback["plan"], bound_plan, "{theater}");
         assert_eq!(fallback["prior_standing_orders_used"], true, "{theater}");
     }
+}
+
+/// Standing orders that do not fit their type count as none.
+#[test]
+fn prior_standing_orders_that_do_not_fit_count_as_none() {
+    let mut request = british_request(UK_MAIN, 1);
+    request["prior_standing_orders"] = json!({ "turn": "one" });
+    let fallback = answer(small_war_match().plan_theater_fallback(&request.to_string()));
+    assert_eq!(fallback["prior_standing_orders_used"], false);
+    assert_eq!(fallback, plan_for(&mut small_war_match(), UK_MAIN));
 }
 
 /// Kept answers end with their turn: the next British turn is planned anew.
