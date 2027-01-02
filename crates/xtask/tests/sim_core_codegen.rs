@@ -10,7 +10,7 @@ use std::path::Path;
 
 use common::{
     TempDir, assert_strict_object_schemas_recursive, assert_ts_bundle_hygiene,
-    compute_expected_protocol_abi, snapshot_directory_hashes,
+    compute_expected_protocol_abi, snapshot_directory_hashes, ts_type_closure,
 };
 use serde_json::Value;
 use sim_core::{DomainEvent, MemoryEnvelope, RoleTopology, TurnAction};
@@ -81,7 +81,7 @@ const EXPECTED_TS_DTO_TYPES: &[&str] = &[
     "TurnAction",
 ];
 
-/// Unreferenced `scenario_schema` types that must remain excluded in Cut 2+ (`INV-7`).
+/// `scenario_schema` types that no root DTO of Cut 2 may reach (`INV-7`).
 const EXCLUDED_UNREFERENCED_TYPES: &[&str] = &["NavalShipClass"];
 
 /// All 15 exported domain slug newtypes required to emit `export type <Id> = string;`.
@@ -147,11 +147,11 @@ fn generate_in_memory_preserves_cut2_five_dto_transitive_closure() {
             .collect::<Vec<_>>()
     );
 
+    let cut2_types = ts_type_closure(&generated.files, EXPECTED_SCHEMA_FILES);
     for excluded_type in EXCLUDED_UNREFERENCED_TYPES {
-        let excluded_path = format!("ts/{excluded_type}.ts");
         assert!(
-            !generated.files.contains_key(&excluded_path),
-            "unreferenced Cut 1 type `{excluded_type}` must not be emitted in Cut 2"
+            !cut2_types.contains(*excluded_type),
+            "no Cut 2 root DTO may reach the Cut 1 type `{excluded_type}`"
         );
     }
 

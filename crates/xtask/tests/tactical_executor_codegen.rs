@@ -15,7 +15,7 @@ use std::process::Command;
 
 use common::{
     TempDir, assert_strict_object_schemas_recursive, assert_ts_bundle_hygiene,
-    compute_expected_protocol_abi, snapshot_directory_hashes,
+    compute_expected_protocol_abi, snapshot_directory_hashes, ts_type_closure,
 };
 use serde_json::Value;
 use tactical_executor::{
@@ -230,26 +230,27 @@ fn create_windows_junction(link_path: &Path, target_directory: &Path) -> Junctio
     JunctionGuard(link_path.to_path_buf())
 }
 
-/// Verifies `generate_in_memory()` emits the exact 21 root JSON Schemas, exact 128-type Cut 5 TS
-/// transitive closure, exact `index.ts` barrel exports, excludes `NavalShipClass`, and excludes
-/// `protocol_abi.rs` from `canonical_hash_inputs` (`G-1`, `INV-5`).
+/// Verifies `generate_in_memory()` emits the 21 root JSON Schemas of Cut 5, whose TS transitive
+/// closure is exactly 128 types, one `index.ts` export for every generated type and no other, and
+/// excludes `protocol_abi.rs` from `canonical_hash_inputs` (`G-1`, `INV-5`).
 #[test]
 fn generate_in_memory_emits_exact_twenty_one_root_dto_closure_and_excludes_rust_abi() {
     let generated = generate_in_memory().expect("in-memory codegen must succeed");
 
-    let mut expected_canonical_keys: BTreeSet<String> = EXPECTED_CUT5_SCHEMA_FILES
-        .iter()
-        .map(|path| (*path).to_owned())
-        .collect();
-    for type_name in EXPECTED_CUT5_TS_DTO_TYPES {
-        expected_canonical_keys.insert(format!("ts/{type_name}.ts"));
+    for schema_path in EXPECTED_CUT5_SCHEMA_FILES {
+        assert!(
+            generated.canonical_hash_inputs.contains_key(*schema_path),
+            "missing Cut 5 schema {schema_path}"
+        );
     }
-
-    let actual_canonical_keys: BTreeSet<String> =
-        generated.canonical_hash_inputs.keys().cloned().collect();
+    let expected_types: BTreeSet<String> = EXPECTED_CUT5_TS_DTO_TYPES
+        .iter()
+        .map(|type_name| (*type_name).to_owned())
+        .collect();
     assert_eq!(
-        actual_canonical_keys, expected_canonical_keys,
-        "canonical hash inputs must match exact Cut 5 21-root-DTO / 128-TS-type transitive closure"
+        ts_type_closure(&generated.files, EXPECTED_CUT5_SCHEMA_FILES),
+        expected_types,
+        "the 21 Cut 5 root DTOs must reach exactly their 128 TypeScript types"
     );
     assert!(
         !generated
@@ -258,7 +259,6 @@ fn generate_in_memory_emits_exact_twenty_one_root_dto_closure_and_excludes_rust_
             .any(|key| key.contains("protocol_abi")),
         "protocol_abi.ts and protocol_abi.rs must stay excluded from canonical_hash_inputs"
     );
-    assert!(!generated.files.contains_key("ts/NavalShipClass.ts"));
 
     assert_eq!(
         generated.protocol_abi_version,
@@ -267,8 +267,10 @@ fn generate_in_memory_emits_exact_twenty_one_root_dto_closure_and_excludes_rust_
 
     let index_source =
         std::str::from_utf8(&generated.files["ts/index.ts"]).expect("index.ts UTF-8");
-    let mut expected_index_lines: BTreeSet<String> = EXPECTED_CUT5_TS_DTO_TYPES
-        .iter()
+    let mut expected_index_lines: BTreeSet<String> = generated
+        .canonical_hash_inputs
+        .keys()
+        .filter_map(|path| path.strip_prefix("ts/")?.strip_suffix(".ts"))
         .map(|type_name| format!("export type {{ {type_name} }} from \"./{type_name}.js\";"))
         .collect();
     expected_index_lines

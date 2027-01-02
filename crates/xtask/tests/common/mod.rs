@@ -1,7 +1,7 @@
 //! Shared filesystem, SHA-256 snapshot, `PROTOCOL_ABI_VERSION` reference hashing, and RAII
 //! temporary directory helpers for `xtask` integration tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -204,4 +204,36 @@ pub fn assert_ts_bundle_hygiene(files: &BTreeMap<String, Vec<u8>>, expected_type
             }
         }
     }
+}
+
+/// Returns the names of the TypeScript types that the root DTOs behind `root_schema_paths` are made
+/// of, themselves included, by following the imports of the generated files. So a test can stay
+/// exact for the root DTOs of one cut when a later cut registers more.
+#[allow(dead_code)]
+pub fn ts_type_closure<P: AsRef<str>>(
+    files: &BTreeMap<String, Vec<u8>>,
+    root_schema_paths: &[P],
+) -> BTreeSet<String> {
+    let mut pending_types: Vec<String> = root_schema_paths
+        .iter()
+        .map(|path| {
+            let file_name = path.as_ref().trim_start_matches("schemas/");
+            file_name.trim_end_matches(".schema.json").to_owned()
+        })
+        .collect();
+    let mut reached_types = BTreeSet::new();
+    while let Some(type_name) = pending_types.pop() {
+        let ts_bytes = files
+            .get(&format!("ts/{type_name}.ts"))
+            .unwrap_or_else(|| panic!("ts/{type_name}.ts is not generated"));
+        let ts_source = std::str::from_utf8(ts_bytes).expect("TS file must be valid UTF-8");
+        if reached_types.insert(type_name) {
+            let imported_types = ts_source.lines().filter_map(|line| {
+                let (imported_type, _) = line.strip_prefix("import type { ")?.split_once(" }")?;
+                Some(imported_type.to_owned())
+            });
+            pending_types.extend(imported_types);
+        }
+    }
+    reached_types
 }

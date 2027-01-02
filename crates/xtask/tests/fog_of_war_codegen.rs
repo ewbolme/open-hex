@@ -11,7 +11,7 @@ use std::path::Path;
 
 use common::{
     TempDir, assert_strict_object_schemas_recursive, assert_ts_bundle_hygiene,
-    compute_expected_protocol_abi, snapshot_directory_hashes,
+    compute_expected_protocol_abi, snapshot_directory_hashes, ts_type_closure,
 };
 use fog_of_war::{
     CombatReport, CombatReportLog, FowView, ObserverView, RenderSlice, TheaterFowSlice,
@@ -175,8 +175,8 @@ fn generate_in_memory_preserves_cut3_twelve_dto_transitive_closure() {
     );
 
     assert!(
-        !generated.files.contains_key("ts/NavalShipClass.ts"),
-        "unreferenced NavalShipClass must remain excluded in Cut 3+"
+        !ts_type_closure(&generated.files, EXPECTED_CUT3_SCHEMA_FILES).contains("NavalShipClass"),
+        "no Cut 3 root DTO may reach NavalShipClass"
     );
 
     let index_source = std::str::from_utf8(
