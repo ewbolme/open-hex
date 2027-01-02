@@ -37,9 +37,9 @@ pub use dto::{
 };
 pub use error::{TacticalError, TacticalErrorCode};
 pub use executor::{DeterministicTacticalExecutor, TacticalExecutor};
-#[cfg(feature = "stdio-host")]
-pub use host::run_stdio_host;
 pub use host::{EngineFactory, EngineTransportHost, GroundSliceEngineFactory, NoEngineFactory};
+#[cfg(feature = "stdio-host")]
+pub use host::{JsonLineAnswer, run_json_lines_loop, run_stdio_host};
 pub use pathfinding::{SeaGoalMode, find_bounded_land_path, find_bounded_sea_path};
 pub use protocol_abi::PROTOCOL_ABI_VERSION;
 pub use stage2::compute_stage2a_delta_summary;
