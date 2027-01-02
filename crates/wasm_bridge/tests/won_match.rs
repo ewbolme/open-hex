@@ -7,15 +7,18 @@ mod common;
 
 use common::bridge::{
     BOTH_SIDES, answer, bridge_with_match, bridge_with_scenario, error_codes, failure,
-    failure_code, match_status, planner_request, send, send_accepted, state_hash,
+    failure_code, match_status, planner_request, render_request, save, send, send_accepted,
+    send_operations, state_hash, theater_request,
 };
-use common::executor_fixtures::uk_west_request;
-use common::orders::{apply_request, entrench, winning_answer};
+use common::orders::{apply_request, entrench, hold_theater_request, winning_answer};
 use common::protocol_fixtures::mid_turn_victory_bundle;
+use common::scenario::{MATCH_SEED, static_scenario};
 use common::sessions::{ended_unsealed_bridge, load_request};
 use common::staff::{dispatch_request, records_request};
+use match_protocol::MatchSession;
+use scenario_schema::ConditionExpr;
 use serde_json::{Value, json};
-use tactical_executor::FallbackPolicyMode;
+use sim_core::ScenarioBundle;
 use wasm_bridge::BridgeCore;
 
 /// Plays the order that wins the match inside the first turn.
@@ -28,12 +31,11 @@ fn won_match(local_sides: &[&str]) -> BridgeCore {
 
 /// Lists every envelope request that would change a match, for the British turn.
 fn changing_requests() -> [Value; 5] {
-    let plan_request = uk_west_request(1939, None, FallbackPolicyMode::Hold, None);
     [
         json!({ "op": "begin_stage2" }),
         json!({ "op": "finish_stage2" }),
         apply_request(&entrench("uk_infantry_1")),
-        json!({ "op": "execute_theater_plan", "request": plan_request }),
+        hold_theater_request(MATCH_SEED),
         json!({ "op": "end_turn" }),
     ]
 }
@@ -100,9 +102,7 @@ fn orders_after_the_end_are_answered_as_ended() {
 /// The local-side rule does not hide the end: the answer is the same on the host of the loser.
 #[test]
 fn orders_after_the_end_are_answered_as_ended_on_the_other_host_too() {
-    let save = won_match(BOTH_SIDES)
-        .save_match()
-        .expect("a sealed match is saved");
+    let save = save(&mut won_match(BOTH_SIDES));
     let mut bridge = bridge_with_scenario(&mid_turn_victory_bundle());
     answer(bridge.load_match(&save, &load_request(&["axis"]).to_string()));
     assert_orders_are_answered_as_ended(&mut bridge);
@@ -112,27 +112,92 @@ fn orders_after_the_end_are_answered_as_ended_on_the_other_host_too() {
 #[test]
 fn standard_ai_refuses_an_ended_match() {
     let mut bridge = won_match(BOTH_SIDES);
-    let mut request = planner_request("allies", "uk", 1);
+    let request = theater_request("allies", "uk", 1, "uk_theater_west");
     assert_eq!(
         failure_code(bridge.play_standard_ai_turn("{}")),
         "MATCH_ENDED"
     );
-    let strategic = bridge.plan_strategic_fallback(&request.to_string());
+    let strategic = bridge.plan_strategic_fallback(&planner_request("allies", "uk", 1).to_string());
     assert_eq!(failure_code(strategic), "MATCH_ENDED");
-    request["theater_command_id"] = json!("uk_theater_west");
     let theater = bridge.plan_theater_fallback(&request.to_string());
     assert_eq!(failure_code(theater), "MATCH_ENDED");
 }
 
-/// Once the match is sealed, each side's host may read the other side: the whole map, its records
-/// and its turns.
+/// Words of the German staff in [`match_won_in_the_second_round`].
+const GERMAN_DISPATCH: &str = "Hold the Rhine.";
+
+/// Plays a match in which the Allies win in the second round, after a German turn with a dispatch,
+/// and loads it on the host of the Allies. Returns the bridge and the save.
+fn match_won_in_the_second_round() -> (BridgeCore, Vec<u8>) {
+    let bundle = late_victory_bundle();
+    let mut bridge = bridge_with_match(&bundle, BOTH_SIDES);
+    send_operations(&mut bridge, &["end_turn", "end_turn"]);
+    let dispatch = dispatch_request("axis", "germany", GERMAN_DISPATCH).to_string();
+    assert!(bridge.record_staff_dispatch(&dispatch).is_ok());
+    send_operations(&mut bridge, &["end_turn"]);
+    send_accepted(&mut bridge, &winning_answer());
+    let sealed_save = save(&mut bridge);
+    let mut allied_host = bridge_with_scenario(&bundle);
+    answer(allied_host.load_match(&sealed_save, &load_request(&["allies"]).to_string()));
+    (allied_host, sealed_save)
+}
+
+/// Moves the decision that wins the match to the second round.
+fn late_victory_bundle() -> ScenarioBundle {
+    let mut bundle = mid_turn_victory_bundle();
+    for event in bundle.events.events.values_mut() {
+        event.condition = ConditionExpr::TurnAtLeast { turn: 2 };
+    }
+    bundle
+}
+
+/// Loads the save of [`match_won_in_the_second_round`] natively.
+fn native_match(sealed_save: &[u8]) -> MatchSession {
+    MatchSession::from_save_bytes(static_scenario(late_victory_bundle()), sealed_save)
+        .expect("fixture: a container of match_protocol")
+}
+
+/// Once the match is sealed, the host of one side may see everything without fog, as
+/// `match_protocol` shows it for the same save.
 #[test]
-fn sealed_match_opens_both_sides() {
-    let mut bridge = won_match(&["allies"]);
-    answer(bridge.get_observer_view("live"));
-    answer(bridge.get_staff_records(&records_request("live", "axis")));
-    let observer = json!({ "source": "live", "viewer": { "kind": "observer" } });
-    answer(bridge.get_render_data(&observer.to_string()));
+fn sealed_match_shows_the_view_without_fog() {
+    let (mut bridge, sealed_save) = match_won_in_the_second_round();
+    let native_view = native_match(&sealed_save).observer_view();
+    assert_eq!(
+        answer(bridge.get_observer_view("live")),
+        json!(native_view.expect("fixture: a view"))
+    );
+}
+
+/// The map without fog is the slice that `match_protocol` gives for the same save.
+#[test]
+fn sealed_match_shows_the_map_without_fog() {
+    let (mut bridge, sealed_save) = match_won_in_the_second_round();
+    let request = render_request("live", &json!({ "kind": "observer" })).to_string();
+    let render_data = answer(bridge.get_render_data(&request));
+    let map = serde_json::from_value(render_data["viewport"].clone()).expect("a rectangle");
+    let native_slice = native_match(&sealed_save).observer_render_slice(map);
+    let mut expected = json!(native_slice.expect("fixture: a slice"));
+    for bridge_field in ["view_epoch", "chunk_ids"] {
+        expected[bridge_field] = render_data[bridge_field].clone();
+    }
+    assert_eq!(render_data, expected);
+}
+
+/// The records of the other side can be read too.
+#[test]
+fn sealed_match_shows_the_records_of_the_other_side() {
+    let (mut bridge, _) = match_won_in_the_second_round();
+    let records = answer(bridge.get_staff_records(&records_request("live", "axis")));
+    assert_eq!(records["dispatches"][0]["summary_text"], GERMAN_DISPATCH);
+}
+
+/// The turns of the other side can be exported too.
+#[test]
+fn sealed_match_hands_out_the_turns_of_the_other_side() {
+    let (mut bridge, _) = match_won_in_the_second_round();
+    let german_turn = answer(bridge.export_turn_bundle(3));
+    assert_eq!(german_turn["header"]["active_side"], "axis");
 }
 
 /// A victory whose turn cannot be closed is still answered normally and shown as not sealed.
@@ -156,7 +221,7 @@ fn orders_after_an_unsealed_victory_are_answered_as_ended() {
 #[test]
 fn unsealed_match_keeps_the_sides_apart() {
     let mut bridge = ended_unsealed_bridge(&["allies"]);
-    let observer = json!({ "source": "live", "viewer": { "kind": "observer" } }).to_string();
+    let observer = render_request("live", &json!({ "kind": "observer" })).to_string();
     for error in [
         failure(bridge.get_observer_view("live")),
         failure(bridge.get_render_data(&observer)),
@@ -164,7 +229,7 @@ fn unsealed_match_keeps_the_sides_apart() {
         assert_eq!(error["code"], "FOW_ERROR");
         assert_eq!(error["fow_error_code"], "OBSERVER_NOT_ALLOWED");
     }
-    let enemy = json!({ "source": "live", "viewer": { "kind": "side", "side_id": "axis" } });
+    let enemy = render_request("live", &json!({ "kind": "side", "side_id": "axis" }));
     assert_eq!(
         failure_code(bridge.get_render_data(&enemy.to_string())),
         "SIDE_NOT_LOCAL"

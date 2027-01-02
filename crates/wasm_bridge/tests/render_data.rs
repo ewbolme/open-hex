@@ -6,8 +6,8 @@
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, MATCH_ID, answer, bridge_with_match, failure, failure_code, send, send_accepted,
-    send_operations, start_request,
+    BOTH_SIDES, MATCH_ID, answer, bridge_with_match, failure, failure_code, render_request, send,
+    send_accepted, send_operations, start_request,
 };
 use common::catalog::INFANTRY;
 use common::orders::{apply_request, entrench};
@@ -32,12 +32,24 @@ fn six_chunk_match() -> BridgeCore {
 
 /// Builds a request for the whole map as `side` sees it.
 fn side_request(side: &str) -> Value {
-    json!({ "source": "live", "viewer": { "kind": "side", "side_id": side } })
+    render_request("live", &json!({ "kind": "side", "side_id": side }))
 }
 
 /// Reads the whole map for the Allies without holding anything.
 fn whole_map(bridge: &mut BridgeCore) -> Value {
     answer(bridge.get_render_data(&side_request("allies").to_string()))
+}
+
+/// Builds a viewport from its smallest and its largest column and row.
+fn viewport([min_x, min_y, max_x, max_y]: [u16; 4]) -> Value {
+    json!({ "min_x": min_x, "min_y": min_y, "max_x": max_x, "max_y": max_y })
+}
+
+/// Reads the part of the map inside the viewport `corners` for the Allies.
+fn map_in(bridge: &mut BridgeCore, corners: [u16; 4]) -> Value {
+    let mut request = side_request("allies");
+    request["viewport"] = viewport(corners);
+    answer(bridge.get_render_data(&request.to_string()))
 }
 
 /// Builds a request for the whole map that holds the chunks which `received` brought.
@@ -99,15 +111,26 @@ fn viewport_limits_the_chunks_and_is_cut_to_the_map() {
         ),
         ("one hex", [39, 19, 39, 19], [39, 19, 39, 19], vec![5]),
     ];
-    let viewport = |[min_x, min_y, max_x, max_y]: [u16; 4]| json!({ "min_x": min_x, "min_y": min_y, "max_x": max_x, "max_y": max_y });
     let mut bridge = six_chunk_match();
     for (case, asked, cut, chunk_ids) in cases {
-        let mut request = side_request("allies");
-        request["viewport"] = viewport(asked);
-        let render_data = answer(bridge.get_render_data(&request.to_string()));
+        let render_data = map_in(&mut bridge, asked);
         assert_eq!(render_data["chunk_ids"], json!(chunk_ids), "{case}");
         assert_eq!(sent_chunks(&render_data), chunk_ids, "{case}");
         assert_eq!(render_data["viewport"], viewport(cut), "{case}");
+    }
+}
+
+/// A viewport that is inverted or lies off the map has no chunks, which is no error.
+#[test]
+fn viewport_without_a_hex_of_the_map_has_no_chunks() {
+    let mut bridge = six_chunk_match();
+    for (case, corners) in [
+        ("inverted", [16, 0, 15, 15]),
+        ("off the map", [40, 20, 50, 30]),
+    ] {
+        let render_data = map_in(&mut bridge, corners);
+        assert_eq!(render_data["chunk_ids"], json!([]), "{case}");
+        assert_eq!(render_data["chunks"], json!([]), "{case}");
     }
 }
 
@@ -167,7 +190,7 @@ fn map_of_a_side_that_is_not_local_is_refused() {
 /// The map without fog is refused while the match is running, though both sides are local.
 #[test]
 fn observer_map_of_a_running_match_is_refused() {
-    let request = json!({ "source": "live", "viewer": { "kind": "observer" } });
+    let request = render_request("live", &json!({ "kind": "observer" }));
     let error = failure(six_chunk_match().get_render_data(&request.to_string()));
     assert_eq!(error["code"], "FOW_ERROR");
     assert_eq!(error["fow_error_code"], "OBSERVER_NOT_ALLOWED");

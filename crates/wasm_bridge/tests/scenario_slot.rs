@@ -8,16 +8,21 @@ mod common;
 #[path = "../../scenario_schema/tests/common/mod.rs"]
 mod packs;
 
+use std::collections::BTreeMap;
+
 use common::bridge::{
     BOTH_SIDES, answer, archive_of, bridge_with_match, bridge_with_scenario, failure, failure_code,
     match_status, send_accepted, state_hash,
 };
-use common::catalog::INFANTRY;
+use common::catalog::{DESTROYER, FIGHTER, INFANTRY};
 use common::orders::winning_answer;
 use common::protocol_fixtures::mid_turn_victory_bundle;
-use common::scenario::small_war;
+use common::scenario::{materials, small_war};
+use common::sessions::small_war_match;
 use packs::{Format, PackFixture};
+use scenario_schema::load_from_zip_bytes;
 use serde_json::{Value, json};
+use sim_core::{ScenarioBundle, UnitTypeId};
 use wasm_bridge::BridgeCore;
 
 /// Largest whole number that JavaScript holds exactly.
@@ -127,20 +132,63 @@ fn damaged_pack_file_is_refused_with_the_error_of_the_loader() {
     );
 }
 
-/// A unit that costs more than JavaScript can count exactly makes the pack unusable here, though
-/// the loader accepts it; the largest exact number is still accepted.
+/// Puts a number into one figure of the small war that the scenario reference hands out.
+type SetFigure = fn(&mut ScenarioBundle, i64);
+
+/// One figure of every kind and of every unit domain that the scenario reference hands out, each of
+/// which the loader accepts at any size.
+const REFERENCE_FIGURES: [(&str, SetFigure); 7] = [
+    ("ic_cost of a ground unit", |bundle, number| {
+        unit_type(&mut bundle.unit_types.ground, INFANTRY).ic_cost = number;
+    }),
+    ("ic_cost of a ship", |bundle, number| {
+        unit_type(&mut bundle.unit_types.naval, DESTROYER).ic_cost = number;
+    }),
+    ("ic_cost of a wing", |bundle, number| {
+        unit_type(&mut bundle.unit_types.air, FIGHTER).ic_cost = number;
+    }),
+    ("manpower_cost of a ship", |bundle, number| {
+        unit_type(&mut bundle.unit_types.naval, DESTROYER).manpower_cost = number;
+    }),
+    ("material_costs of a wing", |bundle, number| {
+        unit_type(&mut bundle.unit_types.air, FIGHTER).material_costs =
+            materials(&[("coal", number)]);
+    }),
+    ("refit_material_costs of a ground unit", |bundle, number| {
+        unit_type(&mut bundle.unit_types.ground, INFANTRY).refit_material_costs =
+            materials(&[("coal", number)]);
+    }),
+    ("tier_costs_ic of a tech track", |bundle, number| {
+        let track = bundle.tech.tracks.get_mut("engines");
+        track.expect("fixture: the track exists").tier_costs_ic[0] = number;
+    }),
+];
+
+/// Returns the definition of the unit type `name`.
+fn unit_type<'a, Definition>(
+    definitions: &'a mut BTreeMap<UnitTypeId, Definition>,
+    name: &str,
+) -> &'a mut Definition {
+    definitions.get_mut(name).expect("fixture: the type exists")
+}
+
+/// A figure that JavaScript cannot count exactly makes the pack unusable here, though the loader
+/// accepts it; the largest exact number is still accepted.
 #[test]
 fn figure_outside_the_safe_range_of_javascript_is_refused() {
-    let mut bundle = small_war();
-    let mut load_with_cost = |cost| {
-        let infantry = bundle.unit_types.ground.get_mut(INFANTRY);
-        infantry.expect("fixture: infantry").ic_cost = cost;
-        BridgeCore::new().load_scenario(&archive_of(&bundle))
-    };
-    answer(load_with_cost(MAX_SAFE_INTEGER));
-    let error = failure(load_with_cost(MAX_SAFE_INTEGER + 1));
-    assert_eq!(error["code"], "SCENARIO_LOAD_FAILED");
-    assert_eq!(error["scenario_error"], Value::Null);
+    for (figure, set_figure) in REFERENCE_FIGURES {
+        let archive_with = |number| {
+            let mut bundle = small_war();
+            set_figure(&mut bundle, number);
+            archive_of(&bundle)
+        };
+        answer(BridgeCore::new().load_scenario(&archive_with(MAX_SAFE_INTEGER)));
+        let unsafe_archive = archive_with(MAX_SAFE_INTEGER + 1);
+        assert!(load_from_zip_bytes(&unsafe_archive).is_ok(), "{figure}");
+        let error = failure(BridgeCore::new().load_scenario(&unsafe_archive));
+        assert_eq!(error["code"], "SCENARIO_LOAD_FAILED", "{figure}");
+        assert_eq!(error["scenario_error"], Value::Null, "{figure}");
+    }
 }
 
 /// A scenario that is loaded successfully empties the match slot and the replay slot.
@@ -158,7 +206,7 @@ fn loading_a_scenario_closes_the_match_and_the_replay() {
 /// An archive that is refused leaves the loaded scenario and the live match as they were.
 #[test]
 fn refused_archive_keeps_the_scenario_and_the_match() {
-    let mut bridge = bridge_with_match(&small_war(), BOTH_SIDES);
+    let mut bridge = small_war_match();
     let before = (
         answer(bridge.get_scenario_summary()),
         match_status(&mut bridge),

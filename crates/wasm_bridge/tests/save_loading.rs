@@ -6,27 +6,24 @@
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, MATCH_SEED_HEX, answer, bridge_with_match, bridge_with_scenario, failure,
-    failure_code, match_status, send_accepted, send_operations, state_hash,
+    BOTH_SIDES, MATCH_SEED_HEX, answer, bridge_with_scenario, failure, failure_code, match_status,
+    save, send_accepted, send_operations, state_hash,
 };
 use common::orders::{apply_request, assemble_task_force, entrench};
 use common::protocol_fixtures::{multi_domain_bundle, sandbox_bundle};
 use common::save_files::{DRAFT_OFFSET, join_save, split_save};
-use common::scenario::small_war;
-use common::sessions::{load_request, save_with_changed_world, use_up_force_identifiers};
+use common::sessions::{
+    THREE_TURNS, load_request, sandbox_match, save_with_changed_world, small_war_match,
+    use_up_force_identifiers,
+};
 use common::staff::{dispatch_request, records_request};
 use serde_json::{Value, json};
 use sim_core::TurnAction;
 use wasm_bridge::BridgeCore;
 
-/// Saves the match of `bridge`.
-fn save(bridge: &mut BridgeCore) -> Vec<u8> {
-    bridge.save_match().expect("the match is saved")
-}
-
 /// Starts a sandbox match, gives one British order and stores one dispatch.
 fn bridge_with_an_open_turn() -> BridgeCore {
-    let mut bridge = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut bridge = sandbox_match();
     send_accepted(&mut bridge, &apply_request(&entrench("uk_infantry_1")));
     let request = dispatch_request("allies", "uk", "Dig in.").to_string();
     assert!(bridge.record_staff_dispatch(&request).is_ok());
@@ -98,7 +95,7 @@ fn dispatch_of_the_open_turn_comes_back() {
 /// A save without a draft is loaded as it is; asking to leave a draft out means nothing for it.
 #[test]
 fn save_at_a_boundary_has_no_draft_to_discard() {
-    let mut saved = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut saved = sandbox_match();
     send_operations(&mut saved, &["end_turn"]);
     let (_, report) = load(&save(&mut saved), &discarding_request());
     assert_eq!(report["draft_discarded"], false);
@@ -237,19 +234,22 @@ fn draft_of_a_side_that_is_not_local_is_refused_unless_discarded() {
     assert_eq!(report["status"]["local_sides"], json!(["axis"]));
 }
 
-/// A draft that breaks the engine is refused, and the match loads without it.
+/// A draft that breaks the engine is refused and leaves the open match alone; the match loads without
+/// it.
 #[test]
 fn draft_that_breaks_the_engine_is_refused_unless_discarded() {
     let bundle = multi_domain_bundle();
-    let container = save_with_changed_world(&bundle, 3, use_up_force_identifiers);
+    let container = save_with_changed_world(&bundle, &THREE_TURNS, use_up_force_identifiers);
     let mut bridge = bridge_with_scenario(&bundle);
     answer(bridge.load_match(&container, &load_request(BOTH_SIDES).to_string()));
     send_operations(&mut bridge, &["begin_stage2", "finish_stage2"]);
     let (mut draft, container) = split_save(&save(&mut bridge));
     draft["steps"] = json!([step(&assemble_task_force())]);
     let file = join_save(&draft, &container);
+    let before = (match_status(&mut bridge), state_hash(&mut bridge));
     let refusal = bridge.load_match(&file, &load_request(BOTH_SIDES).to_string());
     assert_eq!(failure_code(refusal), "SAVE_FORMAT_INVALID");
+    assert_eq!((match_status(&mut bridge), state_hash(&mut bridge)), before);
     answer(bridge.load_match(&file, &discarding_request()));
 }
 
@@ -291,7 +291,7 @@ fn match_with_an_identifier_of_the_default_form_needs_every_side() {
 /// A save of another scenario is refused with the code of `match_protocol`.
 #[test]
 fn save_of_another_scenario_is_refused() {
-    let file = save(&mut bridge_with_match(&small_war(), BOTH_SIDES));
+    let file = save(&mut small_war_match());
     let mut bridge = bridge_with_scenario(&sandbox_bundle());
     let error = failure(bridge.load_match(&file, &load_request(BOTH_SIDES).to_string()));
     assert_eq!(error["code"], "MATCH_PROTOCOL_ERROR");

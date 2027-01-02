@@ -5,11 +5,12 @@
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, MATCH_ID, MATCH_SEED_HEX, answer, bridge_with_match, bridge_with_scenario, failure,
-    failure_code, match_status, send_operations, start_request, state_hash,
+    BOTH_SIDES, MATCH_ID, MATCH_SEED_HEX, answer, bridge_with_scenario, failure, failure_code,
+    match_status, send_operations, start_request, state_hash,
 };
 use common::protocol_fixtures::sandbox_bundle;
-use common::scenario::small_war;
+use common::scenario::{overflowing_economy, small_war};
+use common::sessions::{sandbox_match, small_war_match};
 use serde_json::{Value, json};
 
 /// Builds a valid start request and puts `value` into its field `field`.
@@ -47,7 +48,7 @@ fn starting_a_match_answers_with_its_status() {
 /// Inside the strategic stage the engine gives no victory points; the steps taken are counted.
 #[test]
 fn status_in_the_strategic_stage_counts_the_step_and_has_no_victory_points() {
-    let mut bridge = bridge_with_match(&small_war(), BOTH_SIDES);
+    let mut bridge = small_war_match();
     send_operations(&mut bridge, &["begin_stage2"]);
     let status = match_status(&mut bridge);
     assert_eq!(status["stage"], "stage2_strategic");
@@ -116,10 +117,21 @@ fn match_identifier_refused_by_match_protocol_passes_its_code() {
     }
 }
 
+/// A scenario that loads and whose economy breaks the engine at once has no match; the refusal
+/// passes the code of `match_protocol`.
+#[test]
+fn start_on_an_unplayable_scenario_is_refused() {
+    let mut bridge = bridge_with_scenario(&overflowing_economy("uk"));
+    let error = failure(bridge.start_match(&start_request(BOTH_SIDES).to_string()));
+    assert_eq!(error["code"], "MATCH_PROTOCOL_ERROR");
+    assert_eq!(error["match_protocol_error_code"], "ENGINE_ERROR");
+    assert_eq!(failure_code(bridge.get_match_status()), "MATCH_NOT_OPEN");
+}
+
 /// A start that fails leaves the match that is open as it was.
 #[test]
 fn refused_start_keeps_the_open_match() {
-    let mut bridge = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut bridge = sandbox_match();
     send_operations(&mut bridge, &["begin_stage2"]);
     let before = (match_status(&mut bridge), state_hash(&mut bridge));
     let _ = failure(bridge.start_match(&start_request_with("match_id", json!("has a space"))));
@@ -129,7 +141,7 @@ fn refused_start_keeps_the_open_match() {
 /// A new match replaces the open one and takes the next view epoch.
 #[test]
 fn second_start_replaces_the_match_in_a_new_view_epoch() {
-    let mut bridge = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut bridge = sandbox_match();
     send_operations(&mut bridge, &["end_turn"]);
     let status = answer(bridge.start_match(&start_request_with("match_id", json!("second"))));
     assert_eq!(

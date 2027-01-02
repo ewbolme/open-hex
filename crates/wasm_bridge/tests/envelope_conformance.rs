@@ -6,19 +6,18 @@
 mod common;
 
 use common::bridge::{BOTH_SIDES, bridge_with_match, send};
-use common::executor_fixtures::uk_west_request;
-use common::orders::{apply_request, entrench, winning_answer};
+use common::orders::{
+    apply_request, capture_request, entrench, hold_theater_request, winning_answer,
+};
 use common::protocol_fixtures::{
     mid_turn_victory_bundle, multi_domain_bundle, multi_domain_three_turns,
 };
+use common::scenario::MATCH_SEED;
 use match_protocol::ProtocolReplayStep;
 use serde_json::{Value, json};
 use sim_core::ScenarioBundle;
-use tactical_executor::{EngineTransportHost, FallbackPolicyMode, MatchSeedHex};
+use tactical_executor::{EngineTransportHost, MatchSeedHex};
 use turn_engine::TurnEngine;
-
-/// Seed of both engines, equal to [`common::bridge::MATCH_SEED_HEX`].
-const MATCH_SEED: u64 = 1939;
 
 /// Sends `script` to the bridge and to the shared host and asserts equal answers. The text of an
 /// error message is left out, because the bridge may word its own refusals.
@@ -83,12 +82,6 @@ fn reads() -> Vec<Value> {
     ]
 }
 
-/// Builds the request that lets the executor hold the British theater without a plan.
-fn hold_request(match_seed: u64) -> Value {
-    let request = uk_west_request(match_seed, None, FallbackPolicyMode::Hold, None);
-    json!({ "op": "execute_theater_plan", "request": request })
-}
-
 /// A British turn with orders in both stages, with every read before, between and after them.
 #[test]
 fn answers_of_a_whole_turn_equal_those_of_the_shared_host() {
@@ -104,6 +97,16 @@ fn answers_of_a_whole_turn_equal_those_of_the_shared_host() {
     assert_equal_answers(&multi_domain_bundle(), &script);
 }
 
+/// A theater plan that moves a unit gets the same answer and leads to the same state.
+#[test]
+fn answers_to_a_theater_plan_equal_those_of_the_shared_host() {
+    let script = [
+        capture_request(MATCH_SEED),
+        json!({ "op": "get_state_summary" }),
+    ];
+    assert_equal_answers(&multi_domain_bundle(), &script);
+}
+
 /// Requests that the engine or the executor refuses get the same codes.
 #[test]
 fn refusals_equal_those_of_the_shared_host() {
@@ -112,11 +115,11 @@ fn refusals_equal_those_of_the_shared_host() {
         json!({ "op": "begin_stage2" }),
         json!({ "op": "begin_stage2" }),
         json!({ "op": "end_turn" }),
-        hold_request(MATCH_SEED),
+        hold_theater_request(MATCH_SEED),
         apply_request(&entrench("uk_infantry_1")),
         json!({ "op": "finish_stage2" }),
-        hold_request(MATCH_SEED + 1),
-        hold_request(MATCH_SEED),
+        hold_theater_request(MATCH_SEED + 1),
+        hold_theater_request(MATCH_SEED),
         apply_request(&entrench("germany_infantry_1")),
         json!({ "op": "get_theater_fow_slice", "major_power_id": "uk", "theater_command_id": "nowhere" }),
     ];
@@ -131,7 +134,7 @@ fn answers_after_a_victory_equal_those_of_the_shared_host() {
         json!({ "op": "begin_stage2" }),
         json!({ "op": "finish_stage2" }),
         apply_request(&entrench("uk_infantry_1")),
-        hold_request(MATCH_SEED),
+        hold_theater_request(MATCH_SEED),
         json!({ "op": "end_turn" }),
         json!({ "op": "get_state_summary" }),
         json!({ "op": "get_turn_logs" }),

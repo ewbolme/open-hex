@@ -13,13 +13,16 @@ use common::executor_fixtures::bundle_to_pack_files;
 use common::executor_fixtures::native_fs::{TempTestDir, write_pack_files_to_dir};
 use common::orders::winning_answer;
 use common::protocol_fixtures::mid_turn_victory_bundle;
-use common::scenario::overflowing_economy;
+use common::scenario::{overflowing_economy, small_war};
 use serde_json::{Value, json};
 use sim_core::ScenarioBundle;
-use tactical_executor::PROTOCOL_ABI_VERSION;
+use tactical_executor::{MAX_STDIO_LINE_BYTES, PROTOCOL_ABI_VERSION};
+
+/// Line that asks for the version.
+const VERSION_REQUEST: &[u8] = b"{\"op\":\"abi_version\"}\n";
 
 /// Runs the program with `arguments`, writes `input` to it, closes its input and waits for its end.
-fn run_program(arguments: &[&str], input: &str) -> Output {
+fn run_program(arguments: &[&str], input: &[u8]) -> Output {
     let mut program = Command::new(env!("CARGO_BIN_EXE_open-hex-match-host"))
         .args(arguments)
         .stdin(Stdio::piped())
@@ -29,7 +32,7 @@ fn run_program(arguments: &[&str], input: &str) -> Output {
         .expect("the program starts");
     let mut program_input = program.stdin.take().expect("a piped input");
     // The program may end before it has read everything; its exit code tells what happened.
-    let _ = program_input.write_all(input.as_bytes());
+    let _ = program_input.write_all(input);
     drop(program_input);
     program.wait_with_output().expect("the program ends")
 }
@@ -66,7 +69,7 @@ fn short_script_is_answered_line_by_line_until_shutdown() {
     let shutdown = json!({ "op": "shutdown" });
     let winning_order = winning_answer();
     let script = format!("{init_request}\n\n{winning_order}\n{end_turn}\n{shutdown}\n{end_turn}\n");
-    let output = run_program(&[], &script);
+    let output = run_program(&[], script.as_bytes());
     let answers = answers(&output);
     let kinds: Vec<&Value> = answers.iter().map(|answer| &answer["kind"]).collect();
     assert_eq!(
@@ -87,7 +90,7 @@ fn short_script_is_answered_line_by_line_until_shutdown() {
 /// The end of the input ends the program without an error.
 #[test]
 fn end_of_the_input_ends_the_program_cleanly() {
-    let output = run_program(&[], "{\"op\":\"abi_version\"}\n");
+    let output = run_program(&[], VERSION_REQUEST);
     let expected = json!({ "kind": "abi_version", "abi_version": PROTOCOL_ABI_VERSION });
     assert_eq!(answers(&output), [expected]);
     assert_eq!(output.status.code(), Some(0));
@@ -96,7 +99,7 @@ fn end_of_the_input_ends_the_program_cleanly() {
 /// The version can be asked for without a request.
 #[test]
 fn version_argument_prints_the_version() {
-    let output = run_program(&["--abi-version"], "");
+    let output = run_program(&["--abi-version"], b"");
     assert_eq!(
         output.stdout,
         format!("{PROTOCOL_ABI_VERSION}\n").into_bytes()
@@ -107,16 +110,58 @@ fn version_argument_prints_the_version() {
 /// Arguments that the program does not know end it with code 2 before it reads anything.
 #[test]
 fn unknown_argument_ends_the_program_with_code_2() {
-    let output = run_program(&["--no-such-option"], "{\"op\":\"abi_version\"}\n");
+    let output = run_program(&["--no-such-option"], VERSION_REQUEST);
     assert!(output.stdout.is_empty());
     assert_eq!(output.status.code(), Some(2));
 }
 
-/// A turn that an engine fault has cost is told in one line on standard error.
+/// A line that cannot be a request is refused alone: the line after it is answered.
+#[test]
+fn unreadable_line_is_refused_and_the_next_one_answered() {
+    let cases = [
+        ("no UTF-8", vec![0xFF], "INVALID_REQUEST"),
+        (
+            "over the limit",
+            vec![b'x'; MAX_STDIO_LINE_BYTES + 1],
+            "FRAMING_LIMIT_EXCEEDED",
+        ),
+    ];
+    for (case, line, expected_code) in cases {
+        let output = run_program(&[], &[&line, &b"\n"[..], VERSION_REQUEST].concat());
+        let answers = answers(&output);
+        assert_eq!(answers.len(), 2, "{case}");
+        assert_eq!(error_codes(&answers[0])[0], expected_code, "{case}");
+        assert_eq!(answers[1]["kind"], "abi_version", "{case}");
+    }
+}
+
+/// Starts a match on `bundle`, ends its first turn and lets the program end by itself.
+fn run_first_turn(bundle: &ScenarioBundle) -> Output {
+    let (_directory, init_request) = pack_and_init_request(bundle);
+    let script = format!("{init_request}\n{{\"op\":\"end_turn\"}}\n");
+    run_program(&[], script.as_bytes())
+}
+
+/// A turn that an engine fault has cost is refused and told in one line on standard error; the
+/// program goes on to its normal end.
 #[test]
 fn discarded_turn_is_told_on_standard_error() {
-    let (_directory, init_request) = pack_and_init_request(&overflowing_economy("germany"));
-    let output = run_program(&[], &format!("{init_request}\n{{\"op\":\"end_turn\"}}\n"));
+    let output = run_first_turn(&overflowing_economy("germany"));
+    let answers = answers(&output);
+    assert_eq!(answers.len(), 2);
+    assert_eq!(answers[0]["kind"], "state_summary");
+    assert_eq!(error_codes(&answers[1])[0], "ENGINE_ERROR");
+    assert_eq!(output.status.code(), Some(0));
     let error_text = String::from_utf8(output.stderr).expect("the text is UTF-8");
     assert_eq!(error_text.lines().count(), 1, "{error_text}");
+}
+
+/// A turn that ends normally writes nothing to standard error.
+#[test]
+fn ended_turn_leaves_standard_error_empty() {
+    let output = run_first_turn(&small_war());
+    let answers = answers(&output);
+    assert_eq!(answers.len(), 2);
+    assert_eq!(answers[1]["kind"], "turn_ended");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }

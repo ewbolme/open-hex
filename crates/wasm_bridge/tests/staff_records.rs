@@ -6,12 +6,12 @@
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, answer, bridge_with_match, bridge_with_scenario, failure, failure_code,
+    BOTH_SIDES, answer, bridge_with_match, bridge_with_scenario, failure, failure_code, save,
     send_accepted, send_operations,
 };
 use common::orders::winning_answer;
 use common::protocol_fixtures::{make_memory_envelope, mid_turn_victory_bundle, sandbox_bundle};
-use common::sessions::load_request;
+use common::sessions::{load_request, sandbox_match};
 use common::staff::{dispatch_request, records_request};
 use serde_json::{Value, json};
 use sim_core::MemoryBankKind;
@@ -19,11 +19,6 @@ use wasm_bridge::BridgeCore;
 
 /// Most bytes of a dispatch text that `match_protocol` stores.
 const MAX_SUMMARY_BYTES: usize = 2_048;
-
-/// Starts a match on the sandbox in which both sides are local.
-fn sandbox_match() -> BridgeCore {
-    bridge_with_match(&sandbox_bundle(), BOTH_SIDES)
-}
 
 /// Stores one dispatch of an allied power.
 fn record(bridge: &mut BridgeCore, power: &str, summary_text: &str) {
@@ -189,7 +184,7 @@ fn staff_records_survive_a_save_and_a_load() {
             .is_ok()
     );
     send_operations(&mut saved, &["end_turn"]);
-    let file = saved.save_match().expect("the match is saved");
+    let file = save(&mut saved);
     let mut loaded = bridge_with_scenario(&sandbox_bundle());
     answer(loaded.load_match(&file, &load_request(BOTH_SIDES).to_string()));
     assert_eq!(allied_records(&mut loaded), allied_records(&mut saved));

@@ -11,9 +11,11 @@ use common::bridge::{
 };
 use common::executor_fixtures::encode_base64;
 use common::orders::winning_answer;
-use common::protocol_fixtures::{mid_turn_victory_bundle, sandbox_bundle};
+use common::protocol_fixtures::mid_turn_victory_bundle;
 use common::scenario::{overflowing_economy, small_war};
+use common::sessions::sandbox_match;
 use serde_json::{Value, json};
+use tactical_executor::MAX_OPENHEX_BASE64_DECODED_BYTES;
 use wasm_bridge::BridgeCore;
 
 /// Builds an `init_match` request for the given source.
@@ -70,37 +72,45 @@ fn refused_init_match_changes_nothing() {
     let unplayable = archive_source(&archive_of(&overflowing_economy("uk")));
     let directory = json!({ "kind": "directory_path", "path": "scenarios/europe_atlantic" });
     let no_base64 = json!({ "kind": "open_hex_archive_base64", "openhex_base64": "*" });
+    let largest = vec![b'x'; MAX_OPENHEX_BASE64_DECODED_BYTES];
+    let too_large = vec![b'x'; MAX_OPENHEX_BASE64_DECODED_BYTES + 1];
     let cases = [
-        ("other version", other_version, Some("ABI_MISMATCH")),
+        ("other version", other_version, "ABI_MISMATCH"),
         (
             "directory",
             init_request(directory),
-            Some("UNSUPPORTED_OPERATION"),
+            "UNSUPPORTED_OPERATION",
         ),
-        (
-            "no base64",
-            init_request(no_base64),
-            Some("SCENARIO_LOAD_FAILED"),
-        ),
+        ("no base64", init_request(no_base64), "SCENARIO_LOAD_FAILED"),
         (
             "no archive",
             init_request(archive_source(b"text")),
-            Some("SCENARIO_LOAD_FAILED"),
+            "SCENARIO_LOAD_FAILED",
         ),
-        ("match cannot start", init_request(unplayable), None),
+        (
+            "no archive, of the largest size",
+            init_request(archive_source(&largest)),
+            "SCENARIO_LOAD_FAILED",
+        ),
+        (
+            "one byte over the limit",
+            init_request(archive_source(&too_large)),
+            "FRAMING_LIMIT_EXCEEDED",
+        ),
+        (
+            "match cannot start",
+            init_request(unplayable),
+            "ENGINE_ERROR",
+        ),
     ];
-    let mut bridge = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut bridge = sandbox_match();
     let before = (
         answer(bridge.get_scenario_summary()),
         match_status(&mut bridge),
     );
     for (case, request, expected_code) in cases {
         let response = send(&mut bridge, &request);
-        let [code, ..] = error_codes(&response);
-        assert!(
-            expected_code.is_none_or(|expected| code == expected),
-            "{case}: {code}"
-        );
+        assert_eq!(error_codes(&response)[0], expected_code, "{case}");
         let after = (
             answer(bridge.get_scenario_summary()),
             match_status(&mut bridge),

@@ -7,13 +7,13 @@ mod common;
 
 use common::bridge::{
     BOTH_SIDES, MATCH_ID, MATCH_SEED_HEX, answer, bridge_with_match, bridge_with_scenario,
-    failure_code, match_status, send_accepted, send_operations, state_hash,
+    failure_code, match_status, save, send_accepted, send_operations, state_hash,
 };
 use common::executor_fixtures::encode_base64;
 use common::orders::{apply_request, entrench, winning_answer};
 use common::protocol_fixtures::{make_memory_envelope, mid_turn_victory_bundle, sandbox_bundle};
 use common::save_files::split_save;
-use common::sessions::load_request;
+use common::sessions::{load_request, sandbox_match};
 use common::staff::dispatch_request;
 use match_protocol::{MatchSession, PROTOCOL_VERSION};
 use serde_json::{Value, json};
@@ -23,16 +23,6 @@ use wasm_bridge::{BridgeCore, BridgeError};
 
 /// Largest save file that the bridge writes or reads.
 const MAX_SAVE_FILE_BYTES: usize = 16 * 1024 * 1024;
-
-/// Starts a match on the sandbox in which both sides are local.
-fn sandbox_match() -> BridgeCore {
-    bridge_with_match(&sandbox_bundle(), BOTH_SIDES)
-}
-
-/// Saves the match of `bridge`.
-fn save(bridge: &mut BridgeCore) -> Vec<u8> {
-    bridge.save_match().expect("the match is saved")
-}
 
 /// Loads a container natively with `match_protocol`, as another host would.
 fn native_session(container: &[u8]) -> MatchSession {

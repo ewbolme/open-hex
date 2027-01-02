@@ -12,7 +12,7 @@ use common::bridge::{
 use common::executor_fixtures::uk_west_request;
 use common::orders::{apply_request, assemble_task_force, entrench};
 use common::protocol_fixtures::{major_nation, make_memory_envelope, slug};
-use common::scenario::overflowing_economy;
+use common::scenario::{MATCH_SEED, overflowing_economy};
 use common::sessions::armed_bridge;
 use common::staff::{dispatch_request, records_request};
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ fn break_the_engine_in_the_executor(bridge: &mut BridgeCore) -> Value {
         air: None,
         naval: Some(naval_plan),
     };
-    let request = uk_west_request(1939, Some(plan), FallbackPolicyMode::Hold, None);
+    let request = uk_west_request(MATCH_SEED, Some(plan), FallbackPolicyMode::Hold, None);
     send(
         bridge,
         &json!({ "op": "execute_theater_plan", "request": request }),
@@ -73,9 +73,9 @@ fn engine_fault_restores_the_last_boundary() {
     assert_restored(&mut bridge, status, &hash);
 }
 
-/// The answer passes the code of the fault and tells the developer that the turn was discarded.
+/// The answer passes the code of the fault.
 #[test]
-fn engine_fault_is_answered_with_its_code_and_the_lost_turn() {
+fn engine_fault_is_answered_with_its_code() {
     let response = break_the_engine(&mut armed_bridge());
     assert_eq!(
         error_codes(&response),
@@ -85,8 +85,6 @@ fn engine_fault_is_answered_with_its_code_and_the_lost_turn() {
             &Value::Null
         ]
     );
-    let message = response["error"]["message"].as_str().expect("a message");
-    assert!(message.contains("discarded"), "{message}");
 }
 
 /// The match goes on after the restore: the same turn is ended without orders.

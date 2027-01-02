@@ -7,7 +7,7 @@ mod common;
 
 use common::bridge::{
     BOTH_SIDES, MATCH_ID, answer, bridge_with_match, bridge_with_scenario, failure, failure_code,
-    match_status, send_operations, state_hash,
+    match_status, render_request, save, send_operations, state_hash,
 };
 use common::protocol_fixtures::tiny_two_power_bundle;
 use serde_json::{Value, json};
@@ -128,7 +128,7 @@ fn unfinished_match_is_not_replayed() {
         "REPLAY_NOT_FINISHED"
     );
     for operation in ["begin_stage2", "finish_stage2"] {
-        let save = bridge.save_match().expect("the match is saved");
+        let save = save(&mut bridge);
         let refusal = bridge.open_replay_from_save(&save);
         assert_eq!(failure_code(refusal), "REPLAY_NOT_FINISHED");
         send_operations(&mut bridge, &[operation]);
@@ -139,7 +139,7 @@ fn unfinished_match_is_not_replayed() {
 #[test]
 fn replay_of_a_save_needs_no_live_match() {
     let (mut finished, state_hashes) = finished_match();
-    let save = finished.save_match().expect("the match is saved");
+    let save = save(&mut finished);
     let mut bridge = bridge_with_scenario(&tiny_two_power_bundle(2));
     let status = answer(bridge.open_replay_from_save(&save));
     assert_eq!(status["latest_turn_seq"], TURNS);
@@ -182,7 +182,7 @@ fn render_data_of_a_replay_carries_its_own_epoch() {
         json!({ "kind": "observer" }),
     ];
     for viewer in viewers {
-        let request = json!({ "source": "replay", "viewer": viewer });
+        let request = render_request("replay", &viewer);
         let render_data = answer(bridge.get_render_data(&request.to_string()));
         assert_eq!(render_data["view_epoch"], 2, "{request}");
         assert_eq!(

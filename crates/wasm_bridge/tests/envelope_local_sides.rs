@@ -6,18 +6,17 @@
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, bridge_with_match, error_codes, match_status, send, send_accepted, state_hash,
+    bridge_with_match, error_codes, match_status, send, send_accepted, state_hash,
 };
-use common::executor_fixtures::uk_west_request;
-use common::orders::{apply_request, entrench};
+use common::orders::{apply_request, entrench, hold_theater_request};
 use common::protocol_fixtures::sandbox_bundle;
+use common::scenario::MATCH_SEED;
+use common::sessions::sandbox_match;
 use serde_json::{Value, json};
-use tactical_executor::FallbackPolicyMode;
 
 /// Builds every envelope request that changes the match or reads the active side's private data,
 /// for the British turn that opens a sandbox match.
 fn requests_for_the_active_side() -> Vec<Value> {
-    let plan_request = uk_west_request(1939, None, FallbackPolicyMode::Hold, None);
     vec![
         json!({ "op": "get_fow_view" }),
         json!({
@@ -31,7 +30,7 @@ fn requests_for_the_active_side() -> Vec<Value> {
         json!({ "op": "begin_stage2" }),
         json!({ "op": "finish_stage2" }),
         apply_request(&entrench("uk_infantry_1")),
-        json!({ "op": "execute_theater_plan", "request": plan_request }),
+        hold_theater_request(MATCH_SEED),
         json!({ "op": "end_turn" }),
     ]
 }
@@ -105,7 +104,7 @@ fn shutdown_is_accepted_while_the_active_side_is_not_local() {
 /// With both sides local the same requests are not stopped by this rule.
 #[test]
 fn local_active_side_gives_its_first_order() {
-    let mut bridge = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut bridge = sandbox_match();
     let response = send(&mut bridge, &apply_request(&entrench("uk_infantry_1")));
     assert_eq!(response["kind"], "action_applied");
 }

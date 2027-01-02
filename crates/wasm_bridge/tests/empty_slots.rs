@@ -1,16 +1,17 @@
 //! Methods that need a slot which is empty (design §2.2.3 to §2.2.11, §2.9.1; INV-8): each is
-//! refused with the code of that slot, and closing what is not open does nothing.
+//! refused with the code of that slot, and closing what is not open does nothing. The memory figure
+//! and the version need no slot and are read from a new bridge.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, answer, archive_of, bridge_with_match, bridge_with_scenario, failure_code,
-    match_status, planner_request, send_operations, start_request,
+    BOTH_SIDES, answer, archive_of, bridge_with_scenario, failure_code, match_status,
+    planner_request, render_request, send_operations, start_request, theater_request,
 };
 use common::protocol_fixtures::{make_memory_envelope, sandbox_bundle};
-use common::sessions::{load_request, save_with_foreign_key};
+use common::sessions::{load_request, sandbox_match, save_with_foreign_key};
 use common::staff::dispatch_request;
 use serde_json::json;
 use sim_core::MemoryBankKind;
@@ -66,7 +67,7 @@ fn methods_that_need_a_match_are_refused_without_one() {
         }),
         ("get_render_data", |bridge| {
             let viewer = json!({ "kind": "side", "side_id": "allies" });
-            let request = json!({ "source": "live", "viewer": viewer });
+            let request = render_request("live", &viewer);
             failure_code(bridge.get_render_data(&request.to_string()))
         }),
         ("get_observer_view", |bridge| {
@@ -81,8 +82,7 @@ fn methods_that_need_a_match_are_refused_without_one() {
             )
         }),
         ("plan_theater_fallback", |bridge| {
-            let mut request = planner_request("allies", "uk", 1);
-            request["theater_command_id"] = json!("uk_theater_west");
+            let request = theater_request("allies", "uk", 1, "uk_theater_west");
             failure_code(bridge.plan_theater_fallback(&request.to_string()))
         }),
         ("save_match", |bridge| failure_code(bridge.save_match())),
@@ -114,7 +114,7 @@ fn methods_that_need_a_match_are_refused_without_one() {
 
 /// Makes the bundle of the first turn of a sandbox match on another bridge.
 fn first_bundle() -> String {
-    let mut other_host = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut other_host = sandbox_match();
     send_operations(&mut other_host, &["end_turn"]);
     other_host
         .export_turn_bundle(1)
@@ -138,7 +138,7 @@ fn methods_that_need_a_replay_are_refused_without_one() {
             failure_code(bridge.get_observer_view("replay"))
         }),
         ("get_render_data", |bridge| {
-            let request = json!({ "source": "replay", "viewer": { "kind": "observer" } });
+            let request = render_request("replay", &json!({ "kind": "observer" }));
             failure_code(bridge.get_render_data(&request.to_string()))
         }),
         ("get_staff_records", |bridge| {
@@ -146,7 +146,7 @@ fn methods_that_need_a_replay_are_refused_without_one() {
             failure_code(bridge.get_staff_records(&request.to_string()))
         }),
     ];
-    let mut bridge = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut bridge = sandbox_match();
     assert_refused(&mut bridge, &calls, "REPLAY_NOT_OPEN");
 }
 
@@ -163,7 +163,7 @@ fn closing_empty_slots_does_nothing() {
 /// Closing the live match empties its slot; the scenario stays and starts the next match.
 #[test]
 fn closed_match_is_gone_and_another_can_start() {
-    let mut bridge = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut bridge = sandbox_match();
     assert!(bridge.close_match().is_ok());
     assert_eq!(failure_code(bridge.get_match_status()), "MATCH_NOT_OPEN");
     answer(bridge.start_match(&start_request(BOTH_SIDES).to_string()));

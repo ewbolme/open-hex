@@ -6,11 +6,12 @@
 mod common;
 
 use common::bridge::{
-    BOTH_SIDES, answer, bridge_with_match, bridge_with_scenario, failure, failure_code,
-    match_status, send_accepted, send_operations, start_request, state_hash,
+    answer, bridge_with_match, bridge_with_scenario, failure, failure_code, match_status,
+    send_accepted, send_operations, start_request, state_hash,
 };
-use common::orders::winning_answer;
+use common::orders::{apply_request, entrench, winning_answer};
 use common::protocol_fixtures::{mid_turn_victory_bundle, sandbox_bundle};
+use common::sessions::sandbox_match;
 use serde_json::{Value, json};
 use wasm_bridge::BridgeCore;
 
@@ -80,8 +81,28 @@ fn turn_that_was_applied_before_changes_nothing() {
 fn turn_after_the_next_one_is_refused() {
     let [mut allied_host, mut axis_host] = two_hosts_after_the_allied_turns();
     let second_turn = exported(&mut allied_host, 2);
-    let code = refused_import_code(&mut axis_host, &second_turn);
-    assert!(code.is_string(), "{code}");
+    assert_eq!(
+        refused_import_code(&mut axis_host, &second_turn),
+        "INVALID_BOUNDARY"
+    );
+}
+
+/// Another version of a turn that was applied before is refused, so that a split match is noticed.
+#[test]
+fn other_version_of_an_applied_turn_is_refused() {
+    let [mut allied_host, mut axis_host] = two_hosts_after_the_allied_turns();
+    answer(axis_host.import_turn_bundle(&exported(&mut allied_host, 1)));
+    let mut second_allied_host = bridge_with_match(&sandbox_bundle(), &["allies"]);
+    send_accepted(
+        &mut second_allied_host,
+        &apply_request(&entrench("uk_infantry_1")),
+    );
+    send_operations(&mut second_allied_host, &["end_turn"]);
+    let other_version = exported(&mut second_allied_host, 1);
+    assert_eq!(
+        refused_import_code(&mut axis_host, &other_version),
+        "IDEMPOTENCY_CONFLICT"
+    );
 }
 
 /// A turn of a match with another identifier is refused.
@@ -105,7 +126,7 @@ fn turn_of_another_match_is_refused() {
 fn turn_of_a_local_side_is_not_imported() {
     let [mut allied_host, _] = two_hosts_after_the_allied_turns();
     let first_turn = exported(&mut allied_host, 1);
-    let mut lone_host = bridge_with_match(&sandbox_bundle(), BOTH_SIDES);
+    let mut lone_host = sandbox_match();
     let refusal = lone_host.import_turn_bundle(&first_turn);
     assert_eq!(failure_code(refusal), "INVALID_REQUEST");
 }

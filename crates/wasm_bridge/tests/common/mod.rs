@@ -19,6 +19,9 @@ pub mod planning;
 /// Scenarios with the staff and forces that the Standard AI needs.
 #[path = "../../../standard_ai/tests/common/scenario.rs"]
 pub mod scenario;
+/// Standing orders of a High Command that bind a theater.
+#[path = "../../../standard_ai/tests/common/standing_orders.rs"]
+pub mod standing_orders;
 
 /// Archives and theater plan requests of `tactical_executor`'s tests.
 #[path = "../../../tactical_executor/tests/common/mod.rs"]

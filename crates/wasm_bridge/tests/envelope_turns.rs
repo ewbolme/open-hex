@@ -9,17 +9,13 @@ use common::bridge::{
     BOTH_SIDES, answer, bridge_with_match, bridge_with_scenario, error_codes, failure_code,
     match_status, send, send_accepted, send_operations, state_hash,
 };
-use common::orders::{apply_request, entrench, winning_answer};
+use common::orders::{apply_request, capture_request, entrench, winning_answer};
 use common::protocol_fixtures::{mid_turn_victory_bundle, sandbox_bundle};
-use common::sessions::{bridge_with_save, save_with_foreign_key};
+use common::scenario::MATCH_SEED;
+use common::sessions::{bridge_with_save, sandbox_match, save_with_foreign_key};
 use serde_json::{Value, json};
 use tactical_executor::MAX_STDIO_LINE_BYTES;
 use wasm_bridge::BridgeCore;
-
-/// Starts a match on the sandbox in which both sides are local.
-fn sandbox_match() -> BridgeCore {
-    bridge_with_match(&sandbox_bundle(), BOTH_SIDES)
-}
 
 /// Returns the bundle of a closed turn as JSON.
 fn exported_turn(bridge: &mut BridgeCore, turn_seq: u32) -> Value {
@@ -49,6 +45,29 @@ fn closed_turn_holds_every_step_that_was_taken() {
             { "kind": "apply_action", "action": entrench("uk_infantry_1") },
             { "kind": "end_turn" },
         ])
+    );
+}
+
+/// The actions of a theater plan are steps of the turn, and the match is in the state that the
+/// answer names.
+#[test]
+fn actions_of_a_theater_plan_are_recorded_as_steps() {
+    let mut bridge = sandbox_match();
+    let response = send_accepted(&mut bridge, &capture_request(MATCH_SEED));
+    let execution = &response["result"];
+    assert_eq!(execution["final_state_hash"], state_hash(&mut bridge));
+    let actions = execution["applied_actions"].as_array().expect("a list");
+    assert!(!actions.is_empty(), "{response}");
+
+    send_operations(&mut bridge, &["end_turn"]);
+    let mut expected_steps: Vec<Value> = actions
+        .iter()
+        .map(|action| json!({ "kind": "apply_action", "action": action }))
+        .collect();
+    expected_steps.push(json!({ "kind": "end_turn" }));
+    assert_eq!(
+        exported_turn(&mut bridge, 1)["steps"],
+        json!(expected_steps)
     );
 }
 

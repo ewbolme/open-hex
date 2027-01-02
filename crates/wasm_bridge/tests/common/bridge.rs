@@ -8,7 +8,8 @@ use super::executor_fixtures::{build_stored_zip_bytes, bundle_to_pack_files};
 
 /// Identifier of every match that [`bridge_with_match`] starts.
 pub const MATCH_ID: &str = "bridge-test";
-/// Seed of every match that [`bridge_with_match`] starts, as the envelope writes it (1939).
+/// Seed of every match that [`bridge_with_match`] starts: [`super::scenario::MATCH_SEED`] as the
+/// envelope writes it.
 pub const MATCH_SEED_HEX: &str = "0000000000000793";
 /// Both playable sides, for a match that is played on one host.
 pub const BOTH_SIDES: &[&str] = &["allies", "axis"];
@@ -40,6 +41,23 @@ pub fn bridge_with_match(bundle: &ScenarioBundle, local_sides: &[&str]) -> Bridg
 /// Builds the request of a fallback planner for the turn of `power` in round `turn`.
 pub fn planner_request(side: &str, power: &str, turn: u32) -> Value {
     json!({ "side_id": side, "major_power_id": power, "turn": turn })
+}
+
+/// Builds the request of the theater planner for `theater` in the turn of `power` in round `turn`.
+pub fn theater_request(side: &str, power: &str, turn: u32, theater: &str) -> Value {
+    let mut request = planner_request(side, power, turn);
+    request["theater_command_id"] = json!(theater);
+    request
+}
+
+/// Builds a request for the whole map of the live match or the replay that holds no chunk yet.
+pub fn render_request(source: &str, viewer: &Value) -> Value {
+    json!({ "source": source, "viewer": viewer, "held_chunks": [] })
+}
+
+/// Saves the live match.
+pub fn save(bridge: &mut BridgeCore) -> Vec<u8> {
+    bridge.save_match().expect("the match is saved")
 }
 
 /// Parses the result of a method that must succeed.
@@ -94,6 +112,13 @@ pub fn error_codes(response: &Value) -> [&Value; 3] {
 /// Returns the `MatchStatusDto` of the live match.
 pub fn match_status(bridge: &mut BridgeCore) -> Value {
     answer(bridge.get_match_status())
+}
+
+/// Returns the round that the live match is in.
+pub fn current_round(bridge: &mut BridgeCore) -> u64 {
+    match_status(bridge)["turn"]
+        .as_u64()
+        .expect("a round number")
 }
 
 /// Returns the state hash of the live match, read through the envelope.

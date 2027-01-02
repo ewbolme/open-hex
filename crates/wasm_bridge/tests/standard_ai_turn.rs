@@ -12,35 +12,34 @@ use common::bridge::{
 use common::protocol_fixtures::multi_domain_bundle;
 use common::scenario::{MATCH_SEED, add_decision, overflowing_economy, small_war, static_scenario};
 use common::sessions::{
-    american_victory_bundle, armed_bridge, bridge_with_save, save_with_changed_world,
-    save_with_foreign_key,
+    american_victory_bundle, armed_bridge, bridge_with_save, overfill_british_industry,
+    save_with_changed_world, save_with_foreign_key, small_war_match,
 };
+use common::staff::defensive_standing_orders;
 use match_protocol::MatchSession;
 use scenario_schema::EventEffect;
 use serde_json::{Value, json};
 use sim_core::{PlayableSide, ScenarioBundle};
-use standard_ai::{PowerTurnReport, TurnOptions, play_power_turn};
+use standard_ai::{PowerTurnReport, StandingOrderSummary, TurnOptions, play_power_turn};
 use turn_engine::ReplayStep;
 use wasm_bridge::BridgeCore;
-
-/// Starts a match on the small war in which both sides are local.
-fn small_war_match() -> BridgeCore {
-    bridge_with_match(&small_war(), BOTH_SIDES)
-}
 
 /// Plays the active power's turn without prior standing orders.
 fn play(bridge: &mut BridgeCore) -> Value {
     answer(bridge.play_standard_ai_turn("{}"))
 }
 
-/// Plays the first turn of a match on `bundle` natively and returns the AI's report and the result
-/// of ending the turn.
-fn native_first_turn(bundle: ScenarioBundle) -> (PowerTurnReport, Value) {
+/// Plays the first turn of a match on `bundle` natively, with the given standing orders, and returns
+/// the AI's report and the result of ending the turn.
+fn native_first_turn(
+    bundle: ScenarioBundle,
+    prior_standing_orders: Option<StandingOrderSummary>,
+) -> (PowerTurnReport, Value) {
     let mut session = MatchSession::new(static_scenario(bundle), MATCH_ID, MATCH_SEED)
         .expect("fixture: the match starts");
     let options = TurnOptions {
         match_seed: MATCH_SEED,
-        prior_standing_orders: None,
+        prior_standing_orders,
     };
     let report = play_power_turn(&mut session.recording_engine_mut(), &options)
         .expect("fixture: the AI plays");
@@ -66,7 +65,7 @@ fn native_first_turn(bundle: ScenarioBundle) -> (PowerTurnReport, Value) {
 /// The turn is the one that the AI plays natively, and the report says all that the design names.
 #[test]
 fn report_equals_the_turn_played_natively() {
-    let (report, end_turn) = native_first_turn(small_war());
+    let (report, end_turn) = native_first_turn(small_war(), None);
     let is_action = |step: &&ReplayStep| matches!(step, ReplayStep::Action(_));
     let mut bridge = small_war_match();
     let played = play(&mut bridge);
@@ -114,15 +113,20 @@ fn turn_of_a_side_that_is_not_local_is_refused() {
     assert_eq!(match_status(&mut bridge), before);
 }
 
-/// Standing orders of an earlier turn reach the AI.
+/// Standing orders of High Command reach the AI: it plays the turn that it plays natively under
+/// them, which is not the turn that it plays without them.
 #[test]
-fn prior_standing_orders_are_used() {
-    let mut bridge = small_war_match();
-    let standing_orders = play(&mut bridge)["standing_orders"].clone();
-    send_operations(&mut bridge, &["end_turn"]);
-    let request = json!({ "prior_standing_orders": standing_orders });
-    let second_turn = answer(bridge.play_standard_ai_turn(&request.to_string()));
-    assert_eq!(second_turn["prior_standing_orders_used"], true);
+fn prior_standing_orders_change_the_turn_as_they_do_natively() {
+    let prior_orders = defensive_standing_orders();
+    let request = json!({ "prior_standing_orders": prior_orders });
+    let (_, end_without_orders) = native_first_turn(small_war(), None);
+    let (report, end_turn) = native_first_turn(small_war(), Some(prior_orders));
+    assert_ne!(end_turn["state_hash"], end_without_orders["state_hash"]);
+
+    let played = answer(small_war_match().play_standard_ai_turn(&request.to_string()));
+    assert_eq!(played["end_turn"], end_turn);
+    assert_eq!(played["standing_orders"], json!(report.standing_orders));
+    assert_eq!(played["prior_standing_orders_used"], true);
 }
 
 /// Standing orders that do not fit their type count as none; the turn is played all the same.
@@ -176,10 +180,7 @@ fn won_turn_that_cannot_be_sealed_is_reported() {
 #[test]
 fn ai_error_on_a_sound_match_is_reported_and_the_turn_is_ended() {
     let bundle = small_war();
-    let save = save_with_changed_world(&bundle, 2, |world| {
-        let stockpile = world.economy.stockpiles.get_mut("uk");
-        stockpile.expect("fixture: a British economy").available_ic = i64::MAX;
-    });
+    let save = save_with_changed_world(&bundle, &["turn-1", "turn-2"], overfill_british_industry);
     let mut bridge = bridge_with_save(&bundle, &save);
     let played = play(&mut bridge);
     assert_eq!(played["ai_error"]["code"], "ENGINE_FAULT");
@@ -196,6 +197,23 @@ fn ai_error_on_a_sound_match_is_reported_and_the_turn_is_ended() {
         "{played}"
     );
     assert_eq!(match_status(&mut bridge)["turn_seq"], 3);
+}
+
+/// An AI error on a sound match whose turn cannot be closed either, because its key is taken, closes
+/// the match, so that no half-played turn takes orders.
+#[test]
+fn ai_error_in_a_turn_whose_key_is_taken_closes_the_match() {
+    let bundle = small_war();
+    let save = save_with_changed_world(&bundle, &["turn-1", "turn-3"], overfill_british_industry);
+    let mut bridge = bridge_with_save(&bundle, &save);
+    let error = failure(bridge.play_standard_ai_turn("{}"));
+    assert_eq!(error["code"], "STANDARD_AI_ERROR");
+    assert_eq!(error["standard_ai_error_code"], "ENGINE_FAULT");
+    assert_eq!(
+        [&error["turn_discarded"], &error["match_closed"]],
+        [false, true]
+    );
+    assert_eq!(failure_code(bridge.get_match_status()), "MATCH_NOT_OPEN");
 }
 
 /// An AI error that leaves the engine broken discards the turn: the match is back at its boundary,
