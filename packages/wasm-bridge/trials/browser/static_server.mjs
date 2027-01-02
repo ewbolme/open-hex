@@ -12,18 +12,26 @@ const CONTENT_TYPES = {
   ".wasm": "application/wasm"
 };
 
-/** Returns the file below `rootDirectory` that a request path names, or `null` for a path outside. */
+/**
+ * Returns the file below `rootDirectory` that a request path names.
+ *
+ * @throws {Error} For a path that cannot be read as an address or that lies outside the directory.
+ */
 function fileOfRequest(rootDirectory, requestUrl) {
   const requestPath = decodeURIComponent(new URL(requestUrl, "http://127.0.0.1").pathname);
   const filePath = normalize(join(rootDirectory, requestPath));
-  return filePath.startsWith(rootDirectory + sep) ? filePath : null;
+  if (!filePath.startsWith(rootDirectory + sep)) {
+    throw new Error("the request names no file of the served directory");
+  }
+  return filePath;
 }
 
-/** Answers one request with the file it names, or with 404. */
+/** Answers one request with the file it names, or with 404 for any path it cannot serve. */
 async function answer(rootDirectory, request, response) {
-  const filePath = fileOfRequest(rootDirectory, request.url);
   try {
-    const body = await readFile(filePath ?? "");
+    // Inside the `try`: a malformed path must get a 404 and never end the server.
+    const filePath = fileOfRequest(rootDirectory, request.url);
+    const body = await readFile(filePath);
     const contentType = CONTENT_TYPES[extname(filePath)] ?? "application/octet-stream";
     response.writeHead(200, { "content-type": contentType, "cache-control": "no-store" });
     response.end(body);
@@ -37,15 +45,15 @@ async function answer(rootDirectory, request, response) {
  * Serves the files below `rootDirectory` on a free port of 127.0.0.1.
  *
  * @param {string} rootDirectory - The absolute directory to serve.
- * @returns {Promise<{ port: number, close: () => void }>} The port, and a function that stops
- *   the server.
+ * @returns {Promise<number>} The port. The server runs until its process is stopped; the promise
+ *   rejects with the server's error when it cannot listen.
  */
 export function serveDirectory(rootDirectory) {
   const server = createServer((request, response) => answer(rootDirectory, request, response));
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
-      resolve({ port: server.address().port, close: () => server.close() });
+      resolve(server.address().port);
     });
   });
 }

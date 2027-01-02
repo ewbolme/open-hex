@@ -3,7 +3,7 @@
  * package and its one dependency, the scenario archive and the finished save.
  */
 
-import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,13 +32,18 @@ function resolveBareImport(distDirectory) {
  *
  * @param {string} storyOutputDirectory - The output directory of `node_story.mjs`, which holds
  *   `scenario.openhex` and `finished_game.save`.
- * @param {string} scratchDirectory - The directory to serve; it is created when missing.
- * @throws Error when a source is missing, for example because the package is not built.
+ * @param {string} scratchDirectory - The directory to serve; it is created when missing and must
+ *   be empty otherwise, because everything in it is served.
+ * @throws Error when the scratch directory holds anything, and when a source is missing, for
+ *   example because the package is not built.
  */
 export function makeScratchCopy(storyOutputDirectory, scratchDirectory) {
+  if (existsSync(scratchDirectory) && readdirSync(scratchDirectory).length > 0) {
+    throw new Error(`the scratch directory is not empty: ${scratchDirectory}`);
+  }
   const copiedPackage = join(scratchDirectory, "wasm-bridge");
-  const files = join(scratchDirectory, "files");
-  mkdirSync(join(files, "moved"), { recursive: true });
+  const filesDirectory = join(scratchDirectory, "files");
+  mkdirSync(join(filesDirectory, "moved"), { recursive: true });
   for (const part of ["dist", "trials"]) {
     cpSync(join(PACKAGE_DIRECTORY, part), join(copiedPackage, part), { recursive: true });
   }
@@ -49,9 +54,9 @@ export function makeScratchCopy(storyOutputDirectory, scratchDirectory) {
   );
   resolveBareImport(join(copiedPackage, "dist"));
   for (const fileName of ["scenario.openhex", "finished_game.save"]) {
-    cpSync(join(storyOutputDirectory, fileName), join(files, fileName));
+    cpSync(join(storyOutputDirectory, fileName), join(filesDirectory, fileName));
   }
   const builtModule = join(copiedPackage, "dist", "web", "wasm_bridge_bg.wasm");
-  cpSync(builtModule, join(files, "moved", "wasm_bridge_bg.wasm"));
-  writeFileSync(join(files, "moved", "not_a_module.wasm"), "This file is no WebAssembly module.\n");
+  cpSync(builtModule, join(filesDirectory, "moved", "wasm_bridge_bg.wasm"));
+  writeFileSync(join(filesDirectory, "moved", "not_a_module.wasm"), "This file is no WebAssembly module.\n");
 }

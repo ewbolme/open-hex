@@ -16,7 +16,7 @@ if (storyOutputDirectory === undefined || scratchDirectory === undefined) {
   process.exitCode = 2;
 } else {
   makeScratchCopy(resolve(storyOutputDirectory), resolve(scratchDirectory));
-  const { port } = await serveDirectory(resolve(scratchDirectory));
+  const port = await serveDirectory(resolve(scratchDirectory));
   console.log(`trial page: http://127.0.0.1:${port}/wasm-bridge/trials/browser/index.html`);
   console.log(`stop with: kill ${process.pid}`);
 }

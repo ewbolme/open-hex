@@ -43,6 +43,10 @@ export class InstanceKeeper {
    * Resolves to the current instance, or to a new one when `forceFreshInstance` is set or the
    * current one is dead, freed or absent. Calls are served in the order made.
    *
+   * The keeper sets no deadline on the loading of the module: while a load has not settled,
+   * every later call waits behind it, a forced fresh instance too. The client supplies the
+   * deadline, and treats a load that does not settle as a page that failed to load.
+   *
    * @param options - The options of `initWasm`.
    * @returns The instance that is current once this call is served.
    * @throws WasmBridgeError with `MODULE_LOAD_FAILED` or `ABI_MISMATCH` (as a rejection) when no

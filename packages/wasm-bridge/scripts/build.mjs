@@ -23,12 +23,26 @@ const TARGETS = [
   { target: "web", toFactorySource: webFactorySource }
 ];
 
-/** Runs one build tool from the package directory and stops the build when it fails. */
-function runTool(program, programArguments) {
+/** The longest a release build of the crate may take, far above a build from an empty cache. */
+const WASM_PACK_LIMIT_MILLISECONDS = 60 * 60 * 1000;
+/** The longest the TypeScript compiler may take. */
+const TYPESCRIPT_LIMIT_MILLISECONDS = 10 * 60 * 1000;
+
+/**
+ * Runs one build tool from the package directory and stops the build when it fails or does not
+ * end within `limitMilliseconds`. A tool that is stopped for its time may leave compilers of
+ * its own running until they finish their current step.
+ */
+function runTool(program, programArguments, limitMilliseconds) {
   const tool = spawnSync(program, programArguments, {
     cwd: fileURLToPath(PACKAGE_ROOT),
-    stdio: "inherit"
+    stdio: "inherit",
+    timeout: limitMilliseconds
   });
+  if (tool.error?.code === "ETIMEDOUT") {
+    const minutes = Math.round(limitMilliseconds / 60_000);
+    throw new Error(`${program} did not end within ${minutes} minutes and was stopped`);
+  }
   if (tool.status !== 0) {
     const reason = tool.error?.message ?? `exit code ${tool.status}`;
     throw new Error(`${program} ${programArguments.join(" ")} failed: ${reason}`);
@@ -41,7 +55,7 @@ function buildModule(outputDirectory, target) {
     ...["build", "--release", "--target", target, "--mode", "no-install", "--no-opt", "--no-pack"],
     ...["--out-dir", fileURLToPath(outputDirectory), "--out-name", "wasm_bridge"],
     ...[CRATE_DIRECTORY, "--", "--locked"]
-  ]);
+  ], WASM_PACK_LIMIT_MILLISECONDS);
 }
 
 /** Writes the factory module beside the glue code it is made of. */
@@ -58,7 +72,7 @@ function buildPackage() {
     buildModule(outputDirectory, target);
     writeGlueFactory(outputDirectory, toFactorySource);
   }
-  runTool("tsc", ["-p", "tsconfig.json"]);
+  runTool("tsc", ["-p", "tsconfig.json"], TYPESCRIPT_LIMIT_MILLISECONDS);
 }
 
 try {

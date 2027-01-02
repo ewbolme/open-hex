@@ -12,22 +12,22 @@ import { playShortStory } from "../story/short_story.js";
 import { checkWrapper } from "../story/wrapper_checks.js";
 
 /** Where the server keeps the files of the trial that are not code. */
-const FILES = new URL("../../../files/", import.meta.url);
+const FILES_ADDRESS = new URL("../../../files/", import.meta.url);
 /**
  * A second copy of the module, and a file that is served as a module but is none. A missing file
  * fails in the same way, but the browser then writes the failed request to the console, and the
  * trial must end with an empty console.
  */
 const WASM_ADDRESSES = {
-  movedCopy: new URL("moved/wasm_bridge_bg.wasm", FILES),
-  noModule: new URL("moved/not_a_module.wasm", FILES)
+  movedCopy: new URL("moved/wasm_bridge_bg.wasm", FILES_ADDRESS),
+  noModule: new URL("moved/not_a_module.wasm", FILES_ADDRESS)
 };
 /** Turns of the replay that the worker steps through; the Node story steps through all. */
 const REPLAY_STEPS_IN_THE_WORKER = 12;
 
 /** Fetches one file of the trial as bytes. */
 async function fetchBytes(fileName) {
-  const response = await fetch(new URL(fileName, FILES));
+  const response = await fetch(new URL(fileName, FILES_ADDRESS));
   if (!response.ok) {
     throw new Error(`${fileName} answered ${response.status}`);
   }

@@ -101,7 +101,7 @@ class BridgeInstance implements WasmBridgeInstance {
   }
 
   /** @inheritDoc */
-  getAssetManifest(): AssetManifest {
+  getAssetManifest(): AssetManifest | null {
     return valueOf(this.#call("get_asset_manifest"));
   }
 

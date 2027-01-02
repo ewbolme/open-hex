@@ -91,7 +91,10 @@ async function resolveThroughPlanner<Plan, Resolution>(
  *   policy to fall back to.
  * @returns A policy named `standard_ai`. It plans on the instance of the newest handle that the
  *   transport module has given out; when that instance is dead or replaced, or no handle was
- *   given out yet, it returns the trivial policy's result. It never throws.
+ *   given out yet, it returns the trivial policy's result. It never throws. When the bridge
+ *   says that the open turn is gone (`turn_discarded` or `match_closed`), or the trivial policy
+ *   itself fails, its methods return a failed result that is not retryable, so that the
+ *   orchestrator stops the turn.
  */
 export function createStandardAiFallbackPolicy(
   options: StandardAiFallbackPolicyOptions
@@ -119,6 +122,12 @@ export function createStandardAiFallbackPolicy(
     policyId: "standard_ai",
     theaterFallbackMode: "hold",
 
+    /**
+     * Answers a failed strategic call: the Standard AI's actions (none after the strategic
+     * stage) with its standing orders, or with the trivial policy's standing orders when the
+     * AI gave none. Returns the trivial policy's whole result when the bridge cannot plan, and
+     * a failed, non-retryable result when the open turn is gone.
+     */
     async resolveStrategicFallback(input: StrategicInput): Promise<StrategicResolution> {
       return await resolveThroughPlanner(
         transportModule,
@@ -134,6 +143,12 @@ export function createStandardAiFallbackPolicy(
       );
     },
 
+    /**
+     * Answers a failed theater call with the Standard AI's plan for the theater; the bridge has
+     * then applied the theater's garrison orders. Returns "hold" when the AI made no plan or
+     * the match has ended, the trivial policy's result when the bridge cannot plan, and a
+     * failed, non-retryable result when the open turn is gone.
+     */
     async resolveTheaterFallbackPlan(input: TheaterInput): Promise<TheaterResolution> {
       return await resolveThroughPlanner(
         transportModule,

@@ -12,11 +12,25 @@ function showLines(elementId, lines) {
   document.getElementById(elementId).textContent = lines.join("\n");
 }
 
+/** Tells the verdict of the whole trial: failed on any failed run or page error. */
+function overallVerdict(isDone) {
+  const runs = [verdicts.page, verdicts.worker];
+  const hasFailed = pageErrors.length > 0 || runs.some((verdict) => verdict?.startsWith("FAILED"));
+  if (hasFailed) {
+    return "FAILED";
+  }
+  return isDone ? "PASSED" : "running";
+}
+
 /** Shows the state of both runs in the page and in its title, where a script can read it. */
 function showVerdict() {
-  const parts = [`page ${verdicts.page ?? "running"}`, `worker ${verdicts.worker ?? "running"}`];
-  const errors = pageErrors.length === 0 ? [] : [`page errors: ${pageErrors.join(" | ")}`];
   const isDone = verdicts.page !== null && verdicts.worker !== null;
+  const parts = [
+    `trial ${overallVerdict(isDone)}`,
+    `page ${verdicts.page ?? "running"}`,
+    `worker ${verdicts.worker ?? "running"}`
+  ];
+  const errors = pageErrors.length === 0 ? [] : [`page errors: ${pageErrors.join(" | ")}`];
   document.getElementById("verdict").textContent = [...parts, ...errors].join("; ");
   document.title = `wasm-bridge trial: ${isDone ? "done" : "running"}`;
 }
@@ -35,7 +49,11 @@ function startWorker() {
     verdicts.worker = data.verdict;
     showVerdict();
   });
-  worker.addEventListener("error", (event) => notePageError(`worker: ${event.message}`));
+  worker.addEventListener("error", (event) => {
+    // A worker that stopped posts no verdict, so the page gives it one and the trial can end.
+    verdicts.worker = "FAILED: the worker stopped with an error";
+    notePageError(event.message ? `worker: ${event.message}` : "worker: an error without a message");
+  });
 }
 
 window.addEventListener("error", (event) => notePageError(event.message));
