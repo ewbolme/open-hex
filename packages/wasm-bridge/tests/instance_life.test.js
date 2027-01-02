@@ -114,11 +114,12 @@ describe("an instance that was freed or retired", () => {
     /** INV-8: the wrapper keeps no reference, though the client still holds its object. */
     test(`lets the engine reclaim the module instance once it is ${ending}`, async () => {
       const { runtime, boundary, instance } = await startMiniMatch();
+      assert.equal(boundary.memories.length, 1);
       await endInstance(runtime, instance, boundary);
       await setImmediate();
       collectGarbage();
       assert.equal(boundary.rawExports[0].deref(), undefined);
-      assert.equal(boundary.memories[0]?.deref(), undefined);
+      assert.equal(boundary.memories[0].deref(), undefined);
       assert.equal(instance.generation, 1);
     });
   }

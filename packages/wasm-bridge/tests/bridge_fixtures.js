@@ -91,8 +91,8 @@ function observeRawExports(rawExports, boundary) {
 /**
  * Creates a JavaScript context of its own whose calls into the raw module pass `boundary`:
  * `calls` lists them with the module's outcome, `rawExports` holds a weak reference to what the
- * loader returned for each instance, `memories` one to each linear memory that the loader shows,
- * and `onCall` may throw, or answer a call in the module's place.
+ * loader returned for each instance, `memories` one to the linear memory of each, and `onCall`
+ * may throw, or answer a call in the module's place.
  */
 export function createObservedRuntime() {
   const boundary = { calls: [], rawExports: [], memories: [], onCall: null };
