@@ -274,7 +274,7 @@ The replay is a handle of its own and never the live match (RSK-134). `match_pro
 | Method | Result | State change and errors |
 | :--- | :--- | :--- |
 | `recordStaffDispatch(request: StaffDispatchRequestDto)` | nothing | Adds one dispatch of a local side, with the fields that the bridge assigns (below). `MATCH_NOT_OPEN`, `SIDE_NOT_LOCAL`, `MATCH_PROTOCOL_ERROR`. |
-| `setMemoryEnvelope(sideId: string, memoryBank: MemoryEnvelope)` | nothing | Stores one memory bank of a local side's power. The same errors. |
+| `setMemoryEnvelope(sideId: string, memoryBank: MemoryEnvelope)` | nothing | Stores one memory bank of a local side's power. The same errors. A memory bank or a dispatch whose power does not belong to the side that the call names is refused by `match_protocol` (`MATCH_PROTOCOL_ERROR`), and nothing is stored. |
 | `getStaffRecords(request: StaffRecordsRequestDto)` | `StaffRecordsDto` | The dispatches and memory banks of one side. Live: a local side; any side once the match has ended and is sealed (§2.3.2). Replay: any side. `MATCH_NOT_OPEN`, `REPLAY_NOT_OPEN`, `SIDE_NOT_LOCAL`. |
 
 Both writes stay available once the match has ended, under the rules of `match_protocol`: a memory bank at any time; a staff dispatch for a closed turn, and also for the open turn while the match is ended but not sealed (§2.3.2). Neither answers `MATCH_ENDED`.
@@ -367,9 +367,9 @@ The bridge sends whole chunks and leaves out those that the caller already holds
 | :--- | :--- | :--- |
 | `source` | `live` or `replay` | Which slot to read. |
 | `viewer` | `{ "kind": "side", "side_id": SideId }` or `{ "kind": "observer" }` | A live match allows a local side, and the observer only once it has ended and is sealed (§2.3.2). A replay allows any viewer. |
-| `viewport` | `HexRect`, optional | Inclusive bounds `min_x`, `min_y`, `max_x`, `max_y`, cut to the map. Absent: the whole map. |
+| `viewport` | `HexRect`, optional | Inclusive bounds `min_x`, `min_y`, `max_x`, `max_y`, cut to the map. Absent: the whole map. A viewport with no hex of the map, because a minimum is above its maximum or the bounds lie wholly off the map, is no error: the call succeeds with no chunks (`chunk_ids` and `chunks` are empty). |
 | `held_epoch` | `u32`, optional | The view epoch of the held chunks. |
-| `held_chunks` | list of `{ chunk_id: u32, chunk_revision: u32 }` | The chunks the caller holds for this source and viewer. At most one entry per chunk, otherwise `INVALID_REQUEST`. |
+| `held_chunks` | list of `{ chunk_id: u32, chunk_revision: u32 }` | The chunks the caller holds for this source and viewer; required, and empty for a caller that holds none. At most one entry per chunk, otherwise `INVALID_REQUEST`. |
 
 `RenderDataDto`
 
@@ -704,7 +704,7 @@ The package declares `TransportModule` and `TransportHandle` itself, structurall
 
 * The two outputs are separate directories, and the wrapper entries are the only public way in (RSK-039).
 * The web wrapper, its types and the policy import nothing from `node:`.
-* `wasm-opt` is off, and the build fails when the installed `wasm-bindgen-cli` differs from `Cargo.lock`, so that nothing is downloaded (RSK-078).
+* `wasm-opt` is off, and the build fails when the installed `wasm-bindgen-cli` differs from `Cargo.lock`, so that nothing is downloaded (RSK-078). The build checks this before it starts `wasm-pack` or the TypeScript compiler, and its message names both versions.
 * The build names the crate and never uses `--workspace`; `xtask` stays outside the default members (RSK-124).
 * **For `web_client`:** it copies `dist/web/wasm_bridge_bg.wasm` into its own output and passes the address as `wasmLocation`, or keeps the file beside the glue code. The copy is that cut's work.
 
@@ -912,7 +912,7 @@ The check of the stopped staff turn has two further cases: an abort after the fi
 
 Two checks cover the shared restore under a staff turn. In one, the client and the transport notice one trap at overlapping times, and the save is loaded once. In the other, the client alone meets a trap while a staff turn waits on a model; the theater model call then fails, so that the fallback policy is asked; neither the policy nor any request of that turn changes the restored match (equal state hash); after that the turn is run again and succeeds.
 
-The check of the command-line program (§2.3.5) builds `open-hex-match-host` itself (`cargo build -p wasm_bridge --features match-host`), so that `pnpm -r run test` needs no earlier step. The Node command-line program of `@open-hex/llm-orchestrator`, in its mock mode and pointed at that program with `--engine-bin`, runs a short session, resumes it with its `step` command and replays it, with equal state hashes. A fault that this check finds in the command-line program is corrected there, as the other faults of earlier cuts are (§2.1).
+The check of the command-line program (§2.3.5) builds `open-hex-match-host` itself (`cargo build -p wasm_bridge --features match-host --locked --offline`), so that `pnpm -r run test` needs no earlier step and uses no network. The Node command-line program of `@open-hex/llm-orchestrator`, in its mock mode and pointed at that program with `--engine-bin`, runs a short session, resumes it with its `step` command and replays it, with equal state hashes. A fault that this check finds in the command-line program is corrected there, as the other faults of earlier cuts are (§2.1).
 
 #### 4.3.2 Behavioral Evaluation Harness Architecture
 

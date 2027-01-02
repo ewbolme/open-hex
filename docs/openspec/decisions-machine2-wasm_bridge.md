@@ -165,3 +165,48 @@ No finding is rejected.
 | `controlling_major_power_id` of a major power's nation | That power's own identifier, as the engine holds it at the start. |
 
 Left as the implementation decides, with no contract change: which of `ENGINE_ERROR` and `MATCH_PROTOCOL_ERROR` refuses a scenario that cannot be played (the layer that refuses names it), and a match that is already decided when it starts.
+
+## DEC-M2-160 — Build of `wasm_bridge`: the two test audits and a second design amendment (Elephant decision, never human approval)
+
+**Audit of the tests, iteration 1** (tests at `73bb3fd`): `CHANGES_REQUESTED`, 1 Blocker, 20 Majors, 17 Nits (TEST-001 to TEST-038). Dispositions:
+
+| Findings | Disposition |
+| :--- | :--- |
+| TEST-001 (Blocker: nothing proved that prior standing orders reach the AI and the planners) | Accepted. |
+| TEST-002 to 004, 006, 008, 010 to 012, 014 to 017, 020, 021 | Accepted. |
+| TEST-005 | Accepted, modified: no valid scenario or save reaches a planner error through the real planners, so the test pins the view refusal for both planner methods and an unchanged match. No seam was added only for tests. |
+| TEST-007 | Accepted, modified: rows at the limit and one byte over it for `init_match`. The `load_scenario` half is rejected, because that method takes bytes and has no base64 frame. |
+| TEST-009 | Accepted, modified: two rows for bad lines. The exit-code-1 case is rejected; it needs a broken pipe, which is scaffolding out of proportion. |
+| TEST-013 | Accepted, modified: the retry after a failed first creation is tested. The overlap of a failing creation with a forced call is rejected as a permutation. |
+| TEST-018, 019, 037, 038 (build plan) | Accepted: the plan now names the whole command table of §4.3.1 as the final gate, all four probe rows of §4.3.3, two more early measurements, and the browser trial with `wasmLocation` and a missing address. |
+| TEST-022 to 033, 035, 036 (Nits) | Accepted. |
+| TEST-034 (Nit: parse imports with the TypeScript compiler) | Rejected: the regular expression is enough for the generated files it reads. |
+
+**Audit of the tests, iteration 2** (tests at `5134a37`): `APPROVED`, no Blocker, 8 Majors, 2 Nits. The auditors found every accepted finding closed or partly closed. Dispositions:
+
+| Finding | Disposition |
+| :--- | :--- |
+| TEST-011 (contents of a replay's views and map unchecked) | Accepted: one comparison with a native replay at a middle position. |
+| TEST-014 (the release tests may watch no linear memory) | Accepted: the loader returns the memory, and the tests require that one memory is watched. |
+| TEST-039 (tests rely on design text that was missing) | Accepted: the amendment below, and one more inverted viewport that lies inside one chunk. |
+| TEST-040 (the unknown-field case of `import_turn_bundle` is masked by two other refusals) | Accepted: a bundle with an extra field is sent to a host that accepts the same bundle without it. |
+| TEST-041 (no live read of staff records has the other side's records to leave out) | Accepted. |
+| TEST-042 (a memory bank or dispatch whose power is not of the named side) | Accepted: `match_protocol` already refuses both; the design now says so, and the tests pin it. |
+| TEST-043 (the theater planner is never given prior orders that do not fit) | Accepted. |
+| TEST-044 (two ways past the wrapper's argument checks) | Accepted: three rows in the existing table. |
+| TEST-045 (Nit: the first-view test may not tell the first view from a later one) | Accepted. |
+| TEST-046 (Nit: three small set-up blocks of three to five lines are copied) | Deferred: the build rules leave files that a repair does not touch unchanged. It is taken up again if the code review raises it. |
+
+These last repairs are small and the audit was `APPROVED`, so no third audit round is run; the Elephant reads the diff of each repair before the tests are locked.
+
+**Second amendment of the design before the tests are locked.** Each point is a clarification that the audits asked for and none changes a goal, so no new review pass is run.
+
+| Point | Decision |
+| :--- | :--- |
+| A viewport with no hex of the map (inverted, or wholly off the map) | No error: the call succeeds with no chunks. |
+| `held_chunks` | Required; a caller that holds no chunk sends an empty list. |
+| The build's check of `wasm-bindgen-cli` | Runs before `wasm-pack` and the TypeScript compiler; the message names both versions. |
+| The build of the native program inside the package test | With `--locked --offline`. |
+| A memory bank or dispatch whose power does not belong to the side named | Refused by `match_protocol` (`MATCH_PROTOCOL_ERROR`); nothing is stored. |
+
+**Codes that the first amendment left to the implementation, now pinned by tests.** `startMatch` on a scenario that `match_protocol` cannot start gives `MATCH_PROTOCOL_ERROR`, with the code of `match_protocol` passed on unchanged (§2.7.2). The envelope's `init_match` gives `ENGINE_ERROR` for the same scenario, since the envelope has no code for `match_protocol`.
