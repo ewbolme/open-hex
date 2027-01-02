@@ -356,3 +356,23 @@ The round had no Blocker, so no third review runs; the repairs get the adversari
 | CODE-043 | Nit | DEFERRED | The copied decoding runs only on a pack that the loader has validated. Using `sim_core`'s function needs the static scenario built earlier in `from_loaded`; it is taken up when `map_renderer` works on the reference data. Listed in the hand-off notes. |
 
 The round had no Blocker, so no further review runs. After the repairs: the whole command table, the Node story and the browser trial again (a trial file changes), then Confirmation 3.
+
+## DEC-M2-168: Confirmation 3, second visit: proceed to finalization (Elephant decision, never human approval)
+
+**Repairs of the final sweep, all committed.**
+
+* CODE-034 and CODE-035: four new tests through a fresh Red worker, two for each finding (the refusal, and that nothing changed). Both refusal tests fail when the code under them is broken on purpose, and pass on the real code.
+* CODE-036: the three entry functions are exported one at a time with doc comments; the built declaration files of both entries carry them.
+* CODE-041: the trial's one-round loop has the cap of the whole-game loop.
+* CODE-038, CODE-039, and the deferred CODE-037, CODE-042 and CODE-043: written into the hand-off notes.
+* CODE-040: no test was added. The oversize fixture is written inside the existing test, so a second test would copy it or rewrite a locked test. The case is listed in the hand-off notes as checked by reading: a save with an open-turn draft passes the same single size check.
+
+**Adversarial self-check of these repairs.** The three exports are plain closures of the runtime object and use no `this`, so taking them off the object changes nothing; the 163 package tests and both trials use them. The loop cap is 4,000 power turns and a round has at most seven. No wire type, generated file or design contract changed; `PROTOCOL_ABI_VERSION` is unchanged.
+
+**Checks on the final code.** The command table of design §4.3.1: 14 of 14 commands exit 0, with 1,859 workspace tests, 212 tests of `wasm_bridge`, 7 `wasm32` tests and 163 package tests. The test lock is intact (61 files). The Node story passed again (0 failed checks, 0 figures over their limit). The browser trial passed again in a page and in a worker, with an empty console and requests to `127.0.0.1` only; the tab is closed, the server stopped and the scratch directories deleted.
+
+**Audit coverage.** All 95 production files of the cut have a clean full audit: 38 from the first two rounds and 57 from the final sweep, in which no reviewer lost context.
+
+**Decision.** Option 1, proceed to finalization. The sweep had no Blocker, so no further review runs.
+
+**Not verified, and said so in the hand-off notes and the progress file:** Windows, a second browser, and the error paths that no test can reach.
